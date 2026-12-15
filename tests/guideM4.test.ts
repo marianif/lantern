@@ -110,7 +110,7 @@ function makeStore(): LanternStore {
   return LanternStore.forRepo(base, FIXTURE_ROOT);
 }
 
-function makeSession(agent: AgentRunner, store: LanternStore) {
+function makeSession(agent: AgentRunner, store: LanternStore, getModel?: () => string) {
   const states: UiState[] = [];
   const guide = new GuideSession({
     root: FIXTURE_ROOT,
@@ -119,6 +119,7 @@ function makeSession(agent: AgentRunner, store: LanternStore) {
     store,
     post: (state) => states.push(state),
     openSettings: () => {},
+    ...(getModel ? { getModel } : {}),
   });
   return { guide, states };
 }
@@ -337,7 +338,7 @@ describe("GuideSession M4 — ask", () => {
     expect(answered.asking).toBeNull();
     expect(answered.messages).toHaveLength(2);
     expect(answered.messages[1]).toMatchObject({
-      role: "openCode",
+      role: "guide",
       stopIndex: 0,
       stopTitle: "Entry point",
     });
@@ -367,7 +368,7 @@ describe("GuideSession M4 — ask", () => {
     expect(timedOut.asking).toBeNull();
     expect(timedOut.messages.at(-1)).toMatchObject({
       role: "error",
-      text: "OpenCode is not responding.",
+      text: "The guide is not responding.",
       question: "Will this time out?",
       stopIndex: 0,
       stopTitle: "Entry point",
@@ -379,11 +380,20 @@ describe("GuideSession M4 — ask", () => {
     const errored = latestTouring(states);
     expect(errored.messages.at(-1)).toMatchObject({
       role: "error",
-      text: "OpenCode could not complete the request.",
+      text: "The guide could not complete the request.",
       detail: "provider.free-limit",
       question: "Will this error?",
     });
     expect(store.loadTourProgress(tourState.tour.id)).toEqual({ currentStop: 0, visited: [], answers: {} });
+  });
+
+  it("uses neutral copy when the guide returns an empty answer", async () => {
+    const { guide, states } = await startTouring([{ text: "   " }]);
+    await guide.ask("Anything?");
+    expect(latestTouring(states).messages.at(-1)).toMatchObject({
+      role: "guide",
+      text: "The guide returned an empty answer.",
+    });
   });
 
   it("blocks a second ask while one is pending and Stop cancels it without an error message", async () => {
@@ -400,5 +410,32 @@ describe("GuideSession M4 — ask", () => {
     expect(stopped.asking).toBeNull();
     expect(stopped.messages).toHaveLength(1);
     expect(stopped.messages.some((m) => m.role === "error")).toBe(false);
+  });
+});
+
+describe("GuideSession M5 — guide model indicator", () => {
+  it("exposes guideModel on choosing and touring and refreshes it when the model changes", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }, { text: tourJson() }]);
+    let model = "opencode-go/deepseek-v4.1-flash";
+    const { guide, states } = makeSession(agent, store, () => model);
+    await guide.start();
+    const choosing = states[states.length - 1];
+    expect(choosing).toMatchObject({ kind: "choosing", guideModel: "opencode-go/deepseek-v4.1-flash" });
+    model = "opencode-go/gpt-6-luna";
+    guide.refreshModel();
+    const refreshed = states[states.length - 1];
+    expect(refreshed).toMatchObject({ kind: "choosing", guideModel: "opencode-go/gpt-6-luna" });
+    if (refreshed.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(refreshed.flows[0]!.id);
+    expect(latestTouring(states).guideModel).toBe("opencode-go/gpt-6-luna");
+    model = "";
+    guide.refreshModel();
+    expect(latestTouring(states).guideModel).toBe("");
+  });
+
+  it("defaults guideModel to the empty string without a getModel option", async () => {
+    const { tourState } = await startTouring();
+    expect(tourState.guideModel).toBe("");
   });
 });

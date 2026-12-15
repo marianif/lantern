@@ -4,6 +4,7 @@ import type { ActionId, ErrorAction, ErrorClass, ErrorState, SettingId, UiState 
 const OPEN_TRAIL_SETTINGS: ErrorAction = { id: "open-settings", label: "Open settings", setting: "lantern.trailPath" };
 const OPEN_OPENCODE_SETTINGS: ErrorAction = { id: "open-settings", label: "Open settings", setting: "lantern.opencodePath" };
 const RETRY: ErrorAction = { id: "retry", label: "Retry" };
+const CHANGE_MODEL: ErrorAction = { id: "select-model", label: "Change model" };
 
 const COPY: Record<ErrorClass, { message: string; actions: ErrorAction[] }> = {
   "no-workspace": {
@@ -27,16 +28,16 @@ const COPY: Record<ErrorClass, { message: string; actions: ErrorAction[] }> = {
     actions: [OPEN_OPENCODE_SETTINGS],
   },
   "agent-timeout": {
-    message: "OpenCode did not respond in time.",
-    actions: [RETRY],
+    message: "The guide did not respond in time.",
+    actions: [RETRY, CHANGE_MODEL],
   },
   "agent-error": {
-    message: "OpenCode could not complete the request.",
-    actions: [RETRY],
+    message: "The guide could not complete the request.",
+    actions: [RETRY, CHANGE_MODEL],
   },
   "agent-nonjson": {
     message: "The agent's response is not valid.",
-    actions: [RETRY],
+    actions: [RETRY, CHANGE_MODEL],
   },
   "tour-invalid": {
     message: "The tour is invalid: some stops do not exist in the code.",
@@ -104,7 +105,7 @@ export function debugState(name: string | undefined): UiState | undefined {
     case "proposing":
       return { kind: "proposing" };
     case "choosing":
-      return { kind: "choosing", flows: SAMPLE_FLOWS, recentTours: [] };
+      return { kind: "choosing", flows: SAMPLE_FLOWS, recentTours: [], guideModel: "" };
     case "generating":
       return { kind: "generating", flowTitle: "Save an expense" };
     case "error-trail-missing":

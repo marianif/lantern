@@ -106,6 +106,7 @@ function makeTouring(overrides: Partial<TouringState> = {}): TouringState {
     asking: null,
     finished: false,
     stale: false,
+    guideModel: "opencode-go/deepseek-v4.1-flash",
     ...overrides,
   };
 }
@@ -153,6 +154,7 @@ describe("StateView surfaces (from host messages)", () => {
     const escaped = render(errorState("agent-error", "<script>alert(1)</script>"));
     expect(escaped).not.toContain("<script>alert(1)</script>");
     expect(escaped).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(escaped).toContain(">Change model</button>");
   });
 
   it("renders choosing with flow cards, regenerate, free-text form and resume rows", () => {
@@ -163,9 +165,12 @@ describe("StateView surfaces (from host messages)", () => {
         { id: "f2", title: "Report an expense", goal: "Format a row for display.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
       ],
       recentTours: [{ id: "t1", title: "How an expense is saved", currentStop: 1, stopCount: 4 }],
+      guideModel: "opencode-go/deepseek-v4.1-flash",
     };
     const html = render(state);
     expect(html).toContain("Choose a path");
+    expect(html).toContain("Guide: opencode-go · deepseek-v4.1-flash");
+    expect(html).toContain('aria-label="Change guide model. Current: opencode-go · deepseek-v4.1-flash"');
     expect(html).toContain(">Regenerate</button>");
     expect(html).toContain("Save an expense");
     expect(html).toContain("From submit to the model.");
@@ -180,9 +185,10 @@ describe("StateView surfaces (from host messages)", () => {
     expect((html.match(/class="flow-card"/g) ?? []).length).toBe(2);
   });
 
-  it("omits Resume when there are no recent tours", () => {
-    const html = render({ kind: "choosing", flows: [], recentTours: [] });
+  it("omits Resume when there are no recent tours and shows the default model label", () => {
+    const html = render({ kind: "choosing", flows: [], recentTours: [], guideModel: "" });
     expect(html).toContain("Choose a path");
+    expect(html).toContain("Guide: default model");
     expect(html).not.toContain(">Resume</h2>");
   });
 
@@ -206,6 +212,8 @@ describe("TouringSurface M4", () => {
     expect(html).toContain("How an expense is saved");
     expect(html).toContain("Stop 1 of 3");
     expect(html).toContain(">Choose another flow</button>");
+    expect(html).toContain("Guide: opencode-go · deepseek-v4.1-flash");
+    expect(html).toContain('title="Change guide model"');
     expect(html).toContain('aria-label="Tour stops"');
     expect(html).toContain('aria-label="Stop 1: Entry point"');
     expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);
@@ -305,7 +313,7 @@ describe("TouringSurface M4", () => {
         { id: "m1", role: "you", stopIndex: 0, stopTitle: "Entry point", text: "Why this order?" },
         {
           id: "m2",
-          role: "openCode",
+          role: "guide",
           stopIndex: 0,
           stopTitle: "Entry point",
           text: "Because **save** runs first. See src/store.ts:3-5 and src/ui.ts:10.",
@@ -315,7 +323,7 @@ describe("TouringSurface M4", () => {
           role: "error",
           stopIndex: 0,
           stopTitle: "Entry point",
-          text: "OpenCode is not responding.",
+          text: "The guide is not responding.",
           detail: "socket closed",
           question: "Why this order?",
         },
@@ -325,23 +333,24 @@ describe("TouringSurface M4", () => {
     const html = render(state);
     expect(html).toContain("Why this order?");
     expect(html).toContain("You");
-    expect(html).toContain("OpenCode");
+    expect(html).toContain("Guide");
+    expect(html).not.toContain("OpenCode");
     expect(html).toContain("· Entry point");
     expect(html).toContain("<strong>save</strong>");
     expect(html).toContain('class="lantern-code-ref" data-path="src/store.ts" data-line="3" data-end-line="5"');
     expect(html).toContain('data-path="src/ui.ts" data-line="10" data-end-line="10"');
-    expect(html).toContain("OpenCode is not responding.");
+    expect(html).toContain("The guide is not responding.");
     expect(html).toContain("socket closed");
     expect(html).toContain(">Retry</button>");
     expect(html).not.toContain("Hidden on another stop");
-    expect(html).toContain("Ask OpenCode…");
+    expect(html).toContain("Ask the guide…");
     expect(html).toContain('placeholder="Ask something about this stop…"');
     expect(html).toContain(">Send</button>");
   });
 
   it("shows the thinking indicator and Stop while asking", () => {
     const html = render(makeTouring({ asking: { stopIndex: 0 } }));
-    expect(html).toContain("OpenCode is thinking…");
+    expect(html).toContain("The guide is thinking…");
     expect(html).toContain(">Stop</button>");
     expect(html).not.toContain(">Send</button>");
     expect(html).toMatch(/<textarea[^>]*disabled=""/);
@@ -363,7 +372,7 @@ describe("TouringSurface M4", () => {
     expect(html).toContain(">Choose another flow</button>");
     expect(html).toContain(">Open last file</button>");
     expect(html).not.toContain("Why we are here");
-    expect(html).not.toContain("Ask OpenCode…");
+    expect(html).not.toContain("Ask the guide…");
   });
 
   it("renders code unavailable when code is null", () => {

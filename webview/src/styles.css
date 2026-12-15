@@ -250,6 +250,25 @@ body {
   margin-bottom: 16px;
 }
 
+.choosing-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-button {
+  color: var(--vscode-descriptionForeground);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-button:hover {
+  color: var(--vscode-textLink-foreground);
+}
+
 .flow-list {
   display: flex;
   flex-direction: column;
@@ -427,6 +446,13 @@ body {
 .tour-progress {
   color: var(--vscode-descriptionForeground);
   white-space: nowrap;
+}
+
+.tour-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .timeline-nav {

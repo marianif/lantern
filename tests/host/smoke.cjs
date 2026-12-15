@@ -42,6 +42,10 @@ exports.run = async function () {
   assert.ok(ext, "local.lantern extension is loaded");
   const api = await ext.activate();
   assert.ok(api && typeof api.getStates === "function", "activate returns LanternApi");
+  const registered = await vscode.commands.getCommands(true);
+  assert.ok(registered.includes("lantern.open"), "expected lantern.open command");
+  assert.ok(registered.includes("lantern.selectModel"), "expected lantern.selectModel command");
+  console.log("LANTERN_MODEL_COMMAND_OK");
   await vscode.commands.executeCommand("lantern.open");
   const folders = vscode.workspace.workspaceFolders || [];
   assert.strictEqual(folders.length, 1, "expected one workspace folder");
@@ -67,11 +71,28 @@ exports.run = async function () {
       finished: state.finished,
       hasQuestion: Boolean(state.question),
       messages: state.messages.length,
+      guideModel: state.guideModel,
     }));
     assert.ok(state.code && state.code.lines.length > 0, "expected code lines for the current stop");
     assert.ok(Array.isArray(state.neighbors.incoming) && Array.isArray(state.neighbors.outgoing), "expected neighbor lists");
     assert.strictEqual(state.stale, false, "expected a fresh tour not to be stale");
     assert.strictEqual(state.finished, false);
+    assert.strictEqual(typeof state.guideModel, "string", "expected guideModel on the touring state");
+
+    // Changing lantern.opencodeModel refreshes the open panel state (M5)
+    const config = vscode.workspace.getConfiguration("lantern");
+    const originalModel = config.get("opencodeModel", "");
+    const targetModel = originalModel === "opencode-go/deepseek-v4.1-flash" ? "opencode-go/gpt-6-luna" : "opencode-go/deepseek-v4.1-flash";
+    try {
+      await config.update("opencodeModel", targetModel, vscode.ConfigurationTarget.Global);
+      const switched = await waitForState(api, (s) => s.kind === "touring" && s.guideModel === targetModel, 10000);
+      assert.strictEqual(switched[key].guideModel, targetModel, "expected the guide model indicator to refresh");
+      console.log("LANTERN_MODEL_REFRESH_OK guideModel=" + switched[key].guideModel);
+    } finally {
+      await config.update("opencodeModel", originalModel, vscode.ConfigurationTarget.Global);
+      await waitForState(api, (s) => s.kind === "touring" && s.guideModel === originalModel, 10000);
+    }
+    state = api.getStates()[key];
 
     // select-stop jump and back to stop 0
     if (state.tour.stops.length > 1) {
@@ -146,7 +167,7 @@ exports.run = async function () {
       assert.strictEqual(afterAsk.kind, "touring");
       assert.strictEqual(afterAsk.asking, null, "expected asking to clear");
       assert.ok(afterAsk.messages.some((m) => m.role === "you"), "expected the student message");
-      assert.ok(last && last.role === "openCode", "expected an OpenCode answer, got " + JSON.stringify(last));
+      assert.ok(last && last.role === "guide", "expected a guide answer, got " + JSON.stringify(last));
       assert.ok(last.text.length > 0, "expected a non-empty answer");
       console.log("LANTERN_ASK_OK");
     }

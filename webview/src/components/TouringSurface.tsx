@@ -8,6 +8,7 @@ import type {
   TouringState,
 } from "../../../src/shared/messages";
 import { CodePane } from "./CodePane";
+import { GuideModelButton } from "./GuideModelButton";
 import { renderAnswerMarkdown } from "../markdown";
 
 export interface TouringHandlers {
@@ -201,17 +202,17 @@ function AskConversation({
 
   return (
     <section className="guide-section ask-conversation-section" aria-label="Conversation">
-      <h2 className="guide-heading">Ask OpenCode…</h2>
+      <h2 className="guide-heading">Ask the guide…</h2>
       <div className="ask-conversation">
         {messages.map((message) => (
           <article key={message.id} className={`ask-message ${message.role}`}>
             {message.role !== "error" ? (
               <p className="ask-role">
-                {message.role === "you" ? "You" : "OpenCode"}
+                {message.role === "you" ? "You" : "Guide"}
                 <span className="message-anchor"> · {message.stopTitle}</span>
               </p>
             ) : null}
-            {message.role === "openCode" ? (
+            {message.role === "guide" ? (
               <div
                 className="ask-markdown"
                 onClick={handleMarkdownClick}
@@ -238,7 +239,7 @@ function AskConversation({
         ))}
         {asking ? (
           <p className="asking-indicator" role="status">
-            OpenCode is thinking…
+            The guide is thinking…
           </p>
         ) : null}
       </div>
@@ -271,7 +272,7 @@ function AskComposer({
       }}
     >
       <label className="sr-only" htmlFor="lantern-ask-input">
-        Ask OpenCode…
+        Ask the guide…
       </label>
       <textarea
         id="lantern-ask-input"
@@ -335,7 +336,7 @@ function TourComplete({
 }
 
 export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
-  const { tour, currentStop, visited, code, neighbors, question, messages, asking, finished, stale } = state;
+  const { tour, currentStop, visited, code, neighbors, question, messages, asking, finished, stale, guideModel } = state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
   const stop = tour.stops[index];
@@ -362,7 +363,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
 
   const announcement = finished
     ? `Tour complete: ${tour.title}`
-    : `Stop ${index + 1} of ${total}: ${stop.title}${question && question.answered ? (question.correct ? " Correct" : " Not quite") : ""}${asking ? " OpenCode is thinking…" : ""}`;
+    : `Stop ${index + 1} of ${total}: ${stop.title}${question && question.answered ? (question.correct ? " Correct" : " Not quite") : ""}${asking ? " The guide is thinking…" : ""}`;
 
   return (
     <main className="lantern-touring">
@@ -373,13 +374,19 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
             Stop {index + 1} of {total}
           </span>
         </div>
-        <button
-          type="button"
-          className="ghost-button"
-          onClick={() => handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })}
-        >
-          Choose another flow
-        </button>
+        <div className="tour-header-actions">
+          <GuideModelButton
+            model={guideModel}
+            onClick={() => handlers.onAction({ id: "select-model", label: "Change model" })}
+          />
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })}
+          >
+            Choose another flow
+          </button>
+        </div>
       </header>
       {stale ? (
         <div className="stale-banner" role="status">

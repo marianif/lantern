@@ -9,7 +9,7 @@
 - **Student** — one person, VS Code open on the repository.
 - **Lantern tab** — the dedicated editor tab (webview) plus the extension host behind it.
 - **Trail** — local CLI and graph, the engine.
-- **OpenCode** — local CLI/agent configured by the student.
+- **OpenCode** — local CLI/agent configured by the student; it exposes the models the student can pick for the guide.
 
 ## Tab states
 
@@ -85,11 +85,11 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 
 ## F4 — Ask about the current stop
 
-1. The guide pane always shows the ask composer (`Ask OpenCode…`, button `Send`). After sending, the button becomes `Stop` and the pane shows the waiting indicator `OpenCode is thinking…`; a second ask is disabled until the first ends or is stopped.
+1. The guide pane always shows the ask composer (`Ask the guide…`, button `Send`). After sending, the button becomes `Stop` and the pane shows the waiting indicator `The guide is thinking…`; a second ask is disabled until the first ends or is stopped. Answers are labelled `Guide` and the student's messages `You`.
 2. Request context: tour title and goal, stop list titles, current stop details, full source excerpt of the current symbol (capped, `docs/04-agent.md`), relation and neighbors, the student's question. The request continues the OpenCode session stored on the tour; if the session cannot be resumed, a new one is started.
-3. The answer arrives as one sanitized Markdown block — the CLI delivers each text part complete, not as token deltas (`docs/04-agent.md`) — and is anchored to the stop it was asked on. `path:line` references in the answer become links that open the native editor at that position.
+3. The answer arrives as one sanitized Markdown block — the CLI delivers each text part complete, not as token deltas (`docs/04-agent.md`) — and is anchored to the stop it was asked on. `path:line` references in the answer become links that open the native editor at that position. An empty answer shows `The guide returned an empty answer.`.
 4. Messages stay in memory for the tab session (not persisted). Switching stop changes the anchor for new messages; old messages keep the stop title they were asked on.
-5. Error or timeout → inline message `OpenCode is not responding.` with `Retry`; the tour and its progress stay intact. An OpenCode error event shows `OpenCode could not complete the request.` with the error message in muted text and `Retry`.
+5. Error or timeout → inline message `The guide is not responding.` with `Retry`; the tour and its progress stay intact. An agent error event shows `The guide could not complete the request.` with the error message in muted text and `Retry`.
 
 ## F5 — Finish
 
@@ -108,6 +108,17 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - `Ignore` hides the banner for this tab session; stops keep showing the stored spans.
 3. `Choose another flow` returns to `choosing`; cached proposals are reused only if the graph stamp is unchanged.
 
+## F7 — Choose the guide model
+
+1. Entry points:
+   - the model indicator in the `choosing` and `touring` headers (F1, F3);
+   - the secondary `Change model` action on the `agent-timeout`, `agent-error` and `agent-nonjson` error surfaces (Errors);
+   - the command **`Lantern: Select guide model`** from the command palette.
+2. The extension opens a native Quick Pick: first `Use the default model` (OpenCode's configured default), then the models returned by `opencode models`, grouped by provider with a separator. The current model is marked `Current`; a current model id missing from the catalog is kept as a `Current` item. A variant is labelled `{name} ({variant})`.
+3. The selection writes `lantern.opencodeModel` in the user (Global) settings; Lantern never writes workspace settings or files in the repository. If a workspace setting overrides it, a warning says `This workspace overrides lantern.opencodeModel in its settings.` The header always shows the effective value (`default model` when empty).
+4. If `opencode models` fails or returns no models, an input box asks for a model id (`provider/model`) or an empty value for the default. The catalog is cached for 60 s.
+5. Open panels refresh their indicator through the configuration change. The selected model applies to subsequent agent runs (proposals, tours, ask); an already running request keeps its model. Existing tours keep their stored session id.
+
 ## Errors
 
 One row per failure class (`docs/04-agent.md` lists the classes).
@@ -118,10 +129,10 @@ One row per failure class (`docs/04-agent.md` lists the classes).
 | `trail-missing` | `Trail is not installed or not on PATH.` | `Open settings` (`lantern.trailPath`) |
 | `graph-missing` | `Trail cannot find the code map.` | `Build with Trail` |
 | `build-failed` | `Trail could not build the code map.` + short stderr summary | `Retry` |
-| `opencode-missing` | `OpenCode is not installed or not on PATH.` | `Open settings` (`lantern.opencodePath`) |
-| `agent-timeout` | `OpenCode did not respond in time.` | `Retry` |
-| `agent-error` | `OpenCode could not complete the request.` + brief error message | `Retry` |
-| `agent-nonjson` | `The agent's response is not valid.` | `Retry` |
+| `opencode-missing` | `OpenCode is not installed or not on PATH.` (binary-specific until M6) | `Open settings` (`lantern.opencodePath`) |
+| `agent-timeout` | `The guide did not respond in time.` | `Retry`, `Change model` |
+| `agent-error` | `The guide could not complete the request.` + brief error message | `Retry`, `Change model` |
+| `agent-nonjson` | `The agent's response is not valid.` | `Retry`, `Change model` |
 | `tour-invalid` | `The tour is invalid: some stops do not exist in the code.` | `Retry`, `Choose another flow` |
 | `no-proposals` | `The agent did not produce any valid paths.` | `Retry`, `Describe a goal yourself` |
 | stale tour | banner `The code changed after this tour was generated.` | `Regenerate tour`, `Ignore` |

@@ -24,7 +24,8 @@ export type ActionId =
   | "describe-goal"
   | "regenerate-tour"
   | "ignore"
-  | "cancel";
+  | "cancel"
+  | "select-model";
 
 export interface ErrorAction {
   id: ActionId;
@@ -51,6 +52,7 @@ export interface ChoosingState {
   kind: "choosing";
   flows: FlowProposal[];
   recentTours: RecentTourSummary[];
+  guideModel: string;
 }
 
 export interface GeneratingState {
@@ -91,7 +93,7 @@ export interface QuestionBlock {
 
 export interface AskMessage {
   id: string;
-  role: "you" | "openCode" | "error";
+  role: "you" | "guide" | "error";
   stopIndex: number;
   stopTitle: string;
   text: string;
@@ -115,6 +117,7 @@ export interface TouringState {
   asking: AskingState | null;
   finished: boolean;
   stale: boolean;
+  guideModel: string;
 }
 
 export type UiState =

@@ -28,9 +28,12 @@ describe("errorState", () => {
       label: "Open settings",
       setting: "lantern.opencodePath",
     });
-    expect(errorState("agent-timeout").message).toBe("OpenCode did not respond in time.");
-    expect(errorState("agent-error").message).toBe("OpenCode could not complete the request.");
+    expect(errorState("agent-timeout").message).toBe("The guide did not respond in time.");
+    expect(errorState("agent-timeout").actions.map((a) => a.label)).toEqual(["Retry", "Change model"]);
+    expect(errorState("agent-error").message).toBe("The guide could not complete the request.");
+    expect(errorState("agent-error").actions.map((a) => a.id)).toEqual(["retry", "select-model"]);
     expect(errorState("agent-nonjson").message).toBe("The agent's response is not valid.");
+    expect(errorState("agent-nonjson").actions.map((a) => a.label)).toEqual(["Retry", "Change model"]);
     expect(errorState("tour-invalid").message).toBe("The tour is invalid: some stops do not exist in the code.");
     expect(errorState("tour-invalid").actions.map((a) => a.label)).toEqual(["Retry", "Choose another flow"]);
     expect(errorState("no-proposals").message).toBe("The agent did not produce any valid paths.");
@@ -62,7 +65,7 @@ describe("debugState", () => {
     expect(debugState("checking")).toEqual({ kind: "checking" });
     expect(debugState("indexing")).toEqual({ kind: "indexing" });
     expect(debugState("proposing")).toEqual({ kind: "proposing" });
-    expect(debugState("choosing")).toMatchObject({ kind: "choosing", recentTours: [] });
+    expect(debugState("choosing")).toMatchObject({ kind: "choosing", recentTours: [], guideModel: "" });
     expect(debugState("generating")).toEqual({ kind: "generating", flowTitle: "Save an expense" });
     expect(debugState("error-graph-missing")?.kind).toBe("error");
     expect(debugState("error-build-failed")).toMatchObject({

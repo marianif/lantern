@@ -12,7 +12,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 ```
 ┌ Lantern ────────────────────────────────────────────────────────────────────┐
-│ How an expense is saved                   Stop 3 of 7    [Choose another flow] │
+│ How an expense is saved    Stop 3 of 7   [Guide: provider · model] [Choose another flow] │
 │ ●──────●──────●──────○──────○──────○──────○                                  │
 ├──────────────────────────────────────────────┬──────────────────────────────┤
 │ src/features/expense/save.ts   [Open in file]│ Why we are here              │
@@ -26,7 +26,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 │                                              │ Where do we go next?         │
 │                                              │ ( ) ... ( ) ... ( ) ...      │
 │                                              │                              │
-│                                              │ Ask OpenCode…                │
+│                                              │ Ask the guide…               │
 ├──────────────────────────────────────────────┴──────────────────────────────┤
 │ [Back]                                                           [Next]      │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -34,7 +34,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 ### Header (fixed)
 
-Tour title (single line, ellipsis), `Stop {i} of {n}`, `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
+Tour title (single line, ellipsis), `Stop {i} of {n}`, the model indicator button `Guide: {model}` (tooltip/aria-label `Change guide model`; `{model}` is `default model` or `provider · model#variant`), `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
 
 ### Timeline (fixed, under the header)
 
@@ -65,7 +65,7 @@ Clicking a stop jumps to it (F3).
    - `conceptual` → `conceptual jump`, followed by the `jumpNote`.
 3. **`Who calls it`** and **`What it calls`** — incoming and outgoing flow neighbors from the graph (calls + references; `contains` excluded). Each item: symbol name and `path:span` in muted text. A neighbor that is a stop in this tour jumps to that stop; any other opens in the native editor at its span. Up to 6 items per list, then `and {n} more` expands the rest. Empty lists show `None` in muted text.
 4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
-5. **Ask** — conversation for the current stop: student messages (`You`) and OpenCode answers (`OpenCode`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `OpenCode is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
+5. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
 
 ### Footer (fixed)
 
@@ -75,7 +75,7 @@ Clicking a stop jumps to it (F3).
 
 - **`indexing`** — centered: `Building the code map…`, muted note `Trail is indexing the repository.`, indeterminate progress bar; no other controls.
 - **`proposing`** — heading `Choose a path`, subtitle `Reading the code map…`, 3 skeleton cards (no spinner-only screen).
-- **`choosing`** — heading `Choose a path`, `Regenerate` ghost button on the right; list of flow cards (single column, max width ~720px): title, goal, `Starts at {file}` in muted mono; the free-text row below (`Or describe what you want to understand…`, input, `Generate tour`); `Resume` section below when recent tours exist: rows with tour title, `Stop {i} of {n}`, `Continue`.
+- **`choosing`** — heading `Choose a path`, model indicator button and `Regenerate` ghost button on the right; list of flow cards (single column, max width ~720px): title, goal, `Starts at {file}` in muted mono; the free-text row below (`Or describe what you want to understand…`, input, `Generate tour`); `Resume` section below when recent tours exist: rows with tour title, `Stop {i} of {n}`, `Continue`.
 - **`generating`** — centered: chosen flow title, `Building the route…`, indeterminate progress bar, `Cancel`.
 - **`error`** — centered card: message, muted detail (stderr summary if any), primary button (and optional secondary). Copy and actions: `docs/01-flow.md` Errors.
 - **`touring` edge** — no separate empty state: a tour always has 3–10 stops.
@@ -114,7 +114,8 @@ These strings are the source of truth until implemented; code identifiers and me
 
 | Where | Copy |
 |---|---|
-| Command palette | `Lantern: Open guide` |
+| Command palette | `Lantern: Open guide`, `Lantern: Select guide model` |
+| Guide model | Header/choosing indicator `Guide: {model}` with `{model}` = `default model` or `provider · model#variant`; tooltip/aria `Change guide model`; error action `Change model`; picker first item `Use the default model` (description `OpenCode's configured default` / `Current · OpenCode's configured default`), current item description `Current`, placeholder `Select the guide model`, progress `Loading OpenCode models…`; manual fallback prompt `Could not list OpenCode models. Enter a model id (provider/model), or leave empty for the default.`; workspace override warning `This workspace overrides lantern.opencodeModel in its settings.` |
 | Choosing heading | `Choose a path` |
 | Choosing actions | `Regenerate`, `Resume`, `Continue`, `Generate tour` |
 | Choosing free text | `Or describe what you want to understand…` · placeholder `e.g. How is an expense saved?` |
@@ -129,6 +130,6 @@ These strings are the source of truth until implemented; code identifiers and me
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
 | Footer | `Back`, `Next`, `Finish tour` |
 | Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
-| Ask | `Ask OpenCode…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `OpenCode`, `OpenCode is thinking…`, `OpenCode is not responding.`, `OpenCode could not complete the request.`, `OpenCode returned an empty answer.`, `Retry` |
+| Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide returned an empty answer.`, `Retry` |
 | Finish | `Tour complete`, `{n} stops`, `Start over`, `Choose another flow`, `Open last file` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

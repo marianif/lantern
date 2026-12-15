@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ErrorAction, ErrorState, UiState } from "../../../src/shared/messages";
+import { GuideModelButton } from "./GuideModelButton";
 import { TouringSurface, type TouringHandlers } from "./TouringSurface";
 
 export interface StateHandlers extends TouringHandlers {
@@ -55,17 +56,21 @@ export function ProposingSurface() {
 export function ChoosingSurface({
   flows,
   recentTours,
+  guideModel,
   onChooseFlow,
   onGenerateGoal,
   onRegenerate,
   onResumeTour,
+  onChangeModel,
 }: {
   flows: Array<{ id: string; title: string; goal: string; startPath: string }>;
   recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
+  guideModel: string;
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
+  onChangeModel: () => void;
 }) {
   const [goal, setGoal] = useState("");
   const trimmed = goal.trim();
@@ -74,9 +79,12 @@ export function ChoosingSurface({
       <div className="choosing-inner">
         <div className="choosing-header">
           <h1 className="surface-heading">Choose a path</h1>
-          <button type="button" className="ghost-button" onClick={onRegenerate}>
-            Regenerate
-          </button>
+          <div className="choosing-header-actions">
+            <GuideModelButton model={guideModel} onClick={onChangeModel} />
+            <button type="button" className="ghost-button" onClick={onRegenerate}>
+              Regenerate
+            </button>
+          </div>
         </div>
         <div className="flow-list">
           {flows.map((flow) => (
@@ -197,10 +205,12 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
         <ChoosingSurface
           flows={state.flows}
           recentTours={state.recentTours}
+          guideModel={state.guideModel}
           onChooseFlow={handlers.onChooseFlow}
           onGenerateGoal={handlers.onGenerateGoal}
           onRegenerate={handlers.onRegenerate}
           onResumeTour={handlers.onResumeTour}
+          onChangeModel={() => handlers.onAction({ id: "select-model", label: "Change model" })}
         />
       );
     case "generating":

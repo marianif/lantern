@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { LanternPanel } from "./panel/LanternPanel";
+import { selectGuideModel } from "./panel/modelPicker";
 import type { ActionId, SettingId, UiState, WebviewToHostMessage } from "./shared/messages";
 
 export interface LanternApi {
@@ -46,6 +47,12 @@ export function activate(context: vscode.ExtensionContext): LanternApi {
     await LanternPanel.createOrShow(context, root, output);
   });
   context.subscriptions.push(openCommand);
+
+  const selectModelCommand = vscode.commands.registerCommand("lantern.selectModel", async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null;
+    await selectGuideModel({ root, log: (line) => output.appendLine(line) });
+  });
+  context.subscriptions.push(selectModelCommand);
 
   return {
     getStates: () => LanternPanel.getStates(),

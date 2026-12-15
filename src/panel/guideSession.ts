@@ -43,6 +43,7 @@ export interface GuideSessionOptions {
   openSettings: (setting: SettingId) => void;
   agent?: AgentRunner;
   store?: LanternStore;
+  getModel?: () => string;
 }
 
 const UNSUPPORTED: ErrorClass = "unsupported-graph-layout";
@@ -81,6 +82,18 @@ export class GuideSession {
 
   getState(): UiState {
     return this.state;
+  }
+
+  private guideModel(): string {
+    return (this.options.getModel?.() ?? "").trim();
+  }
+
+  /** Refresh the guide model indicator after `lantern.opencodeModel` changes. */
+  refreshModel(): void {
+    const state = this.state;
+    if (state.kind === "choosing" || state.kind === "touring") {
+      this.setState({ ...state, guideModel: this.guideModel() });
+    }
   }
 
   private setState(state: UiState): void {
@@ -202,7 +215,7 @@ export class GuideSession {
   private showChoosing(flows: FlowProposal[]): void {
     this.abortAskSilently();
     this.lastFlows = flows;
-    this.setState({ kind: "choosing", flows, recentTours: this.recentTours() });
+    this.setState({ kind: "choosing", flows, recentTours: this.recentTours(), guideModel: this.guideModel() });
   }
 
   private async loadProposals(runId: number, ignoreCache: boolean): Promise<void> {
@@ -450,6 +463,7 @@ export class GuideSession {
       asking: this.asking ? { ...this.asking } : null,
       finished: this.finished,
       stale: this.tourStale && !this.ignoredStaleTourIds.has(tour.id),
+      guideModel: this.guideModel(),
     };
   }
 
@@ -620,10 +634,10 @@ export class GuideSession {
       const answer = run.text.trim();
       this.askMessages.push({
         id: randomUUID(),
-        role: "openCode",
+        role: "guide",
         stopIndex,
         stopTitle,
-        text: answer || "OpenCode returned an empty answer.",
+        text: answer || "The guide returned an empty answer.",
       });
       this.postTouring();
     } catch (error) {
@@ -631,11 +645,11 @@ export class GuideSession {
       if (error instanceof AgentCancelledError) return;
       this.askAbort = null;
       this.asking = null;
-      let text = "OpenCode could not complete the request.";
+      let text = "The guide could not complete the request.";
       let detail: string | undefined;
       if (error instanceof AgentError) {
         if (error.failureClass === "agent-timeout") {
-          text = "OpenCode is not responding.";
+          text = "The guide is not responding.";
         } else {
           detail = error.detail ? summarizeDetail(error.detail) : error.message;
         }

@@ -32,7 +32,7 @@ If a fact changes, update its owning document; the others link to it, never copy
 
 ## Current state
 
-M0 through M4 are complete and verified (`specs/0001-m0-spike.md` … `specs/0005-m4-walk-ask.md`): the MVP implementation is finished. The extension lives under `src/` + `webview/` (`npm run build`, `npm test`, `npm run typecheck`); schema is `src/shared/schema.ts`, graph in `src/trail/graph.ts`, validator in `src/tours/validate.ts`, generation in `src/tours/generate.ts`, agent in `src/agent/`, storage in `src/storage/store.ts`, surfaces in `webview/src/`; `spikes/m0/` is throwaway and nothing in `src/` may import it. Next step: manual MVP test on Trackly; fix any bugs that emerge and record durable fixes in the owning docs/specs.
+M0 through M5 are complete and verified (`specs/0001-m0-spike.md` … `specs/0006-m5-model-selection.md`): the MVP is implemented and the guide model picker ships. The extension lives under `src/` + `webview/` (`npm run build`, `npm test`, `npm run typecheck`); schema is `src/shared/schema.ts`, shared model formatting in `src/shared/model.ts`, graph in `src/trail/graph.ts`, validator in `src/tours/validate.ts`, generation in `src/tours/generate.ts`, agent + model catalog in `src/agent/`, model picker in `src/panel/modelPicker.ts`, storage in `src/storage/store.ts`, surfaces in `webview/src/`; `spikes/m0/` is throwaway and nothing in `src/` may import it. Next step: start M6 (agent backends) with spec `0007-m6-agent-backends.md`; roadmap M6–M10 is in `docs/05-build.md`.
 
 ## Conventions
 

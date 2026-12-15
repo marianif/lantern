@@ -54,18 +54,18 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 
 ## Extension manifest (planned)
 
-- `name`: `lantern`; `displayName`: `Lantern`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the command.
+- `name`: `lantern`; `displayName`: `Lantern`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the commands.
 - Contributes:
-  - command `lantern.open` — title `Lantern: Open guide`;
-  - configuration: `lantern.trailPath` (string, default `trail`), `lantern.opencodePath` (string, default `opencode`), `lantern.opencodeModel` (string, default `""`, uses OpenCode's default);
+  - commands `lantern.open` — title `Lantern: Open guide` — and `lantern.selectModel` — title `Lantern: Select guide model`;
+  - configuration: `lantern.trailPath` (string, default `trail`), `lantern.opencodePath` (string, default `opencode`), `lantern.opencodeModel` (string, default `""`, uses OpenCode's default; updated at the Global target by `Lantern: Select guide model`);
   - no custom language, grammar or explorer view in the MVP.
 - `extensionKind: ["workspace"]`. Webview with strict CSP (`default-src 'none'`, nonce for scripts, `style-src` with the webview's own stylesheet and inline style attributes needed by Shiki).
 
 ## External commands
 
 - **Trail:** `trail status <root> --json`, `trail build <root>`, `trail map <root> --json --no-refresh`, `trail ask <goal> <root> --json --no-refresh -n 8`, `trail callers <symbol> <root> --json --no-refresh --direction in|out [--depth 1]`, `trail skeleton <file> <root> --json --no-refresh`; graph snapshot from `.trail/cache/.graph/wiring.json` behind `TrailAdapter`. Tested: Trail 0.30.5.
-- **OpenCode:** `opencode run --format json [--session <id>] [--model <id>] [--title <text>]` in the repo root. Tested: OpenCode 2.4.3. Exact flags and event schema confirmed in M0.
-- No other external binaries.
+- **OpenCode:** `opencode run --format json [--session <id>] [--model <id>] [--title <text>]` in the repo root, and `opencode models` for the guide model catalog (M5). Tested: OpenCode 2.4.3. Exact flags and event schema confirmed in M0.
+- No other external binaries (native Codex/Claude Code/Gemini backends are planned in M6).
 
 ## Milestones
 
@@ -85,6 +85,18 @@ Exit: evidence that both adapters are feasible.
 
 **M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Open in file`), guide pane (why, relation, neighbors), prediction questions, ask answers (waiting indicator, sanitized Markdown, clickable refs, wait state not token streaming), progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
 
+**M5 — Guide model selection.** `Lantern: Select guide model` command and header/error entry points; catalog from `opencode models` grouped by provider, default item, manual fallback, 60 s cache; selection persisted to the Global `lantern.opencodeModel` setting; provider-neutral guide copy and `Change model` error action. Exit: switching model refreshes open panels and subsequent runs use it.
+
+**M6 — Agent backends.** `AgentBackend` capability descriptor and registry (`sessions`, `tools`, `listModels`); `OpenCodeBackend` plus native adapters for Codex CLI, Claude Code CLI and Gemini CLI after per-CLI spikes; generic `agentSession: { backend, sessionId }` with migration from `openCodeSessionId`; backend/model selector and backend-specific missing-binary copy. Exit: at least two backends generate a real tour and answer an ask on Trackly.
+
+**M7 — Flow map.** Compact graph of the tour stops with Trail edges, visited/current/upcoming states and conceptual jumps, using VS Code theme variables and keyboard access; prediction questions also offered as `pick the next stop on the map` with deterministic graph validation. Exit: map renders and map-based answers are graded against the graph.
+
+**M8 — Practice in the real editor.** Per-stop tasks that send the student into the native editor (`find the caller of…`, `open the definition of…`, `place the cursor on…`) and verify the active editor selection against real graph nodes/spans, with self-confirm fallback when automatic verification is not reliable. Exit: at least one task per tour can be completed and verified in the native editor.
+
+**M9 — Learning paths across flows.** A repo mini-course of 2–4 flows in dependency order (entry point → store → database/model) with cross-tour progress and an overview of the path. Exit: a path is proposed or composed from existing flows, with completion and resume.
+
+**M10 — Teach it back.** At the end of a tour (or stop) the student explains the flow in their own words; the guide evaluates the answer with a rubric grounded in the code and graph and replies with real references. Exit: responses and feedback persist, with no code changes by the agent.
+
 ## Acceptance checklist (MVP done when all true on Trackly)
 
 - [ ] `Lantern: Open guide` on a repo without `.trail` offers `Build with Trail` and proceeds after the build.
@@ -102,4 +114,6 @@ Exit: evidence that both adapters are feasible.
 
 ## Deliberately later (not deleted)
 
-Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; graded quizzes and spaced repetition; learning diary or voice export; mini flow-graph view; optional Trail `--deep` summaries; token-level answer streaming via the OpenCode server API/websocket (the MVP delivers complete text parts); a no-tools or read-only OpenCode agent profile; Copilot/LM API or other providers; Windows/Linux testing; VS Code for the web; additional languages.
+Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; learning diary or voice export; optional Trail `--deep` summaries; token-level answer streaming via the OpenCode server API/websocket (the MVP delivers complete text parts); a no-tools or read-only OpenCode agent profile; VS Code Language Model API (Copilot) as an agent backend; Windows/Linux testing; VS Code for the web; additional languages.
+
+Parked for after the core e-learning features (not in M5–M10): per-stop notes and a spaced-review queue, Socratic ask mode with a hint ladder, a concept glossary, and an exportable end-of-tour summary card.

@@ -35,13 +35,18 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onCommand:lantern.open"
+    "onCommand:lantern.open",
+    "onCommand:lantern.selectModel"
   ],
   "contributes": {
     "commands": [
       {
         "command": "lantern.open",
         "title": "Lantern: Open guide"
+      },
+      {
+        "command": "lantern.selectModel",
+        "title": "Lantern: Select guide model"
       }
     ],
     "configuration": {
@@ -60,7 +65,7 @@
         "lantern.opencodeModel": {
           "type": "string",
           "default": "",
-          "description": "Model id passed to OpenCode (empty uses OpenCode's default)."
+          "description": "Model id passed to OpenCode (empty uses OpenCode's default). Run 'Lantern: Select guide model' to pick from the models your OpenCode configuration exposes."
         }
       }
     }

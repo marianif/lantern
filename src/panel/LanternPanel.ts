@@ -6,6 +6,7 @@ import { debugState } from "./states";
 import { GuideSession } from "./guideSession";
 import { TrailAdapter } from "../trail/TrailAdapter";
 import { OpenCodeAdapter } from "../agent/OpenCodeAdapter";
+import { selectGuideModel } from "./modelPicker";
 import { LanternStore } from "../storage/store";
 import { parseSpan } from "../trail/graph";
 
@@ -111,10 +112,11 @@ export class LanternPanel {
       getTrailSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("trailPath", "trail"),
       log: (line) => this.output.appendLine(line),
     });
+    const getModel = () => vscode.workspace.getConfiguration("lantern").get<string>("opencodeModel", "").trim();
     const agent = new OpenCodeAdapter({
       root: root ?? "",
       getOpenCodeSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("opencodePath", "opencode"),
-      getModelSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("opencodeModel", ""),
+      getModelSetting: getModel,
       log: (line) => this.output.appendLine(line),
     });
     this.session = new GuideSession({
@@ -126,8 +128,13 @@ export class LanternPanel {
       openSettings: (setting: SettingId) => {
         void vscode.commands.executeCommand("workbench.action.openSettings", setting);
       },
+      getModel,
+    });
+    const configListener = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("lantern.opencodeModel")) this.session.refreshModel();
     });
     this.panel.onDidDispose(() => {
+      configListener.dispose();
       LanternPanel.panels.delete(this.key);
     });
     this.panel.webview.onDidReceiveMessage((message: unknown) => {
@@ -164,6 +171,10 @@ export class LanternPanel {
       } else {
         this.postState(this.session.getState());
       }
+      return;
+    }
+    if (message.type === "action" && message.action === "select-model") {
+      await selectGuideModel({ root: this.root, log: (line) => this.output.appendLine(line) });
       return;
     }
     if (this.debug) {
