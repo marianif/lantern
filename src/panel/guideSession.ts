@@ -30,6 +30,7 @@ import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
 import type { LanternStore } from "../storage/store";
 import { GenerationError, generateProposals, generateTour } from "../tours/generate";
 import { errorState, summarizeDetail } from "./states";
+import { buildArchitectureMap } from "./mapGraph";
 
 export interface TrailPort {
   status(): Promise<TrailStatus>;
@@ -498,6 +499,16 @@ export class GuideSession {
     return block;
   }
 
+  private buildMapGraph(tour: Tour, stopIndex: number) {
+    let snapshot: GraphSnapshot | null = null;
+    try {
+      snapshot = this.options.trail.snapshot();
+    } catch {
+      snapshot = null;
+    }
+    return buildArchitectureMap(tour, stopIndex, snapshot);
+  }
+
   private makeTouringState(): TouringState {
     const tour = this.tour as Tour;
     const stop = tour.stops[this.currentStop];
@@ -509,6 +520,7 @@ export class GuideSession {
       visited: progress.visited,
       code: this.loadCode(stop.path),
       neighbors: this.buildNeighbors(tour, stop.nodeId),
+      mapGraph: this.buildMapGraph(tour, this.currentStop),
       question: this.buildQuestion(tour, this.currentStop),
       messages: this.askMessages.map((message) => ({ ...message })),
       asking: this.asking ? { ...this.asking } : null,

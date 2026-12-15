@@ -7,8 +7,8 @@ import type {
   QuestionBlock,
   TouringState,
 } from "../../../src/shared/messages";
+import { ArchitectureMap, RELATION_LABEL } from "./ArchitectureMap";
 import { CodePane } from "./CodePane";
-import { FlowMap, RELATION_LABEL } from "./FlowMap";
 import { GuideModelButton } from "./GuideModelButton";
 import { renderAnswerMarkdown } from "../markdown";
 
@@ -377,8 +377,9 @@ function TourComplete({
 }
 
 export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
-  const { tour, currentStop, visited, code, neighbors, question, messages, asking, finished, stale, guideModel, guideBackend } =
+  const { tour, currentStop, visited, code, neighbors, mapGraph, question, messages, asking, finished, stale, guideModel, guideBackend } =
     state;
+  const [mapExpanded, setMapExpanded] = useState(false);
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
   const stop = tour.stops[index];
@@ -459,11 +460,15 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
           </div>
         </div>
       ) : null}
-      <FlowMap
+      <ArchitectureMap
+        map={mapGraph}
         tour={tour}
         currentStop={currentStop}
         visited={visited}
+        expanded={mapExpanded && !finished}
+        onToggleExpand={() => setMapExpanded((value) => !value)}
         onSelectStop={handlers.onSelectStop}
+        onOpenInFile={handlers.onOpenInFile}
       />
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
@@ -480,6 +485,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
         />
       ) : (
         <>
+          {mapExpanded ? null : (
           <div className="tour-main">
             <CodePane code={code} stop={stop} onOpenInFile={handlers.onOpenInFile} />
             <aside className="guide-pane" aria-label="Guide">
@@ -544,6 +550,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
               <AskComposer asking={asking} onAsk={handlers.onAsk} onStopAsk={handlers.onStopAsk} />
             </aside>
           </div>
+          )}
           <footer className="tour-footer">
             <button
               type="button"

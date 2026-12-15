@@ -12,6 +12,7 @@ import {
   type AgentRunner,
 } from "../src/agent/agent";
 import { ASK_TIMEOUT_MS } from "../src/agent/config";
+import { zoneForPath } from "../src/panel/mapGraph";
 import { LanternStore } from "../src/storage/store";
 import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
 
@@ -591,5 +592,42 @@ describe("GuideSession M7 — flow map question", () => {
       chosenIndex: 0,
     });
     expect(latestTouring(states).question?.chosenNodeId).toBeUndefined();
+  });
+});
+
+describe("GuideSession M7b — architecture map", () => {
+  it("builds zone columns, tour stops, current-stop context neighbors and edges", async () => {
+    expect(zoneForPath("src/db/sqlite.ts")).toBe("src/db");
+    expect(zoneForPath("src/features/expense/save.ts")).toBe("src/features");
+    expect(zoneForPath("src/ui.ts")).toBe("src");
+    expect(zoneForPath("README.md")).toBe("(root)");
+
+    const { guide, states } = await startTouring();
+    const state = latestTouring(states);
+    expect(state.mapGraph.nodes.filter((node) => node.stopIndex !== null)).toHaveLength(3);
+    expect(state.mapGraph.nodes.every((node) => node.zone.length > 0)).toBe(true);
+    const contextNames = state.mapGraph.nodes.filter((node) => node.stopIndex === null).map((node) => node.name);
+    expect(contextNames).toContain("reportExpense");
+    expect(state.mapGraph.nodes.some((node) => node.name === "saveExpense" && node.stopIndex === 1)).toBe(true);
+    expect(state.mapGraph.nodes.some((node) => node.name === "reportExpense" && node.stopIndex === null)).toBe(true);
+    const tourEdges = state.mapGraph.edges.filter((edge) => edge.tour);
+    expect(tourEdges.map((edge) => [edge.from, edge.to, edge.relation])).toEqual([
+      ["src/ui.ts#submitExpense", "src/store.ts#saveExpense", "calls"],
+      ["src/store.ts#saveExpense", "src/model.ts#createExpense", "calls"],
+    ]);
+    const contextEdges = state.mapGraph.edges.filter((edge) => !edge.tour);
+    expect(contextEdges.length).toBeGreaterThan(0);
+    expect(contextEdges.every((edge) => edge.from === "src/ui.ts#submitExpense" || edge.to === "src/ui.ts#submitExpense")).toBe(
+      true,
+    );
+    // no duplicate edges for pairs already represented by the tour
+    expect(contextEdges.some((edge) => edge.to === "src/store.ts#saveExpense" || edge.from === "src/store.ts#saveExpense")).toBe(
+      false,
+    );
+
+    await guide.selectStop(1);
+    const moved = latestTouring(states);
+    expect(moved.mapGraph.nodes.filter((node) => node.stopIndex !== null)).toHaveLength(3);
+    expect(moved.mapGraph.nodes.length).toBeGreaterThanOrEqual(3);
   });
 });

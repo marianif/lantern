@@ -28,9 +28,10 @@
 | [0008-m6-codex-live.md](0008-m6-codex-live.md) | verified | M6 | live Codex verification: `04-agent.md` CodexAdapter status, `05-build.md` M6 exit, `README.md` limitations; header `Change backend` control |
 | 0009-m6b-claude-gemini-backends | pending | M6b | `04-agent.md` Claude Code / Gemini CLI adapters after real-CLI spikes |
 | [0010-m7-flow-map.md](0010-m7-flow-map.md) | verified | M7 | `03-editor.md` flow map; `01-flow.md` F3; `02-model.md` chosenNodeId |
-| 0011-m8-editor-practice | pending | M8 | `03-editor.md` practice; `01-flow.md` F3 |
-| 0012-m9-learning-paths | pending | M9 | `01-flow.md` F8; `02-model.md` learning path |
-| 0013-m10-teach-back | pending | M10 | `01-flow.md` F5/F9; `02-model.md` teach-back |
+| [0011-m7b-architecture-map.md](0011-m7b-architecture-map.md) | verified | M7b | `03-editor.md` architecture map; `01-flow.md` F3; `05-build.md` M7b |
+| 0012-m8-editor-practice | pending | M8 | `03-editor.md` practice; `01-flow.md` F3 |
+| 0013-m9-learning-paths | pending | M9 | `01-flow.md` F8; `02-model.md` learning path |
+| 0014-m10-teach-back | pending | M10 | `01-flow.md` F5/F9; `02-model.md` teach-back |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -40,7 +41,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 |---|---|
 | `01-flow.md` F0 | 0002 |
 | `01-flow.md` F1–F2 | 0003 (validation), 0004 (generation) |
-| `01-flow.md` F3–F5 | 0005, 0010 |
+| `01-flow.md` F3–F5 | 0005, 0010, 0011 |
 | `01-flow.md` F4 ask copy, Errors guide copy/actions | 0005, 0006, 0007 |
 | `01-flow.md` F6 | 0004, 0005 |
 | `01-flow.md` F7 | 0006, 0007, 0008 |
@@ -52,7 +53,8 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `03-editor.md` shell, choosing, generating, errors | 0002, 0004, 0006, 0007 |
 | `03-editor.md` touring panes, question, ask, finish | 0005, 0006, 0007 |
 | `03-editor.md` guide backend/model indicator, UI copy | 0006, 0007, 0008, 0010 |
-| `03-editor.md` flow map + map question | 0010 |
+| `03-editor.md` flow map + map question | 0010, 0011 |
+| `03-editor.md` architecture map, expand, inspector | 0011 |
 | `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
 | `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
 | `04-agent.md` Agent backends, CodexAdapter, ask session fallback | 0007, 0008 |
@@ -66,6 +68,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M5, M6b–M10 roadmap | 0006, 0007 |
 | `05-build.md` M6 | 0007, 0008 |
 | `05-build.md` M7 | 0010 |
+| `05-build.md` M7b | 0011 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.
