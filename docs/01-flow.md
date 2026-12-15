@@ -25,7 +25,7 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `choosing`: show proposals, free-text goal and recent tours.
 - `generating`: the agent plans a tour for the chosen flow or goal; validation and enrichment.
 - `touring`: timeline + code pane + guide pane.
-- `asking`: an ask is streaming in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
+- `asking`: an ask is waiting for its answer in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
 - `error`: a recoverable surface with one primary action (see Errors).
 
 One tab per workspace folder. Running `Lantern: Open guide` again reveals the existing tab.
@@ -85,11 +85,11 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 
 ## F4 — Ask about the current stop
 
-1. The guide pane always shows the ask composer (`Ask OpenCode…`, button `Send`). While streaming the button becomes `Stop`; a second ask is disabled until the first ends or is stopped.
+1. The guide pane always shows the ask composer (`Ask OpenCode…`, button `Send`). After sending, the button becomes `Stop` and the pane shows the waiting indicator `OpenCode is thinking…`; a second ask is disabled until the first ends or is stopped.
 2. Request context: tour title and goal, stop list titles, current stop details, full source excerpt of the current symbol (capped, `docs/04-agent.md`), relation and neighbors, the student's question. The request continues the OpenCode session stored on the tour; if the session cannot be resumed, a new one is started.
-3. The answer streams as sanitized Markdown into the conversation area, anchored to the stop it was asked on. `path:line` references in the answer become links that open the native editor at that position.
+3. The answer arrives as one sanitized Markdown block — the CLI delivers each text part complete, not as token deltas (`docs/04-agent.md`) — and is anchored to the stop it was asked on. `path:line` references in the answer become links that open the native editor at that position.
 4. Messages stay in memory for the tab session (not persisted). Switching stop changes the anchor for new messages; old messages keep the stop title they were asked on.
-5. Error or timeout → inline message `OpenCode is not responding.` with `Retry`; the tour and its progress stay intact.
+5. Error or timeout → inline message `OpenCode is not responding.` with `Retry`; the tour and its progress stay intact. An OpenCode error event shows `OpenCode could not complete the request.` with the error message in muted text and `Retry`.
 
 ## F5 — Finish
 
@@ -120,6 +120,7 @@ One row per failure class (`docs/04-agent.md` lists the classes).
 | `build-failed` | `Trail could not build the code map.` + short stderr summary | `Retry` |
 | `opencode-missing` | `OpenCode is not installed or not on PATH.` | `Open settings` (`lantern.opencodePath`) |
 | `agent-timeout` | `OpenCode did not respond in time.` | `Retry` |
+| `agent-error` | `OpenCode could not complete the request.` + brief error message | `Retry` |
 | `agent-nonjson` | `The agent's response is not valid.` | `Retry` |
 | `tour-invalid` | `The tour is invalid: some stops do not exist in the code.` | `Retry`, `Choose another flow` |
 | `no-proposals` | `The agent did not produce any valid paths.` | `Retry`, `Describe a goal yourself` |

@@ -2,7 +2,7 @@
 
 A VS Code extension that teaches a student to read a real codebase by walking it: Trail maps the code, a local OpenCode agent plans a guided route, and a dedicated editor tab shows the route stop by stop next to the real code.
 
-**Status:** MVP specification — docs only, implementation not started (2026-12-15).
+**Status:** MVP specification; M0 spike verified — extension implementation not started (2026-12-15).
 
 ## Map
 
@@ -13,7 +13,7 @@ A VS Code extension that teaches a student to read a real codebase by walking it
 - [docs/04-agent.md](docs/04-agent.md) — Trail and OpenCode adapters, context budgets, prompts, validation pipeline.
 - [docs/05-build.md](docs/05-build.md) — stack, repo layout, manifest, milestones, acceptance checklist, deferred work.
 - [specs/README.md](specs/README.md) — the lean spec-driven workflow: index, rules, coverage map (specs are work, not truth).
-- [specs/0001-m0-spike.md](specs/0001-m0-spike.md) — active spec: M0 spike.
+- [specs/0001-m0-spike.md](specs/0001-m0-spike.md) — verified M0 spike: findings, evidence, doc corrections.
 - [AGENTS.md](AGENTS.md) — notes for agents working in this repo.
 
 ## Rules

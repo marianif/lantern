@@ -1,0 +1,37 @@
+{
+  "longPromptChars": 6769,
+  "longArg": {
+    "code": 0,
+    "signal": null,
+    "elapsedMs": 4662,
+    "firstByteMs": 4360,
+    "stdoutBytes": 1053,
+    "lineCount": 3,
+    "types": [
+      "step_start",
+      "text",
+      "step_finish"
+    ],
+    "textPreview": "{\"marker\":\"M0-7F3K\",\"ok\":true}",
+    "tools": [],
+    "stderrHead": "",
+    "sessionID": "ses_d853390d7ffeJyfWz58tAf8pDF"
+  },
+  "stdinRun": {
+    "code": 0,
+    "signal": null,
+    "elapsedMs": 4353,
+    "firstByteMs": 3748,
+    "stdoutBytes": 1048,
+    "lineCount": 3,
+    "types": [
+      "step_start",
+      "text",
+      "step_finish"
+    ],
+    "textPreview": "{\"via\":\"stdin\",\"ok\":true}",
+    "tools": [],
+    "stderrHead": "",
+    "sessionID": "ses_d85337ea7ffeVwaaEKJJxUZLjw"
+  }
+}

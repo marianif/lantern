@@ -72,7 +72,7 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 Each milestone runs through a spec in `specs/` (workflow, index and coverage map: `specs/README.md`).
 
 **M0 — Spike (timeboxed).** On Trackly (Trail graph already present: 3,369 nodes, 6,047 edges):
-- (a) run `opencode run --format json` with a self-contained JSON-only prompt; confirm streaming events, session id, prompt delivery, no tool-permission block, and latency on the student's default model;
+- (a) run `opencode run --format json` with a self-contained JSON-only prompt; confirm the NDJSON event schema, session id, prompt delivery, tool behavior and latency on the student's default model;
 - (b) load `wiring.json` with a throwaway script, resolve one real flow (e.g. how an expense is created/saved) into 3–10 validated stops;
 - (c) write findings into `docs/04-agent.md` (or an ADR if a contract changes).
 Exit: evidence that both adapters are feasible.
@@ -83,7 +83,7 @@ Exit: evidence that both adapters are feasible.
 
 **M3 — Agent and tour.** OpenCodeAdapter (spawn, NDJSON events, session, abort, timeouts); JSON extraction + repair; context builders; proposals → choosing → tour generation; persistence. Exit: a real flow generates on Trackly and appears in the timeline.
 
-**M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Open in file`), guide pane (why, relation, neighbors), prediction questions, ask streaming + sanitized Markdown + clickable refs, progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
+**M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Open in file`), guide pane (why, relation, neighbors), prediction questions, ask answers (waiting indicator, sanitized Markdown, clickable refs, wait state not token streaming), progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
 
 ## Acceptance checklist (MVP done when all true on Trackly)
 
@@ -93,7 +93,7 @@ Exit: evidence that both adapters are feasible.
 - [ ] Timeline jumps, `Back`/`Next`, Alt+Left/Right, current stop visual and ARIA state work.
 - [ ] Relation badges show the true direction for graph edges and `conceptual jump` + note when no edge exists.
 - [ ] At least one prediction question works end-to-end: answer, feedback, explanation, skip.
-- [ ] Ask streams an English answer anchored to the current stop, sanitized, refs clickable, `Stop` cancels.
+- [ ] Ask shows an English answer anchored to the current stop once the text part arrives (no token streaming in the MVP), sanitized, refs clickable, and `Stop` cancels while waiting.
 - [ ] `Open in file` selects the span in the native editor and focuses it.
 - [ ] Closing and reopening VS Code restores the tour and progress; changing the graph shows the stale banner and `Regenerate tour` succeeds.
 - [ ] Every error in `docs/01-flow.md` (Errors) appears with the right message and action; cancel/timeout never crashes the tab.
@@ -102,4 +102,4 @@ Exit: evidence that both adapters are feasible.
 
 ## Deliberately later (not deleted)
 
-Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; graded quizzes and spaced repetition; learning diary or voice export; mini flow-graph view; optional Trail `--deep` summaries; direct OpenCode server API/websocket; Copilot/LM API or other providers; Windows/Linux testing; VS Code for the web; additional languages.
+Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; graded quizzes and spaced repetition; learning diary or voice export; mini flow-graph view; optional Trail `--deep` summaries; token-level answer streaming via the OpenCode server API/websocket (the MVP delivers complete text parts); a no-tools or read-only OpenCode agent profile; Copilot/LM API or other providers; Windows/Linux testing; VS Code for the web; additional languages.

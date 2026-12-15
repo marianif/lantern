@@ -109,13 +109,13 @@ Both drafts are validated as if they came from a stranger: JSON extraction, zod 
 
 Applied by the host before anything is shown or saved.
 
-**V1 — Node membership.** Every `nodeId` exists in the graph snapshot and, for a tour, in the node set offered to the agent for that generation. For proposals, `startNodeId` exists in the offered candidates.
+**V1 — Node membership.** Every `nodeId` exists in the graph snapshot at validation time. For proposals, `startNodeId` exists in the graph snapshot. The slice offered to the agent is starting context, not a whitelist: the agent may use Trail tools to discover real nodes beyond it.
 
 **V2 — Uniqueness.** No duplicate `nodeId` inside a tour; no duplicate flow `id`.
 
 **V3 — Length.** A tour has 3–10 stops; `order` equals the array index (0-based). A proposal set has 3–5 flows; flows failing V1 are dropped; at least 1 usable flow is required.
 
-**V4 — Real file and span.** The derived `path` exists on disk. `span` parses as `L(\d+)-L?(\d+)` with `1 ≤ start ≤ end ≤ file line count`; the derived line range is non-empty.
+**V4 — Real file and span.** The derived `path` exists on disk. `span` parses as `L(\d+)-L?(\d+)` with `1 ≤ start ≤ end ≤ line count`, where `line count = text.split('\n').length`. Trail counts the empty segment after a trailing newline as a line (file nodes in Trackly end on it), so this formula accepts every span Trail emits; the derived line range is non-empty.
 
 **V5 — First stop.** Stop 0 has `relationFromPrevious: null`. Every later stop has a non-null relation.
 
@@ -147,6 +147,8 @@ The extension overwrites the agent's structural relation with the true graph rel
 - `nodes[]`: `id` (e.g. `app.config.ts#AppVariant` or `server/foo.ts#handleAdmin`), `name`, `kind` (`function`, `method`, `class`, `interface`, `type`, `struct`, `enum`, `file`, `module` observed), `path`, `span` (`"L19-L91"`), `signature`, `exported`, `origin`, `summary`, `crux`.
 - `edges[]`: `source`, `target`, `relation` (`contains`, `calls`, `imports`, `extends`, `references`, `implements` observed), `confidence` (`extracted`, `inferred`).
 - Trail `--deep` summaries may be absent (`summary_state: "pending"`); the MVP works without them.
+- Observed on Trackly (M0): all 3,369 nodes match `^L(\d+)-L?(\d+)$`, 0 missing files, 0 bad ranges; 329 file nodes end exactly on the trailing empty segment (`text.split('\n').length`, one line more than the editor's visible lines). Kind counts: `function` 1,068, `interface` 621, `type` 592, `method` 508, `file` 329, `class` 174, `struct` 59, `enum` 11, `module` 7. Relations: `contains` 3,036, `calls` 1,425, `imports` 1,405, `extends` 165, `references` 10, `implements` 6; confidence `extracted` 5,759, `inferred` 288. All 3,369 summaries are `pending`.
+- CLI JSON shapes and `trail ask` pointer resolution are described in `docs/04-agent.md` (TrailAdapter).
 - `graphStamp` = first 16 hex chars of the sha256 of the `wiring.json` bytes; cached in memory by `(absolutePath, mtimeMs, size)`.
 - The file layout is internal to Trail and read only through `TrailAdapter` (`docs/04-agent.md`).
 

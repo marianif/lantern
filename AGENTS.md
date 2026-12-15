@@ -32,7 +32,7 @@ If a fact changes, update its owning document; the others link to it, never copy
 
 ## Current state
 
-Docs only, no code yet. Next step: **M0 spike** (`docs/05-build.md`) — verify OpenCode `run --format json` events, session id and tool-permission behavior, and the Trail graph file path on Trackly. Record any correction in `docs/04-agent.md`.
+M0 spike is complete (`specs/0001-m0-spike.md`, verified): findings and probe scripts/evidence live in `spikes/m0/` (throwaway; nothing in `src/` may import them). There is no extension code yet. Next step: write spec `0002-m1-extension-shell.md` (currently pending in `specs/README.md`) and implement M1.
 
 ## Conventions
 

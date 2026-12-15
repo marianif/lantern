@@ -1,0 +1,14 @@
+{
+  "promptChars": 10979,
+  "code": 0,
+  "elapsedMs": 5605,
+  "eventTypes": [
+    "step_start",
+    "text",
+    "step_finish"
+  ],
+  "text": "{\"marker\":\"M0-9K2P\",\"ok\":true}",
+  "toolEvents": 0,
+  "sessionID": "ses_d852890f3ffeG0sYlOAKwEECV6",
+  "stderrHead": ""
+}

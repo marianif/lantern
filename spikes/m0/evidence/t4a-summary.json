@@ -1,0 +1,79 @@
+{
+  "continuity": {
+    "parentSessionId": "ses_d8533eddaffeIQYxpsxGqTNZOb",
+    "code": 0,
+    "elapsedMs": 1293,
+    "sessionID": "ses_d8533eddaffeIQYxpsxGqTNZOb",
+    "sameSession": true,
+    "types": [
+      "step_start",
+      "text",
+      "step_finish"
+    ],
+    "texts": [
+      "{\"ok\":true}"
+    ]
+  },
+  "streaming": {
+    "code": 0,
+    "elapsedMs": 9895,
+    "firstByteMs": 2777,
+    "chunks": [
+      {
+        "atMs": 2777,
+        "bytes": 304
+      },
+      {
+        "atMs": 9843,
+        "bytes": 1039
+      },
+      {
+        "atMs": 9884,
+        "bytes": 416
+      }
+    ],
+    "eventTypes": [
+      "step_start",
+      "text",
+      "step_finish"
+    ],
+    "eventTimings": [
+      {
+        "type": "step_start",
+        "timestamp": 1797356585084,
+        "partId": "prt_27acd007c0016I8W5UJVTfTqte",
+        "partType": "step-start",
+        "textLen": null,
+        "time": null
+      },
+      {
+        "type": "text",
+        "timestamp": 1797356592156,
+        "partId": "prt_27acd1611001slu404wqpAA4aD",
+        "partType": "text",
+        "textLen": 740,
+        "time": {
+          "start": 1797356590609,
+          "end": 1797356592156
+        }
+      },
+      {
+        "type": "step_finish",
+        "timestamp": 1797356592186,
+        "partId": "prt_27acd1c3a0018JMrfQ6DUJB565",
+        "partType": "step-finish",
+        "textLen": null,
+        "time": null
+      }
+    ],
+    "textEventCount": 1,
+    "textPartIds": [
+      "prt_27acd1611001slu404wqpAA4aD"
+    ],
+    "textLengths": [
+      740
+    ],
+    "isCumulative": null,
+    "finalText": "A hash map stores key-value pairs in an array. When you insert a key, a hash function turns it into a number, which is reduced to an array index. The value is placed in that slot, and lookups repeat the same calculation to jump straight to the likely location instead of scanning every entry. Because the hash function spreads keys roughly evenly, each slot holds few items, so most operations take c"
+  }
+}

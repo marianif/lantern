@@ -65,7 +65,7 @@ Clicking a stop jumps to it (F3).
    - `conceptual` → `conceptual jump`, followed by the `jumpNote`.
 3. **`Who calls it`** and **`What it calls`** — incoming and outgoing flow neighbors from the graph (calls + references; `contains` excluded). Each item: symbol name and `path:span` in muted text. A neighbor that is a stop in this tour jumps to that stop; any other opens in the native editor at its span. Up to 6 items per list, then `and {n} more` expands the rest. Empty lists show `None` in muted text.
 4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
-5. **Ask** — conversation for the current stop: student messages (`You`) and OpenCode answers (`OpenCode`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while streaming), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While streaming the answer shows a caret/indicator; `Stop` cancels.
+5. **Ask** — conversation for the current stop: student messages (`You`) and OpenCode answers (`OpenCode`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `OpenCode is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
 
 ### Footer (fixed)
 
@@ -87,7 +87,7 @@ Clicking a stop jumps to it (F3).
 - The tab fills the editor area. The two panes sit side by side at ≥ 820px of panel width; below 820px they stack (code pane on top, guide pane below, footer stays fixed). Header, timeline, footer never scroll with the content; code pane and guide pane scroll independently.
 - Header and footer are single rows, 40–44px tall.
 - Minimum comfortable font: 13px UI, 13px code at default; respect the VS Code editor font size setting for code where practical (CSS variable).
-- No layout shift when the ask answer streams or a question reveals: answer area has natural overflow anchoring; the question block reserves its space once opened.
+- No layout shift when the ask answer arrives or a question reveals: answer area has natural overflow anchoring; the question block reserves its space once opened.
 
 ## Visual rules
 
@@ -95,7 +95,7 @@ Clicking a stop jumps to it (F3).
 - Accent is used only for: current timeline node, highlighted span border, primary buttons (theme button color). Everything else is neutral.
 - Syntax highlighting: two bundled Shiki themes picked from the VS Code theme kind (Light → light, Dark and High Contrast → dark); background transparent so the pane uses the editor background; span highlight drawn by our CSS, not by the theme.
 - Density is a study surface: no hero, no illustration, no marketing copy. Whitespace separates regions; borders are subtle 1px theme separators.
-- Motion: only functional (150ms hover/selection transitions, streaming caret); respect `prefers-reduced-motion`.
+- Motion: only functional (150ms hover/selection transitions, waiting indicator); respect `prefers-reduced-motion`.
 - Icons: VS Code codicons where available; text labels for all primary actions.
 
 ## Accessibility and keyboard
@@ -128,6 +128,6 @@ These strings are the source of truth until implemented; code identifiers and me
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines` |
 | Footer | `Back`, `Next`, `Finish tour` |
 | Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
-| Ask | `Ask OpenCode…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `OpenCode`, `OpenCode is not responding.`, `Retry` |
+| Ask | `Ask OpenCode…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `OpenCode`, `OpenCode is thinking…`, `OpenCode is not responding.`, `OpenCode could not complete the request.`, `Retry` |
 | Finish | `Tour complete`, `{n} stops`, `Start over`, `Choose another flow`, `Open last file` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

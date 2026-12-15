@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agent": {
+    "lantern-probe": {
+      "description": "No-tools agent for Lantern M0 probe",
+      "mode": "primary",
+      "permission": {
+        "*": "deny"
+      }
+    }
+  }
+}

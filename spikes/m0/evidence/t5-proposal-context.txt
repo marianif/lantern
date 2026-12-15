@@ -1,0 +1,131 @@
+Repository: trackly-expense-tracker
+Graph: 3369 nodes, 6047 edges, languages: bash, javascript, swift, tsx, typescript
+
+## Map (scopes/dirs/hubs)
+{"totals":{"files":329,"symbols":3040,"edges":6047,"languages":["javascript","swift","tsx","typescript"]},"scopes":[{"scope":"modules/watch-connectivity/","dirs":[{"path":"modules/watch-connectivity/src","files":1,"symbols":27,"hubs":["finishStream","sendToWatch","beginStreamRequest"]},{"path":"modules/watch-connectivity/index.ts","files":1,"symbols":10,"hubs":[]}]},{"scope":"modules/live-activity/","dirs":[{"path":"modules/live-activity/index.ts","files":1,"symbols":4,"hubs":[]},{"path":"modules/live-activity/src/CaptureActivityAttributes.swift","files":1,"symbols":2,"hubs":[]},{"path":"modules/live-activity/src/LiveActivityModule.swift","files":1,"symbols":2,"hubs":[]}]},{"scope":"server/jev-proxy/","dirs":[{"path":"server/jev-proxy/worker-configuration.d.ts","files":1,"symbols":1418,"hubs":["StreamError","Event","EventTarget"]},{"path":"server/jev-proxy/src","files":12,"symbols":86,"hubs":["log","config","json"]},{"path":"server/jev-proxy/stress","files":9,"symbols":21,"hubs":["classify","checkSchema","setConfig"]}]},{"scope":"website-next/","dirs":[{"path":"website-next/public","files":8,"symbols":93,"hubs":["setState","diffDays","fmtMoney"]},{"path":"website-next/lib","files":11,"symbols":38,"hubs":["absolute","categoryPath","getContent"]},{"path":"website-next/app","files":32,"symbols":36,"hubs":["titleSize"]},{"path":"website-next/components","files":15,"symbols":36,"hubs":["WritingCard","Check","choose"]},{"path":"website-next/scripts","files":7,"symbols":23,"hubs":["collect","share","walk"]},{"path":"website-next/eslint.config.mjs","files":1,"symbols":0,"hubs":[]},{"path":"website-next/next.config.ts","files":1,"symbols":0,"hubs":[]}]},{"scope":"(root)","dirs":[{"path":"src/lib","files":70,"symbols":384,"hubs":["monthDay","dateFormatter","dateRangeLabel"]},{"path":"src/components","files":46,"symbols":174,"hubs":["Text","Icon","MarkPath"]},{"path":"targets","files":27,"symbols":154,"hubs":["bodySemiBold","body","SnapshotProvider"]},{"path":"src/store","files":9,"symbols":125,"hubs":["moveWallet","subscriptionForStore","makeStore"]},{"path":"src/db","files":7,"symbols":109,"hubs":["open","cloneExpense","createMemoryRepo"]},{"path":"src/app","files":24,"symbols":108,"hubs":["describe","snapshot","backupData"]},{"path":"aso","files":6,"symbols":66,"hubs":["api","fail","fail"]},{"path":"scripts","files":7,"symbols":36,"hubs":["classifyExpense","JevError","rel"]}]}],"hotspots":[{"name":"describe","kind":"function","path":"src/app/paywall.tsx","span":"L134-L139","inDegree":31},{"name":"open","kind":"function","path":"src/db/sqlite.ts","span":"L32-L42","inDegree":26},{"name":"Text","kind":"function","path":"src/components/ui/text.tsx","span":"L12-L14","inDegree":19},{"name":"categoryLabel","kind":"function","path":"src/i18n/index.ts","span":"L24-L26","inDegree":16},{"name":"Icon","kind":"function","path":"src/components/ui/icon.tsx","span":"L17-L34","inDegree":13},{"name":"monthDay","kind":"function","path":"src/lib/format.ts","span":"L93-L95","inDegree":12},{"name":"dateFormatter","kind":"function","path":"src/lib/format.ts","span":"L12-L20","inDegree":11},{"name":"dateRangeLabel","kind":"function","path":"src/lib/format.ts","span":"L103-L115","inDegree":11},{"name":"StreamError","kind":"interface","path":"server/jev-proxy/worker-configuration.d.ts","span":"L15237-L15242","inDegree":10},{"name":"toDate","kind":"function","path":"src/lib/format.ts","span":"L32-L35","inDegree":10},{"name":"isRevenueCatEnabled","kind":"function","path":"src/lib/revenuecat.ts","span":"L75-L80","inDegree":9},{"name":"logStoreError","kind":"function","path":"src/lib/revenuecat.ts","span":"L60-L63","inDegree":9}]}
+
+## Candidate entrypoints
+src/store/trackly.tsx#useTrackly | function | useTrackly | src/store/trackly.tsx:L268-L366 | function useTrackly(): { state: TracklyState; actions: TracklyActions }
+src/app/paywall.tsx#PaywallScreen.describe | function | describe | src/app/paywall.tsx:L134-L139 | describe = (value: FeatureValue)
+src/db/sqlite.ts#open | function | open | src/db/sqlite.ts:L32-L42 | function open(): Promise<SQLiteDatabase>
+src/components/ui/text.tsx#Text | function | Text | src/components/ui/text.tsx:L12-L14 | function Text({ variant = 'body', color, style, ...rest }: TextPropsEx)
+src/i18n/index.ts#categoryLabel | function | categoryLabel | src/i18n/index.ts:L24-L26 | function categoryLabel(name: string): string
+server/jev-proxy/src/index.ts#classify | function | classify | server/jev-proxy/src/index.ts:L119-L331 | async function classify( request: Request, env: Env, ctx: ExecutionContext, cors: Record<string, string>, requestId: str
+src/lib/format.ts#dateRangeLabel | function | dateRangeLabel | src/lib/format.ts:L103-L115 | function dateRangeLabel(startISO: string, endISO: string, locale = currentLanguage()): string
+src/lib/format.ts#monthDay | function | monthDay | src/lib/format.ts:L93-L95 | function monthDay(dateISO: string, locale = currentLanguage()): string
+src/components/ui/icon.tsx#Icon | function | Icon | src/components/ui/icon.tsx:L17-L34 | function Icon({ name, size = 20, color = colors.fgSoft, strokeScale, weight = 'Outline' }: IconProps)
+src/lib/format.ts#dateFormatter | function | dateFormatter | src/lib/format.ts:L12-L20 | function dateFormatter(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat
+src/lib/revenuecat.ts#configureRevenueCat | function | configureRevenueCat | src/lib/revenuecat.ts:L90-L104 | function configureRevenueCat(): void
+src/lib/revenuecat.ts#isRevenueCatEnabled | function | isRevenueCatEnabled | src/lib/revenuecat.ts:L75-L80 | function isRevenueCatEnabled(): boolean
+aso/scripts/asc.mjs#api | function | api | aso/scripts/asc.mjs:L107-L132 | async function api(path, init = {})
+aso/scripts/asc.mjs#main | function | main | aso/scripts/asc.mjs:L1013-L1104 | async function main()
+aso/scripts/asc.mjs#syncScreenshots | function | syncScreenshots | aso/scripts/asc.mjs:L919-L1011 | async function syncScreenshots(options)
+scripts/jev/classify.ts#main | function | main | scripts/jev/classify.ts:L92-L155 | async function main(): Promise<void>
+src/lib/format.ts#toDate | function | toDate | src/lib/format.ts:L32-L35 | function toDate(dateISO: string): Date
+src/app/settings/month.tsx#MonthScreen | function | MonthScreen | src/app/settings/month.tsx:L29-L244 | function MonthScreen()
+src/lib/format.ts#moneyWhole | function | moneyWhole | src/lib/format.ts:L45-L47 | function moneyWhole(n: number, symbol = '$', locale = currentLanguage()): string
+src/lib/revenuecat.ts#logStoreError | function | logStoreError | src/lib/revenuecat.ts:L60-L63 | function logStoreError(scope: string, error: unknown): void
+aso/scripts/store-assets.mjs#fail | function | fail | aso/scripts/store-assets.mjs:L60-L63 | function fail(message)
+website-next/public/prototype/capture-trigger.js#setState | function | setState | website-next/public/prototype/capture-trigger.js:L110-L116 | function setState(s)
+aso/scripts/play-listing.mjs#fail | function | fail | aso/scripts/play-listing.mjs:L372-L375 | function fail(message)
+server/jev-proxy/src/budget.ts#Budget.config | method | config | server/jev-proxy/src/budget.ts:L341-L352 | private config(): Limits
+src/app/paywall.tsx#PaywallScreen | function | PaywallScreen | src/app/paywall.tsx:L33-L272 | function PaywallScreen()
+src/lib/backup.ts#str | function | str | src/lib/backup.ts:L65-L67 | function str(value: unknown): string | null
+src/lib/cycle.ts#normalizeCycle | function | normalizeCycle | src/lib/cycle.ts:L155-L183 | function normalizeCycle(raw: unknown): CycleState
+src/lib/widgets/android/theme.ts#typeStyle | function | typeStyle | src/lib/widgets/android/theme.ts:L87-L95 | function typeStyle(role: WidgetTypeRole, color: HexColor)
+targets/watch/ContentView.swift#ContentView.reviewScreen | method | reviewScreen | targets/watch/ContentView.swift:L172-L218 | private func reviewScreen(_ draft: Draft) -> some View
+aso/scripts/asc.mjs#fail | function | fail | aso/scripts/asc.mjs:L66-L69 | function fail(message)
+server/jev-proxy/src/http.ts#json | function | json | server/jev-proxy/src/http.ts:L13-L23 | function json( status: number, body: unknown, cors: Record<string, string> = {}, extra: Record<string, string> = {}, ): 
+server/jev-proxy/src/http.ts#log | function | log | server/jev-proxy/src/http.ts:L26-L28 | function log(event: Record<string, unknown>): void
+server/jev-proxy/src/index.ts#callUpstream | function | callUpstream | server/jev-proxy/src/index.ts:L354-L428 | async function callUpstream( request: Request, env: Env, payload: ClassifyPayload, ): Promise<UpstreamResult>
+server/jev-proxy/stress/k6/lib.js#classify | function | classify | server/jev-proxy/stress/k6/lib.js:L30-L35 | function classify()
+src/hooks/use-watch-capture.ts#runCapture | function | runCapture | src/hooks/use-watch-capture.ts:L154-L192 | async function runCapture( capture: PendingCapture, context: CaptureContext, processed: Set<string>, ): Promise<void>
+src/lib/backup.ts#isRecord | function | isRecord | src/lib/backup.ts:L61-L63 | function isRecord(value: unknown): value is Record<string, unknown>
+src/lib/backup.ts#num | function | num | src/lib/backup.ts:L69-L71 | function num(value: unknown): number | null
+src/lib/recurring.ts#daysBetween | function | daysBetween | src/lib/recurring.ts:L35-L37 | function daysBetween(aISO: string, bISO: string): number
+src/store/tracklyThunks.ts#moveWallet | function | moveWallet | src/store/tracklyThunks.ts:L88-L92 | async function moveWallet(dispatch: AppDispatch, walletId: string | undefined, delta: number)
+website-next/public/prototype/date-picker.js#diffDays | function | diffDays | website-next/public/prototype/date-picker.js:L70-L70 | function diffDays(from, to)
+
+## Model-ish nodes
+targets/watch-widget/widgets.swift#LastExpenseWidget | struct | LastExpenseWidget | targets/watch-widget/widgets.swift:L289-L299 | struct LastExpenseWidget: Widget
+targets/widget/Components.swift#CategoryRow | struct | CategoryRow | targets/widget/Components.swift:L74-L95 | struct CategoryRow: View
+targets/watch-widget/widgets.swift#LastExpenseWidgetView | struct | LastExpenseWidgetView | targets/watch-widget/widgets.swift:L254-L287 | struct LastExpenseWidgetView: View
+targets/watch/Components.swift#CategoryChip | struct | CategoryChip | targets/watch/Components.swift:L90-L113 | struct CategoryChip: View
+targets/watch/Components.swift#RecordButton | struct | RecordButton | targets/watch/Components.swift:L27-L57 | struct RecordButton: View
+targets/widget/WidgetSnapshot.swift#WidgetSnapshot.Category | struct | Category | targets/widget/WidgetSnapshot.swift:L8-L13 | struct Category: Codable, Identifiable
+targets/widget/WidgetSnapshot.swift#WidgetSnapshot.LastExpense | struct | LastExpense | targets/widget/WidgetSnapshot.swift:L24-L30 | struct LastExpense: Codable
+server/jev-proxy/worker-configuration.d.ts#AgentMemoryMemoryType | type | AgentMemoryMemoryType | server/jev-proxy/worker-configuration.d.ts:L3755-L3755 | type AgentMemoryMemoryType = "fact" | "event" | "instruction" | "task";
+server/jev-proxy/worker-configuration.d.ts#AiModelListType | type | AiModelListType | server/jev-proxy/worker-configuration.d.ts:L10825-L10825 | type AiModelListType = Record<string, any>;
+server/jev-proxy/worker-configuration.d.ts#AiModels | interface | AiModels | server/jev-proxy/worker-configuration.d.ts:L10667-L10767 | interface AiModels
+server/jev-proxy/worker-configuration.d.ts#AiModelsSearchObject | type | AiModelsSearchObject | server/jev-proxy/worker-configuration.d.ts:L10803-L10818 | type AiModelsSearchObject = { id: string; source: number; name: string; description: string; task: { id: string; name: s
+server/jev-proxy/worker-configuration.d.ts#AiModelsSearchParams | type | AiModelsSearchParams | server/jev-proxy/worker-configuration.d.ts:L10794-L10802 | type AiModelsSearchParams = { author?: string; hide_experimental?: boolean; page?: number; per_page?: number; search?: s
+server/jev-proxy/worker-configuration.d.ts#ArtifactsTreeEntryType | type | ArtifactsTreeEntryType | server/jev-proxy/worker-configuration.d.ts:L11104-L11104 | type ArtifactsTreeEntryType = 'tree' | 'blob' | 'symlink' | 'gitlink' | 'exec';
+server/jev-proxy/worker-configuration.d.ts#BaseType | type | BaseType | server/jev-proxy/worker-configuration.d.ts:L14268-L14268 | type BaseType = void | undefined | null | boolean | number | bigint | string | TypedArray | ArrayBuffer | DataView | Dat
+server/jev-proxy/worker-configuration.d.ts#BrowserRunResourceType | type | BrowserRunResourceType | server/jev-proxy/worker-configuration.d.ts:L11481-L11481 | type BrowserRunResourceType = 'document' | 'stylesheet' | 'image' | 'media' | 'font' | 'script' | 'texttrack' | 'xhr' | 
+server/jev-proxy/worker-configuration.d.ts#CloudflareAccessIdentity | interface | CloudflareAccessIdentity | server/jev-proxy/worker-configuration.d.ts:L3712-L3748 | interface CloudflareAccessIdentity extends Record<string, unknown>
+server/jev-proxy/worker-configuration.d.ts#ContainerDirectorySnapshotRestoreParams | type | ContainerDirectorySnapshotRestoreParams | server/jev-proxy/worker-configuration.d.ts:L3490-L3496 | type ContainerDirectorySnapshotRestoreParams = { snapshot: ContainerDirectorySnapshot; mountPoint?: string; } | { snapsh
+server/jev-proxy/worker-configuration.d.ts#ContainerSnapshotRestoreParams | interface | ContainerSnapshotRestoreParams | server/jev-proxy/worker-configuration.d.ts:L3502-L3504 | interface ContainerSnapshotRestoreParams
+server/jev-proxy/worker-configuration.d.ts#Doctype | interface | Doctype | server/jev-proxy/worker-configuration.d.ts:L1601-L1605 | interface Doctype
+server/jev-proxy/worker-configuration.d.ts#EventType | type | EventType | server/jev-proxy/worker-configuration.d.ts:L15511-L15511 | type EventType = Onset | Outcome | SpanOpen | SpanClose | SpanUpdate | DiagnosticChannelEvent | Exception | Log | Stream
+server/jev-proxy/worker-configuration.d.ts#HelloWorldBinding | interface | HelloWorldBinding | server/jev-proxy/worker-configuration.d.ts:L13513-L13525 | interface HelloWorldBinding
+server/jev-proxy/worker-configuration.d.ts#IdentityTransformStream | class | IdentityTransformStream | server/jev-proxy/worker-configuration.d.ts:L2657-L2659 | class IdentityTransformStream extends TransformStream<ArrayBuffer | ArrayBufferView, Uint8Array>
+server/jev-proxy/worker-configuration.d.ts#IdentityTransformStreamQueuingStrategy | interface | IdentityTransformStreamQueuingStrategy | server/jev-proxy/worker-configuration.d.ts:L2660-L2662 | interface IdentityTransformStreamQueuingStrategy
+server/jev-proxy/worker-configuration.d.ts#QueueContentType | type | QueueContentType | server/jev-proxy/worker-configuration.d.ts:L1988-L1988 | type QueueContentType = "text" | "bytes" | "json" | "v8";
+server/jev-proxy/worker-configuration.d.ts#QueueSendBatchMetadata | interface | QueueSendBatchMetadata | server/jev-proxy/worker-configuration.d.ts:L2010-L2012 | interface QueueSendBatchMetadata
+server/jev-proxy/worker-configuration.d.ts#QueueSendBatchMetrics | interface | QueueSendBatchMetrics | server/jev-proxy/worker-configuration.d.ts:L2005-L2009 | interface QueueSendBatchMetrics
+server/jev-proxy/worker-configuration.d.ts#QueueSendBatchOptions | interface | QueueSendBatchOptions | server/jev-proxy/worker-configuration.d.ts:L2020-L2022 | interface QueueSendBatchOptions
+server/jev-proxy/worker-configuration.d.ts#QueueSendBatchResponse | interface | QueueSendBatchResponse | server/jev-proxy/worker-configuration.d.ts:L2013-L2015 | interface QueueSendBatchResponse
+server/jev-proxy/worker-configuration.d.ts#ResponseFormatJSONSchema | type | ResponseFormatJSONSchema | server/jev-proxy/worker-configuration.d.ts:L5176-L5184 | type ResponseFormatJSONSchema = { type: "json_schema"; json_schema: { name: string; description?: string; schema?: Recor
+server/jev-proxy/worker-configuration.d.ts#ResponseFormatTextJSONSchemaConfig | type | ResponseFormatTextJSONSchemaConfig | server/jev-proxy/worker-configuration.d.ts:L5471-L5479 | type ResponseFormatTextJSONSchemaConfig = { name: string; schema: { [key: string]: unknown; }; type: "json_schema"; desc
+server/jev-proxy/worker-configuration.d.ts#SecretsStoreSecret | interface | SecretsStoreSecret | server/jev-proxy/worker-configuration.d.ts:L14530-L14536 | interface SecretsStoreSecret
+server/jev-proxy/worker-configuration.d.ts#StreamDownloadType | type | StreamDownloadType | server/jev-proxy/worker-configuration.d.ts:L15091-L15091 | type StreamDownloadType = 'default' | 'audio';
+server/jev-proxy/worker-configuration.d.ts#TailEventHandlerType | type | TailEventHandlerType | server/jev-proxy/worker-configuration.d.ts:L15553-L15553 | type TailEventHandlerType = TailEventHandler | TailEventHandlerObject;
+server/jev-proxy/worker-configuration.d.ts#TypedArray | type | TypedArray | server/jev-proxy/worker-configuration.d.ts:L263-L263 | type TypedArray = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Flo
+server/jev-proxy/worker-configuration.d.ts#ValueType | type | ValueType | server/jev-proxy/worker-configuration.d.ts:L271-L271 | type ValueType = "anyfunc" | "externref" | "f32" | "f64" | "i32" | "i64" | "v128";
+server/jev-proxy/worker-configuration.d.ts#WorkflowInstanceEventType | type | WorkflowInstanceEventType | server/jev-proxy/worker-configuration.d.ts:L16213-L16213 | type WorkflowInstanceEventType = WorkflowInstanceEvent['type'];
+src/components/organisms/category-sheet.tsx#NewCategorySheetProps | interface | NewCategorySheetProps | src/components/organisms/category-sheet.tsx:L14-L18 | interface NewCategorySheetProps
+src/components/organisms/wallet-picker.tsx#WalletPickerProps | interface | WalletPickerProps | src/components/organisms/wallet-picker.tsx:L11-L17 | interface WalletPickerProps
+src/data/seed.ts#WalletSeed | interface | WalletSeed | src/data/seed.ts:L159-L170 | interface WalletSeed
+src/db/mappers.ts#CategoryRow | interface | CategoryRow | src/db/mappers.ts:L19-L27 | interface CategoryRow
+
+## Hubs
+src/store/trackly.tsx#useTrackly | function | useTrackly | src/store/trackly.tsx:L268-L366 | function useTrackly(): { state: TracklyState; actions: TracklyActions }
+src/app/paywall.tsx#PaywallScreen.describe | function | describe | src/app/paywall.tsx:L134-L139 | describe = (value: FeatureValue)
+src/db/sqlite.ts#open | function | open | src/db/sqlite.ts:L32-L42 | function open(): Promise<SQLiteDatabase>
+src/components/ui/text.tsx#Text | function | Text | src/components/ui/text.tsx:L12-L14 | function Text({ variant = 'body', color, style, ...rest }: TextPropsEx)
+website-next/public/prototype/date-picker.js#mount | function | mount | website-next/public/prototype/date-picker.js:L102-L613 | function mount(root, opts)
+src/i18n/index.ts#categoryLabel | function | categoryLabel | src/i18n/index.ts:L24-L26 | function categoryLabel(name: string): string
+src/lib/widgets/android/left-to-spend.tsx#LeftToSpendWidget | function | LeftToSpendWidget | src/lib/widgets/android/left-to-spend.tsx:L38-L263 | function LeftToSpendWidget({ snapshot, width, height, scheme, failed = false, }: AndroidWidgetProps)
+server/jev-proxy/src/index.ts#classify | function | classify | server/jev-proxy/src/index.ts:L119-L331 | async function classify( request: Request, env: Env, ctx: ExecutionContext, cors: Record<string, string>, requestId: str
+src/lib/format.ts#dateRangeLabel | function | dateRangeLabel | src/lib/format.ts:L103-L115 | function dateRangeLabel(startISO: string, endISO: string, locale = currentLanguage()): string
+src/lib/format.ts#monthDay | function | monthDay | src/lib/format.ts:L93-L95 | function monthDay(dateISO: string, locale = currentLanguage()): string
+targets/watch/ContentView.swift#ContentView | struct | ContentView | targets/watch/ContentView.swift:L8-L446 | struct ContentView: View
+src/components/ui/icon.tsx#Icon | function | Icon | src/components/ui/icon.tsx:L17-L34 | function Icon({ name, size = 20, color = colors.fgSoft, strokeScale, weight = 'Outline' }: IconProps)
+scripts/jev/client.ts#classifyExpense | function | classifyExpense | scripts/jev/client.ts:L168-L259 | async function classifyExpense( text: string, options: ClassifyOptions = {}, ): Promise<JevResult>
+src/components/ui/date-picker.tsx#CalendarBody | function | CalendarBody | src/components/ui/date-picker.tsx:L67-L181 | function CalendarBody({ selected, view, onView, onPick, bounds, today, policy, title, relative, weekStart, actions, }: C
+src/lib/format.ts#dateFormatter | function | dateFormatter | src/lib/format.ts:L12-L20 | function dateFormatter(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat
+src/lib/revenuecat.ts#configureRevenueCat | function | configureRevenueCat | src/lib/revenuecat.ts:L90-L104 | function configureRevenueCat(): void
+src/lib/revenuecat.ts#isRevenueCatEnabled | function | isRevenueCatEnabled | src/lib/revenuecat.ts:L75-L80 | function isRevenueCatEnabled(): boolean
+aso/scripts/asc.mjs#api | function | api | aso/scripts/asc.mjs:L107-L132 | async function api(path, init = {})
+aso/scripts/asc.mjs#main | function | main | aso/scripts/asc.mjs:L1013-L1104 | async function main()
+aso/scripts/asc.mjs#syncScreenshots | function | syncScreenshots | aso/scripts/asc.mjs:L919-L1011 | async function syncScreenshots(options)
+scripts/jev/classify.ts#main | function | main | scripts/jev/classify.ts:L92-L155 | async function main(): Promise<void>
+src/lib/format.ts#toDate | function | toDate | src/lib/format.ts:L32-L35 | function toDate(dateISO: string): Date
+website-next/public/prototype/date-picker.js#mount.render | function | render | website-next/public/prototype/date-picker.js:L362-L378 | function render()
+server/jev-proxy/src/period.test.ts | file | period.test.ts | server/jev-proxy/src/period.test.ts:L1-L160 | 
+src/app/settings/month.tsx#MonthScreen | function | MonthScreen | src/app/settings/month.tsx:L29-L244 | function MonthScreen()
+src/db/sqlite.ts#readAll | function | readAll | src/db/sqlite.ts:L249-L276 | async function readAll(db: SQLiteDatabase): Promise<HydratedStore>
+src/lib/format.ts#moneyWhole | function | moneyWhole | src/lib/format.ts:L45-L47 | function moneyWhole(n: number, symbol = '$', locale = currentLanguage()): string
+src/lib/revenuecat.ts#logStoreError | function | logStoreError | src/lib/revenuecat.ts:L60-L63 | function logStoreError(scope: string, error: unknown): void
+src/store/tracklyThunks.test.ts | file | tracklyThunks.test.ts | src/store/tracklyThunks.test.ts:L1-L714 | 
+targets/widget/MonthWidget.swift#MonthWidgetView | struct | MonthWidgetView | targets/widget/MonthWidget.swift:L8-L285 | struct MonthWidgetView: View
+
+## Seed hits for goal "how is an expense saved"
+website-next/app/(blog)/personal-expense-tracker/page.tsx#PersonalExpenseTrackerPage | function | L37-L139
+website-next/app/(blog)/cheap-expense-tracker/page.tsx#CheapExpenseTrackerPage | function | L47-L153
+website-next/app/(blog)/simple-expense-tracker/page.tsx#SimpleExpenseTrackerPage | function | L47-L160
+src/db/memory.ts#cloneExpense | function | L19-L21
+targets/watch-widget/widgets.swift#LastExpenseWidget | struct | L289-L299
+src/components/organisms/use-add-expense.ts#useAddExpense | function | L11-L19
+src/store/tracklySlice.ts#walletSaved | method | L130-L134
+src/app/new-expense.tsx#NewExpenseRoute | function | L11-L20
