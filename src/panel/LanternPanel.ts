@@ -4,6 +4,8 @@ import type { ActionId, HostToWebviewMessage, SettingId, UiState, WebviewToHostM
 import { debugState } from "./states";
 import { GuideSession } from "./guideSession";
 import { TrailAdapter } from "../trail/TrailAdapter";
+import { OpenCodeAdapter } from "../agent/OpenCodeAdapter";
+import { LanternStore } from "../storage/store";
 
 function buildWebviewHtml(template: string, webview: vscode.Webview, webviewRoot: vscode.Uri): string {
   const nonce = randomBytes(16).toString("base64");
@@ -33,21 +35,21 @@ export class LanternPanel {
   private static readonly panels = new Map<string, LanternPanel>();
   private static readonly lastStates = new Map<string, UiState>();
   private readonly debug: UiState | undefined;
+  private readonly session: GuideSession;
   private started = false;
 
   static getStates(): Record<string, UiState> {
     return Object.fromEntries(LanternPanel.lastStates.entries());
   }
 
-  /** Host-side action dispatch used by tests and later host commands; the webview uses the same GuideSession path. */
   static async dispatchAction(root: string | null, action: ActionId, setting?: SettingId): Promise<void> {
+    await LanternPanel.dispatchMessage(root, { type: "action", action, ...(setting ? { setting } : {}) });
+  }
+
+  static async dispatchMessage(root: string | null, message: WebviewToHostMessage): Promise<void> {
     const panel = LanternPanel.panels.get(panelKey(root));
     if (!panel) throw new Error("No Lantern panel is open for this folder.");
-    if (panel.debug) {
-      panel.replayState();
-      return;
-    }
-    await panel.session.handleAction(action, setting);
+    await panel.onMessage(message);
   }
 
   static async createOrShow(
@@ -78,7 +80,7 @@ export class LanternPanel {
       retainContextWhenHidden: true,
       localResourceRoots: [webviewRoot],
     });
-    const instance = new LanternPanel(root, key, output, panel);
+    const instance = new LanternPanel(context, root, key, output, panel);
     const templatePath = vscode.Uri.joinPath(webviewRoot, "index.html");
     try {
       const bytes = await vscode.workspace.fs.readFile(templatePath);
@@ -92,20 +94,30 @@ export class LanternPanel {
   }
 
   private constructor(
+    context: vscode.ExtensionContext,
     root: string | null,
     private readonly key: string,
     private readonly output: vscode.OutputChannel,
     private readonly panel: vscode.WebviewPanel,
   ) {
     this.debug = debugState(process.env.LANTERN_DEBUG_STATE);
+    const store = root ? LanternStore.forRepo(context.globalStorageUri.fsPath, root) : undefined;
     const trail = new TrailAdapter({
       root: root ?? "",
       getTrailSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("trailPath", "trail"),
       log: (line) => this.output.appendLine(line),
     });
+    const agent = new OpenCodeAdapter({
+      root: root ?? "",
+      getOpenCodeSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("opencodePath", "opencode"),
+      getModelSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("opencodeModel", ""),
+      log: (line) => this.output.appendLine(line),
+    });
     this.session = new GuideSession({
       root,
       trail,
+      agent,
+      ...(store ? { store } : {}),
       post: (state) => this.postState(state),
       openSettings: (setting: SettingId) => {
         void vscode.commands.executeCommand("workbench.action.openSettings", setting);
@@ -118,8 +130,6 @@ export class LanternPanel {
       void this.onMessage(message);
     });
   }
-
-  private readonly session: GuideSession;
 
   private postState(state: UiState): void {
     LanternPanel.lastStates.set(this.key, state);
@@ -152,15 +162,40 @@ export class LanternPanel {
       }
       return;
     }
+    if (this.debug) {
+      if (message.type === "action" && message.action === "open-settings") {
+        void vscode.commands.executeCommand("workbench.action.openSettings", message.setting ?? "lantern.trailPath");
+      }
+      return;
+    }
     if (message.type === "action") {
       this.output.appendLine(`[action] ${message.action}${message.setting ? ` (${message.setting})` : ""}`);
-      if (this.debug) {
-        if (message.action === "open-settings") {
-          void vscode.commands.executeCommand("workbench.action.openSettings", message.setting ?? "lantern.trailPath");
-        }
-        return;
-      }
       await this.session.handleAction(message.action, message.setting);
+      return;
+    }
+    if (message.type === "choose-flow") {
+      this.output.appendLine(`[choose-flow] ${message.flowId}`);
+      await this.session.chooseFlow(message.flowId);
+      return;
+    }
+    if (message.type === "generate-goal") {
+      this.output.appendLine(`[generate-goal] ${message.goal.slice(0, 120)}`);
+      await this.session.generateFromGoal(message.goal);
+      return;
+    }
+    if (message.type === "regenerate") {
+      this.output.appendLine("[regenerate] proposals");
+      await this.session.regenerate();
+      return;
+    }
+    if (message.type === "resume-tour") {
+      this.output.appendLine(`[resume-tour] ${message.tourId}`);
+      await this.session.resumeTour(message.tourId);
+      return;
+    }
+    if (message.type === "select-stop") {
+      await this.session.selectStop(message.stopIndex);
+      return;
     }
   }
 }

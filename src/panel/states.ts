@@ -1,3 +1,4 @@
+import type { FlowProposal } from "../shared/schema";
 import type { ActionId, ErrorAction, ErrorClass, ErrorState, SettingId, UiState } from "../shared/messages";
 
 const OPEN_TRAIL_SETTINGS: ErrorAction = { id: "open-settings", label: "Open settings", setting: "lantern.trailPath" };
@@ -76,6 +77,23 @@ export function summarizeDetail(text: string, maxChars = 400): string {
   return summary.length > maxChars ? `${summary.slice(0, maxChars - 1)}…` : summary;
 }
 
+const SAMPLE_FLOWS: FlowProposal[] = [
+  {
+    id: "00000000-0000-4000-8000-000000000101",
+    title: "Save an expense",
+    goal: "From the entry point to the Expense model.",
+    startNodeId: "src/ui.ts#submitExpense",
+    startPath: "src/ui.ts",
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000102",
+    title: "The Expense model",
+    goal: "Where the data shape is declared.",
+    startNodeId: "src/model.ts#Expense",
+    startPath: "src/model.ts",
+  },
+];
+
 export function debugState(name: string | undefined): UiState | undefined {
   if (!name) return undefined;
   switch (name) {
@@ -85,6 +103,10 @@ export function debugState(name: string | undefined): UiState | undefined {
       return { kind: "indexing" };
     case "proposing":
       return { kind: "proposing" };
+    case "choosing":
+      return { kind: "choosing", flows: SAMPLE_FLOWS, recentTours: [] };
+    case "generating":
+      return { kind: "generating", flowTitle: "Save an expense" };
     case "error-trail-missing":
       return errorState("trail-missing");
     case "error-graph-missing":

@@ -81,6 +81,76 @@ const callersResultSchema = z
   .passthrough();
 export type CallersResult = z.infer<typeof callersResultSchema>;
 
+const trailMapDirSchema = z
+  .object({
+    path: z.string().optional(),
+    files: z.number().optional(),
+    symbols: z.number().optional(),
+    languages: z.array(z.string()).optional(),
+    hubs: z
+      .array(
+        z
+          .object({
+            name: z.string().optional(),
+            kind: z.string().optional(),
+            path: z.string().optional(),
+            span: z.string().optional(),
+            inDegree: z.number().optional(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+    isFile: z.boolean().optional(),
+  })
+  .passthrough();
+const trailMapSchema = z
+  .object({
+    totals: z
+      .object({
+        files: z.number().optional(),
+        symbols: z.number().optional(),
+        edges: z.number().optional(),
+        languages: z.array(z.string()).optional(),
+      })
+      .passthrough()
+      .optional(),
+    scopes: z
+      .array(
+        z
+          .object({
+            scope: z.string().optional(),
+            dirs: z.array(trailMapDirSchema).optional(),
+            dropped: z.number().optional(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+    hotspots: z.array(z.unknown()).optional(),
+  })
+  .passthrough();
+export type TrailMap = z.infer<typeof trailMapSchema>;
+
+const trailAskSchema = z
+  .object({
+    query: z.string(),
+    mode: z.string().optional(),
+    hits: z.array(
+      z
+        .object({
+          kind: z.string().optional(),
+          title: z.string().optional(),
+          pointer: z.string(),
+          snippet: z.string().optional(),
+          score: z.number().optional(),
+          scope: z.string().optional(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+export type TrailAskResult = z.infer<typeof trailAskSchema>;
+export type TrailAskHit = TrailAskResult["hits"][number];
+
 interface ProcessResult {
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -236,6 +306,50 @@ export class TrailAdapter {
 
   neighbors(nodeId: string, options?: NeighborOptions): SnapshotNeighbor[] {
     return neighbors(this.loadGraph().snapshot, nodeId, options);
+  }
+
+  async map(): Promise<TrailMap> {
+    const result = await this.run(["map", this.root, "--json", "--no-refresh"], 30_000);
+    if (result.code !== 0) {
+      throw new TrailError(
+        "unsupported-graph-layout",
+        "trail map failed",
+        summarizeDetail(result.stderr || result.stdout) || `exit code ${result.code ?? "unknown"}`,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch {
+      throw new TrailError("unsupported-graph-layout", "trail map did not return JSON", summarizeDetail(result.stdout));
+    }
+    const checked = trailMapSchema.safeParse(parsed);
+    if (!checked.success) {
+      throw new TrailError("unsupported-graph-layout", "trail map returned an unexpected shape");
+    }
+    return checked.data;
+  }
+
+  async ask(query: string, limit = 8): Promise<TrailAskResult> {
+    const result = await this.run(["ask", query, this.root, "--json", "--no-refresh", "-n", String(limit)], 30_000);
+    if (result.code !== 0) {
+      throw new TrailError(
+        "unsupported-graph-layout",
+        "trail ask failed",
+        summarizeDetail(result.stderr || result.stdout) || `exit code ${result.code ?? "unknown"}`,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch {
+      throw new TrailError("unsupported-graph-layout", "trail ask did not return JSON", summarizeDetail(result.stdout));
+    }
+    const checked = trailAskSchema.safeParse(parsed);
+    if (!checked.success) {
+      throw new TrailError("unsupported-graph-layout", "trail ask returned an unexpected shape");
+    }
+    return checked.data;
   }
 
   async callers(symbol: string, options: CallersOptions = {}): Promise<CallersResult> {

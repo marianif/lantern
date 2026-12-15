@@ -5,6 +5,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GuideSession, type TrailPort } from "../src/panel/guideSession";
 import type { SettingId, UiState } from "../src/shared/messages";
 import { TrailAdapter, TrailError } from "../src/trail/TrailAdapter";
+import {
+  AgentCancelledError,
+  AgentError,
+  type AgentEvent,
+  type AgentRunRequest,
+  type AgentRunner,
+} from "../src/agent/OpenCodeAdapter";
+import { LanternStore } from "../src/storage/store";
+import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
 
 type TrailStatusValue = { codeMap: { nodes: number; inSync: boolean } | null };
 
@@ -18,6 +27,10 @@ function makePort(options: {
       return options.status ?? { codeMap: null };
     },
     build: options.build ?? (async () => {}),
+    snapshot: () => ({ nodes: new Map(), edges: [], stamp: "test-stamp" }),
+    graphStamp: () => "test-stamp",
+    map: async () => ({}),
+    ask: async (query) => ({ query, hits: [] }),
   };
 }
 
@@ -141,5 +154,266 @@ exit 1
       fs.rmSync(binDir, { recursive: true, force: true });
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+describe("GuideSession M3 — proposals, tours, persistence", () => {
+  const fixture = loadFixtureGraph();
+  const m3TempDirs: string[] = [];
+  afterEach(() => {
+    for (const dir of m3TempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  class ScriptAgent implements AgentRunner {
+    calls: AgentRunRequest[] = [];
+    private index = 0;
+    constructor(private readonly steps: Array<{ text?: string; error?: Error; hang?: boolean }>) {}
+    async *run(req: AgentRunRequest): AsyncIterable<AgentEvent> {
+      this.calls.push(req);
+      const step = this.steps[this.index++];
+      if (!step) throw new Error(`No scripted response for call ${this.index}`);
+      if (step.hang) {
+        await new Promise<void>((_resolve, reject) => {
+          if (req.signal.aborted) reject(new AgentCancelledError());
+          else req.signal.addEventListener("abort", () => reject(new AgentCancelledError()), { once: true });
+        });
+        return;
+      }
+      if (step.error) throw step.error;
+      const sessionID = req.sessionId ?? "ses_guide";
+      yield { type: "step_start", sessionID };
+      if (step.text !== undefined) yield { type: "text", sessionID, text: step.text };
+      yield { type: "step_finish", sessionID };
+    }
+  }
+
+  function proposalsJson(): string {
+    return JSON.stringify({
+      flows: [
+        { title: "Save an expense", goal: "Follow submitExpense to the model.", startNodeId: "src/ui.ts#submitExpense" },
+        { title: "Report an expense", goal: "Format an expense.", startNodeId: "src/store.ts#reportExpense" },
+        { title: "The Expense model", goal: "Where the shape is declared.", startNodeId: "src/model.ts#Expense" },
+      ],
+    });
+  }
+
+  function tourJson(): string {
+    return JSON.stringify({
+      title: "How an expense is saved",
+      goal: "Follow an expense from submit to the model.",
+      stops: [
+        { nodeId: "src/ui.ts#submitExpense", title: "Entry", why: "Start here.", relationFromPrevious: null },
+        { nodeId: "src/store.ts#saveExpense", title: "Save", why: "It saves the expense.", relationFromPrevious: "calls" },
+        { nodeId: "src/model.ts#createExpense", title: "Create", why: "It creates the record.", relationFromPrevious: "calls" },
+      ],
+    });
+  }
+
+  function badTourJson(): string {
+    return JSON.stringify({
+      title: "How an expense is saved",
+      goal: "Follow an expense from submit to the model.",
+      stops: [
+        { nodeId: "src/ui.ts#submitExpense", title: "Entry", why: "Start here.", relationFromPrevious: null },
+        { nodeId: "src/store.ts#saveExpense", title: "Save", why: "It saves the expense.", relationFromPrevious: "calls" },
+        {
+          nodeId: "src/model.ts#createExpense",
+          title: "Create",
+          why: "It creates the record.",
+          relationFromPrevious: "calls",
+          question: { prompt: "Where do we go next?", options: ["a", "b"], correctIndex: 0, explanation: "x" },
+        },
+      ],
+    });
+  }
+
+  function genPort(): TrailPort {
+    return {
+      status: async () => ({ codeMap: { nodes: 10, inSync: true } }),
+      build: async () => {},
+      snapshot: () => fixture.snapshot,
+      graphStamp: () => fixture.stamp,
+      map: async () => ({}),
+      ask: async (query) => ({
+        query,
+        hits: [{ kind: "symbol", pointer: "src/ui.ts:L3-L6" }],
+      }),
+    };
+  }
+
+  function makeStore(): LanternStore {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "lantern-guide-store-"));
+    m3TempDirs.push(base);
+    return LanternStore.forRepo(base, FIXTURE_ROOT);
+  }
+
+  function genSession(agent: AgentRunner, store: LanternStore) {
+    const states: UiState[] = [];
+    const settings: SettingId[] = [];
+    const guide = new GuideSession({
+      root: FIXTURE_ROOT,
+      trail: genPort(),
+      agent,
+      store,
+      post: (state) => states.push(state),
+      openSettings: (setting) => settings.push(setting),
+    });
+    return { guide, states, settings, store };
+  }
+
+  function sectors(states: UiState[]): string[] {
+    return states.map((state) => {
+      if (state.kind === "error") return `error:${state.errorClass}`;
+      if (state.kind === "generating") return `generating:${state.flowTitle}`;
+      return state.kind;
+    });
+  }
+
+  it("goes checking → proposing → choosing, saves proposals and explains the flow cards", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }]);
+    const { guide, states } = genSession(agent, store);
+    await guide.start();
+    expect(sectors(states)).toEqual(["checking", "proposing", "choosing"]);
+    const choosing = states[states.length - 1];
+    expect(choosing.kind).toBe("choosing");
+    if (choosing.kind === "choosing") {
+      expect(choosing.flows).toHaveLength(3);
+      expect(choosing.flows[0]).toMatchObject({ title: "Save an expense", startPath: "src/ui.ts" });
+      expect(choosing.recentTours).toEqual([]);
+    }
+    expect(store.loadProposalSet(fixture.stamp)?.flows).toHaveLength(3);
+    expect(agent.calls).toHaveLength(1);
+  });
+
+  it("reuses the cached proposal set for the same graph stamp and regenerate bypasses it", async () => {
+    const store = makeStore();
+    const first = genSession(new ScriptAgent([{ text: proposalsJson() }]), store);
+    await first.guide.start();
+    const agent2 = new ScriptAgent([{ text: proposalsJson() }]);
+    const second = genSession(agent2, store);
+    await second.guide.start();
+    expect(sectors(second.states)).toEqual(["checking", "proposing", "choosing"]);
+    expect(agent2.calls).toHaveLength(0);
+    await second.guide.regenerate();
+    expect(agent2.calls).toHaveLength(1);
+    expect(sectors(second.states)).toEqual(["checking", "proposing", "choosing", "proposing", "choosing"]);
+  });
+
+  it("choose-flow → generating → touring, persists tour/current/progress, select-stop and resume work", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }, { text: tourJson() }]);
+    const { guide, states } = genSession(agent, store);
+    await guide.start();
+    const choosing = states[states.length - 1];
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(choosing.flows[0].id);
+    expect(sectors(states)).toEqual(["checking", "proposing", "choosing", "generating:Save an expense", "touring"]);
+    const touring = states[states.length - 1];
+    if (touring.kind !== "touring") throw new Error("expected touring");
+    expect(touring.tour.stops).toHaveLength(3);
+    expect(touring.currentStop).toBe(0);
+    expect(store.loadTour(touring.tour.id)).toEqual(touring.tour);
+    expect(store.getCurrentTourId()).toBe(touring.tour.id);
+    expect(store.loadTourProgress(touring.tour.id)).toEqual({ currentStop: 0, visited: [], answers: {} });
+
+    await guide.selectStop(1);
+    const afterSelect = states[states.length - 1];
+    expect(afterSelect).toMatchObject({ kind: "touring", currentStop: 1 });
+    expect(store.loadTourProgress(touring.tour.id)).toEqual({ currentStop: 1, visited: [1], answers: {} });
+
+    await guide.handleAction("choose-another-flow");
+    const back = states[states.length - 1];
+    expect(back.kind).toBe("choosing");
+    if (back.kind === "choosing") {
+      expect(back.recentTours).toHaveLength(1);
+      expect(back.recentTours[0]).toMatchObject({ id: touring.tour.id, currentStop: 1, stopCount: 3 });
+    }
+    await guide.resumeTour(touring.tour.id);
+    expect(states[states.length - 1]).toMatchObject({ kind: "touring", currentStop: 1 });
+    expect(store.getCurrentTourId()).toBe(touring.tour.id);
+  });
+
+  it("cancelling a hanging generation restores the choosing state without an error", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }, { hang: true }]);
+    const { guide, states } = genSession(agent, store);
+    await guide.start();
+    const choosing = states[states.length - 1];
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    const pending = guide.chooseFlow(choosing.flows[0].id);
+    await Promise.resolve();
+    expect(states[states.length - 1]).toMatchObject({ kind: "generating", flowTitle: "Save an expense" });
+    await guide.handleAction("cancel");
+    await pending;
+    expect(states[states.length - 1]).toEqual(choosing);
+    expect(sectors(states)).toEqual(["checking", "proposing", "choosing", "generating:Save an expense", "choosing"]);
+  });
+
+  it("shows tour-invalid after the repair retry and retry reruns the last tour request", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([
+      { text: proposalsJson() },
+      { text: badTourJson() },
+      { text: badTourJson() },
+      { text: tourJson() },
+    ]);
+    const { guide, states } = genSession(agent, store);
+    await guide.start();
+    const choosing = states[states.length - 1];
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(choosing.flows[0].id);
+    const errored = states[states.length - 1];
+    expect(errored.kind).toBe("error");
+    if (errored.kind === "error") {
+      expect(errored.errorClass).toBe("tour-invalid");
+      expect(errored.actions.map((a) => a.id)).toEqual(["retry", "choose-another-flow"]);
+      expect(errored.detail).toContain("V8");
+    }
+    expect(agent.calls).toHaveLength(3);
+    await guide.handleAction("retry");
+    expect(states[states.length - 1]).toMatchObject({ kind: "touring", currentStop: 0 });
+    expect(agent.calls).toHaveLength(4);
+    expect(agent.calls[3].sessionId).toBeUndefined();
+  });
+
+  it("maps agent-timeout to its surface and describe-goal shows the free-text choosing state", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([
+      { text: proposalsJson() },
+      { error: new AgentError("agent-timeout", "OpenCode timed out") },
+    ]);
+    const { guide, states } = genSession(agent, store);
+    await guide.start();
+    const choosing = states[states.length - 1];
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(choosing.flows[0].id);
+    const errored = states[states.length - 1];
+    expect(errored).toMatchObject({ kind: "error", errorClass: "agent-timeout" });
+
+    const failing = new ScriptAgent([{ text: "no json" }, { text: "still no json" }]);
+    const second = genSession(failing, makeStore());
+    await second.guide.start();
+    const secondError = second.states[second.states.length - 1];
+    expect(secondError).toMatchObject({ kind: "error", errorClass: "agent-nonjson" });
+    if (secondError.kind !== "error") throw new Error("expected error");
+    await second.guide.handleAction(secondError.actions.find((a) => a.id === "retry")?.id ?? "retry");
+    // Script exhausted: retry goes to error, still a valid surface, not a crash.
+    expect(second.states[second.states.length - 1].kind).toBe("error");
+  });
+
+  it("no-proposals offers describe-goal which returns to choosing with the free-text form", async () => {
+    const invalid = JSON.stringify({
+      flows: [{ title: "One", goal: "Too few.", startNodeId: "src/ui.ts#submitExpense" }],
+    });
+    const failing = new ScriptAgent([{ text: invalid }, { text: invalid }]);
+    const { guide, states } = genSession(failing, makeStore());
+    await guide.start();
+    const errored = states[states.length - 1];
+    expect(errored).toMatchObject({ kind: "error", errorClass: "no-proposals" });
+    if (errored.kind !== "error") throw new Error("expected error");
+    expect(errored.actions.map((a) => a.id)).toEqual(["retry", "describe-goal"]);
+    await guide.handleAction("describe-goal");
+    const after = states[states.length - 1];
+    expect(after).toMatchObject({ kind: "choosing", flows: [], recentTours: [] });
   });
 });

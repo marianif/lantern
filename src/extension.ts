@@ -2,11 +2,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { LanternPanel } from "./panel/LanternPanel";
-import type { ActionId, SettingId, UiState } from "./shared/messages";
+import type { ActionId, SettingId, UiState, WebviewToHostMessage } from "./shared/messages";
 
 export interface LanternApi {
   getStates(): Record<string, UiState>;
   dispatchAction(root: string | null, action: ActionId, setting?: SettingId): Promise<void>;
+  dispatchMessage(root: string | null, message: WebviewToHostMessage): Promise<void>;
 }
 
 function hasTrailMarker(root: string): boolean {
@@ -20,7 +21,7 @@ interface FolderItem extends vscode.QuickPickItem {
 export function activate(context: vscode.ExtensionContext): LanternApi {
   const output = vscode.window.createOutputChannel("Lantern");
   context.subscriptions.push(output);
-  output.appendLine("[activate] Lantern M1 shell");
+  output.appendLine("[activate] Lantern");
 
   const openCommand = vscode.commands.registerCommand("lantern.open", async () => {
     const folders = vscode.workspace.workspaceFolders ?? [];
@@ -49,6 +50,7 @@ export function activate(context: vscode.ExtensionContext): LanternApi {
   return {
     getStates: () => LanternPanel.getStates(),
     dispatchAction: (root, action, setting) => LanternPanel.dispatchAction(root, action, setting),
+    dispatchMessage: (root, message) => LanternPanel.dispatchMessage(root, message),
   };
 }
 

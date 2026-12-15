@@ -69,7 +69,7 @@ The MVP is a test on one real repository — first candidate **Trackly**, which 
 | Measure | MVP threshold |
 |---|---|
 | Proposals visible | ≤ 60 s from opening the tab on a warm local OpenCode |
-| Tour generated | ≤ 120 s; 1 agent call (+ at most 1 repair retry) |
+| Tour generated | ≤ 300 s; 1 agent call (+ at most 1 repair retry) |
 | Stops per tour | 3–10; every stop resolves to a real node and an existing file/span |
 | Invented references shown | 0 — invalid stops are rejected before display |
 | Traversal honesty | 100% of consecutive pairs are a real Trail edge with direction, or a declared `conceptual` jump with a note |

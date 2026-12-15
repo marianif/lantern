@@ -209,3 +209,337 @@ body {
     width: 100%;
   }
 }
+
+.ghost-button {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.ghost-button:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.ghost-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.choosing-state {
+  display: flex;
+  justify-content: center;
+  padding-top: 40px;
+  padding-bottom: 40px;
+}
+
+.choosing-inner {
+  width: 100%;
+  max-width: 720px;
+}
+
+.choosing-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.flow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flow-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+  background: var(--vscode-sideBar-background);
+  color: var(--vscode-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-card:hover {
+  border-color: var(--vscode-focusBorder);
+}
+
+.flow-card:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.flow-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.flow-goal {
+  color: var(--vscode-descriptionForeground);
+}
+
+.flow-start {
+  margin-top: 4px;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+}
+
+.goal-form {
+  margin-top: 22px;
+}
+
+.goal-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.goal-row {
+  display: flex;
+  gap: 8px;
+}
+
+.goal-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.goal-input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.goal-input:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.action-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.resume-section {
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+.resume-heading {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.resume-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resume-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+}
+
+.resume-text {
+  min-width: 0;
+}
+
+.resume-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.resume-meta {
+  margin: 2px 0 0;
+  color: var(--vscode-descriptionForeground);
+}
+
+.generating-flow {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  max-width: 520px;
+}
+
+.lantern-touring {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.tour-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.tour-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tour-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tour-progress {
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+}
+
+.timeline-nav {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  overflow-x: auto;
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: max-content;
+}
+
+.timeline-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timeline-entry + .timeline-entry::before {
+  content: "";
+  display: block;
+  width: 24px;
+  height: 1px;
+  background: var(--vscode-panel-border);
+}
+
+.timeline-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.timeline-item:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.timeline-item:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.timeline-item.current {
+  color: var(--vscode-foreground);
+  font-weight: 600;
+  border-color: var(--vscode-focusBorder);
+}
+
+.timeline-item.visited {
+  color: var(--vscode-foreground);
+}
+
+.timeline-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--vscode-descriptionForeground);
+  flex: none;
+}
+
+.timeline-item.current .timeline-dot,
+.timeline-item.visited .timeline-dot {
+  border-color: var(--vscode-focusBorder);
+}
+
+.timeline-item.current .timeline-dot {
+  background: var(--vscode-focusBorder);
+  box-shadow: 0 0 0 2px var(--vscode-focusBorder);
+}
+
+.timeline-text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tour-stop-summary {
+  max-width: 720px;
+  padding: 20px 16px;
+}
+
+.stop-kicker {
+  margin: 0 0 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.stop-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.stop-why {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
+.stop-location {
+  margin: 10px 0 0;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+}

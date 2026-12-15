@@ -62,6 +62,8 @@ describe("debugState", () => {
     expect(debugState("checking")).toEqual({ kind: "checking" });
     expect(debugState("indexing")).toEqual({ kind: "indexing" });
     expect(debugState("proposing")).toEqual({ kind: "proposing" });
+    expect(debugState("choosing")).toMatchObject({ kind: "choosing", recentTours: [] });
+    expect(debugState("generating")).toEqual({ kind: "generating", flowTitle: "Save an expense" });
     expect(debugState("error-graph-missing")?.kind).toBe("error");
     expect(debugState("error-build-failed")).toMatchObject({
       kind: "error",

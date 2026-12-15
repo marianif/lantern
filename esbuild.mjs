@@ -9,6 +9,7 @@ const options = {
   target: "node20",
   outfile: "dist/extension.js",
   external: ["vscode"],
+  loader: { ".md": "text" },
   sourcemap: true,
   logLevel: "info",
 };

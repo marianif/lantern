@@ -2,7 +2,7 @@
 
 > **Answers:** how Lantern talks to Trail (graph engine) and to the local OpenCode agent; what goes into context and prompts; how outputs are validated; transport, timeouts, failure handling.
 > **Does not answer:** data shapes (`docs/02-model.md`), states and UI (`docs/01-flow.md`, `docs/03-editor.md`), build steps (`docs/05-build.md`).
-> **Backed by:** `src/trail/*` (TrailAdapter, graph, shell), `src/agent/*` + `src/agent/prompts/*.md` (M3–M4). Facts marked **verified in M0** come from `specs/0001-m0-spike.md` and `spikes/m0/`.
+> **Backed by:** `src/trail/*` (TrailAdapter, graph, shell), `src/agent/*` + `src/agent/prompts/*.md`, `src/tours/generate.ts`. Facts marked **verified in M0** come from `specs/0001-m0-spike.md` and `spikes/m0/`.
 
 ## TrailAdapter
 
@@ -54,12 +54,13 @@
       sessionId?: string;
       title?: string;
       signal: AbortSignal;
+      timeoutMs?: number; // defaults to ASK_TIMEOUT_MS; generation passes the proposal/tour timeout
     }): AsyncIterable<AgentEvent>;
   }
   ```
   The raw CLI event shape is parsed inside the adapter; the webview never sees raw CLI objects.
 - **Text assembly:** concatenate all `text` events in order, then extract JSON for generation calls or render the whole string for ask calls. JSON extraction ignores `tool_use` / `step_*` events.
-- **Timeouts and cancel:** proposals 60 s, tour 120 s, ask 120 s total (constants in `src/agent/config.ts`). `AbortSignal` kills the child process (SIGTERM). Transport errors are not retried automatically (the UI offers `Retry`); JSON/validation failures get exactly **one** repair retry in the same session. Observed latency on the student's warm local OpenCode is recorded in `specs/0001-m0-spike.md` (M0): seconds for tiny prompts, tens of seconds for proposal/tour-sized prompts, with high run-to-run variance.
+- **Timeouts and cancel:** proposals 60 s, tour 300 s, ask 120 s total (constants in `src/agent/config.ts`). The tour timeout was raised from 120 s in M3: a tool-heavy tour on Trackly took 177.7 s before returning a valid draft (`specs/0004-m3-agent-tour.md`, Findings). `AbortSignal` kills the child process (SIGTERM). Transport errors are not retried automatically (the UI offers `Retry`); JSON/validation failures get exactly **one** repair retry in the same session. Observed latency on the student's warm local OpenCode is recorded in `specs/0001-m0-spike.md` (M0) and `specs/0004-m3-agent-tour.md` (M3): seconds for tiny prompts, tens to hundreds of seconds for proposal/tour-sized prompts, with high run-to-run variance and tool-call loops.
 - **JSON extraction:** trim; strip a leading/trailing code fence if present; take the first balanced top-level JSON object; parse; zod-validate. On failure, send the repair prompt with the validation error codes and the previous output; ask for corrected JSON only. Still invalid → `agent-nonjson` or `tour-invalid`.
 
 ## Context builders

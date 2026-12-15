@@ -32,7 +32,7 @@ If a fact changes, update its owning document; the others link to it, never copy
 
 ## Current state
 
-M0 spike, M1 extension shell and M2 graph + validation are complete and verified (`specs/0001-m0-spike.md` … `specs/0003-m2-graph-validation.md`). The extension lives under `src/` + `webview/` (`npm run build`, `npm test`, `npm run typecheck`); schema is `src/shared/schema.ts`, graph in `src/trail/graph.ts`, validator in `src/tours/validate.ts`, storage in `src/storage/store.ts`; `spikes/m0/` is throwaway and nothing in `src/` may import it. Next step: write spec `0004-m3-agent-tour.md` (currently pending in `specs/README.md`) and implement M3.
+M0 spike, M1 extension shell, M2 graph + validation and M3 agent + tour are complete and verified (`specs/0001-m0-spike.md` … `specs/0004-m3-agent-tour.md`). The extension lives under `src/` + `webview/` (`npm run build`, `npm test`, `npm run typecheck`); schema is `src/shared/schema.ts`, graph in `src/trail/graph.ts`, validator in `src/tours/validate.ts`, generation in `src/tours/generate.ts`, agent in `src/agent/`, storage in `src/storage/store.ts`; `spikes/m0/` is throwaway and nothing in `src/` may import it. Next step: write spec `0005-m4-walk-ask.md` (currently pending in `specs/README.md`) and implement M4.
 
 ## Conventions
 

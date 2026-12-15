@@ -119,3 +119,39 @@ JSON
     expect(args).toEqual(["callers", "submitExpense", root, "--json", "--no-refresh", "--direction", "out", "--depth", "2", "--in", "src"]);
   });
 });
+describe("TrailAdapter map and ask wrappers", () => {
+  it("runs trail map/ask with --json --no-refresh and validates shapes", async () => {
+    const root = tempDir("lantern-mapask-root-");
+    const binDir = tempDir("lantern-mapask-bin-");
+    const binary = path.join(binDir, "trail");
+    fs.writeFileSync(
+      binary,
+      `#!/bin/sh
+if [ "$1" = "map" ]; then
+  cat <<'JSON'
+{"totals":{"files":3,"symbols":7,"edges":16,"languages":["typescript"]},"scopes":[{"scope":"src","dirs":[{"path":"src","files":3,"symbols":7,"hubs":[{"name":"submitExpense","kind":"function","path":"src/ui.ts","span":"L3-L6","inDegree":0}]}]}],"hotspots":[]}
+JSON
+  exit 0
+fi
+if [ "$1" = "ask" ]; then
+  printf '%s\\n' "$@" > "$3/.ask-args"
+  cat <<'JSON'
+{"query":"how","mode":"lexical","hits":[{"kind":"symbol","title":"submitExpense","pointer":"src/ui.ts:L3-L6","snippet":"function submitExpense","score":0.9,"scope":""}]}
+JSON
+  exit 0
+fi
+exit 9
+`,
+    );
+    fs.chmodSync(binary, 0o755);
+    const trail = adapter(root, binary);
+    const map = await trail.map();
+    expect(map.totals).toMatchObject({ files: 3, symbols: 7, edges: 16 });
+    expect(map.scopes?.[0]?.dirs?.[0]?.hubs?.[0]?.name).toBe("submitExpense");
+    const ask = await trail.ask("how", 5);
+    expect(ask.query).toBe("how");
+    expect(ask.hits[0]).toMatchObject({ pointer: "src/ui.ts:L3-L6", title: "submitExpense" });
+    const args = fs.readFileSync(path.join(root, ".ask-args"), "utf8").trim().split("\n");
+    expect(args).toEqual(["ask", "how", root, "--json", "--no-refresh", "-n", "5"]);
+  });
+});

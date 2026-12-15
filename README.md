@@ -2,7 +2,7 @@
 
 A VS Code extension that teaches a student to read a real codebase by walking it: Trail maps the code, a local OpenCode agent plans a guided route, and a dedicated editor tab shows the route stop by stop next to the real code.
 
-**Status:** MVP specification; M0 spike, M1 extension shell and M2 graph + validation verified (2026-12-15). M3–M4 pending.
+**Status:** MVP specification; M0 spike, M1 extension shell, M2 graph + validation and M3 agent + tour verified (2026-12-15). M4 pending.
 
 ## Map
 
@@ -16,6 +16,7 @@ A VS Code extension that teaches a student to read a real codebase by walking it
 - [specs/0001-m0-spike.md](specs/0001-m0-spike.md) — verified M0 spike: findings, evidence, doc corrections.
 - [specs/0002-m1-extension-shell.md](specs/0002-m1-extension-shell.md) — verified M1 shell: scaffold, F0 through Trail, state surfaces, host smoke.
 - [specs/0003-m2-graph-validation.md](specs/0003-m2-graph-validation.md) — verified M2: graph snapshot/stamp/neighbors, schemas, validator V1–V12, storage.
+- [specs/0004-m3-agent-tour.md](specs/0004-m3-agent-tour.md) — verified M3: OpenCode adapter, contexts/prompts, generation with repair, choosing/generating/timeline, real Trackly run.
 - [AGENTS.md](AGENTS.md) — notes for agents working in this repo.
 
 ## Rules

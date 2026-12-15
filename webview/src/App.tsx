@@ -21,10 +21,24 @@ export function App() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  const post = (message: WebviewToHostMessage) => vscode.postMessage(message);
   const handleAction = (action: ErrorAction) => {
-    const message: WebviewToHostMessage = { type: "action", action: action.id, setting: action.setting };
-    vscode.postMessage(message);
+    post({ type: "action", action: action.id, ...(action.setting ? { setting: action.setting } : {}) });
   };
 
-  return <div className="lantern-root">{state ? <StateView state={state} onAction={handleAction} /> : null}</div>;
+  return (
+    <div className="lantern-root">
+      {state ? (
+        <StateView
+          state={state}
+          onAction={handleAction}
+          onChooseFlow={(flowId) => post({ type: "choose-flow", flowId })}
+          onGenerateGoal={(goal) => post({ type: "generate-goal", goal })}
+          onRegenerate={() => post({ type: "regenerate" })}
+          onResumeTour={(tourId) => post({ type: "resume-tour", tourId })}
+          onSelectStop={(stopIndex) => post({ type: "select-stop", stopIndex })}
+        />
+      ) : null}
+    </div>
+  );
 }
