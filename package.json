@@ -5,6 +5,28 @@
   "version": "0.0.1",
   "publisher": "local",
   "private": true,
+  "author": "Marianif",
+  "license": "MIT",
+  "keywords": [
+    "vscode-extension",
+    "vscode",
+    "code-reading",
+    "codebase-navigation",
+    "software-architecture",
+    "learning",
+    "education",
+    "trail",
+    "opencode",
+    "ai"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/marianif/lantern.git"
+  },
+  "homepage": "https://github.com/marianif/lantern#readme",
+  "bugs": {
+    "url": "https://github.com/marianif/lantern/issues"
+  },
   "engines": {
     "vscode": "^1.150.0"
   },

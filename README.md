@@ -1,28 +1,143 @@
 # Lantern
 
-A VS Code extension that teaches a student to read a real codebase by walking it: Trail maps the code, a local OpenCode agent plans a guided route, and a dedicated editor tab shows the route stop by stop next to the real code.
+**Learn to read a real codebase by walking it.** Lantern is a VS Code extension that turns a repository's code map into a guided tour: Trail provides the graph, a local OpenCode agent plans the route, and a dedicated editor tab shows one stop at a time next to the real code.
 
-**Status:** MVP implementation complete — M0 through M4 verified (2026-12-15). The manual MVP test on Trackly is next.
+Built for students who already know syntax but have never held a large implementation in their head — and for the AI-native generation asking *why learn to code if the agent writes it?*
 
-## Map
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly). Expect a local OpenCode model and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
-- [PRODUCT.md](PRODUCT.md) — what it is, why, for whom, MVP scope, principles, metrics, risks.
-- [docs/01-flow.md](docs/01-flow.md) — flows F0–F6, tab states, errors.
-- [docs/02-model.md](docs/02-model.md) — Tour/Stop contract, validation rules, storage.
-- [docs/03-editor.md](docs/03-editor.md) — the dedicated editor tab: layout, behavior, UI copy.
-- [docs/04-agent.md](docs/04-agent.md) — Trail and OpenCode adapters, context budgets, prompts, validation pipeline.
-- [docs/05-build.md](docs/05-build.md) — stack, repo layout, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — the lean spec-driven workflow: index, rules, coverage map (specs are work, not truth).
-- [specs/0001-m0-spike.md](specs/0001-m0-spike.md) — verified M0 spike: findings, evidence, doc corrections.
-- [specs/0002-m1-extension-shell.md](specs/0002-m1-extension-shell.md) — verified M1 shell: scaffold, F0 through Trail, state surfaces, host smoke.
-- [specs/0003-m2-graph-validation.md](specs/0003-m2-graph-validation.md) — verified M2: graph snapshot/stamp/neighbors, schemas, validator V1–V12, storage.
-- [specs/0004-m3-agent-tour.md](specs/0004-m3-agent-tour.md) — verified M3: OpenCode adapter, contexts/prompts, generation with repair, choosing/generating/timeline, real Trackly run.
-- [specs/0005-m4-walk-ask.md](specs/0005-m4-walk-ask.md) — verified M4: code pane, guide pane, questions, ask, finish, stale banner, host smoke.
-- [AGENTS.md](AGENTS.md) — notes for agents working in this repo.
+## What it does
 
-## Rules
+- **Guided path proposals** — reads the repository's Trail graph and asks the local OpenCode agent for 3–5 real flows (for example *Save a new expense through the store*). You can also describe a goal in your own words.
+- **Validated tours** — the agent plans 3–10 stops; every stop is resolved to a real node, file and line span. Relations are checked against the graph (`calls`, `called_by`, `references`, `referenced_by`, or an explicit `conceptual jump` with a note). Invalid drafts get one repair retry.
+- **A dedicated editor tab** — timeline, read-only code pane with Shiki highlighting and the exact span highlighted, and a guide pane with *Why we are here*, *Where we came from*, *Who calls it* / *What it calls*.
+- **Questions before the reveal** — before moving to the next stop you answer *Where do we go next?*, get immediate feedback and the explanation, or skip. Answers and visited stops are persisted.
+- **Ask OpenCode about the current stop** — answers are grounded in the current stop's code and graph context, rendered as sanitized Markdown, and `path:line` references open the native editor.
+- **Open in file** — jumps to the real file with the stop span selected, keeping the Lantern tab open beside it.
+- **Stale detection** — if the graph or the code changed after a tour was generated, a banner offers *Regenerate tour* or *Ignore*.
+- **Local first** — Trail runs locally, OpenCode runs locally with your configuration, and tours/progress live in VS Code's extension storage. Nothing is sent to a Lantern service.
 
-- **One fact, one file.** If a fact changes, it changes in its owning document; the others link to it.
-- **Everything is in English.** Code, docs, UI copy, prompts, schema content and agent output are English. The only place Italian appears is the live conversation between the author and the agent.
-- **`docs/` is truth, `specs/` is work.** A spec is one vertical slice of work, links the truth it implements and never restates it; durable facts are folded back into `docs/` before a spec closes. Workflow and index: [specs/README.md](specs/README.md).
-- Machine contracts live in code once implementation starts (`src/shared/schema.ts`); until then `docs/02-model.md` is the contract.
+## How it works
+
+```
+Trail graph  ──►  TrailAdapter  ──►  context builders  ──►  OpenCodeAdapter (local `opencode run --format json`)
+                                                                      │
+                                                                      ▼
+                                                  validate V1–V12 + one repair retry
+                                                                      │
+                                                                      ▼
+                                       Lantern tab (editor webview)  ◄──  LanternStore (global storage)
+```
+
+- `docs/04-agent.md` holds the Trail and OpenCode integration details, context budgets, prompts and validation pipeline.
+- `docs/02-model.md` is the Tour/Stop contract, validation rules V1–V12 and storage layout.
+
+## Requirements
+
+| Requirement | Notes |
+|---|---|
+| macOS | Tested on macOS with VS Code desktop; other platforms are not verified yet. |
+| VS Code | `^1.150.0` (desktop, not web). |
+| Node.js + npm | Node 24 (tested with `v24.21.0`). |
+| [Trail](https://github.com/trailhq/Trail-Code) CLI | Tested with Trail 0.30.5. Must be reachable from your login-shell `PATH`, or set `lantern.trailPath`. The target repo needs a Trail code map (`.trail/cache/.graph/wiring.json` or `graft/.graph/wiring.json`); the tab can run *Build with Trail* if it is missing. |
+| OpenCode CLI | Tested with OpenCode 2.4.3 and a configured local model. Must be on your login-shell `PATH`, or set `lantern.opencodePath`. Uses your OpenCode configuration; no API key lives in Lantern. |
+
+## Development setup
+
+```bash
+git clone https://github.com/marianif/lantern.git
+cd lantern
+npm install
+npm run build
+```
+
+Then either:
+
+1. **VS Code Extension Development Host (recommended):** open the `lantern` folder in VS Code, press **F5** (*Run Extension*), and in the new window open the repository you want to read. Run **`Lantern: Open guide`** from the Command Palette.
+2. **From a terminal on macOS:**
+   ```bash
+   "/Applications/Visual Studio Code.app/Contents/MacOS/Code" \
+     --extensionDevelopmentPath="$PWD" \
+     --disable-extensions \
+     "/path/to/your/repository"
+   ```
+   Then run **`Lantern: Open guide`** from the Command Palette.
+
+The F5 launch task runs `npm run build` first.
+
+## Usage
+
+1. Open a repository that has a Trail code map and run **`Lantern: Open guide`**.
+2. Lantern checks the map, then asks OpenCode for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop.
+3. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works.
+4. Walk the timeline:
+   - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
+   - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, and the ask composer.
+   - **Ask OpenCode:** press Enter or `Cmd/Ctrl+Enter` to send, `Shift+Enter` for a newline, `Stop` to cancel a pending request.
+   - **Footer:** `Back` / `Next` (`Finish tour` on the last stop); `Alt+Left` / `Alt+Right` also move between stops when focus is outside an input.
+5. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file`.
+
+### Settings
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `lantern.trailPath` | `trail` | Path or name of the Trail CLI binary. |
+| `lantern.opencodePath` | `opencode` | Path or name of the OpenCode CLI binary. |
+| `lantern.opencodeModel` | `""` | Model id passed to `opencode --model`; empty uses OpenCode's configured default. |
+
+Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work even when VS Code is launched from the Dock.
+
+## Architecture
+
+```
+.
+├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
+├── docs/                   sources of truth (flow, model, editor tab, agent, build plan)
+├── specs/                  lean spec-driven work log, one file per milestone (M0–M4, all verified)
+├── src/
+│   ├── extension.ts        activation, command, workspace folder picker
+│   ├── panel/              webview panel, GuideSession state machine, error/copy mapping
+│   ├── trail/              Trail CLI adapter, graph snapshot/stamp/neighbors, shell PATH
+│   ├── agent/              OpenCode adapter, JSON extraction, context builders, prompt files
+│   ├── tours/              generator with one repair retry, validator V1–V12
+│   ├── storage/            repo key + JSON store in VS Code global storage
+│   └── shared/             message and zod schema contracts
+├── webview/                Vite + React webview: state surfaces, code pane (Shiki), tour surface
+├── tests/                  vitest unit/SSR suites + Extension Development Host smoke runner
+└── spikes/m0/              M0 feasibility probe scripts and small evidence samples
+```
+
+Design documents:
+
+- [PRODUCT.md](PRODUCT.md) — why Lantern exists, who it is for, what v1 does and does not do.
+- [docs/01-flow.md](docs/01-flow.md) — flows F0–F6, tab states, error copy.
+- [docs/02-model.md](docs/02-model.md) — Tour/Stop contract, validation V1–V12, storage.
+- [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
+- [docs/04-agent.md](docs/04-agent.md) — Trail/OpenCode adapters, context budgets, prompts, failure classes.
+- [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M4 work log.
+
+## Testing
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage, OpenCode adapter with fake CLI streams, context builders, generation repair loops, GuideSession state, SSR rendering of every surface, Markdown sanitization and Shiki highlighting.
+
+`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0005` Findings for the commands and observed results).
+
+## Known limitations (MVP)
+
+- Only macOS + VS Code desktop has been exercised.
+- OpenCode `--format json` delivers each text part whole (no token streaming), and the default OpenCode profile may use tools while planning; expect tour generation to take anywhere from tens of seconds to a few minutes with a local model. The tour timeout is 300 seconds.
+- A tour needs a Trail code map; the graph is read from known Trail graph locations and resolved at generation time.
+- Ask conversations stay in memory for the tab session and are not persisted.
+- No `.vsix` packaging script yet; run from source via the Extension Development Host.
+- Deferred features are listed in [docs/05-build.md](docs/05-build.md).
+
+## License
+
+[MIT](LICENSE) © Marianif. Trail and OpenCode are separate projects with their own licenses.
