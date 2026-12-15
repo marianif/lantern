@@ -12,10 +12,13 @@ A VS Code extension that teaches a student to read a real codebase by walking it
 - [docs/03-editor.md](docs/03-editor.md) — the dedicated editor tab: layout, behavior, UI copy.
 - [docs/04-agent.md](docs/04-agent.md) — Trail and OpenCode adapters, context budgets, prompts, validation pipeline.
 - [docs/05-build.md](docs/05-build.md) — stack, repo layout, manifest, milestones, acceptance checklist, deferred work.
+- [specs/README.md](specs/README.md) — the lean spec-driven workflow: index, rules, coverage map (specs are work, not truth).
+- [specs/0001-m0-spike.md](specs/0001-m0-spike.md) — active spec: M0 spike.
 - [AGENTS.md](AGENTS.md) — notes for agents working in this repo.
 
 ## Rules
 
 - **One fact, one file.** If a fact changes, it changes in its owning document; the others link to it.
 - **Everything is in English.** Code, docs, UI copy, prompts, schema content and agent output are English. The only place Italian appears is the live conversation between the author and the agent.
+- **`docs/` is truth, `specs/` is work.** A spec is one vertical slice of work, links the truth it implements and never restates it; durable facts are folded back into `docs/` before a spec closes. Workflow and index: [specs/README.md](specs/README.md).
 - Machine contracts live in code once implementation starts (`src/shared/schema.ts`); until then `docs/02-model.md` is the contract.

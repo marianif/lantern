@@ -69,6 +69,8 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 
 ## Milestones
 
+Each milestone runs through a spec in `specs/` (workflow, index and coverage map: `specs/README.md`).
+
 **M0 — Spike (timeboxed).** On Trackly (Trail graph already present: 3,369 nodes, 6,047 edges):
 - (a) run `opencode run --format json` with a self-contained JSON-only prompt; confirm streaming events, session id, prompt delivery, no tool-permission block, and latency on the student's default model;
 - (b) load `wiring.json` with a throwaway script, resolve one real flow (e.g. how an expense is created/saved) into 3–10 validated stops;

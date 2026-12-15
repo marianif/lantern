@@ -4,7 +4,6 @@
 
 **Everything we create is English.** Identifiers, file and folder names, comments, docstrings, schema keys, JSON fields, enum values, test names, commands, commit messages, product documentation, UI copy, error messages, prompt instructions and agent-generated student content. There is no Italian in the repository: the only Italian is the live conversation between the author and the agent.
 
-If a term is unclear, pick the plain English word; never leave an Italian placeholder "for later".
 
 ## Reading the docs
 
@@ -18,8 +17,18 @@ One fact, one file:
 | editor tab layout and UI copy | `docs/03-editor.md` |
 | Trail/OpenCode adapters, context, prompts, validation pipeline | `docs/04-agent.md` |
 | stack, repo layout, manifest, milestones, acceptance | `docs/05-build.md` |
+| specs: workflow, index, coverage, active slice | `specs/README.md` |
 
 If a fact changes, update its owning document; the others link to it, never copy it.
+
+## Spec-driven work (lean)
+
+- **`docs/` is truth, `specs/` is work.** Read `specs/README.md` for the rules, index and coverage map; start from the active spec.
+- One spec per increment, written when the increment starts; later milestones are `pending` rows in the index only. Only one spec is `approved` or `doing` at a time.
+- Specs link truth (`Covers`) and never restate it. Contract deltas and approach live in the spec; tasks are checked off while working; `Findings` is append-only.
+- Before closing a spec, fold every durable fact into the owning doc in the same commit, set the spec `verified`, update the index/coverage. A verified spec is frozen history.
+- Hard-to-reverse choices go to `docs/adr/NNNN-slug.md`; nothing else needs an ADR.
+- Everything in specs is English, like the rest of the repository.
 
 ## Current state
 
