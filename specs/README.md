@@ -24,11 +24,12 @@
 | [0004-m3-agent-tour.md](0004-m3-agent-tour.md) | verified | M3 | `01-flow.md` F1–F2, F6 cache; `04-agent.md` context, prompts, validation pipeline; `05-build.md` M3 |
 | [0005-m4-walk-ask.md](0005-m4-walk-ask.md) | verified | M4 | `01-flow.md` F3–F6, Errors; `03-editor.md` touring; `05-build.md` M4, acceptance checklist |
 | [0006-m5-model-selection.md](0006-m5-model-selection.md) | verified | M5 | `01-flow.md` F7, F4, Errors; `03-editor.md` header/choosing, UI copy; `04-agent.md` model catalog; `05-build.md` M5 |
-| 0007-m6-agent-backends | pending | M6 | `04-agent.md` agent backends; `01-flow.md` model/backend selection |
-| 0008-m7-flow-map | pending | M7 | `03-editor.md` flow map; `01-flow.md` F3 |
-| 0009-m8-editor-practice | pending | M8 | `03-editor.md` practice; `01-flow.md` F3 |
-| 0010-m9-learning-paths | pending | M9 | `01-flow.md` F8; `02-model.md` learning path |
-| 0011-m10-teach-back | pending | M10 | `01-flow.md` F5/F9; `02-model.md` teach-back |
+| [0007-m6-agent-backends.md](0007-m6-agent-backends.md) | verified | M6 | `01-flow.md` F4, F7, Errors; `02-model.md` agentSession; `03-editor.md` guide indicator; `04-agent.md` backends + Codex; `05-build.md` M6 |
+| 0008-m6b-claude-gemini-backends | pending | M6b | `04-agent.md` Claude Code / Gemini CLI adapters after real-CLI spikes |
+| 0009-m7-flow-map | pending | M7 | `03-editor.md` flow map; `01-flow.md` F3 |
+| 0010-m8-editor-practice | pending | M8 | `03-editor.md` practice; `01-flow.md` F3 |
+| 0011-m9-learning-paths | pending | M9 | `01-flow.md` F8; `02-model.md` learning path |
+| 0012-m10-teach-back | pending | M10 | `01-flow.md` F5/F9; `02-model.md` teach-back |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -39,26 +40,29 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `01-flow.md` F0 | 0002 |
 | `01-flow.md` F1–F2 | 0003 (validation), 0004 (generation) |
 | `01-flow.md` F3–F5 | 0005 |
-| `01-flow.md` F4 ask copy, Errors guide copy/actions | 0005, 0006 |
+| `01-flow.md` F4 ask copy, Errors guide copy/actions | 0005, 0006, 0007 |
 | `01-flow.md` F6 | 0004, 0005 |
-| `01-flow.md` F7 | 0006 |
-| `01-flow.md` Errors | 0002, 0004, 0005, 0006 |
+| `01-flow.md` F7 | 0006, 0007 |
+| `01-flow.md` Errors | 0002, 0004, 0005, 0006, 0007 |
 | `02-model.md` entities and rules V1–V12 | 0003 |
-| `02-model.md` Storage | 0003, 0004, 0005 |
+| `02-model.md` Tour.agentSession migration, Storage | 0003, 0004, 0005, 0007 |
 | `02-model.md` Graph facts | 0001, 0003 |
-| `03-editor.md` shell, choosing, generating, errors | 0002, 0004, 0006 |
-| `03-editor.md` touring panes, question, ask, finish | 0005, 0006 |
-| `03-editor.md` guide model indicator, UI copy | 0006 |
-| `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004 |
-| `04-agent.md` model catalog, neutral guide copy | 0006 |
-| `04-agent.md` Context builders, Prompts, Validation pipeline | 0004 |
+| `03-editor.md` shell, choosing, generating, errors | 0002, 0004, 0006, 0007 |
+| `03-editor.md` touring panes, question, ask, finish | 0005, 0006, 0007 |
+| `03-editor.md` guide backend/model indicator, UI copy | 0006, 0007 |
+| `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
+| `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
+| `04-agent.md` Agent backends, CodexAdapter, ask session fallback | 0007 |
+| `04-agent.md` Claude Code / Gemini CLI backends | 0008 (pending M6b) |
+| `04-agent.md` Context builders, Prompts, Validation pipeline | 0004, 0007 |
 | `05-build.md` M0 | 0001 |
 | `05-build.md` M1 | 0002 |
 | `05-build.md` M2 | 0003 |
 | `05-build.md` M3 | 0004 |
 | `05-build.md` M4, acceptance checklist | 0005 (closes; all specs contribute) |
-| `05-build.md` M5, M6–M10 roadmap | 0006 |
-| `PRODUCT.md` provider/model scope, cost metric | 0006 |
+| `05-build.md` M5, M6b–M10 roadmap | 0006, 0007 |
+| `05-build.md` M6 | 0007 |
+| `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.
 

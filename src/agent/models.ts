@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { getLoginPath, resolveBinary } from "../trail/shell";
-import { AgentError } from "./OpenCodeAdapter";
+import { AgentError } from "./agent";
 
 export interface ModelChoice {
   id: string;
@@ -54,7 +54,7 @@ export async function listOpenCodeModels(options: ListModelsOptions): Promise<Mo
   const getPath = options.getLoginPath ?? getLoginPath;
   const pathValue = await getPath();
   const binary = resolveBinary(options.getOpenCodeSetting(), pathValue);
-  if (!binary) throw new AgentError("opencode-missing", "OpenCode binary not found");
+  if (!binary) throw new AgentError("agent-missing", "OpenCode binary not found", undefined, "opencode");
   const models = await new Promise<ModelChoice[]>((resolve, reject) => {
     const child = spawn(binary, ["models"], {
       ...(options.root ? { cwd: options.root } : {}),
@@ -88,7 +88,7 @@ export async function listOpenCodeModels(options: ListModelsOptions): Promise<Mo
     });
     child.on("error", (error) => {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        finish(() => reject(new AgentError("opencode-missing", "OpenCode binary not found")));
+        finish(() => reject(new AgentError("agent-missing", "OpenCode binary not found", undefined, "opencode")));
       } else {
         finish(() => reject(new AgentError("agent-error", error.message)));
       }

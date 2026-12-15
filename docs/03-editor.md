@@ -34,7 +34,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 ### Header (fixed)
 
-Tour title (single line, ellipsis), `Stop {i} of {n}`, the model indicator button `Guide: {model}` (tooltip/aria-label `Change guide model`; `{model}` is `default model` or `provider · model#variant`), `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
+Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
 
 ### Timeline (fixed, under the header)
 
@@ -114,8 +114,9 @@ These strings are the source of truth until implemented; code identifiers and me
 
 | Where | Copy |
 |---|---|
-| Command palette | `Lantern: Open guide`, `Lantern: Select guide model` |
-| Guide model | Header/choosing indicator `Guide: {model}` with `{model}` = `default model` or `provider · model#variant`; tooltip/aria `Change guide model`; error action `Change model`; picker first item `Use the default model` (description `OpenCode's configured default` / `Current · OpenCode's configured default`), current item description `Current`, placeholder `Select the guide model`, progress `Loading OpenCode models…`; manual fallback prompt `Could not list OpenCode models. Enter a model id (provider/model), or leave empty for the default.`; workspace override warning `This workspace overrides lantern.opencodeModel in its settings.` |
+| Command palette | `Lantern: Open guide`, `Lantern: Select guide model`, `Lantern: Select guide backend` |
+| Guide backend | Backend picker placeholder `Select the guide backend`, items `OpenCode`, `Codex`, current item description `Current`; error action `Change backend`; workspace override warning `This workspace overrides lantern.backend in its settings.` |
+| Guide model | Header/choosing indicator `Guide: {Backend} · {model}` with `{Backend}` = `OpenCode` or `Codex` and `{model}` = `default model` or `provider · model#variant`; tooltip/aria `Change guide model`; error action `Change model`; picker first item `Use the default model` (description `OpenCode's configured default` / `Current · OpenCode's configured default`), current item description `Current`, placeholder `Select the guide model`, progress `Loading OpenCode models…`; manual fallback prompt `Could not list OpenCode models. Enter a model id (provider/model), or leave empty for the default.`; Codex manual prompt `Enter a model id for Codex, or leave empty for its default.`; workspace override warning `This workspace overrides lantern.opencodeModel in its settings.` (or `lantern.codexModel`) |
 | Choosing heading | `Choose a path` |
 | Choosing actions | `Regenerate`, `Resume`, `Continue`, `Generate tour` |
 | Choosing free text | `Or describe what you want to understand…` · placeholder `e.g. How is an expense saved?` |
@@ -130,6 +131,6 @@ These strings are the source of truth until implemented; code identifiers and me
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
 | Footer | `Back`, `Next`, `Finish tour` |
 | Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
-| Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide returned an empty answer.`, `Retry` |
+| Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide is not installed or not on PATH.`, `The guide returned an empty answer.`, `Retry` |
 | Finish | `Tour complete`, `{n} stops`, `Start over`, `Choose another flow`, `Open last file` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

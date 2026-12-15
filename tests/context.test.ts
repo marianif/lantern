@@ -212,6 +212,26 @@ describe("buildAskContext", () => {
     expect(text).toContain("export function saveExpense");
     expect(text.endsWith("Student question: Why does saveExpense call createExpense?")).toBe(true);
   });
+
+  it("includes the previous exchange on the stop when a session cannot be resumed", () => {
+    const text = buildAskContext({
+      root: FIXTURE_ROOT,
+      snapshot: fixture.snapshot,
+      tour: fixtureTour(),
+      stopIndex: 1,
+      question: "And then?",
+      history: [
+        { role: "you", text: "Why does saveExpense call createExpense?" },
+        { role: "guide", text: "Because it builds the record." },
+        { role: "you", text: "   " },
+      ],
+    });
+    expect(text.length).toBeLessThanOrEqual(ASK_CONTEXT_BUDGET);
+    expect(text).toContain("Previous exchange on this stop:");
+    expect(text).toContain("Student: Why does saveExpense call createExpense?");
+    expect(text).toContain("Guide: Because it builds the record.");
+    expect(text.endsWith("Student question: And then?")).toBe(true);
+  });
 });
 
 describe("prompt builders", () => {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ErrorAction, ErrorState, UiState } from "../../../src/shared/messages";
+import type { AgentBackendId } from "../../../src/shared/backend";
 import { GuideModelButton } from "./GuideModelButton";
 import { TouringSurface, type TouringHandlers } from "./TouringSurface";
 
@@ -57,6 +58,7 @@ export function ChoosingSurface({
   flows,
   recentTours,
   guideModel,
+  guideBackend,
   onChooseFlow,
   onGenerateGoal,
   onRegenerate,
@@ -66,6 +68,7 @@ export function ChoosingSurface({
   flows: Array<{ id: string; title: string; goal: string; startPath: string }>;
   recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
   guideModel: string;
+  guideBackend: AgentBackendId;
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onRegenerate: () => void;
@@ -80,7 +83,7 @@ export function ChoosingSurface({
         <div className="choosing-header">
           <h1 className="surface-heading">Choose a path</h1>
           <div className="choosing-header-actions">
-            <GuideModelButton model={guideModel} onClick={onChangeModel} />
+            <GuideModelButton backend={guideBackend} model={guideModel} onClick={onChangeModel} />
             <button type="button" className="ghost-button" onClick={onRegenerate}>
               Regenerate
             </button>
@@ -206,6 +209,7 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
           flows={state.flows}
           recentTours={state.recentTours}
           guideModel={state.guideModel}
+          guideBackend={state.guideBackend}
           onChooseFlow={handlers.onChooseFlow}
           onGenerateGoal={handlers.onGenerateGoal}
           onRegenerate={handlers.onRegenerate}

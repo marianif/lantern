@@ -107,6 +107,7 @@ function makeTouring(overrides: Partial<TouringState> = {}): TouringState {
     finished: false,
     stale: false,
     guideModel: "opencode-go/deepseek-v4.1-flash",
+    guideBackend: "opencode",
     ...overrides,
   };
 }
@@ -166,11 +167,12 @@ describe("StateView surfaces (from host messages)", () => {
       ],
       recentTours: [{ id: "t1", title: "How an expense is saved", currentStop: 1, stopCount: 4 }],
       guideModel: "opencode-go/deepseek-v4.1-flash",
+      guideBackend: "opencode",
     };
     const html = render(state);
     expect(html).toContain("Choose a path");
-    expect(html).toContain("Guide: opencode-go · deepseek-v4.1-flash");
-    expect(html).toContain('aria-label="Change guide model. Current: opencode-go · deepseek-v4.1-flash"');
+    expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
+    expect(html).toContain('aria-label="Change guide model. Current: OpenCode · opencode-go · deepseek-v4.1-flash"');
     expect(html).toContain(">Regenerate</button>");
     expect(html).toContain("Save an expense");
     expect(html).toContain("From submit to the model.");
@@ -186,10 +188,21 @@ describe("StateView surfaces (from host messages)", () => {
   });
 
   it("omits Resume when there are no recent tours and shows the default model label", () => {
-    const html = render({ kind: "choosing", flows: [], recentTours: [], guideModel: "" });
+    const html = render({ kind: "choosing", flows: [], recentTours: [], guideModel: "", guideBackend: "opencode" });
     expect(html).toContain("Choose a path");
-    expect(html).toContain("Guide: default model");
+    expect(html).toContain("Guide: OpenCode · default model");
     expect(html).not.toContain(">Resume</h2>");
+  });
+
+  it("shows the Codex backend label with its default model", () => {
+    const html = render({
+      kind: "choosing",
+      flows: [],
+      recentTours: [],
+      guideModel: "",
+      guideBackend: "codex",
+    });
+    expect(html).toContain("Guide: Codex · default model");
   });
 
   it("renders generating with flow title, building copy, progress bar and Cancel", () => {
@@ -212,7 +225,7 @@ describe("TouringSurface M4", () => {
     expect(html).toContain("How an expense is saved");
     expect(html).toContain("Stop 1 of 3");
     expect(html).toContain(">Choose another flow</button>");
-    expect(html).toContain("Guide: opencode-go · deepseek-v4.1-flash");
+    expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
     expect(html).toContain('title="Change guide model"');
     expect(html).toContain('aria-label="Tour stops"');
     expect(html).toContain('aria-label="Stop 1: Entry point"');
@@ -334,7 +347,7 @@ describe("TouringSurface M4", () => {
     expect(html).toContain("Why this order?");
     expect(html).toContain("You");
     expect(html).toContain("Guide");
-    expect(html).not.toContain("OpenCode");
+    expect(html).toContain('class="ask-role">Guide');
     expect(html).toContain("· Entry point");
     expect(html).toContain("<strong>save</strong>");
     expect(html).toContain('class="lantern-code-ref" data-path="src/store.ts" data-line="3" data-end-line="5"');

@@ -50,7 +50,10 @@ interface Tour {
   goal: string;                // from the proposal or the student
   goalSource: "proposal" | "student";
   createdAt: string;           // ISO 8601
-  openCodeSessionId?: string;
+  agentSession?: {             // backend session for ask follow-ups (migrated from legacy openCodeSessionId)
+    backend: "opencode" | "codex";
+    sessionId: string;
+  };
   stops: Stop[];               // 3–10 in the MVP
 }
 
@@ -166,7 +169,7 @@ lantern/
 ```
 
 - `repoKey` = first 16 hex chars of sha256 of the realpath of the repo root.
-- A tour is saved once, right after validation, then updated only for `openCodeSessionId` (if it arrives later) — stops and prose never change after save.
+- A tour is saved once, right after validation, then updated only for `agentSession` (generation or ask) — stops and prose never change after save. Loading a legacy tour with `openCodeSessionId` migrates it in memory to `agentSession: { backend: "opencode", sessionId }`; the next save writes only the generic field.
 - `progress.json` is written after every stop/question/answer change.
 - Deleting `repos/<repoKey>/` resets the repo's Lantern state; no UI for it in the MVP.
 - `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Regenerate` bypasses the cache.

@@ -36,7 +36,8 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onCommand:lantern.open",
-    "onCommand:lantern.selectModel"
+    "onCommand:lantern.selectModel",
+    "onCommand:lantern.selectBackend"
   ],
   "contributes": {
     "commands": [
@@ -47,6 +48,10 @@
       {
         "command": "lantern.selectModel",
         "title": "Lantern: Select guide model"
+      },
+      {
+        "command": "lantern.selectBackend",
+        "title": "Lantern: Select guide backend"
       }
     ],
     "configuration": {
@@ -57,6 +62,15 @@
           "default": "trail",
           "description": "Path or name of the Trail CLI binary."
         },
+        "lantern.backend": {
+          "type": "string",
+          "enum": [
+            "opencode",
+            "codex"
+          ],
+          "default": "opencode",
+          "description": "Agent backend that plans and explains tours: OpenCode (default) or Codex CLI."
+        },
         "lantern.opencodePath": {
           "type": "string",
           "default": "opencode",
@@ -66,6 +80,16 @@
           "type": "string",
           "default": "",
           "description": "Model id passed to OpenCode (empty uses OpenCode's default). Run 'Lantern: Select guide model' to pick from the models your OpenCode configuration exposes."
+        },
+        "lantern.codexPath": {
+          "type": "string",
+          "default": "codex",
+          "description": "Path or name of the Codex CLI binary."
+        },
+        "lantern.codexModel": {
+          "type": "string",
+          "default": "",
+          "description": "Model id passed to Codex (empty uses Codex's configured default). Run 'Lantern: Select guide model' to enter one."
         }
       }
     }

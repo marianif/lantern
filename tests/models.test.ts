@@ -149,7 +149,7 @@ printf '%s\\n' 'opencode-go/deepseek-v4.1-flash' 'opencode/big-pickle'
         getLoginPath: async () => "/usr/bin:/bin",
         useCache: false,
       }),
-    ).rejects.toMatchObject({ failureClass: "opencode-missing" });
+    ).rejects.toMatchObject({ failureClass: "agent-missing", backend: "opencode" });
 
     const failing = fakeOpenCode("", 2);
     await expect(

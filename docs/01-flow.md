@@ -9,7 +9,7 @@
 - **Student** — one person, VS Code open on the repository.
 - **Lantern tab** — the dedicated editor tab (webview) plus the extension host behind it.
 - **Trail** — local CLI and graph, the engine.
-- **OpenCode** — local CLI/agent configured by the student; it exposes the models the student can pick for the guide.
+- **Agent backend** — a local CLI/agent configured by the student: **OpenCode** (default; exposes a model catalog) or **Codex CLI** (native backend; model entered manually). Selected in settings `lantern.backend` or via `Lantern: Select guide backend`.
 
 ## Tab states
 
@@ -86,10 +86,10 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 ## F4 — Ask about the current stop
 
 1. The guide pane always shows the ask composer (`Ask the guide…`, button `Send`). After sending, the button becomes `Stop` and the pane shows the waiting indicator `The guide is thinking…`; a second ask is disabled until the first ends or is stopped. Answers are labelled `Guide` and the student's messages `You`.
-2. Request context: tour title and goal, stop list titles, current stop details, full source excerpt of the current symbol (capped, `docs/04-agent.md`), relation and neighbors, the student's question. The request continues the OpenCode session stored on the tour; if the session cannot be resumed, a new one is started.
+2. Request context: tour title and goal, stop list titles, current stop details, full source excerpt of the current symbol (capped, `docs/04-agent.md`), relation and neighbors, the student's question. The request continues the tour's `agentSession` only when the active backend matches the session's backend and the backend supports sessions; otherwise a new session starts and the previous exchange on the current stop is included in the context. The stored `agentSession` is replaced with the new backend/session id and saved.
 3. The answer arrives as one sanitized Markdown block — the CLI delivers each text part complete, not as token deltas (`docs/04-agent.md`) — and is anchored to the stop it was asked on. `path:line` references in the answer become links that open the native editor at that position. An empty answer shows `The guide returned an empty answer.`.
 4. Messages stay in memory for the tab session (not persisted). Switching stop changes the anchor for new messages; old messages keep the stop title they were asked on.
-5. Error or timeout → inline message `The guide is not responding.` with `Retry`; the tour and its progress stay intact. An agent error event shows `The guide could not complete the request.` with the error message in muted text and `Retry`.
+5. Error or timeout → inline message `The guide is not responding.` with `Retry`; the tour and its progress stay intact. An agent error event shows `The guide could not complete the request.` with the error message in muted text and `Retry`. A missing backend binary shows `The guide is not installed or not on PATH.`.
 
 ## F5 — Finish
 
@@ -108,16 +108,21 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - `Ignore` hides the banner for this tab session; stops keep showing the stored spans.
 3. `Choose another flow` returns to `choosing`; cached proposals are reused only if the graph stamp is unchanged.
 
-## F7 — Choose the guide model
+## F7 — Choose the guide backend and model
 
-1. Entry points:
-   - the model indicator in the `choosing` and `touring` headers (F1, F3);
+1. Backend entry points:
+   - the command **`Lantern: Select guide backend`** from the command palette;
+   - the secondary `Change backend` action on the `agent-missing` error surface (Errors);
+   - the setting `lantern.backend` (`opencode` default, `codex`).
+   The extension shows a native Quick Pick listing the available backends (`OpenCode`, `Codex`), with the current one marked `Current`. The selection writes `lantern.backend` in the user (Global) settings; Lantern never writes workspace settings or files in the repository. If a workspace setting overrides it, a warning says `This workspace overrides lantern.backend in its settings.`
+2. Model entry points:
+   - the model indicator in the `choosing` and `touring` headers (F1, F3) — label `Guide: {Backend} · {model}` where `{model}` is `default model` or `provider · model#variant`;
    - the secondary `Change model` action on the `agent-timeout`, `agent-error` and `agent-nonjson` error surfaces (Errors);
    - the command **`Lantern: Select guide model`** from the command palette.
-2. The extension opens a native Quick Pick: first `Use the default model` (OpenCode's configured default), then the models returned by `opencode models`, grouped by provider with a separator. The current model is marked `Current`; a current model id missing from the catalog is kept as a `Current` item. A variant is labelled `{name} ({variant})`.
-3. The selection writes `lantern.opencodeModel` in the user (Global) settings; Lantern never writes workspace settings or files in the repository. If a workspace setting overrides it, a warning says `This workspace overrides lantern.opencodeModel in its settings.` The header always shows the effective value (`default model` when empty).
-4. If `opencode models` fails or returns no models, an input box asks for a model id (`provider/model`) or an empty value for the default. The catalog is cached for 60 s.
-5. Open panels refresh their indicator through the configuration change. The selected model applies to subsequent agent runs (proposals, tours, ask); an already running request keeps its model. Existing tours keep their stored session id.
+3. For a backend with a model catalog (OpenCode), the extension opens a native Quick Pick: first `Use the default model` (OpenCode's configured default), then the models returned by `opencode models`, grouped by provider with a separator. The current model is marked `Current`; a current model id missing from the catalog is kept as a `Current` item. A variant is labelled `{name} ({variant})`. If `opencode models` fails or returns no models, an input box asks for a model id (`provider/model`) or an empty value for the default. The catalog is cached for 60 s.
+4. For a backend without a model catalog (Codex), an input box asks for a model id (`Enter a model id for Codex, or leave empty for its default.`); empty uses the backend's configured default.
+5. The selection writes the backend's model setting (`lantern.opencodeModel` or `lantern.codexModel`) in the user (Global) settings; a workspace override triggers the same warning pattern. The header always shows the effective backend and model.
+6. Open panels refresh their indicator through the configuration change. The selected backend and model apply to subsequent agent runs (proposals, tours, ask); an already running request keeps its backend/model. Existing tours keep their stored `agentSession`; a session is resumed only on the same backend.
 
 ## Errors
 
@@ -129,7 +134,7 @@ One row per failure class (`docs/04-agent.md` lists the classes).
 | `trail-missing` | `Trail is not installed or not on PATH.` | `Open settings` (`lantern.trailPath`) |
 | `graph-missing` | `Trail cannot find the code map.` | `Build with Trail` |
 | `build-failed` | `Trail could not build the code map.` + short stderr summary | `Retry` |
-| `opencode-missing` | `OpenCode is not installed or not on PATH.` (binary-specific until M6) | `Open settings` (`lantern.opencodePath`) |
+| `agent-missing` | `{Backend} is not installed or not on PATH.` (`OpenCode` or `Codex`) | `Open settings` (`lantern.opencodePath` or `lantern.codexPath`), `Change backend` |
 | `agent-timeout` | `The guide did not respond in time.` | `Retry`, `Change model` |
 | `agent-error` | `The guide could not complete the request.` + brief error message | `Retry`, `Change model` |
 | `agent-nonjson` | `The agent's response is not valid.` | `Retry`, `Change model` |

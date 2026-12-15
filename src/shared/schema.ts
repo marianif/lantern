@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_BACKENDS } from "./backend";
 
 export const RELATIONS = ["calls", "called_by", "references", "referenced_by", "conceptual"] as const;
 export const relationSchema = z.enum(RELATIONS);
@@ -35,18 +36,32 @@ export const stopSchema = z.object({
 });
 export type Stop = z.infer<typeof stopSchema>;
 
-export const tourSchema = z.object({
-  schemaVersion: z.literal(1),
-  id: z.string(),
-  repoKey: z.string(),
-  graphStamp: z.string(),
-  title: z.string(),
-  goal: z.string(),
-  goalSource: z.enum(["proposal", "student"]),
-  createdAt: z.string(),
-  openCodeSessionId: z.string().optional(),
-  stops: z.array(stopSchema),
+export const agentSessionSchema = z.object({
+  backend: z.enum(AGENT_BACKENDS),
+  sessionId: z.string(),
 });
+export type AgentSession = z.infer<typeof agentSessionSchema>;
+
+export const tourSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    id: z.string(),
+    repoKey: z.string(),
+    graphStamp: z.string(),
+    title: z.string(),
+    goal: z.string(),
+    goalSource: z.enum(["proposal", "student"]),
+    createdAt: z.string(),
+    agentSession: agentSessionSchema.optional(),
+    openCodeSessionId: z.string().optional(),
+    stops: z.array(stopSchema),
+  })
+  .transform(({ openCodeSessionId, ...tour }) => {
+    const agentSession =
+      tour.agentSession ??
+      (openCodeSessionId ? { backend: "opencode" as const, sessionId: openCodeSessionId } : undefined);
+    return { ...tour, ...(agentSession ? { agentSession } : {}) };
+  });
 export type Tour = z.infer<typeof tourSchema>;
 
 export const flowProposalSchema = z.object({

@@ -1,12 +1,19 @@
 import type { FlowProposal } from "../shared/schema";
+import { AGENT_BACKEND_LABELS, AGENT_BACKEND_SETTINGS, normalizeAgentBackend, type AgentBackendId } from "../shared/backend";
 import type { ActionId, ErrorAction, ErrorClass, ErrorState, SettingId, UiState } from "../shared/messages";
 
 const OPEN_TRAIL_SETTINGS: ErrorAction = { id: "open-settings", label: "Open settings", setting: "lantern.trailPath" };
-const OPEN_OPENCODE_SETTINGS: ErrorAction = { id: "open-settings", label: "Open settings", setting: "lantern.opencodePath" };
 const RETRY: ErrorAction = { id: "retry", label: "Retry" };
 const CHANGE_MODEL: ErrorAction = { id: "select-model", label: "Change model" };
+const CHANGE_BACKEND: ErrorAction = { id: "select-backend", label: "Change backend" };
 
-const COPY: Record<ErrorClass, { message: string; actions: ErrorAction[] }> = {
+export interface ErrorStateOptions {
+  backend?: AgentBackendId;
+}
+
+type StaticErrorClass = Exclude<ErrorClass, "agent-missing">;
+
+const COPY: Record<StaticErrorClass, { message: string; actions: ErrorAction[] }> = {
   "no-workspace": {
     message: "Open a project folder to use Lantern.",
     actions: [],
@@ -22,10 +29,6 @@ const COPY: Record<ErrorClass, { message: string; actions: ErrorAction[] }> = {
   "build-failed": {
     message: "Trail could not build the code map.",
     actions: [{ id: "build", label: "Retry" }],
-  },
-  "opencode-missing": {
-    message: "OpenCode is not installed or not on PATH.",
-    actions: [OPEN_OPENCODE_SETTINGS],
   },
   "agent-timeout": {
     message: "The guide did not respond in time.",
@@ -57,7 +60,24 @@ const COPY: Record<ErrorClass, { message: string; actions: ErrorAction[] }> = {
   },
 };
 
-export function errorState(errorClass: ErrorClass, detail?: string): ErrorState {
+export function errorState(errorClass: ErrorClass, detail?: string, options: ErrorStateOptions = {}): ErrorState {
+  if (errorClass === "agent-missing") {
+    const backend = normalizeAgentBackend(options.backend);
+    return {
+      kind: "error",
+      errorClass,
+      message: `${AGENT_BACKEND_LABELS[backend]} is not installed or not on PATH.`,
+      detail: undefined,
+      actions: [
+        {
+          id: "open-settings",
+          label: "Open settings",
+          setting: AGENT_BACKEND_SETTINGS[backend].binary as SettingId,
+        },
+        CHANGE_BACKEND,
+      ],
+    };
+  }
   const entry = COPY[errorClass];
   return {
     kind: "error",
@@ -105,7 +125,7 @@ export function debugState(name: string | undefined): UiState | undefined {
     case "proposing":
       return { kind: "proposing" };
     case "choosing":
-      return { kind: "choosing", flows: SAMPLE_FLOWS, recentTours: [], guideModel: "" };
+      return { kind: "choosing", flows: SAMPLE_FLOWS, recentTours: [], guideModel: "", guideBackend: "opencode" };
     case "generating":
       return { kind: "generating", flowTitle: "Save an expense" };
     case "error-trail-missing":
@@ -115,7 +135,9 @@ export function debugState(name: string | undefined): UiState | undefined {
     case "error-build-failed":
       return errorState("build-failed", "trail build exited with code 1");
     case "error-opencode-missing":
-      return errorState("opencode-missing");
+      return errorState("agent-missing", undefined, { backend: "opencode" });
+    case "error-codex-missing":
+      return errorState("agent-missing", undefined, { backend: "codex" });
     case "error-agent-timeout":
       return errorState("agent-timeout");
     case "error-agent-error":

@@ -22,11 +22,22 @@ describe("errorState", () => {
   });
 
   it("covers every later error class with copy from the docs", () => {
-    expect(errorState("opencode-missing").message).toBe("OpenCode is not installed or not on PATH.");
-    expect(errorState("opencode-missing").actions[0]).toEqual({
+    expect(errorState("agent-missing")).toMatchObject({
+      errorClass: "agent-missing",
+      message: "OpenCode is not installed or not on PATH.",
+    });
+    expect(errorState("agent-missing").actions).toEqual([
+      { id: "open-settings", label: "Open settings", setting: "lantern.opencodePath" },
+      { id: "select-backend", label: "Change backend" },
+    ]);
+    expect(errorState("agent-missing", undefined, { backend: "codex" })).toMatchObject({
+      errorClass: "agent-missing",
+      message: "Codex is not installed or not on PATH.",
+    });
+    expect(errorState("agent-missing", undefined, { backend: "codex" }).actions[0]).toEqual({
       id: "open-settings",
       label: "Open settings",
-      setting: "lantern.opencodePath",
+      setting: "lantern.codexPath",
     });
     expect(errorState("agent-timeout").message).toBe("The guide did not respond in time.");
     expect(errorState("agent-timeout").actions.map((a) => a.label)).toEqual(["Retry", "Change model"]);
@@ -65,7 +76,22 @@ describe("debugState", () => {
     expect(debugState("checking")).toEqual({ kind: "checking" });
     expect(debugState("indexing")).toEqual({ kind: "indexing" });
     expect(debugState("proposing")).toEqual({ kind: "proposing" });
-    expect(debugState("choosing")).toMatchObject({ kind: "choosing", recentTours: [], guideModel: "" });
+    expect(debugState("choosing")).toMatchObject({
+      kind: "choosing",
+      recentTours: [],
+      guideModel: "",
+      guideBackend: "opencode",
+    });
+    expect(debugState("error-opencode-missing")).toMatchObject({
+      kind: "error",
+      errorClass: "agent-missing",
+      message: "OpenCode is not installed or not on PATH.",
+    });
+    expect(debugState("error-codex-missing")).toMatchObject({
+      kind: "error",
+      errorClass: "agent-missing",
+      message: "Codex is not installed or not on PATH.",
+    });
     expect(debugState("generating")).toEqual({ kind: "generating", flowTitle: "Save an expense" });
     expect(debugState("error-graph-missing")?.kind).toBe("error");
     expect(debugState("error-build-failed")).toMatchObject({

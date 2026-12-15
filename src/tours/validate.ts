@@ -7,6 +7,7 @@ import {
   flowProposalsDraftSchema,
   tourDraftSchema,
   tourProgressSchema,
+  type AgentSession,
   type FlowProposal,
   type GoalSource,
   type ProposalSet,
@@ -44,7 +45,7 @@ export interface DraftContext {
 export interface TourContext extends DraftContext {
   goalSource: GoalSource;
   repoKey?: string;
-  openCodeSessionId?: string;
+  agentSession?: AgentSession;
 }
 
 interface ShapeErrorLike {
@@ -249,7 +250,7 @@ export function validateTourDraft(raw: unknown, ctx: TourContext): ValidationRes
     goal,
     goalSource: ctx.goalSource,
     createdAt: now().toISOString(),
-    ...(ctx.openCodeSessionId ? { openCodeSessionId: ctx.openCodeSessionId } : {}),
+    ...(ctx.agentSession ? { agentSession: ctx.agentSession } : {}),
     stops,
   };
   return { ok: true, value: tour };

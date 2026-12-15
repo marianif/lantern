@@ -8,7 +8,7 @@ import {
   type AgentEvent,
   type AgentRunRequest,
   type AgentRunner,
-} from "../src/agent/OpenCodeAdapter";
+} from "../src/agent/agent";
 import { PROPOSAL_TIMEOUT_MS, TOUR_TIMEOUT_MS } from "../src/agent/config";
 import type { TrailAskResult, TrailMap } from "../src/trail/TrailAdapter";
 import { GenerationError, generateProposals, generateTour, type TrailContextSource } from "../src/tours/generate";
@@ -218,7 +218,13 @@ describe("generateTour", () => {
       "src/model.ts#createExpense",
     ]);
     expect(tour.stops.map((stop) => stop.relationFromPrevious)).toEqual([null, "calls", "calls"]);
-    expect(tour.openCodeSessionId).toBe("ses_fake_1");
+    expect(tour.agentSession).toEqual({ backend: "opencode", sessionId: "ses_fake_1" });
+    const codexAgent = new ScriptedAgent([{ text: JSON.stringify(validTourDraft()) }]);
+    const codexTour = await generateTour(
+      { ...deps(codexAgent, trail.trail), agentBackend: "codex" },
+      { flow },
+    );
+    expect(codexTour.agentSession).toEqual({ backend: "codex", sessionId: "ses_fake_1" });
     expect(tour.graphStamp).toBe(fixture.stamp);
     expect(agent.calls).toHaveLength(1);
     expect(agent.calls[0].title).toBe("Lantern — tour");

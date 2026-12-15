@@ -1,7 +1,15 @@
-import { formatGuideModel } from "../../../src/shared/model";
+import { formatGuideEngine, type AgentBackendId } from "../../../src/shared/backend";
 
-export function GuideModelButton({ model, onClick }: { model: string; onClick: () => void }) {
-  const label = formatGuideModel(model);
+export function GuideModelButton({
+  backend,
+  model,
+  onClick,
+}: {
+  backend: AgentBackendId;
+  model: string;
+  onClick: () => void;
+}) {
+  const label = formatGuideEngine(backend, model);
   return (
     <button
       type="button"

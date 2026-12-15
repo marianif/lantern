@@ -264,12 +264,19 @@ export function buildTourSlice(input: TourSliceInput): TourSliceResult {
   return { text: clampContext(text, maxChars), offeredNodeIds };
 }
 
+export interface AskHistoryTurn {
+  role: "you" | "guide";
+  text: string;
+}
+
 export interface AskContextInput {
   root: string;
   snapshot: GraphSnapshot;
   tour: Tour;
   stopIndex: number;
   question: string;
+  /** Previous exchanges on this stop, used when the backend cannot resume a session. */
+  history?: AskHistoryTurn[];
 }
 
 export function buildAskContext(input: AskContextInput): string {
@@ -300,7 +307,17 @@ export function buildAskContext(input: AskContextInput): string {
     `Current stop:\norder: ${stop.order}\ntitle: ${stop.title}\nnodeId: ${stop.nodeId}\nname: ${stop.name}\nkind: ${stop.kind}\npath: ${stop.path}\nspan: ${stop.span}\nwhy: ${stop.why}\nrelation from previous: ${relation}${stop.jumpNote ? `\njump note: ${stop.jumpNote}` : ""}`,
     `Neighbors:\n${neighborLines}`,
   ].join("\n\n");
-  const questionLine = `\n\nStudent question: ${question}`;
+  const historyTurns = (input.history ?? [])
+    .filter((turn) => turn.text.trim().length > 0)
+    .slice(-6);
+  let historyBlock = "";
+  if (historyTurns.length > 0) {
+    const lines = historyTurns.map(
+      (turn) => `${turn.role === "you" ? "Student" : "Guide"}: ${turn.text.trim().slice(0, 1200)}`,
+    );
+    historyBlock = `\n\nPrevious exchange on this stop:\n${lines.join("\n").slice(0, 4000)}`;
+  }
+  const questionLine = `${historyBlock}\n\nStudent question: ${question}`;
   const excerptHeader = `\n\nSource excerpt (${stop.path}:${stop.span}):\n\`\`\`\n`;
   const excerpt = node ? readNodeExcerpt(root, node, 160) : readExcerptBySpan(root, stop.path, stop.span, 160);
   const fixedLength = head.length + questionLine.length + excerptHeader.length + 5;

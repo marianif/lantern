@@ -11,7 +11,7 @@ import {
   type AgentEvent,
   type AgentRunRequest,
   type AgentRunner,
-} from "../src/agent/OpenCodeAdapter";
+} from "../src/agent/agent";
 import { LanternStore } from "../src/storage/store";
 import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
 

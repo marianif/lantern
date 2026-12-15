@@ -10,7 +10,7 @@ import {
   type AgentEvent,
   type AgentRunRequest,
   type AgentRunner,
-} from "../src/agent/OpenCodeAdapter";
+} from "../src/agent/agent";
 import { ASK_TIMEOUT_MS } from "../src/agent/config";
 import { LanternStore } from "../src/storage/store";
 import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
@@ -110,7 +110,12 @@ function makeStore(): LanternStore {
   return LanternStore.forRepo(base, FIXTURE_ROOT);
 }
 
-function makeSession(agent: AgentRunner, store: LanternStore, getModel?: () => string) {
+function makeSession(
+  agent: AgentRunner,
+  store: LanternStore,
+  getModel?: () => string,
+  getBackend?: () => string,
+) {
   const states: UiState[] = [];
   const guide = new GuideSession({
     root: FIXTURE_ROOT,
@@ -120,6 +125,7 @@ function makeSession(agent: AgentRunner, store: LanternStore, getModel?: () => s
     post: (state) => states.push(state),
     openSettings: () => {},
     ...(getModel ? { getModel } : {}),
+    ...(getBackend ? { getBackend } : {}),
   });
   return { guide, states };
 }
@@ -437,5 +443,96 @@ describe("GuideSession M5 — guide model indicator", () => {
   it("defaults guideModel to the empty string without a getModel option", async () => {
     const { tourState } = await startTouring();
     expect(tourState.guideModel).toBe("");
+    expect(tourState.guideBackend).toBe("opencode");
+  });
+});
+
+describe("GuideSession M6 — agent backends and sessions", () => {
+  it("refreshes guideBackend together with guideModel on configuration changes", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }, { text: tourJson() }]);
+    let backend = "opencode";
+    let model = "opencode-go/deepseek-v4.1-flash";
+    const { guide, states } = makeSession(agent, store, () => model, () => backend);
+    await guide.start();
+    expect(states[states.length - 1]).toMatchObject({ kind: "choosing", guideBackend: "opencode" });
+    backend = "codex";
+    model = "";
+    guide.refreshModel();
+    const refreshed = states[states.length - 1];
+    expect(refreshed).toMatchObject({ kind: "choosing", guideBackend: "codex", guideModel: "" });
+    if (refreshed.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(refreshed.flows[0]!.id);
+    const tourState = latestTouring(states);
+    expect(tourState.guideBackend).toBe("codex");
+    expect(tourState.tour.agentSession).toEqual({ backend: "codex", sessionId: "ses_guide" });
+  });
+
+  it("resumes the stored session on the same backend and starts a new session with history when the backend changes", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([
+      { text: proposalsJson() },
+      { text: tourJson() },
+      { text: "First answer." },
+      { text: "Second answer." },
+    ]);
+    let backend = "opencode";
+    const { guide, states } = makeSession(agent, store, () => "", () => backend);
+    await guide.start();
+    const choosing = states[states.length - 1];
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(choosing.flows[0]!.id);
+
+    await guide.ask("Why one?");
+    expect(agent.calls[2]!.sessionId).toBe("ses_guide");
+    expect(agent.calls[2]!.prompt).not.toContain("Previous exchange on this stop:");
+
+    backend = "codex";
+    await guide.ask("And why two?");
+    const call = agent.calls[3]!;
+    expect(call.sessionId).toBeUndefined();
+    expect(call.prompt).toContain("Previous exchange on this stop:");
+    expect(call.prompt).toContain("Student: Why one?");
+    expect(call.prompt).toContain("Guide: First answer.");
+    expect(call.prompt).toContain("Student question: And why two?");
+    const tour = latestTouring(states).tour;
+    expect(tour.agentSession).toEqual({ backend: "codex", sessionId: "ses_guide" });
+    expect(store.loadTour(tour.id)?.agentSession).toEqual({ backend: "codex", sessionId: "ses_guide" });
+  });
+
+  it("maps agent-missing to the backend-specific error surface and inline ask copy", async () => {
+    const store = makeStore();
+    const failing = new ScriptAgent([
+      { text: proposalsJson() },
+      { error: new AgentError("agent-missing", "Codex binary not found", undefined, "codex") },
+    ]);
+    const { guide, states } = makeSession(failing, store, () => "", () => "codex");
+    await guide.start();
+    const choosing = states[states.length - 1];
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    await guide.chooseFlow(choosing.flows[0]!.id);
+    const errorStateValue = states[states.length - 1];
+    expect(errorStateValue).toMatchObject({
+      kind: "error",
+      errorClass: "agent-missing",
+      message: "Codex is not installed or not on PATH.",
+    });
+    if (errorStateValue.kind !== "error") throw new Error("expected error");
+    expect(errorStateValue.actions[0]).toEqual({
+      id: "open-settings",
+      label: "Open settings",
+      setting: "lantern.codexPath",
+    });
+    expect(errorStateValue.actions[1]).toMatchObject({ id: "select-backend", label: "Change backend" });
+
+    const { guide: asking, states: askStates } = await startTouring([
+      { error: new AgentError("agent-missing", "Codex binary not found", undefined, "codex") },
+    ]);
+    await asking.ask("Anyone there?");
+    expect(latestTouring(askStates).messages.at(-1)).toMatchObject({
+      role: "error",
+      text: "The guide is not installed or not on PATH.",
+      question: "Anyone there?",
+    });
   });
 });

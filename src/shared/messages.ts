@@ -1,3 +1,4 @@
+import type { AgentBackendId } from "./backend";
 import type { FlowProposal, Tour } from "./schema";
 
 export type ErrorClass =
@@ -5,7 +6,7 @@ export type ErrorClass =
   | "trail-missing"
   | "graph-missing"
   | "build-failed"
-  | "opencode-missing"
+  | "agent-missing"
   | "agent-timeout"
   | "agent-error"
   | "agent-nonjson"
@@ -14,7 +15,7 @@ export type ErrorClass =
   | "stale"
   | "unsupported-graph-layout";
 
-export type SettingId = "lantern.trailPath" | "lantern.opencodePath";
+export type SettingId = "lantern.trailPath" | "lantern.opencodePath" | "lantern.codexPath";
 
 export type ActionId =
   | "build"
@@ -25,7 +26,8 @@ export type ActionId =
   | "regenerate-tour"
   | "ignore"
   | "cancel"
-  | "select-model";
+  | "select-model"
+  | "select-backend";
 
 export interface ErrorAction {
   id: ActionId;
@@ -53,6 +55,7 @@ export interface ChoosingState {
   flows: FlowProposal[];
   recentTours: RecentTourSummary[];
   guideModel: string;
+  guideBackend: AgentBackendId;
 }
 
 export interface GeneratingState {
@@ -118,6 +121,7 @@ export interface TouringState {
   finished: boolean;
   stale: boolean;
   guideModel: string;
+  guideBackend: AgentBackendId;
 }
 
 export type UiState =

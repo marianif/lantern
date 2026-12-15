@@ -5,8 +5,9 @@ import type { ActionId, HostToWebviewMessage, SettingId, UiState, WebviewToHostM
 import { debugState } from "./states";
 import { GuideSession } from "./guideSession";
 import { TrailAdapter } from "../trail/TrailAdapter";
-import { OpenCodeAdapter } from "../agent/OpenCodeAdapter";
-import { selectGuideModel } from "./modelPicker";
+import { ConfiguredAgentRunner, getAgentBackend } from "../agent/backends";
+import { normalizeAgentBackend } from "../shared/backend";
+import { selectGuideBackend, selectGuideModel } from "./modelPicker";
 import { LanternStore } from "../storage/store";
 import { parseSpan } from "../trail/graph";
 
@@ -112,11 +113,23 @@ export class LanternPanel {
       getTrailSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("trailPath", "trail"),
       log: (line) => this.output.appendLine(line),
     });
-    const getModel = () => vscode.workspace.getConfiguration("lantern").get<string>("opencodeModel", "").trim();
-    const agent = new OpenCodeAdapter({
+    const settingDefaults: Record<string, string> = {
+      "lantern.opencodePath": "opencode",
+      "lantern.opencodeModel": "",
+      "lantern.codexPath": "codex",
+      "lantern.codexModel": "",
+    };
+    const getSetting = (setting: string): string => {
+      const key = setting.startsWith("lantern.") ? setting.slice("lantern.".length) : setting;
+      return vscode.workspace.getConfiguration("lantern").get<string>(key, settingDefaults[setting] ?? "").trim();
+    };
+    const getBackendId = () =>
+      normalizeAgentBackend(vscode.workspace.getConfiguration("lantern").get<string>("backend", "opencode"));
+    const getModel = () => getSetting(getAgentBackend(getBackendId()).modelSetting);
+    const agent = new ConfiguredAgentRunner({
       root: root ?? "",
-      getOpenCodeSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("opencodePath", "opencode"),
-      getModelSetting: getModel,
+      getBackendId,
+      getSetting,
       log: (line) => this.output.appendLine(line),
     });
     this.session = new GuideSession({
@@ -129,9 +142,16 @@ export class LanternPanel {
         void vscode.commands.executeCommand("workbench.action.openSettings", setting);
       },
       getModel,
+      getBackend: getBackendId,
     });
     const configListener = vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("lantern.opencodeModel")) this.session.refreshModel();
+      if (
+        event.affectsConfiguration("lantern.backend") ||
+        event.affectsConfiguration("lantern.opencodeModel") ||
+        event.affectsConfiguration("lantern.codexModel")
+      ) {
+        this.session.refreshModel();
+      }
     });
     this.panel.onDidDispose(() => {
       configListener.dispose();
@@ -175,6 +195,10 @@ export class LanternPanel {
     }
     if (message.type === "action" && message.action === "select-model") {
       await selectGuideModel({ root: this.root, log: (line) => this.output.appendLine(line) });
+      return;
+    }
+    if (message.type === "action" && message.action === "select-backend") {
+      await selectGuideBackend({ root: this.root, log: (line) => this.output.appendLine(line) });
       return;
     }
     if (this.debug) {

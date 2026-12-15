@@ -24,7 +24,7 @@ Implementation is learned by **guided reading of real code** — not by tutorial
 
 - **One student**, self-directed, on a **real existing repository** already indexed by Trail — not a demo, not a greenfield exercise.
 - Knows the language syntax; has never held the implementation of a large codebase in their head.
-- On macOS, VS Code desktop, with a local OpenCode installation already configured.
+- On macOS, VS Code desktop, with a local OpenCode installation already configured (default backend) or a logged-in Codex CLI (optional native backend).
 - **Not for:** absolute beginners learning syntax; classrooms and teachers; team onboarding; sharing between people.
 
 ## What the MVP does
@@ -45,7 +45,7 @@ Implementation is learned by **guided reading of real code** — not by tutorial
 - The agent never edits code, runs commands for the student, or completes an exercise. Lantern is not a coding agent inside the editor.
 - No syntax courses, lessons, graded quizzes, scores, streaks or progress analytics.
 - No teacher dashboard, accounts, login, cloud sync, sharing or telemetry.
-- No provider accounts, API keys or billing inside the extension, no VS Code Language Model API: models come from the student's local OpenCode configuration, and the student can select any model it exposes. Native agent backends beyond OpenCode are planned in M6.
+- No provider accounts, API keys or billing inside the extension, no VS Code Language Model API: models come from the student's local agent backend — OpenCode (default) or Codex CLI — and its configuration, and the student selects the backend and model. Claude Code and Gemini CLI native adapters are planned in M6b.
 - No re-implementation of the code indexer: Trail is the engine. No Trail `--deep` requirement; summaries are optional if already present.
 - No guarantee for every language or dynamic pattern: whatever Trail indexes is readable; dynamic flows may need conceptual jumps.
 - No Windows/Linux promise for this test (standard VS Code APIs only; portability is a bonus).
@@ -75,7 +75,7 @@ The MVP is a test on one real repository — first candidate **Trackly**, which 
 | Traversal honesty | 100% of consecutive pairs are a real Trail edge with direction, or a declared `conceptual` jump with a note |
 | Answer ("why this?") | appears in the guide pane; target ≤ 60 s on the warm local OpenCode |
 | Dead ends | 0 stops that cannot be opened in the native editor; 0 tours without an ending |
-| External cost | No cost added by Lantern beyond the student's existing OpenCode model configuration/provider plan |
+| External cost | No cost added by Lantern beyond the student's existing agent CLI configuration/provider plan (OpenCode or Codex) |
 | First test | 3 flows on Trackly; at least 2 completed end-to-end by the student without help |
 
 Qualitative acceptance: after the tour, the student can say in their own words where the flow starts, where the data/model is declared, and which call or event connects the stops.

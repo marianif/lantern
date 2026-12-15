@@ -56,8 +56,8 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 
 - `name`: `lantern`; `displayName`: `Lantern`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the commands.
 - Contributes:
-  - commands `lantern.open` — title `Lantern: Open guide` — and `lantern.selectModel` — title `Lantern: Select guide model`;
-  - configuration: `lantern.trailPath` (string, default `trail`), `lantern.opencodePath` (string, default `opencode`), `lantern.opencodeModel` (string, default `""`, uses OpenCode's default; updated at the Global target by `Lantern: Select guide model`);
+  - commands `lantern.open` — `Lantern: Open guide` — `lantern.selectModel` — `Lantern: Select guide model` — and `lantern.selectBackend` — `Lantern: Select guide backend`;
+  - configuration: `lantern.trailPath` (string, default `trail`), `lantern.backend` (`opencode` default | `codex`), `lantern.opencodePath` (string, default `opencode`), `lantern.opencodeModel` (string, default `""`, uses OpenCode's default), `lantern.codexPath` (string, default `codex`), `lantern.codexModel` (string, default `""`, uses Codex's default). Picker selections update the Global target, never workspace settings;
   - no custom language, grammar or explorer view in the MVP.
 - `extensionKind: ["workspace"]`. Webview with strict CSP (`default-src 'none'`, nonce for scripts, `style-src` with the webview's own stylesheet and inline style attributes needed by Shiki).
 
@@ -65,7 +65,8 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 
 - **Trail:** `trail status <root> --json`, `trail build <root>`, `trail map <root> --json --no-refresh`, `trail ask <goal> <root> --json --no-refresh -n 8`, `trail callers <symbol> <root> --json --no-refresh --direction in|out [--depth 1]`, `trail skeleton <file> <root> --json --no-refresh`; graph snapshot from `.trail/cache/.graph/wiring.json` behind `TrailAdapter`. Tested: Trail 0.30.5.
 - **OpenCode:** `opencode run --format json [--session <id>] [--model <id>] [--title <text>]` in the repo root, and `opencode models` for the guide model catalog (M5). Tested: OpenCode 2.4.3. Exact flags and event schema confirmed in M0.
-- No other external binaries (native Codex/Claude Code/Gemini backends are planned in M6).
+- **Codex:** `codex exec --json --skip-git-repo-check --sandbox read-only [--model <id>] -` and `codex exec resume --json --skip-git-repo-check [--model <id>] <sessionId> -` in the repo root with the prompt on stdin (M6). Tested: codex-cli 0.163.0 (real handshake/failure shape; live run requires `codex login`).
+- No other external binaries yet; Claude Code and Gemini CLI adapters are pending M6b after their CLIs are available for spikes.
 
 ## Milestones
 
@@ -87,7 +88,9 @@ Exit: evidence that both adapters are feasible.
 
 **M5 — Guide model selection.** `Lantern: Select guide model` command and header/error entry points; catalog from `opencode models` grouped by provider, default item, manual fallback, 60 s cache; selection persisted to the Global `lantern.opencodeModel` setting; provider-neutral guide copy and `Change model` error action. Exit: switching model refreshes open panels and subsequent runs use it.
 
-**M6 — Agent backends.** `AgentBackend` capability descriptor and registry (`sessions`, `tools`, `listModels`); `OpenCodeBackend` plus native adapters for Codex CLI, Claude Code CLI and Gemini CLI after per-CLI spikes; generic `agentSession: { backend, sessionId }` with migration from `openCodeSessionId`; backend/model selector and backend-specific missing-binary copy. Exit: at least two backends generate a real tour and answer an ask on Trackly.
+**M6 — Agent backends.** Core agent contract in `src/agent/agent.ts`; `AgentBackend` capability descriptor and registry (`sessions`, `tools`, `modelCatalog`); `ConfiguredAgentRunner`; `OpenCodeAdapter` plus native `CodexAdapter` (`codex exec --json`, resume, read-only sandbox); generic `agentSession: { backend, sessionId }` with migration from `openCodeSessionId`; backend-aware picker (`Lantern: Select guide backend`, manual model input for Codex), `Guide: {Backend} · {model}` indicator, `agent-missing` dynamic copy/actions and `Change backend`. Exit: OpenCode remains verified end to end on Trackly; Codex adapter is covered by fake-stream tests and the real CLI handshake/failure shape is recorded (live Codex tour/ask needs a logged-in Codex CLI and is the remaining manual check). Claude Code and Gemini CLI move to M6b.
+
+**M6b — Claude Code and Gemini CLI backends (pending).** After per-CLI spikes on a machine where the CLIs are installed and logged in: add descriptors/adapters behind the same `AgentBackend` contract, extend `AGENT_BACKENDS`, update model picker/copy/tests, and verify a real tour + ask per backend on Trackly.
 
 **M7 — Flow map.** Compact graph of the tour stops with Trail edges, visited/current/upcoming states and conceptual jumps, using VS Code theme variables and keyboard access; prediction questions also offered as `pick the next stop on the map` with deterministic graph validation. Exit: map renders and map-based answers are graded against the graph.
 
@@ -117,3 +120,5 @@ Exit: evidence that both adapters are feasible.
 Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; learning diary or voice export; optional Trail `--deep` summaries; token-level answer streaming via the OpenCode server API/websocket (the MVP delivers complete text parts); a no-tools or read-only OpenCode agent profile; VS Code Language Model API (Copilot) as an agent backend; Windows/Linux testing; VS Code for the web; additional languages.
 
 Parked for after the core e-learning features (not in M5–M10): per-stop notes and a spaced-review queue, Socratic ask mode with a hint ladder, a concept glossary, and an exportable end-of-tour summary card.
+
+Claude Code and Gemini CLI native adapters are tracked as M6b (pending) until their CLIs are available for spikes; OpenCode already reaches Claude, Gemini, GPT and other provider models through its configuration and model picker.

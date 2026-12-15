@@ -118,11 +118,11 @@ describe("validateTourDraft — valid enrichment", () => {
     draft.stops[0].id = "agent-stop-id";
     draft.stops[0].path = "evil.ts";
     draft.stops[0].span = "L999-L1000";
-    const res = validateTourDraft(draft, ctx({ newId: () => "00000000-0000-4000-8000-000000000001", openCodeSessionId: "ses_123", goalSource: "student" }));
+    const res = validateTourDraft(draft, ctx({ newId: () => "00000000-0000-4000-8000-000000000001", agentSession: { backend: "opencode", sessionId: "ses_123" }, goalSource: "student" }));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.value.id).toBe("00000000-0000-4000-8000-000000000001");
-    expect(res.value.openCodeSessionId).toBe("ses_123");
+    expect(res.value.agentSession).toEqual({ backend: "opencode", sessionId: "ses_123" });
     expect(res.value.goalSource).toBe("student");
     expect(res.value.stops[0].path).toBe("src/ui.ts");
     expect(res.value.stops[0].span).toBe("L3-L6");

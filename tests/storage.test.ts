@@ -175,4 +175,29 @@ describe("LanternStore", () => {
     expect(store.listTours()).toHaveLength(1);
     expect(store.loadTour("same-id")?.title).toBe("Updated title");
   });
+
+  it("migrates legacy openCodeSessionId tours to agentSession and round-trips generic sessions", () => {
+    const base = tempDir("lantern-migrate-");
+    const root = tempDir("lantern-repo-");
+    const store = LanternStore.forRepo(base, root);
+    const toursDir = path.join(base, "repos", store.repoKey, "tours");
+    fs.mkdirSync(toursDir, { recursive: true });
+    const legacy = { ...makeTour("legacy", "2026-12-15T12:00:00.000Z"), openCodeSessionId: "ses_old" };
+    fs.writeFileSync(path.join(toursDir, "legacy.json"), JSON.stringify(legacy));
+    const loaded = store.loadTour("legacy");
+    expect(loaded?.agentSession).toEqual({ backend: "opencode", sessionId: "ses_old" });
+    expect(loaded).not.toHaveProperty("openCodeSessionId");
+
+    store.saveTour(loaded!);
+    const raw = JSON.parse(fs.readFileSync(path.join(toursDir, "legacy.json"), "utf8")) as Record<string, unknown>;
+    expect(raw.agentSession).toEqual({ backend: "opencode", sessionId: "ses_old" });
+    expect(raw.openCodeSessionId).toBeUndefined();
+
+    const codexTour: Tour = {
+      ...makeTour("codex-tour", "2026-12-15T12:00:00.000Z"),
+      agentSession: { backend: "codex", sessionId: "thr_1" },
+    };
+    store.saveTour(codexTour);
+    expect(store.loadTour("codex-tour")?.agentSession).toEqual({ backend: "codex", sessionId: "thr_1" });
+  });
 });

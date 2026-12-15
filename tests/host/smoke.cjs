@@ -45,6 +45,7 @@ exports.run = async function () {
   const registered = await vscode.commands.getCommands(true);
   assert.ok(registered.includes("lantern.open"), "expected lantern.open command");
   assert.ok(registered.includes("lantern.selectModel"), "expected lantern.selectModel command");
+  assert.ok(registered.includes("lantern.selectBackend"), "expected lantern.selectBackend command");
   console.log("LANTERN_MODEL_COMMAND_OK");
   await vscode.commands.executeCommand("lantern.open");
   const folders = vscode.workspace.workspaceFolders || [];
@@ -72,25 +73,34 @@ exports.run = async function () {
       hasQuestion: Boolean(state.question),
       messages: state.messages.length,
       guideModel: state.guideModel,
+      guideBackend: state.guideBackend,
     }));
     assert.ok(state.code && state.code.lines.length > 0, "expected code lines for the current stop");
     assert.ok(Array.isArray(state.neighbors.incoming) && Array.isArray(state.neighbors.outgoing), "expected neighbor lists");
     assert.strictEqual(state.stale, false, "expected a fresh tour not to be stale");
     assert.strictEqual(state.finished, false);
     assert.strictEqual(typeof state.guideModel, "string", "expected guideModel on the touring state");
+    assert.strictEqual(typeof state.guideBackend, "string", "expected guideBackend on the touring state");
 
-    // Changing lantern.opencodeModel refreshes the open panel state (M5)
+    // Changing lantern.opencodeModel and lantern.backend refreshes the open panel state (M5/M6)
     const config = vscode.workspace.getConfiguration("lantern");
     const originalModel = config.get("opencodeModel", "");
+    const originalBackend = config.get("backend", "opencode");
     const targetModel = originalModel === "opencode-go/deepseek-v4.1-flash" ? "opencode-go/gpt-6-luna" : "opencode-go/deepseek-v4.1-flash";
     try {
       await config.update("opencodeModel", targetModel, vscode.ConfigurationTarget.Global);
       const switched = await waitForState(api, (s) => s.kind === "touring" && s.guideModel === targetModel, 10000);
       assert.strictEqual(switched[key].guideModel, targetModel, "expected the guide model indicator to refresh");
       console.log("LANTERN_MODEL_REFRESH_OK guideModel=" + switched[key].guideModel);
+      await config.update("backend", "codex", vscode.ConfigurationTarget.Global);
+      const switchedBackend = await waitForState(api, (s) => s.kind === "touring" && s.guideBackend === "codex", 10000);
+      assert.strictEqual(switchedBackend[key].guideBackend, "codex", "expected the guide backend indicator to refresh");
+      assert.strictEqual(switchedBackend[key].guideModel, config.get("codexModel", ""), "expected the codex model setting to drive guideModel");
+      console.log("LANTERN_BACKEND_REFRESH_OK guideBackend=" + switchedBackend[key].guideBackend + " guideModel=" + JSON.stringify(switchedBackend[key].guideModel));
     } finally {
+      await config.update("backend", originalBackend, vscode.ConfigurationTarget.Global);
       await config.update("opencodeModel", originalModel, vscode.ConfigurationTarget.Global);
-      await waitForState(api, (s) => s.kind === "touring" && s.guideModel === originalModel, 10000);
+      await waitForState(api, (s) => s.kind === "touring" && s.guideBackend === originalBackend && s.guideModel === originalModel, 10000);
     }
     state = api.getStates()[key];
 

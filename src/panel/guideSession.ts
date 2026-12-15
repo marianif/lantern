@@ -17,9 +17,11 @@ import type {
   UiState,
 } from "../shared/messages";
 import type { FlowProposal, GoalSource, Tour, TourProgress } from "../shared/schema";
-import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/OpenCodeAdapter";
+import { normalizeAgentBackend, type AgentBackendId } from "../shared/backend";
+import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/agent";
+import { getAgentBackend } from "../agent/backends";
 import { ASK_TIMEOUT_MS } from "../agent/config";
-import { buildAskContext } from "../agent/context";
+import { buildAskContext, type AskHistoryTurn } from "../agent/context";
 import { buildAskPrompt } from "../agent/prompts";
 import { TrailError, type TrailAskResult, type TrailMap, type TrailStatus } from "../trail/TrailAdapter";
 import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
@@ -44,6 +46,7 @@ export interface GuideSessionOptions {
   agent?: AgentRunner;
   store?: LanternStore;
   getModel?: () => string;
+  getBackend?: () => string;
 }
 
 const UNSUPPORTED: ErrorClass = "unsupported-graph-layout";
@@ -88,11 +91,15 @@ export class GuideSession {
     return (this.options.getModel?.() ?? "").trim();
   }
 
-  /** Refresh the guide model indicator after `lantern.opencodeModel` changes. */
+  private guideBackend(): AgentBackendId {
+    return normalizeAgentBackend(this.options.getBackend?.());
+  }
+
+  /** Refresh the guide backend/model indicator after configuration changes. */
   refreshModel(): void {
     const state = this.state;
     if (state.kind === "choosing" || state.kind === "touring") {
-      this.setState({ ...state, guideModel: this.guideModel() });
+      this.setState({ ...state, guideModel: this.guideModel(), guideBackend: this.guideBackend() });
     }
   }
 
@@ -120,7 +127,9 @@ export class GuideSession {
       return errorState(UNSUPPORTED, detail);
     }
     if (error instanceof AgentError) {
-      if (error.failureClass === "opencode-missing") return errorState("opencode-missing");
+      if (error.failureClass === "agent-missing") {
+        return errorState("agent-missing", undefined, { backend: error.backend ?? this.guideBackend() });
+      }
       if (error.failureClass === "agent-timeout") return errorState("agent-timeout");
       const detail = error.detail ? summarizeDetail(error.detail) : error.message;
       return errorState("agent-error", detail);
@@ -215,7 +224,13 @@ export class GuideSession {
   private showChoosing(flows: FlowProposal[]): void {
     this.abortAskSilently();
     this.lastFlows = flows;
-    this.setState({ kind: "choosing", flows, recentTours: this.recentTours(), guideModel: this.guideModel() });
+    this.setState({
+      kind: "choosing",
+      flows,
+      recentTours: this.recentTours(),
+      guideModel: this.guideModel(),
+      guideBackend: this.guideBackend(),
+    });
   }
 
   private async loadProposals(runId: number, ignoreCache: boolean): Promise<void> {
@@ -239,6 +254,7 @@ export class GuideSession {
           root,
           trail: this.options.trail,
           agent,
+          agentBackend: this.guideBackend(),
           ...(this.options.store ? { store: this.options.store } : {}),
         },
         {},
@@ -291,6 +307,7 @@ export class GuideSession {
           root,
           trail: this.options.trail,
           agent,
+          agentBackend: this.guideBackend(),
           ...(this.options.store ? { store: this.options.store } : {}),
         },
         {
@@ -464,6 +481,7 @@ export class GuideSession {
       finished: this.finished,
       stale: this.tourStale && !this.ignoredStaleTourIds.has(tour.id),
       guideModel: this.guideModel(),
+      guideBackend: this.guideBackend(),
     };
   }
 
@@ -607,6 +625,20 @@ export class GuideSession {
     const stop = tour.stops[stopIndex];
     if (!stop) return;
     const stopTitle = stop.title;
+    const backend = this.guideBackend();
+    const descriptor = getAgentBackend(backend);
+    const storedSession = tour.agentSession;
+    const resumeSessionId =
+      descriptor.capabilities.sessions && storedSession?.backend === backend ? storedSession.sessionId : undefined;
+    const history: AskHistoryTurn[] = resumeSessionId
+      ? []
+      : this.askMessages
+          .filter((message) => message.stopIndex === stopIndex && message.role !== "error")
+          .slice(-6)
+          .map((message) => ({
+            role: message.role === "guide" ? ("guide" as const) : ("you" as const),
+            text: message.text,
+          }));
     this.askMessages.push({ id: randomUUID(), role: "you", stopIndex, stopTitle, text: trimmed });
     const controller = new AbortController();
     this.askAbort = controller;
@@ -614,11 +646,18 @@ export class GuideSession {
     this.postTouring();
     try {
       const snapshot = this.options.trail.snapshot();
-      const context = buildAskContext({ root, snapshot, tour, stopIndex, question: trimmed });
+      const context = buildAskContext({
+        root,
+        snapshot,
+        tour,
+        stopIndex,
+        question: trimmed,
+        ...(history.length > 0 ? { history } : {}),
+      });
       const prompt = buildAskPrompt(context);
       const run = await collectRun(agent, {
         prompt,
-        ...(tour.openCodeSessionId ? { sessionId: tour.openCodeSessionId } : {}),
+        ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
         title: "Lantern — ask",
         signal: controller.signal,
         timeoutMs: ASK_TIMEOUT_MS,
@@ -627,8 +666,11 @@ export class GuideSession {
       if (this.tour?.id !== tour.id || this.state.kind !== "touring") return;
       this.askAbort = null;
       this.asking = null;
-      if (run.sessionId && run.sessionId !== tour.openCodeSessionId) {
-        tour.openCodeSessionId = run.sessionId;
+      if (
+        run.sessionId &&
+        (!tour.agentSession || tour.agentSession.backend !== backend || tour.agentSession.sessionId !== run.sessionId)
+      ) {
+        tour.agentSession = { backend, sessionId: run.sessionId };
         this.options.store?.saveTour(tour);
       }
       const answer = run.text.trim();
@@ -648,7 +690,9 @@ export class GuideSession {
       let text = "The guide could not complete the request.";
       let detail: string | undefined;
       if (error instanceof AgentError) {
-        if (error.failureClass === "agent-timeout") {
+        if (error.failureClass === "agent-missing") {
+          text = "The guide is not installed or not on PATH.";
+        } else if (error.failureClass === "agent-timeout") {
           text = "The guide is not responding.";
         } else {
           detail = error.detail ? summarizeDetail(error.detail) : error.message;

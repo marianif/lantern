@@ -1,8 +1,10 @@
 import type { GraphSnapshot } from "../trail/graph";
 import type { TrailAskResult, TrailMap } from "../trail/TrailAdapter";
 import type { FlowProposal, GoalSource, ProposalSet, Tour } from "../shared/schema";
+import type { AgentBackendId } from "../shared/backend";
+import { normalizeAgentBackend } from "../shared/backend";
 import type { LanternStore } from "../storage/store";
-import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/OpenCodeAdapter";
+import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/agent";
 import { PROPOSAL_TIMEOUT_MS, TOUR_TIMEOUT_MS } from "../agent/config";
 import { extractJson } from "../agent/json";
 import { buildProposalContext, buildTourSlice, mapAskHits } from "../agent/context";
@@ -25,6 +27,8 @@ export interface GenerationDeps {
   now?: () => Date;
   newId?: () => string;
   log?: (line: string) => void;
+  /** Backend id recorded with the tour's agentSession (defaults to opencode). */
+  agentBackend?: AgentBackendId;
 }
 
 export type GenerationFailure = "no-proposals" | "tour-invalid" | "agent-nonjson" | "stale";
@@ -206,7 +210,9 @@ export async function generateTour(deps: GenerationDeps, request: TourRequest): 
       graphStamp,
       currentGraphStamp: deps.trail.graphStamp(),
       goalSource,
-      ...(sessionId ? { openCodeSessionId: sessionId } : {}),
+      ...(sessionId
+        ? { agentSession: { backend: normalizeAgentBackend(deps.agentBackend), sessionId } }
+        : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.newId ? { newId: deps.newId } : {}),
     });

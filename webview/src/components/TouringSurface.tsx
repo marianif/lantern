@@ -336,7 +336,8 @@ function TourComplete({
 }
 
 export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
-  const { tour, currentStop, visited, code, neighbors, question, messages, asking, finished, stale, guideModel } = state;
+  const { tour, currentStop, visited, code, neighbors, question, messages, asking, finished, stale, guideModel, guideBackend } =
+    state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
   const stop = tour.stops[index];
@@ -376,6 +377,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
         </div>
         <div className="tour-header-actions">
           <GuideModelButton
+            backend={guideBackend}
             model={guideModel}
             onClick={() => handlers.onAction({ id: "select-model", label: "Change model" })}
           />

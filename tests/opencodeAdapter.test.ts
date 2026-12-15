@@ -2,13 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  AgentCancelledError,
-  AgentError,
-  OpenCodeAdapter,
-  collectRun,
-  type AgentEvent,
-} from "../src/agent/OpenCodeAdapter";
+import { OpenCodeAdapter } from "../src/agent/OpenCodeAdapter";
+import { AgentCancelledError, AgentError, collectRun, type AgentEvent } from "../src/agent/agent";
 
 const tempDirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -163,7 +158,7 @@ exec sleep 5
     ).rejects.toBeInstanceOf(AgentCancelledError);
   });
 
-  it("maps a missing binary to opencode-missing", async () => {
+  it("maps a missing binary to agent-missing with the opencode backend", async () => {
     const root = tempDir("lantern-opencode-root-");
     const adapter = new OpenCodeAdapter({
       root,
@@ -172,7 +167,7 @@ exec sleep 5
     });
     await expect(
       collectRun(adapter, { prompt: "hi", signal: new AbortController().signal, timeoutMs: 1000 }),
-    ).rejects.toMatchObject({ failureClass: "opencode-missing" });
+    ).rejects.toMatchObject({ failureClass: "agent-missing", backend: "opencode" });
   });
 
   it("throws AgentCancelledError immediately when the signal is already aborted", async () => {

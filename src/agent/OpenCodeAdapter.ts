@@ -2,45 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { getLoginPath, resolveBinary } from "../trail/shell";
 import { summarizeDetail } from "../panel/states";
 import { ASK_TIMEOUT_MS } from "./config";
-
-export type AgentEvent =
-  | { type: "step_start"; sessionID: string }
-  | { type: "text"; sessionID: string; text: string }
-  | { type: "tool_use"; sessionID: string; tool: string; status: string }
-  | { type: "step_finish"; sessionID: string; tokens?: unknown; cost?: number }
-  | { type: "error"; sessionID: string; error: { type: string; message: string; status?: number } };
-
-export interface AgentRunRequest {
-  prompt: string;
-  sessionId?: string;
-  title?: string;
-  signal: AbortSignal;
-  timeoutMs?: number;
-}
-
-export interface AgentRunner {
-  run(req: AgentRunRequest): AsyncIterable<AgentEvent>;
-}
-
-export type AgentFailureClass = "opencode-missing" | "agent-timeout" | "agent-error";
-
-export class AgentError extends Error {
-  constructor(
-    readonly failureClass: AgentFailureClass,
-    message: string,
-    readonly detail?: string,
-  ) {
-    super(message);
-    this.name = "AgentError";
-  }
-}
-
-export class AgentCancelledError extends Error {
-  constructor() {
-    super("Agent run cancelled");
-    this.name = "AgentCancelledError";
-  }
-}
+import { AgentError, AgentCancelledError, type AgentEvent, type AgentRunRequest, type AgentRunner } from "./agent";
 
 export interface OpenCodeAdapterOptions {
   root: string;
@@ -48,25 +10,6 @@ export interface OpenCodeAdapterOptions {
   getModelSetting?: () => string;
   getLoginPath?: () => Promise<string>;
   log?: (line: string) => void;
-}
-
-export interface CollectedAgentRun {
-  text: string;
-  sessionId?: string;
-  events: AgentEvent[];
-}
-
-/** Consume a run collecting concatenated text, the session id and all events. */
-export async function collectRun(agent: AgentRunner, req: AgentRunRequest): Promise<CollectedAgentRun> {
-  let text = "";
-  let sessionId: string | undefined;
-  const events: AgentEvent[] = [];
-  for await (const event of agent.run(req)) {
-    events.push(event);
-    if (event.sessionID) sessionId = event.sessionID;
-    if (event.type === "text") text += event.text;
-  }
-  return { text, ...(sessionId !== undefined ? { sessionId } : {}), events };
 }
 
 export class OpenCodeAdapter implements AgentRunner {
@@ -89,7 +32,7 @@ export class OpenCodeAdapter implements AgentRunner {
     const pathValue = await this.getPath();
     if (req.signal.aborted) throw new AgentCancelledError();
     const binary = resolveBinary(this.getOpenCodeSetting(), pathValue);
-    if (!binary) throw new AgentError("opencode-missing", "OpenCode binary not found");
+    if (!binary) throw new AgentError("agent-missing", "OpenCode binary not found", undefined, "opencode");
 
     const args = ["run", "--format", "json", "--title", req.title ?? "Lantern"];
     if (req.sessionId) args.push("--session", req.sessionId);
@@ -251,7 +194,7 @@ export class OpenCodeAdapter implements AgentRunner {
       const spawnFailure = spawnErrors[0];
       if (spawnFailure) {
         if ((spawnFailure as NodeJS.ErrnoException).code === "ENOENT") {
-          throw new AgentError("opencode-missing", "OpenCode binary not found");
+          throw new AgentError("agent-missing", "OpenCode binary not found", undefined, "opencode");
         }
         throw new AgentError("agent-error", spawnFailure.message);
       }
