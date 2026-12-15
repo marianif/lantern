@@ -74,12 +74,7 @@ interface ProposalSet {
 interface TourProgress {
   currentStop: number;         // 0-based
   visited: number[];           // stop orders, ascending, unique
-  answers: Record<number, {
-    chosenIndex: number;       // -1 for a skipped question or a wrong map pick
-    correct: boolean;
-    skipped?: boolean;
-    chosenNodeId?: string;     // wrong map pick: the candidate node the student clicked
-  }>;
+  answers: Record<number, { chosenIndex: number; correct: boolean; skipped?: boolean }>;
   // key = stop order of the question (the stop before the transition)
 }
 ```

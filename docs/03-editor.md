@@ -13,7 +13,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 ```
 ┌ Lantern ────────────────────────────────────────────────────────────────────┐
 │ How an expense is saved    Stop 3 of 7   [Guide: provider · model] [Choose another flow] │
-│ 1─calls→2─calls→3─jump⇢4─calls→5─calls→6─calls→7                           │
+│ ●──────●──────●──────○──────○──────○──────○                                  │
 ├──────────────────────────────────────────────┬──────────────────────────────┤
 │ src/features/expense/save.ts   [Open in file]│ Why we are here              │
 │ [Show more context]                          │ Where the expense is born    │
@@ -36,16 +36,16 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Change backend`, `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
 
-### Flow map (fixed, under the header)
+### Timeline (fixed, under the header)
 
-`<nav aria-label="Flow map">` with one node per stop (`1` index + stop title) connected by labelled edges; horizontally scrollable when it overflows. Edge labels come from the next stop's `relationFromPrevious` (`calls`, `is called by`, `references`, `is referenced by`, `conceptual jump`); conceptual edges are dashed, italic and carry the `jumpNote` as tooltip and screen-reader text. States:
+One item per stop: a node (dot) and the stop title, connected by a line; horizontally scrollable when it overflows. States:
 
-- **current** — accent border/ring and filled index, bold title, `aria-current="step"`;
-- **visited** — filled muted index and visible border;
-- **upcoming** — dashed border, outlined index, dimmed title;
-- **answered / skipped** are not encoded on the flow map itself.
+- **current** — filled accent dot with outer ring, bold title, `aria-current="step"`;
+- **visited** — filled muted dot;
+- **upcoming** — hollow dot, dimmed title;
+- **answered / skipped** are not encoded on the timeline itself in the MVP.
 
-Each node is a `<button aria-label="Stop {i}: {title}">`; clicking a stop jumps to it (F3).
+Clicking a stop jumps to it (F3).
 
 ### Code pane (left, ~62% width)
 
@@ -64,9 +64,7 @@ Each node is a `<button aria-label="Stop {i}: {title}">`; clicking a stop jumps 
    - `referenced_by` → `is referenced by`
    - `conceptual` → `conceptual jump`, followed by the `jumpNote`.
 3. **`Who calls it`** and **`What it calls`** — incoming and outgoing flow neighbors from the graph (calls + references; `contains` excluded). Each item: symbol name and `path:span` in muted text. A neighbor that is a stop in this tour jumps to that stop; any other opens in the native editor at its span. Up to 6 items per list, then `and {n} more` expands the rest. Empty lists show `None` in muted text.
-4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, then the input, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct (and chosen wrong) item marked, and `Continue`. `Skip question` is a ghost link under the input.
-   - **Next-stop map** (when `question.map` exists): hint `Pick the next stop on the map from {current symbol}`, then candidate buttons stacked, each showing the symbol name and `path:span`; buttons act as a radio group (arrow keys move, Enter selects). After answering, the correct candidate shows `✓` and a wrong chosen candidate shows `✕`.
-   - **Text options** (fallback): option buttons stacked as before.
+4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
 5. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
 
 ### Footer (fixed)
@@ -103,9 +101,9 @@ Each node is a `<button aria-label="Stop {i}: {title}">`; clicking a stop jumps 
 ## Accessibility and keyboard
 
 - Real `<button>`, `<a>`, `<input>`, `<textarea>` elements; visible focus using `--vscode-focusBorder`; no click handlers on bare `<div>`.
-- Flow-map items are buttons with `aria-label="Stop {i}: {title}"` and `aria-current="step"` on the current one; the map is a `<nav aria-label="Flow map">`; edge labels are visible text and conceptual jump notes are available to screen readers.
+- Timeline items are buttons with `aria-label="Stop {i}: {title}"` and `aria-current="step"` on the current one; the timeline is a `<nav aria-label="Tour stops">`.
 - Live region (`aria-live="polite"`) announces state transitions (`Tour ready`, `Stop i of n: title`), answer feedback, and ask completion.
-- Question inputs (text options or map candidates) behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
+- Question options behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
 - Shortcuts while the webview has focus: Alt+Left `Back`, Alt+Right `Next`, Cmd/Ctrl+Enter send ask. Keys inside the ask textarea do not trigger tour navigation.
 - Color is never the only signal: current stop has ring + bold; feedback has icon + `Correct` / `Not quite`; badges are text.
 - Code pane is a `<pre>` with `aria-label="Code of {name}, {path}, lines {start}–{end}"`; line numbers are `aria-hidden`.
@@ -128,12 +126,11 @@ These strings are the source of truth until implemented; code identifiers and me
 | Generating | `Building the route…`, `Cancel` |
 | Indexing | `Building the code map…`, `Trail is indexing the repository.` |
 | Header | `Stop {i} of {n}`, `Change backend`, `Choose another flow` |
-| Flow map | `Flow map` (nav label), stop button aria `Stop {i}: {title}`, relation edge labels `calls` / `is called by` / `references` / `is referenced by` / `conceptual jump` |
 | Guide sections | `Why we are here`, `Where we came from`, `Start of the route`, `Who calls it`, `What it calls`, `None`, `and {n} more` |
 | Relation badges | `calls`, `is called by`, `references`, `is referenced by`, `conceptual jump` |
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
 | Footer | `Back`, `Next`, `Finish tour` |
-| Question | `Where do we go next?`, `Pick the next stop on the map from {name}`, `Skip question`, `Correct`, `Not quite`, `Continue` |
+| Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
 | Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide is not installed or not on PATH.`, `The guide returned an empty answer.`, `Retry` |
 | Finish | `Tour complete`, `{n} stops`, `Start over`, `Choose another flow`, `Open last file` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

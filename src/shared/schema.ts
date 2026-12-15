@@ -84,7 +84,6 @@ export const questionAnswerSchema = z.object({
   chosenIndex: z.number().int(),
   correct: z.boolean(),
   skipped: z.boolean().optional(),
-  chosenNodeId: z.string().optional(),
 });
 export type QuestionAnswer = z.infer<typeof questionAnswerSchema>;
 
