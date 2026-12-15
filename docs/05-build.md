@@ -17,7 +17,7 @@
 ## Repo layout (target)
 
 ```
-waymark/
+lantern/
   PRODUCT.md
   AGENTS.md
   README.md
@@ -27,7 +27,7 @@ waymark/
   esbuild.mjs                    host bundle + watch
   src/
     extension.ts                 activate/deactivate, commands, settings, shell PATH
-    panel/WaymarkPanel.ts        WebviewPanel lifecycle, message router, CSP
+    panel/LanternPanel.ts        WebviewPanel lifecycle, message router, CSP
     trail/TrailAdapter.ts        status, build, map, ask, callers, skeleton, snapshot, graphStamp
     trail/graph.ts               wiring.json types, span parsing, neighbors
     agent/OpenCodeAdapter.ts     spawn, event parsing, sessions, abort
@@ -54,10 +54,10 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 
 ## Extension manifest (planned)
 
-- `name`: `waymark`; `displayName`: `Waymark`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the command.
+- `name`: `lantern`; `displayName`: `Lantern`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the command.
 - Contributes:
-  - command `waymark.open` — title `Waymark: Apri guida`;
-  - configuration: `waymark.trailPath` (string, default `trail`), `waymark.opencodePath` (string, default `opencode`), `waymark.opencodeModel` (string, default `""`, uses OpenCode's default);
+  - command `lantern.open` — title `Lantern: Open guide`;
+  - configuration: `lantern.trailPath` (string, default `trail`), `lantern.opencodePath` (string, default `opencode`), `lantern.opencodeModel` (string, default `""`, uses OpenCode's default);
   - no custom language, grammar or explorer view in the MVP.
 - `extensionKind: ["workspace"]`. Webview with strict CSP (`default-src 'none'`, nonce for scripts, `style-src` with the webview's own stylesheet and inline style attributes needed by Shiki).
 
@@ -81,23 +81,23 @@ Exit: evidence that both adapters are feasible.
 
 **M3 — Agent and tour.** OpenCodeAdapter (spawn, NDJSON events, session, abort, timeouts); JSON extraction + repair; context builders; proposals → choosing → tour generation; persistence. Exit: a real flow generates on Trackly and appears in the timeline.
 
-**M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Apri nel file`), guide pane (why, relation, neighbors), prediction questions, ask streaming + sanitized Markdown + clickable refs, progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
+**M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Open in file`), guide pane (why, relation, neighbors), prediction questions, ask streaming + sanitized Markdown + clickable refs, progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
 
 ## Acceptance checklist (MVP done when all true on Trackly)
 
-- [ ] `Waymark: Apri guida` on a repo without `.trail` offers `Costruisci con Trail` and proceeds after the build.
-- [ ] Proposals: 3–5 real flows, Italian titles, start nodes exist; `Rigenera` works.
+- [ ] `Lantern: Open guide` on a repo without `.trail` offers `Build with Trail` and proceeds after the build.
+- [ ] Proposals: 3–5 real flows, English titles, start nodes exist; `Regenerate` works.
 - [ ] A tour on a chosen flow shows 3–10 stops; every stop opens the right file at the right span; 100% of stops pass V1–V12.
-- [ ] Timeline jumps, `Indietro`/`Avanti`, Alt+Left/Right, current stop visual and ARIA state work.
-- [ ] Relation badges show the true direction for graph edges and `salto concettuale` + note when no edge exists.
+- [ ] Timeline jumps, `Back`/`Next`, Alt+Left/Right, current stop visual and ARIA state work.
+- [ ] Relation badges show the true direction for graph edges and `conceptual jump` + note when no edge exists.
 - [ ] At least one prediction question works end-to-end: answer, feedback, explanation, skip.
-- [ ] Ask streams an Italian answer anchored to the current stop, sanitized, refs clickable, `Ferma` cancels.
-- [ ] `Apri nel file` selects the span in the native editor and focuses it.
-- [ ] Closing and reopening VS Code restores the tour and progress; changing the graph shows the stale banner and `Rigenera percorso` succeeds.
+- [ ] Ask streams an English answer anchored to the current stop, sanitized, refs clickable, `Stop` cancels.
+- [ ] `Open in file` selects the span in the native editor and focuses it.
+- [ ] Closing and reopening VS Code restores the tour and progress; changing the graph shows the stale banner and `Regenerate tour` succeeds.
 - [ ] Every error in `docs/01-flow.md` (Errors) appears with the right message and action; cancel/timeout never crashes the tab.
-- [ ] No network calls from the extension; no writes into the repo by Waymark.
+- [ ] No network calls from the extension; no writes into the repo by Lantern.
 - [ ] Light, Dark and High Contrast themes read correctly; readable at 13px; panes stack under 820px width.
 
 ## Deliberately later (not deleted)
 
-Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; graded quizzes and spaced repetition; learning diary or voice export; mini flow-graph view; optional Trail `--deep` summaries; direct OpenCode server API/websocket; Copilot/LM API or other providers; Windows/Linux testing; VS Code for the web; i18n beyond Italian UI copy and English docs.
+Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; graded quizzes and spaced repetition; learning diary or voice export; mini flow-graph view; optional Trail `--deep` summaries; direct OpenCode server API/websocket; Copilot/LM API or other providers; Windows/Linux testing; VS Code for the web; additional languages.

@@ -1,11 +1,10 @@
-# Waymark — agent notes
+# Lantern — agent notes
 
 ## Language
 
-- Code and everything machine-readable is **English**: identifiers, file and folder names, comments, docstrings, schema keys, JSON fields, test names, commands, commit messages.
-- Product documentation (`PRODUCT.md`, `docs/`, `README.md`) is **English**.
-- Student-facing UI copy is **Italian**. It is specified in `docs/03-editor.md` (labels) and `docs/01-flow.md` (errors), and implemented as-is in the extension and webview.
-- Agent prompt instructions are English; agent-produced student content is Italian.
+**Everything we create is English.** Identifiers, file and folder names, comments, docstrings, schema keys, JSON fields, enum values, test names, commands, commit messages, product documentation, UI copy, error messages, prompt instructions and agent-generated student content. There is no Italian in the repository: the only Italian is the live conversation between the author and the agent.
+
+If a term is unclear, pick the plain English word; never leave an Italian placeholder "for later".
 
 ## Reading the docs
 
@@ -28,7 +27,7 @@ Docs only, no code yet. Next step: **M0 spike** (`docs/05-build.md`) — verify 
 
 ## Conventions
 
-- Repo at `~/Developer/waymark`, git. Real repos live in `~/Developer`.
+- Repo at `~/Developer/lantern`, git. Real repos live in `~/Developer`.
 - Trail is the default before grepping once code exists (`trail ask`, `trail map`, `trail skeleton`, `trail callers`). Trail is not initialized in this repo yet because it is docs-only: run `trail init` when implementation starts.
 - Node 24 / npm; extension host bundled with esbuild; webview Vite + React + TypeScript; tests vitest.
 - Tested external versions: VS Code 1.150.0, Trail 0.30.5, OpenCode 2.4.3 (macOS).

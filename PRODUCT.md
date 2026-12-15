@@ -1,6 +1,6 @@
-# Waymark — Product
+# Lantern — Product
 
-> Working name: **Waymark** (repo `~/Developer/waymark`). Provisional until the first test.
+> Name: **Lantern** (repo `~/Developer/lantern`).
 > Status: MVP specification — docs only, no code yet. Date: 2026-12-15.
 >
 > **Answers:** what the product is, the problem, for whom, what the MVP does and does not do, principles, how success is measured, main risks.
@@ -8,7 +8,7 @@
 
 ## In one line
 
-**Waymark teaches a student to read a real codebase by walking it.** Trail maps the code, a local OpenCode agent plans a guided route through one flow, and a dedicated VS Code editor tab shows that route stop by stop next to the real code.
+**Lantern teaches a student to read a real codebase by walking it.** Trail maps the code, a local OpenCode agent plans a guided route through one flow, and a dedicated VS Code editor tab shows that route stop by stop next to the real code.
 
 ## Problem
 
@@ -31,18 +31,18 @@ Implementation is learned by **guided reading of real code** — not by tutorial
 
 1. Opens as a **dedicated editor tab** in VS Code. No fork, no separate app.
 2. Reads the Trail code map of the open repository (`trail status/map/ask/callers/skeleton --json`, plus the graph nodes and edges behind the Trail adapter). If the graph is missing, offers to run `trail build`.
-3. Asks the **local OpenCode agent** to propose 3–5 main flows of the repository, plus model/data-model landmarks. The student can also type a goal in plain Italian.
+3. Asks the **local OpenCode agent** to propose 3–5 main flows of the repository, plus model/data-model landmarks. The student can also type a goal in plain English.
 4. Has the agent **plan a tour** for the chosen flow as an ordered list of stops. Every stop is a real Trail node: the extension derives path, span and symbol from the graph. The agent supplies node ids, titles, explanations, the relation type and optionally a prediction question. Invalid stops are rejected.
-5. Shows the tour in a **timeline** (`Tappa i di n`): the code of the stopping symbol is shown read-only with syntax highlighting and the exact span highlighted; the guide pane explains why we are here, where we come from (calls / called by / reference / conceptual jump), and which symbols call or are called by this one.
-6. Before moving to the next stop, asks a **prediction question** (`Dove andiamo adesso?`) when the tour provides one: 2–4 options, immediate feedback and explanation, option to skip.
+5. Shows the tour in a **timeline** (`Stop i of n`): the code of the stopping symbol is shown read-only with syntax highlighting and the exact span highlighted; the guide pane explains why we are here, where we come from (calls / called by / reference / conceptual jump), and which symbols call or are called by this one.
+6. Before moving to the next stop, asks a **prediction question** (`Where do we go next?`) when the tour provides one: 2–4 options, immediate feedback and explanation, option to skip.
 7. Lets the student **ask OpenCode about the current stop**; the answer streams into the guide pane, anchored to that stop and to the tour.
-8. **`Apri nel file`** jumps to the native editor at the stop span; the Waymark tab stays open.
+8. **`Open in file`** jumps to the native editor at the stop span; the Lantern tab stays open.
 9. Stores proposals, tours and progress locally; reopening the tab offers recent tours. If the graph or the code changed since generation, it warns and offers to regenerate.
 
 ## Non-goals (MVP)
 
 - No fork of VS Code, no custom editor core, no standalone app, no VS Code for the web.
-- The agent never edits code, runs commands for the student, or completes an exercise. Waymark is not a coding agent inside the editor.
+- The agent never edits code, runs commands for the student, or completes an exercise. Lantern is not a coding agent inside the editor.
 - No syntax courses, lessons, graded quizzes, scores, streaks or progress analytics.
 - No teacher dashboard, accounts, login, cloud sync, sharing or telemetry.
 - No separate LLM provider, no API key in the extension, no VS Code Language Model API: the only model is the student's local OpenCode configuration.
@@ -60,6 +60,7 @@ Implementation is learned by **guided reading of real code** — not by tutorial
 6. **Local first.** Trail local, OpenCode local, tours local. Nothing leaves the machine except what the student's own OpenCode model configuration already sends.
 7. **One tour, one flow.** A route has a beginning and an end. Not an exhaustive encyclopedia of the repository.
 8. **Declared jumps.** When consecutive stops are not connected by a Trail edge, the relation is marked `conceptual` and explained. No silent hand-waving.
+9. **Everything we build is in English.** Code, docs, UI copy, prompts, schema content and agent output. Italian exists only in the live conversation with the author.
 
 ## How success is measured
 
@@ -83,7 +84,7 @@ Qualitative acceptance: after the tour, the student can say in their own words w
 
 - **The Trail graph misses dynamic edges** (React hooks, events, runtime routes) → declare conceptual jumps with a note; never pretend there is a call edge.
 - **The agent invents nodes or picks poor flows** → offer a bounded graph slice, accept only node ids from the offered set, validate against the graph, one repair retry, then a clear error.
-- **The local model is slow or weak at JSON** → strict JSON extraction, fixed context budgets, streaming for questions, one repair retry, timeouts, and a `Riprova` action.
+- **The local model is slow or weak at JSON** → strict JSON extraction, fixed context budgets, streaming for questions, one repair retry, timeouts, and a `Retry` action.
 - **The tab becomes a wall of text** → one symbol span per stop, short `why`, full file only behind a context toggle.
 - **Trail's internal graph file changes** → graph access is isolated in the Trail adapter; tested with Trail 0.30.5; CLI JSON is the public surface, the graph file is read behind the adapter.
 - **The agent gives the solution instead of teaching** → the ask prompt is anchored to the current stop and asks to explain; the agent has no code-writing role.

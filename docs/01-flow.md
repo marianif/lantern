@@ -7,7 +7,7 @@
 ## Actors
 
 - **Student** — one person, VS Code open on the repository.
-- **Waymark tab** — the dedicated editor tab (webview) plus the extension host behind it.
+- **Lantern tab** — the dedicated editor tab (webview) plus the extension host behind it.
 - **Trail** — local CLI and graph, the engine.
 - **OpenCode** — local CLI/agent configured by the student.
 
@@ -28,15 +28,15 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `asking`: an ask is streaming in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
 - `error`: a recoverable surface with one primary action (see Errors).
 
-One tab per workspace folder. Running `Waymark: Apri guida` again reveals the existing tab.
+One tab per workspace folder. Running `Lantern: Open guide` again reveals the existing tab.
 
 ## F0 — Open the guide
 
-1. The student runs **`Waymark: Apri guida`** from the command palette. The tab opens in the active editor column.
-2. No workspace folder → error surface `Apri una cartella di progetto per usare Waymark.`
+1. The student runs **`Lantern: Open guide`** from the command palette. The tab opens in the active editor column.
+2. No workspace folder → error surface `Open a project folder to use Lantern.`
 3. Repo root = the workspace folder. In a multi-root workspace, a Quick Pick lists the folders (those containing `.trail` first).
-4. Waymark resolves `trail` (setting `waymark.trailPath`, else login-shell PATH) and runs `trail status <root> --json`.
-   - No graph → `graph-missing` surface with primary action `Costruisci con Trail`. It runs `trail build <root>` showing `Costruisco la mappa del codice…`; on success continue to step 5, on failure show `build-failed`.
+4. Lantern resolves `trail` (setting `lantern.trailPath`, else login-shell PATH) and runs `trail status <root> --json`.
+   - No graph → `graph-missing` surface with primary action `Build with Trail`. It runs `trail build <root>` showing `Building the code map…`; on success continue to step 5, on failure show `build-failed`.
    - Graph present → step 5.
 5. Enter `proposing` (F1).
 
@@ -44,84 +44,84 @@ One tab per workspace folder. Running `Waymark: Apri guida` again reveals the ex
 
 1. In `proposing`, the extension reads a cached proposal set if the graph stamp matches; otherwise it builds the proposal context and calls the agent (`docs/04-agent.md`).
 2. Ready → `choosing`:
-   - heading `Scegli un percorso`;
-   - 3–5 flow cards (title, goal one-liner, `Parte da <file>`);
-   - `Rigenera` (ignores cache);
-   - free-text field `Oppure descrivi cosa vuoi capire…` with placeholder `Es. Come viene salvata una spesa?` and button `Genera percorso`;
-   - a `Riprendi` section when recent tours exist for this repo (tour title, `Tappa i di n`, `Continua`).
+   - heading `Choose a path`;
+   - 3–5 flow cards (title, goal one-liner, `Starts at <file>`);
+   - `Regenerate` (ignores cache);
+   - free-text field `Or describe what you want to understand…` with placeholder `e.g. How is an expense saved?` and button `Generate tour`;
+   - a `Resume` section when recent tours exist for this repo (tour title, `Stop i of n`, `Continue`).
 3. Clicking a card → F2 with `goalSource: "proposal"`.
 4. Submitting free text → F2 with `goalSource: "student"`; the agent builds the tour from that goal directly (no proposal cards).
 5. Clicking a recent tour → `touring` at its saved stop (F6).
-6. No usable proposals after the repair retry → error surface `L'agente non ha prodotto percorsi validi.` actions `Riprova`, `Descrivi tu un obiettivo`.
+6. No usable proposals after the repair retry → error surface `The agent did not produce any valid paths.` actions `Retry`, `Describe a goal yourself`.
 
 ## F2 — Generate the tour
 
-1. Enter `generating` (`Costruisco il percorso…`, chosen flow title, `Annulla`).
+1. Enter `generating` (`Building the route…`, chosen flow title, `Cancel`).
 2. The extension builds the bounded graph slice for the flow or goal, calls the agent for a tour draft, validates and enriches it (`docs/02-model.md`, `docs/04-agent.md`).
 3. On success: persist the tour, set it as current, enter `touring` at stop 0.
-4. Invalid draft: one repair retry; still invalid → `tour-invalid` surface with `Riprova`, `Scegli un altro flusso`.
-5. `Annulla` aborts the process and returns to `choosing` (or to `touring` if a tour was already open).
+4. Invalid draft: one repair retry; still invalid → `tour-invalid` surface with `Retry`, `Choose another flow`.
+5. `Cancel` aborts the process and returns to `choosing` (or to `touring` if a tour was already open).
 
 ## F3 — Walk the tour
 
-1. Header shows the tour title, `Tappa {i} di {n}`, `Scegli altro flusso`.
-2. Timeline shows stops 1..n. Clicking a stop jumps directly to it (no question gate on a direct jump); progress marks visited stops. `Indietro` / `Avanti` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
+1. Header shows the tour title, `Stop {i} of {n}`, `Choose another flow`.
+2. Timeline shows stops 1..n. Clicking a stop jumps directly to it (no question gate on a direct jump); progress marks visited stops. `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
 3. Code pane shows the current stop's symbol source at its real file lines, read-only, with line numbers and the span highlighted:
    - default window: 8 lines before and 8 lines after the symbol span, clamped to the file; omitted regions appear as a thin `⋯` row;
-   - `Mostra più contesto` expands to the whole file (still read-only); `Mostra meno contesto` collapses;
-   - `Apri nel file` opens the native editor with the span range selected and focused; the Waymark tab stays open.
+   - `Show more context` expands to the whole file (still read-only); `Show less context` collapses;
+   - `Open in file` opens the native editor with the span range selected and focused; the Lantern tab stays open.
 4. Guide pane shows:
-   - `Perché siamo qui`: stop title + `why`;
-   - `Da dove arriviamo`: relation badge + previous stop title (a link to that stop), or `Inizio del percorso` on stop 1; when the relation is `conceptual`, the `jumpNote`;
-   - `Chi lo chiama` and `Cosa chiama`: neighbor lists derived from the graph. A neighbor that is a stop of this tour jumps to it; any other neighbor opens in the native editor at its span. Lists show up to 6 items, the rest behind `e altri {n}`.
-5. Moving forward from stop `i` to stop `i+1` with `Avanti`:
-   - If stop `i` has an unanswered `question`: show the question block in the guide pane (`Dove andiamo adesso?`, one button per option, `Salta la domanda`).
-     - Clicking an option records the answer and reveals `Giusto` or `Non proprio`, marks the correct option, shows the explanation and a `Continua` button. `Continua` advances to stop `i+1`.
-     - `Salta la domanda` advances immediately without feedback; the question counts as skipped.
+   - `Why we are here`: stop title + `why`;
+   - `Where we came from`: relation badge + previous stop title (a link to that stop), or `Start of the route` on stop 1; when the relation is `conceptual`, the `jumpNote`;
+   - `Who calls it` and `What it calls`: neighbor lists derived from the graph. A neighbor that is a stop of this tour jumps to it; any other neighbor opens in the native editor at its span. Lists show up to 6 items, the rest behind `and {n} more`.
+5. Moving forward from stop `i` to stop `i+1` with `Next`:
+   - If stop `i` has an unanswered `question`: show the question block in the guide pane (`Where do we go next?`, one button per option, `Skip question`).
+     - Clicking an option records the answer and reveals `Correct` or `Not quite`, marks the correct option, shows the explanation and a `Continue` button. `Continue` advances to stop `i+1`.
+     - `Skip question` advances immediately without feedback; the question counts as skipped.
    - Otherwise advance immediately.
    - Answers and skips are stored in `TourProgress.answers` (`docs/02-model.md`).
-6. On the last stop the forward button reads `Fine percorso` and goes to F5. There is no question on the last stop.
+6. On the last stop the forward button reads `Finish tour` and goes to F5. There is no question on the last stop.
 7. Current stop, visited stops and answers are persisted per tour after every change.
 
 ## F4 — Ask about the current stop
 
-1. The guide pane always shows the ask composer (`Chiedi a OpenCode…`, button `Invia`). While streaming the button becomes `Ferma`; a second ask is disabled until the first ends or is stopped.
+1. The guide pane always shows the ask composer (`Ask OpenCode…`, button `Send`). While streaming the button becomes `Stop`; a second ask is disabled until the first ends or is stopped.
 2. Request context: tour title and goal, stop list titles, current stop details, full source excerpt of the current symbol (capped, `docs/04-agent.md`), relation and neighbors, the student's question. The request continues the OpenCode session stored on the tour; if the session cannot be resumed, a new one is started.
 3. The answer streams as sanitized Markdown into the conversation area, anchored to the stop it was asked on. `path:line` references in the answer become links that open the native editor at that position.
 4. Messages stay in memory for the tab session (not persisted). Switching stop changes the anchor for new messages; old messages keep the stop title they were asked on.
-5. Error or timeout → inline message `OpenCode non risponde.` with `Riprova`; the tour and its progress stay intact.
+5. Error or timeout → inline message `OpenCode is not responding.` with `Retry`; the tour and its progress stay intact.
 
 ## F5 — Finish
 
-`Percorso completato` with tour title and stop count; actions:
+`Tour complete` with tour title and stop count; actions:
 
-- `Ricomincia` → stop 0, same tour; `currentStop` reset to 0, `visited` and `answers` cleared so the student can replay.
-- `Scegli un altro flusso` → F1.
-- `Apri l'ultimo file` → native editor at the last stop span.
+- `Start over` → stop 0, same tour; `currentStop` reset to 0, `visited` and `answers` cleared so the student can replay.
+- `Choose another flow` → F1.
+- `Open last file` → native editor at the last stop span.
 
 ## F6 — Reopen, staleness, changes
 
-1. Running `Waymark: Apri guida` again reveals the existing tab. If a current tour exists for the repo, the tab restores it at its saved stop.
+1. Running `Lantern: Open guide` again reveals the existing tab. If a current tour exists for the repo, the tab restores it at its saved stop.
 2. On entering `touring`, the extension compares the tour's `graphStamp` with the current graph stamp and checks that each stored stop still resolves to a node whose `path` exists and whose `span` is within the file:
-   - mismatch or missing span → non-blocking banner `Il codice è cambiato dopo la generazione del percorso.` with `Rigenera percorso` and `Ignora`;
-   - `Rigenera percorso` re-runs F2 for the same title/goal and replaces the current tour on success;
-   - `Ignora` hides the banner for this tab session; stops keep showing the stored spans.
-3. `Scegli altro flusso` returns to `choosing`; cached proposals are reused only if the graph stamp is unchanged.
+   - mismatch or missing span → non-blocking banner `The code changed after this tour was generated.` with `Regenerate tour` and `Ignore`;
+   - `Regenerate tour` re-runs F2 for the same title/goal and replaces the current tour on success;
+   - `Ignore` hides the banner for this tab session; stops keep showing the stored spans.
+3. `Choose another flow` returns to `choosing`; cached proposals are reused only if the graph stamp is unchanged.
 
 ## Errors
 
-One row per failure class (`docs/04-agent.md` lists the classes). Copy is Italian because the student reads it.
+One row per failure class (`docs/04-agent.md` lists the classes).
 
 | Class | Message | Actions |
 |---|---|---|
-| no workspace | `Apri una cartella di progetto per usare Waymark.` | — |
-| `trail-missing` | `Trail non è installato o non è nel PATH.` | `Apri impostazioni` (`waymark.trailPath`) |
-| `graph-missing` | `Trail non trova la mappa del codice.` | `Costruisci con Trail` |
-| `build-failed` | `Trail non è riuscito a costruire la mappa.` + short stderr summary | `Riprova` |
-| `opencode-missing` | `OpenCode non è installato o non è nel PATH.` | `Apri impostazioni` (`waymark.opencodePath`) |
-| `agent-timeout` | `OpenCode non ha risposto in tempo.` | `Riprova` |
-| `agent-nonjson` | `La risposta dell'agente non è valida.` | `Riprova` |
-| `tour-invalid` | `Il percorso non è valido: alcune tappe non esistono nel codice.` | `Riprova`, `Scegli un altro flusso` |
-| `no-proposals` | `L'agente non ha prodotto percorsi validi.` | `Riprova`, `Descrivi tu un obiettivo` |
-| stale tour | banner `Il codice è cambiato dopo la generazione del percorso.` | `Rigenera percorso`, `Ignora` |
-| `unsupported-graph-layout` | `Questa versione di Trail non è supportata (testata con 0.30.5).` | `Apri impostazioni` |
+| no workspace | `Open a project folder to use Lantern.` | — |
+| `trail-missing` | `Trail is not installed or not on PATH.` | `Open settings` (`lantern.trailPath`) |
+| `graph-missing` | `Trail cannot find the code map.` | `Build with Trail` |
+| `build-failed` | `Trail could not build the code map.` + short stderr summary | `Retry` |
+| `opencode-missing` | `OpenCode is not installed or not on PATH.` | `Open settings` (`lantern.opencodePath`) |
+| `agent-timeout` | `OpenCode did not respond in time.` | `Retry` |
+| `agent-nonjson` | `The agent's response is not valid.` | `Retry` |
+| `tour-invalid` | `The tour is invalid: some stops do not exist in the code.` | `Retry`, `Choose another flow` |
+| `no-proposals` | `The agent did not produce any valid paths.` | `Retry`, `Describe a goal yourself` |
+| stale tour | banner `The code changed after this tour was generated.` | `Regenerate tour`, `Ignore` |
+| `unsupported-graph-layout` | `This version of Trail is not supported (tested with 0.30.5).` | `Open settings` |

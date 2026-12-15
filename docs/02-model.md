@@ -4,7 +4,7 @@
 > **Does not answer:** screens (`docs/03-editor.md`), prompts and transport (`docs/04-agent.md`), product scope (`PRODUCT.md`).
 > **Backed by:** once code exists, the zod schema in `src/shared/schema.ts` is the machine contract; until then this document is the contract.
 
-Schema keys, types and enum values are English. Student-facing content (`title`, `goal`, `why`, `jumpNote`, `Question` fields, option labels) is Italian in the MVP.
+All schema keys, types, enum values and content are English.
 
 ## Entities
 
@@ -19,7 +19,7 @@ type Relation =
   | "conceptual";    // no Trail edge; a declared jump with a jumpNote
 
 interface Question {
-  prompt: string;        // e.g. "Dove andiamo adesso?"
+  prompt: string;        // e.g. "Where do we go next?"
   options: string[];     // 2–4 distinct, human labels (symbol name + short gloss)
   correctIndex: number;  // 0-based, < options.length
   explanation: string;   // 1–3 sentences shown after answering
@@ -34,7 +34,7 @@ interface Stop {
   name: string;                // symbol name
   kind: string;                // Trail kind: function, method, class, interface, type, ...
   // authored by the agent:
-  title: string;               // short heading, Italian
+  title: string;               // short heading
   why: string;                 // 1–3 sentences: why this stop, what to notice
   relationFromPrevious: Relation | null; // null on the first stop
   jumpNote?: string;           // required when relationFromPrevious === "conceptual"
@@ -46,8 +46,8 @@ interface Tour {
   id: string;                  // uuid v4
   repoKey: string;             // see Storage
   graphStamp: string;          // graph fingerprint at generation time
-  title: string;               // Italian
-  goal: string;                // Italian, from the proposal or the student
+  title: string;
+  goal: string;                // from the proposal or the student
   goalSource: "proposal" | "student";
   createdAt: string;           // ISO 8601
   openCodeSessionId?: string;
@@ -56,8 +56,8 @@ interface Tour {
 
 interface FlowProposal {
   id: string;                  // uuid v4, generated when the set is accepted
-  title: string;               // Italian
-  goal: string;                // Italian one-liner
+  title: string;
+  goal: string;                // one-liner
   startNodeId: NodeId;
   startPath: string;           // derived from the graph
 }
@@ -132,7 +132,7 @@ The extension overwrites the agent's structural relation with the true graph rel
 
 **V8 — Question.** If present: `prompt` 1–120 chars; 2–4 options, each 1–120 chars, all distinct after trim; integer `correctIndex` in `[0, options.length)`; `explanation` 1–300 chars. Not allowed on the last stop.
 
-**V9 — Safe student-facing text.** `title`, `why`, `jumpNote`, `prompt`, `options`, `explanation` are plain text or inline markdown; raw HTML is rejected or escaped. Rendered output is sanitized (HTML disabled, links restricted to `path:line` handling).
+**V9 — Safe text.** Student-facing text fields are plain text or inline Markdown; raw HTML is rejected or escaped. Rendered output is sanitized (HTML disabled, links restricted to `path:line` handling).
 
 **V10 — Session and progress sanity.** `TourProgress.currentStop` is an integer in `[0, stops.length)`; `visited` contains valid orders; answers only reference stops that have a question.
 
@@ -152,10 +152,10 @@ The extension overwrites the agent's structural relation with the true graph rel
 
 ## Storage
 
-Everything lives in VS Code's `context.globalStorageUri` for the extension. **Waymark writes nothing into the repository** (Trail's own `.trail/` cache/build is Trail's business).
+Everything lives in VS Code's `context.globalStorageUri` for the extension. **Lantern writes nothing into the repository** (Trail's own `.trail/` cache/build is Trail's business).
 
 ```
-waymark/
+lantern/
   repos/<repoKey>/
     proposals.json          # ProposalSet, invalidated when graphStamp differs
     progress.json           # Record<tourId, TourProgress>
@@ -166,6 +166,6 @@ waymark/
 - `repoKey` = first 16 hex chars of sha256 of the realpath of the repo root.
 - A tour is saved once, right after validation, then updated only for `openCodeSessionId` (if it arrives later) — stops and prose never change after save.
 - `progress.json` is written after every stop/question/answer change.
-- Deleting `repos/<repoKey>/` resets the repo's Waymark state; no UI for it in the MVP.
-- `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Rigenera` bypasses the cache.
+- Deleting `repos/<repoKey>/` resets the repo's Lantern state; no UI for it in the MVP.
+- `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Regenerate` bypasses the cache.
 - Current tour per repo lives in `current.json`; cleared or replaced when a new tour is generated, set to null only if the tour no longer exists.
