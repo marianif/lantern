@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { StateView } from "../webview/src/components/StateSurfaces";
 import { errorState } from "../src/panel/states";
-import type { ArchitectureMap, NeighborRef, TouringState, UiState } from "../src/shared/messages";
+import type { NeighborRef, TouringState, UiState } from "../src/shared/messages";
 import type { Stop, Tour } from "../src/shared/schema";
 
 const handlers = {
@@ -93,41 +93,6 @@ function neighbor(index: number, stopIndex: number | null = null, name = `neighb
   };
 }
 
-function makeMapGraph(): ArchitectureMap {
-  const tour = makeTour();
-  const nodes: ArchitectureMap["nodes"] = tour.stops.map((stop, index) => ({
-    nodeId: stop.nodeId,
-    name: stop.name,
-    kind: stop.kind,
-    path: stop.path,
-    span: stop.span,
-    zone: "src",
-    stopIndex: index,
-  }));
-  nodes.push({
-    nodeId: "src/n.ts#neighbor0",
-    name: "neighbor0",
-    kind: "function",
-    path: "src/n.ts",
-    span: "L1-L2",
-    zone: "src/n",
-    stopIndex: null,
-  });
-  const edges: ArchitectureMap["edges"] = [
-    { from: tour.stops[0].nodeId, to: tour.stops[1].nodeId, relation: "calls", tour: true },
-    {
-      from: tour.stops[1].nodeId,
-      to: tour.stops[2].nodeId,
-      relation: "conceptual",
-      tour: true,
-      conceptual: true,
-      jumpNote: "The saved expense conforms to this interface.",
-    },
-    { from: tour.stops[0].nodeId, to: "src/n.ts#neighbor0", relation: "calls", tour: false },
-  ];
-  return { nodes, edges };
-}
-
 function makeTouring(overrides: Partial<TouringState> = {}): TouringState {
   const lines = Array.from({ length: 40 }, (_, index) => `const line${index + 1} = ${index + 1};`);
   return {
@@ -144,7 +109,6 @@ function makeTouring(overrides: Partial<TouringState> = {}): TouringState {
     stale: false,
     guideModel: "opencode-go/deepseek-v4.1-flash",
     guideBackend: "opencode",
-    mapGraph: makeMapGraph(),
     ...overrides,
   };
 }
@@ -266,7 +230,7 @@ describe("TouringSurface M4", () => {
     expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
     expect(html).toContain('title="Change guide model"');
     expect(html).toContain(">Change backend</button>");
-    expect(html).toContain('aria-label="Architecture map"');
+    expect(html).toContain('aria-label="Flow map"');
     expect(html).toContain('aria-label="Stop 1: Entry point"');
     expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);
 
@@ -306,7 +270,7 @@ describe("TouringSurface M4", () => {
     expect(conceptual).toContain("The saved expense conforms to this interface.");
     expect(conceptual).toContain(">Finish tour</button>");
     expect(conceptual).toContain(">Save</button>");
-    expect(conceptual).toContain("graph-node stop visited");
+    expect(conceptual).toContain("class=\"flow-node visited\"");
   });
 
   it("truncates neighbor lists to 6 items with an and N more button", () => {
@@ -433,26 +397,16 @@ describe("TouringSurface M4", () => {
     expect(html).toContain(">Open in file</button>");
   });
 
-  it("renders the architecture map with zone columns, node states and labelled edges", () => {
+  it("renders the flow map with node states and labelled edges", () => {
     const html = render(makeTouring({ currentStop: 1, visited: [0, 1] }));
-    expect(html).toContain('aria-label="Architecture map"');
-    expect(html).toContain('class="graph-zone-header"');
-    expect(html).toContain(">src</div>");
-    expect(html).toContain(">src/n</div>");
-    expect(html).toContain("graph-node stop visited");
-    expect(html).toContain("graph-node stop current");
-    expect(html).toContain("graph-node stop upcoming");
-    expect(html).toContain('class="graph-node context"');
-    expect(html).toContain('class="graph-edge tour"');
-    expect(html).toContain('<text class="graph-edge-label"');
-    expect(html).toContain(">calls</text>");
-    expect(html).toContain("graph-edge tour conceptual");
-    expect(html).toContain(">conceptual jump</text>");
-    expect(html).toContain('class="graph-edge context"');
-    expect(html).toContain("Fit");
-    expect(html).toContain("Current");
-    expect(html).toContain("Expand map");
-    expect(html).toContain('aria-label="Tour route"');
+    expect(html).toContain('aria-label="Flow map"');
+    expect(html).toContain('class="flow-node visited"');
+    expect(html).toContain('class="flow-node current"');
+    expect(html).toContain('class="flow-node upcoming"');
+    expect(html).toContain('class="flow-edge graph"');
+    expect(html).toContain('<span class="flow-edge-label">calls</span>');
+    expect(html).toContain('class="flow-edge conceptual"');
+    expect(html).toContain('<span class="flow-edge-label">conceptual jump</span>');
     expect(html).toContain("The saved expense conforms to this interface.");
     expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);
   });

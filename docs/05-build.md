@@ -94,8 +94,6 @@ Exit: evidence that both adapters are feasible.
 
 **M7 — Flow map.** Compact graph of the tour stops with Trail edges, visited/current/upcoming states and conceptual jumps, using VS Code theme variables and keyboard access; prediction questions also offered as `pick the next stop on the map` with deterministic graph validation. Exit: map renders and map-based answers are graded against the graph.
 
-**M7b — Architecture map.** Replace the linear strip with a real architecture graph: zone columns by repo directory, tour stops as prominent nodes with relation edges and conceptual jumps, the current stop's real Trail neighbors as context nodes, pan/zoom/`Fit`/`Current`, expandable band, context node inspector with `Open in file`; pure layout helper, SVG + accessible buttons, theme variables only. Exit: map renders with zone columns and context nodes, answers stay on M7's map question, and the host smoke sees `mapGraph` on the real tour.
-
 **M8 — Practice in the real editor.** Per-stop tasks that send the student into the native editor (`find the caller of…`, `open the definition of…`, `place the cursor on…`) and verify the active editor selection against real graph nodes/spans, with self-confirm fallback when automatic verification is not reliable. Exit: at least one task per tour can be completed and verified in the native editor.
 
 **M9 — Learning paths across flows.** A repo mini-course of 2–4 flows in dependency order (entry point → store → database/model) with cross-tour progress and an overview of the path. Exit: a path is proposed or composed from existing flows, with completion and resume.

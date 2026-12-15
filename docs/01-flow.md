@@ -65,7 +65,7 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 ## F3 — Walk the tour
 
 1. Header shows the tour title, `Stop {i} of {n}`, `Choose another flow`.
-2. The architecture map shows the route as zones (columns by repo directory) containing stops 1..n as prominent nodes connected by their relation edges (`calls`, `is called by`, `references`, `is referenced by`, or a dashed `conceptual jump` with its note), plus up to 8 real graph neighbors of the current stop as smaller context nodes connected by real edges. Pan/zoom, `Fit`, `Current`, and `Expand map` / `Collapse map` control the view; clicking a stop jumps directly to it (no question gate on a direct jump); clicking a context node opens its inspector (`name`, `kind`, `path:span`, relation to the current stop, `Open in file`, `Close`). Progress marks visited stops. `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
+2. The flow map shows stops 1..n as nodes connected by their relation edges (`calls`, `is called by`, `references`, `is referenced by`, or a dashed `conceptual jump` with its note). Clicking a stop jumps directly to it (no question gate on a direct jump); progress marks visited stops. `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
 3. Code pane shows the current stop's symbol source at its real file lines, read-only, with line numbers and the span highlighted:
    - default window: 8 lines before and 8 lines after the symbol span, clamped to the file; omitted regions appear as a thin `⋯` row;
    - `Show more context` expands to the whole file (still read-only); `Show less context` collapses;

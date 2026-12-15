@@ -81,18 +81,6 @@ exports.run = async function () {
     assert.strictEqual(state.finished, false);
     assert.strictEqual(typeof state.guideModel, "string", "expected guideModel on the touring state");
     assert.strictEqual(typeof state.guideBackend, "string", "expected guideBackend on the touring state");
-    assert.ok(state.mapGraph && Array.isArray(state.mapGraph.nodes) && Array.isArray(state.mapGraph.edges), "expected mapGraph on the touring state");
-    assert.strictEqual(state.mapGraph.nodes.filter((node) => node.stopIndex !== null).length, state.tour.stops.length, "expected all tour stops in mapGraph");
-    assert.ok(state.mapGraph.nodes.some((node) => node.stopIndex === null), "expected current-stop context nodes in mapGraph");
-    assert.ok(state.mapGraph.edges.filter((edge) => edge.tour).length >= state.tour.stops.length - 1, "expected tour edges in mapGraph");
-    console.log("LANTERN_MAP_GRAPH=" + JSON.stringify({
-      nodes: state.mapGraph.nodes.length,
-      contextNodes: state.mapGraph.nodes.filter((node) => node.stopIndex === null).length,
-      edges: state.mapGraph.edges.length,
-      tourEdges: state.mapGraph.edges.filter((edge) => edge.tour).length,
-      contextEdges: state.mapGraph.edges.filter((edge) => !edge.tour).length,
-      zones: Array.from(new Set(state.mapGraph.nodes.map((node) => node.zone))),
-    }));
 
     // Changing the active backend's model setting and lantern.backend refreshes the open panel state (M5/M6)
     const config = vscode.workspace.getConfiguration("lantern");

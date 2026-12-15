@@ -460,196 +460,112 @@ body {
   min-width: 0;
 }
 
-.architecture-map {
+.flow-map-nav {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  overflow-x: auto;
+}
+
+.flow-map {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: max-content;
+}
+
+.flow-stop {
+  display: flex;
+  align-items: center;
+}
+
+.flow-edge {
+  display: inline-flex;
   flex-direction: column;
-  height: 230px;
-  border-bottom: 1px solid var(--vscode-panel-border);
-  background: var(--vscode-editor-background);
-  min-height: 0;
-}
-
-.architecture-map.expanded {
-  flex: 1;
-  height: auto;
-}
-
-.graph-toolbar {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--vscode-panel-border);
-  flex: none;
-}
-
-.graph-toolbar-title {
-  color: var(--vscode-descriptionForeground);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.graph-toolbar-actions {
-  display: flex;
-  align-items: center;
+  justify-content: center;
   gap: 4px;
-}
-
-.graph-viewport {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  cursor: grab;
-  touch-action: none;
-}
-
-.architecture-map.dragging .graph-viewport {
-  cursor: grabbing;
-}
-
-.graph-canvas {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
-  transition: transform 180ms ease;
-}
-
-.architecture-map.dragging .graph-canvas {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .graph-canvas {
-    transition: none;
-  }
-}
-
-.graph-zone-header {
-  position: absolute;
+  min-width: 72px;
+  padding: 0 6px;
   color: var(--vscode-descriptionForeground);
   font-size: 11px;
-  font-weight: 600;
-  padding: 2px 4px;
-  border-bottom: 1px solid var(--vscode-panel-border);
   white-space: nowrap;
+}
+
+.flow-edge-label {
+  max-width: 110px;
   overflow: hidden;
   text-overflow: ellipsis;
-  pointer-events: none;
 }
 
-.graph-edges {
-  position: absolute;
-  top: 0;
-  left: 0;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.graph-edge path {
-  fill: none;
-  stroke: var(--vscode-descriptionForeground);
-  stroke-width: 1;
-  opacity: 0.7;
-}
-
-.graph-edge.tour path {
-  stroke: var(--vscode-foreground);
-  stroke-width: 1.6;
-  opacity: 0.9;
-}
-
-.graph-edge.conceptual path {
-  stroke-dasharray: 5 4;
-}
-
-.graph-edge.connected path {
-  stroke: var(--vscode-focusBorder);
-  stroke-width: 2;
-  opacity: 1;
-}
-
-.graph-arrow-tour {
-  fill: var(--vscode-foreground);
-}
-
-.graph-arrow-context {
-  fill: var(--vscode-descriptionForeground);
-}
-
-.graph-edge-label {
-  fill: var(--vscode-descriptionForeground);
-  font-family: var(--vscode-font-family);
-  font-size: 9px;
-  paint-order: stroke;
-  stroke: var(--vscode-editor-background);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-
-.graph-edge.conceptual .graph-edge-label {
+.flow-edge.conceptual .flow-edge-label {
   font-style: italic;
 }
 
-.graph-node {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 6px;
-  background: var(--vscode-editor-background);
-  color: var(--vscode-foreground);
-  font-family: var(--vscode-font-family);
-  text-align: left;
-  cursor: pointer;
-  box-sizing: border-box;
+.flow-edge-track {
+  position: relative;
+  display: block;
+  width: 52px;
+  border-top: 1px solid var(--vscode-descriptionForeground);
 }
 
-.graph-node:hover {
+.flow-edge-track::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: -4px;
+  border-left: 5px solid var(--vscode-descriptionForeground);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+
+.flow-edge.conceptual .flow-edge-track {
+  border-top-style: dashed;
+}
+
+.flow-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.flow-node:hover {
   background: var(--vscode-toolbar-hoverBackground);
 }
 
-.graph-node:focus-visible {
+.flow-node:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
-  z-index: 2;
 }
 
-.graph-node.context {
-  color: var(--vscode-descriptionForeground);
-  border-style: dashed;
-  font-size: 11px;
+.flow-node.visited {
+  border-color: var(--vscode-descriptionForeground);
+  color: var(--vscode-foreground);
 }
 
-.graph-node.context.selected {
-  border-style: solid;
+.flow-node.current {
   border-color: var(--vscode-focusBorder);
   color: var(--vscode-foreground);
-  z-index: 1;
-}
-
-.graph-node.visited {
-  border-color: var(--vscode-descriptionForeground);
-}
-
-.graph-node.current {
-  border-color: var(--vscode-focusBorder);
-  box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
   font-weight: 600;
-  z-index: 1;
 }
 
-.graph-node.upcoming {
+.flow-node.upcoming {
+  border-color: var(--vscode-panel-border);
   border-style: dashed;
-  color: var(--vscode-descriptionForeground);
 }
 
-.graph-node-index {
+.flow-node-index {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -662,88 +578,29 @@ body {
   line-height: 1;
 }
 
-.graph-node.current .graph-node-index {
+.flow-node.current .flow-node-index {
   border-color: var(--vscode-focusBorder);
   background: var(--vscode-focusBorder);
   color: var(--vscode-editor-background);
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
 }
 
-.graph-node.visited .graph-node-index {
+.flow-node.visited .flow-node-index {
   border-color: var(--vscode-descriptionForeground);
   background: var(--vscode-descriptionForeground);
   color: var(--vscode-editor-background);
 }
 
-.graph-node.upcoming .graph-node-index {
+.flow-node.upcoming .flow-node-index {
   border-style: dashed;
 }
 
-.graph-node-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1px solid var(--vscode-descriptionForeground);
-}
-
-.graph-node-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.2;
-}
-
-.graph-node-name {
+.flow-node-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--vscode-editor-font-family);
-  font-size: 12px;
-}
-
-.graph-node-kind {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--vscode-descriptionForeground);
-  font-size: 10px;
-  font-weight: 400;
-}
-
-.graph-inspector {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 240px;
-  padding: 10px 12px;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 6px;
-  background: var(--vscode-sideBar-background);
-  color: var(--vscode-foreground);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.graph-inspector-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.graph-inspector-meta {
-  margin: 0;
-  color: var(--vscode-descriptionForeground);
-  font-family: var(--vscode-editor-font-family);
-  font-size: 11px;
-  word-break: break-all;
-}
-
-@media (max-width: 819px) {
-  .architecture-map {
-    height: 190px;
-  }
+  max-width: 170px;
 }
 
 .tour-main {

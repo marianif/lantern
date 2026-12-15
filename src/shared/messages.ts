@@ -82,30 +82,6 @@ export interface TourNeighbors {
   outgoing: NeighborRef[];
 }
 
-export interface ArchitectureMapNode {
-  nodeId: string;
-  name: string;
-  kind: string;
-  path: string;
-  span: string;
-  zone: string;
-  stopIndex: number | null;
-}
-
-export interface ArchitectureMapEdge {
-  from: string;
-  to: string;
-  relation: string;
-  tour: boolean;
-  conceptual?: boolean;
-  jumpNote?: string;
-}
-
-export interface ArchitectureMap {
-  nodes: ArchitectureMapNode[];
-  edges: ArchitectureMapEdge[];
-}
-
 export interface NextStopCandidate {
   nodeId: string;
   name: string;
@@ -161,7 +137,6 @@ export interface TouringState {
   stale: boolean;
   guideModel: string;
   guideBackend: AgentBackendId;
-  mapGraph: ArchitectureMap;
 }
 
 export type UiState =

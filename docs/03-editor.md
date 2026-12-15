@@ -13,7 +13,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 ```
 ┌ Lantern ────────────────────────────────────────────────────────────────────┐
 │ How an expense is saved    Stop 3 of 7   [Guide: provider · model] [Choose another flow] │
-│ Architecture map: src/db [1]─calls→[2]─jump⇢[3] [4]  │ src/store [9]  Fit Current Expand │
+│ 1─calls→2─calls→3─jump⇢4─calls→5─calls→6─calls→7                           │
 ├──────────────────────────────────────────────┬──────────────────────────────┤
 │ src/features/expense/save.ts   [Open in file]│ Why we are here              │
 │ [Show more context]                          │ Where the expense is born    │
@@ -36,16 +36,16 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Change backend`, `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
 
-### Architecture map (band under the header, expandable)
+### Flow map (fixed, under the header)
 
-`<nav aria-label="Architecture map">` with a toolbar (`Fit`, `Current`, `Expand map` / `Collapse map`) and a pannable/zoomable canvas in a 230px band (190px under 820px). Expanded mode hides the code/guide panes and fills the tour area between header and footer; the footer stays.
+`<nav aria-label="Flow map">` with one node per stop (`1` index + stop title) connected by labelled edges; horizontally scrollable when it overflows. Edge labels come from the next stop's `relationFromPrevious` (`calls`, `is called by`, `references`, `is referenced by`, `conceptual jump`); conceptual edges are dashed, italic and carry the `jumpNote` as tooltip and screen-reader text. States:
 
-- **Zones**: one column per architectural zone (`zoneForPath`: first two directory segments, e.g. `src/db`, `src/store`, `src`; root files `(root)`), ordered by the earliest tour stop in that zone (context-only zones after, by name). Each column has a compact header.
-- **Nodes**: real `<button>`s positioned in their zone column. Tour stops are prominent nodes (index badge + symbol name + kind) with states: **current** — accent border/ring, filled index, bold, `aria-current="step"`; **visited** — filled muted index and visible border; **upcoming** — dashed border, outlined index, dimmed. Context nodes are smaller, dashed, muted nodes for up to 8 real graph neighbors of the current stop (calls/references, both directions); clicking a tour stop jumps to it, clicking a context node selects it.
-- **Edges**: SVG layer behind the nodes. Tour edges are solid curves with relation labels (`calls`, `is called by`, `references`, `is referenced by`, italic dashed `conceptual jump` with the `jumpNote` in tooltip/sr-only text); context edges are thinner curves between the current stop and its real neighbors, with arrowheads. Hovering or selecting a node highlights its connected edges.
-- **Inspector**: selecting a context node opens an overlay card on the right of the map with the symbol name, `kind`, `path:span`, relation to the current stop, `Open in file`, `Close` (`Escape` closes).
-- **Camera**: drag to pan (background only), wheel to zoom (0.35×–1.6×); on stop change the camera centers the current stop (fit in expanded mode); `Fit` shows the whole map, `Current` re-centers; transitions respect `prefers-reduced-motion`.
-- **Accessibility**: zone headers are text, nodes are focusable buttons with `aria-label="Stop {i}: {title}"` (stops) or `"{name}, {kind}, {path}:{span}"` (context), and an `sr-only` ordered list `Tour route` carries the stop sequence, relations and conceptual notes.
+- **current** — accent border/ring and filled index, bold title, `aria-current="step"`;
+- **visited** — filled muted index and visible border;
+- **upcoming** — dashed border, outlined index, dimmed title;
+- **answered / skipped** are not encoded on the flow map itself.
+
+Each node is a `<button aria-label="Stop {i}: {title}">`; clicking a stop jumps to it (F3).
 
 ### Code pane (left, ~62% width)
 
@@ -86,7 +86,7 @@ Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator butto
 
 ## Responsive and layout rules
 
-- The tab fills the editor area. The two panes sit side by side at ≥ 820px of panel width; below 820px they stack (code pane on top, guide pane below, footer stays fixed). Header, architecture map band, footer never scroll with the content; code pane and guide pane scroll independently. Expanded map hides the panes while active.
+- The tab fills the editor area. The two panes sit side by side at ≥ 820px of panel width; below 820px they stack (code pane on top, guide pane below, footer stays fixed). Header, timeline, footer never scroll with the content; code pane and guide pane scroll independently.
 - Header and footer are single rows, 40–44px tall.
 - Minimum comfortable font: 13px UI, 13px code at default; respect the VS Code editor font size setting for code where practical (CSS variable).
 - No layout shift when the ask answer arrives or a question reveals: answer area has natural overflow anchoring; the question block reserves its space once opened.
@@ -103,7 +103,7 @@ Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator butto
 ## Accessibility and keyboard
 
 - Real `<button>`, `<a>`, `<input>`, `<textarea>` elements; visible focus using `--vscode-focusBorder`; no click handlers on bare `<div>`.
-- Architecture-map nodes are buttons: tour stops use `aria-label="Stop {i}: {title}"` and `aria-current="step"` on the current one; context nodes use `"{name}, {kind}, {path}:{span}"`. The map is a `<nav aria-label="Architecture map">`; edge labels are SVG text, the inspector has `aria-label="Node details"`, and an `sr-only` ordered list `Tour route` carries the full route for screen readers.
+- Flow-map items are buttons with `aria-label="Stop {i}: {title}"` and `aria-current="step"` on the current one; the map is a `<nav aria-label="Flow map">`; edge labels are visible text and conceptual jump notes are available to screen readers.
 - Live region (`aria-live="polite"`) announces state transitions (`Tour ready`, `Stop i of n: title`), answer feedback, and ask completion.
 - Question inputs (text options or map candidates) behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
 - Shortcuts while the webview has focus: Alt+Left `Back`, Alt+Right `Next`, Cmd/Ctrl+Enter send ask. Keys inside the ask textarea do not trigger tour navigation.
@@ -128,7 +128,7 @@ These strings are the source of truth until implemented; code identifiers and me
 | Generating | `Building the route…`, `Cancel` |
 | Indexing | `Building the code map…`, `Trail is indexing the repository.` |
 | Header | `Stop {i} of {n}`, `Change backend`, `Choose another flow` |
-| Architecture map | Toolbar title/nav label `Architecture map`, buttons `Fit`, `Current`, `Expand map`, `Collapse map`; stop button aria `Stop {i}: {title}`; relation edge labels `calls` / `is called by` / `references` / `is referenced by` / `conceptual jump`; inspector `Node details`, `Open in file`, `Close`; sr-only list `Tour route` |
+| Flow map | `Flow map` (nav label), stop button aria `Stop {i}: {title}`, relation edge labels `calls` / `is called by` / `references` / `is referenced by` / `conceptual jump` |
 | Guide sections | `Why we are here`, `Where we came from`, `Start of the route`, `Who calls it`, `What it calls`, `None`, `and {n} more` |
 | Relation badges | `calls`, `is called by`, `references`, `is referenced by`, `conceptual jump` |
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
