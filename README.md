@@ -1,8 +1,16 @@
 # Lantern
 
-**Learn to read a real codebase by walking it.** Lantern is a VS Code extension that turns a repository's code map into a guided tour: Trail provides the graph, a local OpenCode agent plans the route, and a dedicated editor tab shows one stop at a time next to the real code.
+> **Your AI can write the code. But can you still read it?**
 
-Built for students who already know syntax but have never held a large implementation in their head — and for the AI-native generation asking *why learn to code if the agent writes it?*
+A new generation is learning to program in the age of AI. Syntax is no longer the bottleneck: the machine types faster, remembers every API, and never tires of boilerplate. So the same question starts to follow every student around: _why learn to code if the AI writes it?_
+
+That question is real — and it is vocational. But it mistakes the skill for the syntax. The skill that stays rare is not typing code: it is **reading a system**. Knowing where a click turns into a request, where the data model is declared, who calls whom, why this file matters and that one does not.
+
+Courses teach syntax on toy projects. Coding agents do the work and hide the map. Between the two, a student dropped into a real repository is left alone with thousands of files and no route.
+
+**Lantern is that route.** Trail maps the code, a local OpenCode agent plans the walk, and a dedicated VS Code tab guides one stop at a time through the real lines and the system behind them. A few real flows to choose from, 3–10 stops with a reason to be there, a prediction question before the reveal, and room to ask why. The agent explains the code; it does not write the program for the student.
+
+Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
 > **Status:** MVP implemented locally (M0–M4 verified against Trackly). Expect a local OpenCode model and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
