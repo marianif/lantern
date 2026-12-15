@@ -12,7 +12,7 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified) and pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b). Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b) and practice in the real editor (M8 verified). M7 map experiments were dropped. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
@@ -20,6 +20,7 @@ Because implementation is not learned by watching an agent do it. It is learned 
 - **Validated tours** — the agent plans 3–10 stops; every stop is resolved to a real node, file and line span. Relations are checked against the graph (`calls`, `called_by`, `references`, `referenced_by`, or an explicit `conceptual jump` with a note). Invalid drafts get one repair retry.
 - **A dedicated editor tab** — read-only code pane with Shiki highlighting and the exact span highlighted, and a guide pane with *Why we are here*, *Where we came from*, *Who calls it* / *What it calls*.
 - **Questions before the reveal** — before moving to the next stop you answer *Where do we go next?*, get immediate feedback and the explanation, or skip. Answers and visited stops are persisted.
+- **Practice in the real editor** — every stop gives a small task derived from the Trail graph (find a caller, a symbol the current stop calls, a reference, or place the cursor on its definition). Lantern watches the native editor selection and verifies it against the real symbol span; `I found it` is the self-confirm fallback. Completions persist per stop and reset with `Start over`.
 - **Guide backend and model selection** — choose the agent backend with `Lantern: Select guide backend`: **OpenCode** (default) or **Codex CLI** (native backend, runs with a read-only sandbox). The header shows `Guide: OpenCode · provider · model` or `Guide: Codex · model`. `Lantern: Select guide model` (or the `Guide:` button) lists the models your OpenCode configuration exposes (for example OpenCode Go, Anthropic, OpenAI, Google or local models), grouped by provider, with OpenCode's default as an option; for Codex it asks for a model id (empty = Codex's default).
 - **Ask the guide about the current stop** — answers are grounded in the current stop's code and graph context, rendered as sanitized Markdown, and `path:line` references open the native editor.
 - **Open in file** — jumps to the real file with the stop span selected, keeping the Lantern tab open beside it.
@@ -85,7 +86,8 @@ The F5 launch task runs `npm run build` first.
 4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works.
 5. Walk the tour:
    - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
-   - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, and the ask composer.
+   - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, the practice task, and the ask composer.
+   - **Practice:** follow the task in the native editor (search, Call Hierarchy, `Open in file`); when your cursor/selection lands on an accepted symbol span the block shows `Verified in the editor`, otherwise use `I found it` (`Marked as done`).
    - **Ask the guide:** press Enter or `Cmd/Ctrl+Enter` to send, `Shift+Enter` for a newline, `Stop` to cancel a pending request. The waiting indicator reads `The guide is thinking…`.
    - **Footer:** `Back` / `Next` (`Finish tour` on the last stop); `Alt+Left` / `Alt+Right` also move between stops when focus is outside an input.
 6. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file`.
@@ -126,12 +128,12 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 Design documents:
 
 - [PRODUCT.md](PRODUCT.md) — why Lantern exists, who it is for, what v1 does and does not do.
-- [docs/01-flow.md](docs/01-flow.md) — flows F0–F7, tab states, error copy.
+- [docs/01-flow.md](docs/01-flow.md) — flows F0–F8, tab states, error copy.
 - [docs/02-model.md](docs/02-model.md) — Tour/Stop contract (`agentSession`), validation V1–V12, storage.
 - [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts, failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M6 work log.
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M8 work log (M7 dropped).
 
 ## Testing
 
@@ -141,9 +143,9 @@ npm test
 npm run build
 ```
 
-The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage and legacy session migration, OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (including ask history fallback), generation repair loops, GuideSession state, SSR rendering of every surface, Markdown sanitization and Shiki highlighting.
+The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage and legacy session migration, OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (including ask history fallback), generation repair loops, GuideSession state (including deterministic practice tasks, editor verification and persistence), SSR rendering of every surface, Markdown sanitization and Shiki highlighting.
 
-`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0007` Findings for the commands and observed results).
+`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0011` Findings for the commands and observed results).
 
 ## Known limitations (MVP)
 
@@ -153,6 +155,7 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - OpenCode is the default backend and Codex CLI is the native alternative (verified live on Trackly: fresh tour and follow-up ask); Codex needs `codex login`. Claude Code and Gemini CLI adapters are pending M6b (those CLIs were not available on the development machine); their models remain reachable through OpenCode when configured there.
 - Local models can occasionally produce an invalid draft even after the one repair retry (for example a missing node or a question on the last stop); the validator rejects it and `Retry` or `Choose another flow` starts a fresh attempt. This was observed with Codex on one Trackly flow while another flow succeeded.
 - The OpenCode model picker lists exactly the models `opencode models` reports; Codex models are entered manually.
+- Practice verification is span-based: it checks the active resolved file and line overlap with accepted graph nodes, not the syntax at the cursor; `I found it` covers cases where automatic verification cannot be used.
 - Ask conversations stay in memory for the tab session and are not persisted.
 - No `.vsix` packaging script yet; run from source via the Extension Development Host.
 - Deferred features are listed in [docs/05-build.md](docs/05-build.md).
@@ -162,9 +165,9 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - **M5 — Guide model selection** (done): pick any model your OpenCode configuration exposes; provider-neutral guide copy.
 - **M6 — Agent backends** (done, live-verified with Codex): pluggable backend contract, native Codex CLI adapter, generic `agentSession` with migration, backend-aware picker and errors.
 - **M6b — Claude Code and Gemini CLI backends** (pending): same contract once those CLIs are available for real-CLI spikes and verification.
-- **M7 — Flow map**: a compact graph of the tour stops, with prediction questions answered on the map.
-- **M8 — Practice in the real editor**: tasks verified against real graph spans in the native editor.
-- **M9 — Learning paths**: a mini-course that sequences several flows across tours.
+- **M7 — Flow map** (dropped): map/timeline experiments removed; the tour is walked with `Back`/`Next`, keyboard shortcuts and guide-pane links.
+- **M8 — Practice in the real editor** (done): deterministic per-stop tasks verified against real graph spans in the native editor, with `I found it` fallback and persisted completion.
+- **M9 — Learning paths** (next): a mini-course that sequences several flows across tours.
 - **M10 — Teach it back**: the student explains the flow in their own words and gets rubric-grounded feedback.
 
 ## License

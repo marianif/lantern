@@ -22,7 +22,18 @@ function normalizeProgress(raw: unknown): TourProgress | null {
     if (!Number.isInteger(index)) return null;
     answers[index] = value;
   }
-  return { currentStop: parsed.data.currentStop, visited: parsed.data.visited, answers };
+  const practice: NonNullable<TourProgress["practice"]> = {};
+  for (const [key, value] of Object.entries(parsed.data.practice ?? {})) {
+    const index = Number(key);
+    if (!Number.isInteger(index)) continue;
+    practice[index] = value;
+  }
+  return {
+    currentStop: parsed.data.currentStop,
+    visited: parsed.data.visited,
+    answers,
+    ...(Object.keys(practice).length > 0 ? { practice } : {}),
+  };
 }
 
 export class LanternStore {

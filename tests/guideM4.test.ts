@@ -12,6 +12,8 @@ import {
   type AgentRunner,
 } from "../src/agent/agent";
 import { ASK_TIMEOUT_MS } from "../src/agent/config";
+import { buildPracticeTask } from "../src/panel/practice";
+import { parseSpan } from "../src/trail/graph";
 import { LanternStore } from "../src/storage/store";
 import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
 
@@ -534,5 +536,83 @@ describe("GuideSession M6 — agent backends and sessions", () => {
       text: "The guide is not installed or not on PATH.",
       question: "Anyone there?",
     });
+  });
+});
+
+describe("GuideSession M8 — practice in the editor", () => {
+  it("builds a deterministic practice task per stop and falls back to the stop definition without a graph", async () => {
+    const { tourState } = await startTouring();
+    const fallback = buildPracticeTask(tourState.tour, 0, null);
+    expect(fallback).toMatchObject({
+      kind: "place-cursor",
+      prompt: "Place your cursor on the definition of submitExpense in the editor.",
+      accepted: [{ nodeId: "src/ui.ts#submitExpense", path: "src/ui.ts", span: "L3-L6" }],
+    });
+
+    const { guide, states } = await startTouring();
+    const first = latestTouring(states).practice;
+    expect(first).toMatchObject({
+      completed: false,
+      task: {
+        kind: "find-callee",
+        prompt: "Find a symbol that submitExpense calls and place your cursor on it in the editor.",
+      },
+    });
+    if (!first) throw new Error("expected a practice task");
+    expect(first.task.accepted.map((target) => target.name).sort()).toEqual(["reportExpense", "saveExpense"]);
+
+    await guide.selectStop(1);
+    const second = latestTouring(states).practice;
+    expect(second?.task).toMatchObject({
+      kind: "find-caller",
+      prompt: "Find a caller of saveExpense and place your cursor on it in the editor.",
+    });
+    expect(second?.task.accepted.map((target) => target.name)).toContain("submitExpense");
+  });
+
+  it("verifies an editor selection inside an accepted span, ignores other files/lines, persists and restores", async () => {
+    const { guide, states, store } = await startTouring();
+    const state = latestTouring(states);
+    const practice = state.practice;
+    if (!practice) throw new Error("expected a practice task");
+    const target = practice.task.accepted[0]!;
+    const span = parseSpan(target.span);
+    if (!span) throw new Error("expected a parseable span");
+
+    guide.checkPracticeInEditor(path.resolve(FIXTURE_ROOT, "src/other.ts"), span.start - 1, span.end - 1);
+    expect(latestTouring(states).practice?.completed).toBe(false);
+    guide.checkPracticeInEditor(path.resolve(FIXTURE_ROOT, target.path), 0, 0);
+    expect(latestTouring(states).practice?.completed).toBe(false);
+    guide.checkPracticeInEditor(path.resolve(FIXTURE_ROOT, target.path), 1, 1);
+    expect(latestTouring(states).practice?.completed).toBe(false);
+
+    guide.checkPracticeInEditor(path.resolve(FIXTURE_ROOT, target.path), span.start - 1, span.end - 1);
+    expect(latestTouring(states).practice).toMatchObject({ completed: true, verifiedBy: "editor" });
+    expect(store.loadTourProgress(state.tour.id)?.practice?.[0]).toEqual({ completed: true, verifiedBy: "editor" });
+
+    guide.checkPracticeInEditor(path.resolve(FIXTURE_ROOT, target.path), span.start - 1, span.start - 1);
+    await guide.confirmPractice();
+    expect(latestTouring(states).practice).toMatchObject({ completed: true, verifiedBy: "editor" });
+
+    const fresh = makeSession(new ScriptAgent([]), store);
+    await fresh.guide.start();
+    expect(latestTouring(fresh.states).practice).toMatchObject({ completed: true, verifiedBy: "editor" });
+  });
+
+  it("supports self-confirm as fallback and clears practice progress on Start over", async () => {
+    const { guide, states, store } = await startTouring();
+    await guide.confirmPractice();
+    expect(latestTouring(states).practice).toMatchObject({ completed: true, verifiedBy: "self" });
+    expect(store.loadTourProgress(latestTouring(states).tour.id)?.practice?.[0]).toEqual({
+      completed: true,
+      verifiedBy: "self",
+    });
+    const count = states.length;
+    await guide.confirmPractice();
+    expect(states.length).toBe(count);
+
+    await guide.startOver();
+    expect(latestTouring(states).practice).toMatchObject({ completed: false });
+    expect(store.loadTourProgress(latestTouring(states).tour.id)?.practice).toBeUndefined();
   });
 });

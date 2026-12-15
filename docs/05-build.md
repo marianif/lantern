@@ -42,7 +42,7 @@ lantern/
   webview/
     index.html
     src/main.tsx, App.tsx
-    src/components/              Timeline, CodePane, GuidePane, AskBox, QuestionBlock, Proposals, StateSurfaces
+    src/components/              TouringSurface, CodePane, question/ask/practice blocks, state surfaces
     src/styles.css
   tests/
     fixtures/                    small wiring.json, sample source files, fake agent streams
@@ -82,7 +82,7 @@ Exit: evidence that both adapters are feasible.
 
 **M2 — Graph and validation.** TrailAdapter snapshot + graphStamp + neighbor queries; zod schemas; validator V1–V12 with unit tests on fixture graph. Exit: tests green; a hand-written valid draft enriches to a Tour and invalid ones fail with codes.
 
-**M3 — Agent and tour.** OpenCodeAdapter (spawn, NDJSON events, session, abort, timeouts); JSON extraction + repair; context builders; proposals → choosing → tour generation; persistence. Exit: a real flow generates on Trackly and appears in the timeline.
+**M3 — Agent and tour.** OpenCodeAdapter (spawn, NDJSON events, session, abort, timeouts); JSON extraction + repair; context builders; proposals → choosing → tour generation; persistence. Exit: a real flow generates on Trackly and appears in the editor tab.
 
 **M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Open in file`), guide pane (why, relation, neighbors), prediction questions, ask answers (waiting indicator, sanitized Markdown, clickable refs, wait state not token streaming), progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
 
@@ -92,9 +92,9 @@ Exit: evidence that both adapters are feasible.
 
 **M6b — Claude Code and Gemini CLI backends (pending).** After per-CLI spikes on a machine where the CLIs are installed and logged in: add descriptors/adapters behind the same `AgentBackend` contract, extend `AGENT_BACKENDS`, update model picker/copy/tests, and verify a real tour + ask per backend on Trackly.
 
-**M7 — Flow map.** Compact graph of the tour stops with Trail edges, visited/current/upcoming states and conceptual jumps, using VS Code theme variables and keyboard access; prediction questions also offered as `pick the next stop on the map` with deterministic graph validation. Exit: map renders and map-based answers are graded against the graph.
+**M7 — Flow map (dropped).** Tried as a linear flow strip and then as a zone-column architecture map, including a map-based next-stop question; removed after manual review because it was redundant with the guided stop-by-stop walk. The timeline strip was removed too: the tour is walked with `Back` / `Next`, keyboard shortcuts and guide-pane links (`specs/0010-remove-timeline.md`).
 
-**M8 — Practice in the real editor.** Per-stop tasks that send the student into the native editor (`find the caller of…`, `open the definition of…`, `place the cursor on…`) and verify the active editor selection against real graph nodes/spans, with self-confirm fallback when automatic verification is not reliable. Exit: at least one task per tour can be completed and verified in the native editor.
+**M8 — Practice in the real editor.** Per-stop deterministic tasks from the Trail graph (`find-caller`, `find-reference`, `find-callee`, fallback `place-cursor` on the current definition) shown in the guide pane; the host observes the native editor selection (`onDidChangeTextEditorSelection` / `onDidChangeActiveTextEditor`) and verifies the resolved file + overlapping line span against accepted graph nodes; `I found it` self-confirm fallback; completion persisted per stop in `TourProgress.practice`, restored on reopen and cleared by `Start over`. Exit achieved: every stop gets a task, oldest tours work without migration, and the host smoke verified a real editor selection against a practice target on Trackly (`specs/0011-m8-editor-practice.md`).
 
 **M9 — Learning paths across flows.** A repo mini-course of 2–4 flows in dependency order (entry point → store → database/model) with cross-tour progress and an overview of the path. Exit: a path is proposed or composed from existing flows, with completion and resume.
 
@@ -105,7 +105,7 @@ Exit: evidence that both adapters are feasible.
 - [ ] `Lantern: Open guide` on a repo without `.trail` offers `Build with Trail` and proceeds after the build.
 - [ ] Proposals: 3–5 real flows, English titles, start nodes exist; `Regenerate` works.
 - [ ] A tour on a chosen flow shows 3–10 stops; every stop opens the right file at the right span; 100% of stops pass V1–V12.
-- [ ] Timeline jumps, `Back`/`Next`, Alt+Left/Right, current stop visual and ARIA state work.
+- [ ] `Back`/`Next` and Alt+Left/Right move between stops; guide-pane stop links jump directly (no timeline strip).
 - [ ] Relation badges show the true direction for graph edges and `conceptual jump` + note when no edge exists.
 - [ ] At least one prediction question works end-to-end: answer, feedback, explanation, skip.
 - [ ] Ask shows an English answer anchored to the current stop once the text part arrives (no token streaming in the MVP), sanitized, refs clickable, and `Stop` cancels while waiting.

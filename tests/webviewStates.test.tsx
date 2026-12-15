@@ -15,6 +15,7 @@ const handlers = {
   onBack: () => {},
   onNext: () => {},
   onAnswerQuestion: () => {},
+  onConfirmPractice: () => {},
   onSkipQuestion: () => {},
   onContinueQuestion: () => {},
   onStartOver: () => {},
@@ -101,6 +102,7 @@ function makeTouring(overrides: Partial<TouringState> = {}): TouringState {
     visited: [],
     code: { path: "src/file.ts", lines },
     neighbors: { incoming: [], outgoing: [] },
+    practice: null,
     question: null,
     messages: [],
     asking: null,
@@ -394,5 +396,31 @@ describe("TouringSurface M4", () => {
     const html = render(makeTouring({ code: null }));
     expect(html).toContain("Code unavailable.");
     expect(html).toContain(">Open in file</button>");
+  });
+
+  it("renders the practice block pending, editor-verified, self-confirmed and absent", () => {
+    const task = {
+      kind: "find-callee" as const,
+      prompt: "Find a symbol that submitExpense calls and place your cursor on it in the editor.",
+      accepted: [{ nodeId: "src/store.ts#saveExpense", name: "saveExpense", path: "src/store.ts", span: "L3-L6" }],
+    };
+    const pending = render(makeTouring({ practice: { task, completed: false } }));
+    expect(pending).toContain("Practice in the editor");
+    expect(pending).toContain(task.prompt);
+    expect(pending).toContain("Select the symbol in the editor to check it.");
+    expect(pending).toContain(">I found it</button>");
+
+    const verified = render(makeTouring({ practice: { task, completed: true, verifiedBy: "editor" } }));
+    expect(verified).toContain("Verified in the editor");
+    expect(verified).not.toContain(">I found it</button>");
+    expect(verified).not.toContain("Select the symbol in the editor to check it.");
+
+    const self = render(makeTouring({ practice: { task, completed: true, verifiedBy: "self" } }));
+    expect(self).toContain("Marked as done");
+    expect(self).not.toContain("Verified in the editor");
+    expect(self).not.toContain(">I found it</button>");
+
+    const absent = render(makeTouring({ practice: null }));
+    expect(absent).not.toContain("Practice in the editor");
   });
 });

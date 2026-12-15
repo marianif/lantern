@@ -68,6 +68,27 @@ export interface TourCodeView {
   lines: string[];
 }
 
+export type PracticeKind = "find-caller" | "find-callee" | "find-reference" | "place-cursor";
+
+export interface PracticeTarget {
+  nodeId: string;
+  name: string;
+  path: string;
+  span: string;
+}
+
+export interface PracticeTask {
+  kind: PracticeKind;
+  prompt: string;
+  accepted: PracticeTarget[];
+}
+
+export interface PracticeBlock {
+  task: PracticeTask;
+  completed: boolean;
+  verifiedBy?: "editor" | "self";
+}
+
 export interface NeighborRef {
   nodeId: string;
   name: string;
@@ -115,6 +136,7 @@ export interface TouringState {
   visited: number[];
   code: TourCodeView | null;
   neighbors: TourNeighbors;
+  practice: PracticeBlock | null;
   question: QuestionBlock | null;
   messages: AskMessage[];
   asking: AskingState | null;
@@ -148,6 +170,7 @@ export type WebviewToHostMessage =
   | { type: "answer-question"; optionIndex: number }
   | { type: "skip-question" }
   | { type: "continue-question" }
+  | { type: "confirm-practice" }
   | { type: "start-over" }
   | { type: "ask"; question: string }
   | { type: "stop-ask" }
