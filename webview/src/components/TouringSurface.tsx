@@ -336,7 +336,7 @@ function TourComplete({
 }
 
 export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
-  const { tour, currentStop, visited, code, neighbors, question, messages, asking, finished, stale, guideModel, guideBackend } =
+  const { tour, currentStop, code, neighbors, question, messages, asking, finished, stale, guideModel, guideBackend } =
     state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
@@ -418,27 +418,6 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
           </div>
         </div>
       ) : null}
-      <nav className="timeline-nav" aria-label="Tour stops">
-        <ol className="timeline">
-          {tour.stops.map((item, i) => {
-            const status = i === index ? "current" : visited.includes(i) ? "visited" : "upcoming";
-            return (
-              <li key={`${item.nodeId}-${i}`} className={`timeline-entry ${status}`}>
-                <button
-                  type="button"
-                  className={`timeline-item ${status}`}
-                  aria-label={`Stop ${i + 1}: ${item.title}`}
-                  aria-current={i === index ? "step" : undefined}
-                  onClick={() => handlers.onSelectStop(i)}
-                >
-                  <span className="timeline-dot" aria-hidden="true" />
-                  <span className="timeline-text">{item.title}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>

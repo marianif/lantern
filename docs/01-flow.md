@@ -24,7 +24,7 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `proposing`: build the graph context and call the agent for flow proposals.
 - `choosing`: show proposals, free-text goal and recent tours.
 - `generating`: the agent plans a tour for the chosen flow or goal; validation and enrichment.
-- `touring`: timeline + code pane + guide pane.
+- `touring`: code pane + guide pane (no timeline; navigation via `Back`/`Next` and the guide-pane links).
 - `asking`: an ask is waiting for its answer in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
 - `error`: a recoverable surface with one primary action (see Errors).
 
@@ -65,7 +65,7 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 ## F3 — Walk the tour
 
 1. Header shows the tour title, `Stop {i} of {n}`, `Choose another flow`.
-2. Timeline shows stops 1..n. Clicking a stop jumps directly to it (no question gate on a direct jump); progress marks visited stops. `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
+2. There is no timeline strip: the tour is walked with `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus), one stop at a time. Direct jumps remain available from links in the guide pane (previous stop title, tour-stop neighbors). Progress marks visited stops.
 3. Code pane shows the current stop's symbol source at its real file lines, read-only, with line numbers and the span highlighted:
    - default window: 8 lines before and 8 lines after the symbol span, clamped to the file; omitted regions appear as a thin `⋯` row;
    - `Show more context` expands to the whole file (still read-only); `Show less context` collapses;

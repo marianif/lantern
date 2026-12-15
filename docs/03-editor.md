@@ -13,7 +13,6 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 ```
 ┌ Lantern ────────────────────────────────────────────────────────────────────┐
 │ How an expense is saved    Stop 3 of 7   [Guide: provider · model] [Choose another flow] │
-│ ●──────●──────●──────○──────○──────○──────○                                  │
 ├──────────────────────────────────────────────┬──────────────────────────────┤
 │ src/features/expense/save.ts   [Open in file]│ Why we are here              │
 │ [Show more context]                          │ Where the expense is born    │
@@ -36,16 +35,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Change backend`, `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
 
-### Timeline (fixed, under the header)
-
-One item per stop: a node (dot) and the stop title, connected by a line; horizontally scrollable when it overflows. States:
-
-- **current** — filled accent dot with outer ring, bold title, `aria-current="step"`;
-- **visited** — filled muted dot;
-- **upcoming** — hollow dot, dimmed title;
-- **answered / skipped** are not encoded on the timeline itself in the MVP.
-
-Clicking a stop jumps to it (F3).
+There is no timeline strip between header and panes: the header's `Stop {i} of {n}` is the only global position indicator.
 
 ### Code pane (left, ~62% width)
 
@@ -80,11 +70,11 @@ Clicking a stop jumps to it (F3).
 - **`error`** — centered card: message, muted detail (stderr summary if any), primary button (and optional secondary). Copy and actions: `docs/01-flow.md` Errors.
 - **`touring` edge** — no separate empty state: a tour always has 3–10 stops.
 - **Finish (F5)** — over the last stop: `Tour complete`, tour title, `{n} stops`, buttons `Start over`, `Choose another flow`, `Open last file`.
-- **Stale banner** — full-width strip between header and timeline, warning colors from the theme, text + two inline buttons; dismissible with `Ignore`.
+- **Stale banner** — full-width strip between header and panes, warning colors from the theme, text + two inline buttons; dismissible with `Ignore`.
 
 ## Responsive and layout rules
 
-- The tab fills the editor area. The two panes sit side by side at ≥ 820px of panel width; below 820px they stack (code pane on top, guide pane below, footer stays fixed). Header, timeline, footer never scroll with the content; code pane and guide pane scroll independently.
+- The tab fills the editor area. The two panes sit side by side at ≥ 820px of panel width; below 820px they stack (code pane on top, guide pane below, footer stays fixed). Header and footer never scroll with the content; code pane and guide pane scroll independently.
 - Header and footer are single rows, 40–44px tall.
 - Minimum comfortable font: 13px UI, 13px code at default; respect the VS Code editor font size setting for code where practical (CSS variable).
 - No layout shift when the ask answer arrives or a question reveals: answer area has natural overflow anchoring; the question block reserves its space once opened.
@@ -92,7 +82,7 @@ Clicking a stop jumps to it (F3).
 ## Visual rules
 
 - **Speak VS Code.** All colors come from theme variables (`--vscode-editor-background`, `--vscode-sideBar-background`, `--vscode-foreground`, `--vscode-descriptionForeground`, `--vscode-textLink-foreground`, `--vscode-button-*`, `--vscode-editorWarning-*`, `--vscode-focusBorder`, `--vscode-editor-selectionBackground`, etc.). Typography: `--vscode-font-family` for UI, `--vscode-editor-font-family` for code and paths. Radii 4–6px. No gradients, no decorative shadows, no brand color overriding the theme.
-- Accent is used only for: current timeline node, highlighted span border, primary buttons (theme button color). Everything else is neutral.
+- Accent is used only for: highlighted span border and primary buttons (theme button color). Everything else is neutral.
 - Syntax highlighting: two bundled Shiki themes picked from the VS Code theme kind (Light → light, Dark and High Contrast → dark); background transparent so the pane uses the editor background; span highlight drawn by our CSS, not by the theme.
 - Density is a study surface: no hero, no illustration, no marketing copy. Whitespace separates regions; borders are subtle 1px theme separators.
 - Motion: only functional (150ms hover/selection transitions, waiting indicator); respect `prefers-reduced-motion`.
@@ -101,11 +91,11 @@ Clicking a stop jumps to it (F3).
 ## Accessibility and keyboard
 
 - Real `<button>`, `<a>`, `<input>`, `<textarea>` elements; visible focus using `--vscode-focusBorder`; no click handlers on bare `<div>`.
-- Timeline items are buttons with `aria-label="Stop {i}: {title}"` and `aria-current="step"` on the current one; the timeline is a `<nav aria-label="Tour stops">`.
+- There is no timeline navigation landmark; stop position is announced through the header and live region.
 - Live region (`aria-live="polite"`) announces state transitions (`Tour ready`, `Stop i of n: title`), answer feedback, and ask completion.
 - Question options behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
 - Shortcuts while the webview has focus: Alt+Left `Back`, Alt+Right `Next`, Cmd/Ctrl+Enter send ask. Keys inside the ask textarea do not trigger tour navigation.
-- Color is never the only signal: current stop has ring + bold; feedback has icon + `Correct` / `Not quite`; badges are text.
+- Color is never the only signal: feedback has icon + `Correct` / `Not quite`; badges are text.
 - Code pane is a `<pre>` with `aria-label="Code of {name}, {path}, lines {start}–{end}"`; line numbers are `aria-hidden`.
 
 ## UI copy (English)

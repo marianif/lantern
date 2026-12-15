@@ -217,7 +217,7 @@ describe("StateView surfaces (from host messages)", () => {
 });
 
 describe("TouringSurface M4", () => {
-  it("renders header, timeline, guide sections, code window and footer", () => {
+  it("renders header, guide sections, code window and footer without a timeline", () => {
     const state = makeTouring({
       visited: [0],
       neighbors: { incoming: [neighbor(0, 1, "loadStore")], outgoing: [neighbor(1, null, "insertExpense")] },
@@ -229,9 +229,9 @@ describe("TouringSurface M4", () => {
     expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
     expect(html).toContain('title="Change guide model"');
     expect(html).toContain(">Change backend</button>");
-    expect(html).toContain('aria-label="Tour stops"');
-    expect(html).toContain('aria-label="Stop 1: Entry point"');
-    expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);
+    expect(html).not.toContain("Tour stops");
+    expect(html).not.toContain("timeline-item");
+    expect(html).not.toContain('aria-current="step"');
 
     expect(html).toContain("Why we are here");
     expect(html).toContain("Entry point");
@@ -269,7 +269,7 @@ describe("TouringSurface M4", () => {
     expect(conceptual).toContain("The saved expense conforms to this interface.");
     expect(conceptual).toContain(">Finish tour</button>");
     expect(conceptual).toContain(">Save</button>");
-    expect(conceptual).toContain("class=\"timeline-item visited\"");
+    expect(conceptual).not.toContain("timeline-item");
   });
 
   it("truncates neighbor lists to 6 items with an and N more button", () => {

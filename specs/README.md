@@ -27,7 +27,7 @@
 | [0007-m6-agent-backends.md](0007-m6-agent-backends.md) | verified | M6 | `01-flow.md` F4, F7, Errors; `02-model.md` agentSession; `03-editor.md` guide indicator; `04-agent.md` backends + Codex; `05-build.md` M6 |
 | [0008-m6-codex-live.md](0008-m6-codex-live.md) | verified | M6 | live Codex verification: `04-agent.md` CodexAdapter status, `05-build.md` M6 exit, `README.md` limitations; header `Change backend` control |
 | 0009-m6b-claude-gemini-backends | pending | M6b | `04-agent.md` Claude Code / Gemini CLI adapters after real-CLI spikes |
-| 0010-m7-flow-map | pending | M7 | `03-editor.md` flow map; `01-flow.md` F3 |
+| [0010-remove-timeline.md](0010-remove-timeline.md) | verified | UI simplification | `01-flow.md` tab states/F3; `03-editor.md` anatomy/accessibility; `README.md` |
 | 0011-m8-editor-practice | pending | M8 | `03-editor.md` practice; `01-flow.md` F3 |
 | 0012-m9-learning-paths | pending | M9 | `01-flow.md` F8; `02-model.md` learning path |
 | 0013-m10-teach-back | pending | M10 | `01-flow.md` F5/F9; `02-model.md` teach-back |
@@ -40,7 +40,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 |---|---|
 | `01-flow.md` F0 | 0002 |
 | `01-flow.md` F1–F2 | 0003 (validation), 0004 (generation) |
-| `01-flow.md` F3–F5 | 0005 |
+| `01-flow.md` F3–F5 | 0005, 0010 |
 | `01-flow.md` F4 ask copy, Errors guide copy/actions | 0005, 0006, 0007 |
 | `01-flow.md` F6 | 0004, 0005 |
 | `01-flow.md` F7 | 0006, 0007, 0008 |
@@ -49,7 +49,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `02-model.md` Tour.agentSession migration, Storage | 0003, 0004, 0005, 0007 |
 | `02-model.md` Graph facts | 0001, 0003 |
 | `03-editor.md` shell, choosing, generating, errors | 0002, 0004, 0006, 0007 |
-| `03-editor.md` touring panes, question, ask, finish | 0005, 0006, 0007 |
+| `03-editor.md` touring panes, question, ask, finish | 0005, 0006, 0007, 0010 |
 | `03-editor.md` guide backend/model indicator, UI copy | 0006, 0007, 0008 |
 | `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
 | `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
