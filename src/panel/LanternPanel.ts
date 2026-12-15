@@ -1,0 +1,166 @@
+import * as vscode from "vscode";
+import { randomBytes } from "node:crypto";
+import type { ActionId, HostToWebviewMessage, SettingId, UiState, WebviewToHostMessage } from "../shared/messages";
+import { debugState } from "./states";
+import { GuideSession } from "./guideSession";
+import { TrailAdapter } from "../trail/TrailAdapter";
+
+function buildWebviewHtml(template: string, webview: vscode.Webview, webviewRoot: vscode.Uri): string {
+  const nonce = randomBytes(16).toString("base64");
+  let html = template;
+  html = html.replace(/(src|href)="(\.\/[^"]+)"/g, (_match, attr: string, relative: string) => {
+    const clean = relative.replace(/^\.\//, "");
+    const resource = vscode.Uri.joinPath(webviewRoot, ...clean.split("/"));
+    return `${attr}="${webview.asWebviewUri(resource).toString()}"`;
+  });
+  html = html.replace(/<script /g, `<script nonce="${nonce}" `);
+  const csp = [
+    "default-src 'none'",
+    `img-src ${webview.cspSource} data:`,
+    `style-src ${webview.cspSource}`,
+    `script-src 'nonce-${nonce}'`,
+    `font-src ${webview.cspSource}`,
+  ].join("; ");
+  html = html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}">`);
+  return html;
+}
+
+function panelKey(root: string | null): string {
+  return root ?? "__no_workspace__";
+}
+
+export class LanternPanel {
+  private static readonly panels = new Map<string, LanternPanel>();
+  private static readonly lastStates = new Map<string, UiState>();
+  private readonly debug: UiState | undefined;
+  private started = false;
+
+  static getStates(): Record<string, UiState> {
+    return Object.fromEntries(LanternPanel.lastStates.entries());
+  }
+
+  /** Host-side action dispatch used by tests and later host commands; the webview uses the same GuideSession path. */
+  static async dispatchAction(root: string | null, action: ActionId, setting?: SettingId): Promise<void> {
+    const panel = LanternPanel.panels.get(panelKey(root));
+    if (!panel) throw new Error("No Lantern panel is open for this folder.");
+    if (panel.debug) {
+      panel.replayState();
+      return;
+    }
+    await panel.session.handleAction(action, setting);
+  }
+
+  static async createOrShow(
+    context: vscode.ExtensionContext,
+    root: string | null,
+    output: vscode.OutputChannel,
+  ): Promise<void> {
+    const key = panelKey(root);
+    const existing = LanternPanel.panels.get(key);
+    if (existing) {
+      existing.panel.reveal(vscode.ViewColumn.Active);
+      existing.replayState();
+      return;
+    }
+    const panel = await LanternPanel.create(context, root, key, output);
+    LanternPanel.panels.set(key, panel);
+  }
+
+  private static async create(
+    context: vscode.ExtensionContext,
+    root: string | null,
+    key: string,
+    output: vscode.OutputChannel,
+  ): Promise<LanternPanel> {
+    const webviewRoot = vscode.Uri.joinPath(context.extensionUri, "dist", "webview");
+    const panel = vscode.window.createWebviewPanel("lantern.guide", "Lantern", vscode.ViewColumn.Active, {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [webviewRoot],
+    });
+    const instance = new LanternPanel(root, key, output, panel);
+    const templatePath = vscode.Uri.joinPath(webviewRoot, "index.html");
+    try {
+      const bytes = await vscode.workspace.fs.readFile(templatePath);
+      const template = new TextDecoder().decode(bytes);
+      panel.webview.html = buildWebviewHtml(template, panel.webview, webviewRoot);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      panel.webview.html = `<!doctype html><html lang="en"><body style="font-family: sans-serif; padding: 24px;"><h1>Lantern</h1><p>Webview assets are missing. Run <code>npm run build</code> and reopen the guide.</p><p>${message}</p></body></html>`;
+    }
+    return instance;
+  }
+
+  private constructor(
+    root: string | null,
+    private readonly key: string,
+    private readonly output: vscode.OutputChannel,
+    private readonly panel: vscode.WebviewPanel,
+  ) {
+    this.debug = debugState(process.env.LANTERN_DEBUG_STATE);
+    const trail = new TrailAdapter({
+      root: root ?? "",
+      getTrailSetting: () => vscode.workspace.getConfiguration("lantern").get<string>("trailPath", "trail"),
+      log: (line) => this.output.appendLine(line),
+    });
+    this.session = new GuideSession({
+      root,
+      trail,
+      post: (state) => this.postState(state),
+      openSettings: (setting: SettingId) => {
+        void vscode.commands.executeCommand("workbench.action.openSettings", setting);
+      },
+    });
+    this.panel.onDidDispose(() => {
+      LanternPanel.panels.delete(this.key);
+    });
+    this.panel.webview.onDidReceiveMessage((message: unknown) => {
+      void this.onMessage(message);
+    });
+  }
+
+  private readonly session: GuideSession;
+
+  private postState(state: UiState): void {
+    LanternPanel.lastStates.set(this.key, state);
+    const message: HostToWebviewMessage = { type: "state", state };
+    void this.panel.webview.postMessage(message);
+  }
+
+  private replayState(): void {
+    if (this.debug) {
+      this.postState(this.debug);
+    } else {
+      this.postState(this.session.getState());
+    }
+  }
+
+  private async onMessage(raw: unknown): Promise<void> {
+    if (!raw || typeof raw !== "object") return;
+    const message = raw as WebviewToHostMessage;
+    if (message.type === "ready") {
+      if (this.debug) {
+        this.postState(this.debug);
+        return;
+      }
+      if (!this.started) {
+        this.started = true;
+        this.output.appendLine(`[panel] ready; root=${this.key}`);
+        await this.session.start();
+      } else {
+        this.postState(this.session.getState());
+      }
+      return;
+    }
+    if (message.type === "action") {
+      this.output.appendLine(`[action] ${message.action}${message.setting ? ` (${message.setting})` : ""}`);
+      if (this.debug) {
+        if (message.action === "open-settings") {
+          void vscode.commands.executeCommand("workbench.action.openSettings", message.setting ?? "lantern.trailPath");
+        }
+        return;
+      }
+      await this.session.handleAction(message.action, message.setting);
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "name": "lantern",
+  "displayName": "Lantern",
+  "description": "Guided reading of a real codebase: Trail maps the code, a local OpenCode agent plans a tour, and a dedicated editor tab walks it stop by stop.",
+  "version": "0.0.1",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onCommand:lantern.open"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "lantern.open",
+        "title": "Lantern: Open guide"
+      }
+    ],
+    "configuration": {
+      "title": "Lantern",
+      "properties": {
+        "lantern.trailPath": {
+          "type": "string",
+          "default": "trail",
+          "description": "Path or name of the Trail CLI binary."
+        },
+        "lantern.opencodePath": {
+          "type": "string",
+          "default": "opencode",
+          "description": "Path or name of the OpenCode CLI binary."
+        },
+        "lantern.opencodeModel": {
+          "type": "string",
+          "default": "",
+          "description": "Model id passed to OpenCode (empty uses OpenCode's default)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build:webview": "vite build --config webview/vite.config.mts",
+    "build:host": "node esbuild.mjs",
+    "build": "npm run build:webview && npm run build:host",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/vscode": "^1.150.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

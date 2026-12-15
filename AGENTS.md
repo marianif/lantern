@@ -32,7 +32,7 @@ If a fact changes, update its owning document; the others link to it, never copy
 
 ## Current state
 
-M0 spike is complete (`specs/0001-m0-spike.md`, verified): findings and probe scripts/evidence live in `spikes/m0/` (throwaway; nothing in `src/` may import them). There is no extension code yet. Next step: write spec `0002-m1-extension-shell.md` (currently pending in `specs/README.md`) and implement M1.
+M0 spike and M1 extension shell are complete and verified (`specs/0001-m0-spike.md`, `specs/0002-m1-extension-shell.md`). The extension lives under `src/` + `webview/` (`npm run build`, `npm test`, `npm run typecheck`); `spikes/m0/` is throwaway and nothing in `src/` may import it. Next step: write spec `0003-m2-graph-validation.md` (currently pending in `specs/README.md`) and implement M2.
 
 ## Conventions
 

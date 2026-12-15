@@ -119,6 +119,7 @@ These strings are the source of truth until implemented; code identifiers and me
 | Choosing actions | `Regenerate`, `Resume`, `Continue`, `Generate tour` |
 | Choosing free text | `Or describe what you want to understand…` · placeholder `e.g. How is an expense saved?` |
 | Flow card meta | `Starts at {file}` |
+| Checking | `Checking the code map…` |
 | Proposing | `Reading the code map…` |
 | Generating | `Building the route…`, `Cancel` |
 | Indexing | `Building the code map…`, `Trail is indexing the repository.` |

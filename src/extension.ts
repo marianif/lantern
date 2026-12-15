@@ -1,0 +1,55 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import { LanternPanel } from "./panel/LanternPanel";
+import type { ActionId, SettingId, UiState } from "./shared/messages";
+
+export interface LanternApi {
+  getStates(): Record<string, UiState>;
+  dispatchAction(root: string | null, action: ActionId, setting?: SettingId): Promise<void>;
+}
+
+function hasTrailMarker(root: string): boolean {
+  return fs.existsSync(path.join(root, ".trail")) || fs.existsSync(path.join(root, "graft"));
+}
+
+interface FolderItem extends vscode.QuickPickItem {
+  root: string;
+}
+
+export function activate(context: vscode.ExtensionContext): LanternApi {
+  const output = vscode.window.createOutputChannel("Lantern");
+  context.subscriptions.push(output);
+  output.appendLine("[activate] Lantern M1 shell");
+
+  const openCommand = vscode.commands.registerCommand("lantern.open", async () => {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    let root: string | null = null;
+    if (folders.length === 1) {
+      root = folders[0].uri.fsPath;
+    } else if (folders.length > 1) {
+      const items: FolderItem[] = folders
+        .map((folder) => ({
+          label: folder.name,
+          description: folder.uri.fsPath,
+          root: folder.uri.fsPath,
+          hasTrail: hasTrailMarker(folder.uri.fsPath),
+        }))
+        .sort((a, b) => Number(b.hasTrail) - Number(a.hasTrail))
+        .map(({ hasTrail: _hasTrail, ...item }) => item);
+      const picked = await vscode.window.showQuickPick(items, { placeHolder: "Choose a project folder for Lantern" });
+      if (!picked) return;
+      root = picked.root;
+    }
+    output.appendLine(`[open] root=${root ?? "(none)"}`);
+    await LanternPanel.createOrShow(context, root, output);
+  });
+  context.subscriptions.push(openCommand);
+
+  return {
+    getStates: () => LanternPanel.getStates(),
+    dispatchAction: (root, action, setting) => LanternPanel.dispatchAction(root, action, setting),
+  };
+}
+
+export function deactivate(): void {}
