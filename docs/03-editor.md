@@ -2,7 +2,7 @@
 
 > **Answers:** the dedicated editor tab — where it lives, its regions, interactions, states, visual rules, accessibility, UI copy.
 > **Does not answer:** flows and the state machine (`docs/01-flow.md`), data shapes (`docs/02-model.md`), rendering stack (`docs/05-build.md`).
-> **Backed by:** labels below are the copy source of truth until they live in code; error copy lives in `docs/01-flow.md`.
+> **Backed by:** labels below are the copy source of truth; implemented in `webview/src` (surfaces) and `src/panel/states.ts` (errors). Error copy lives in `docs/01-flow.md`.
 
 ## Kind
 
@@ -126,9 +126,9 @@ These strings are the source of truth until implemented; code identifiers and me
 | Header | `Stop {i} of {n}`, `Choose another flow` |
 | Guide sections | `Why we are here`, `Where we came from`, `Start of the route`, `Who calls it`, `What it calls`, `None`, `and {n} more` |
 | Relation badges | `calls`, `is called by`, `references`, `is referenced by`, `conceptual jump` |
-| Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines` |
+| Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
 | Footer | `Back`, `Next`, `Finish tour` |
 | Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
-| Ask | `Ask OpenCode…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `OpenCode`, `OpenCode is thinking…`, `OpenCode is not responding.`, `OpenCode could not complete the request.`, `Retry` |
+| Ask | `Ask OpenCode…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `OpenCode`, `OpenCode is thinking…`, `OpenCode is not responding.`, `OpenCode could not complete the request.`, `OpenCode returned an empty answer.`, `Retry` |
 | Finish | `Tour complete`, `{n} stops`, `Start over`, `Choose another flow`, `Open last file` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

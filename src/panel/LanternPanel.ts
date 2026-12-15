@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
 import type { ActionId, HostToWebviewMessage, SettingId, UiState, WebviewToHostMessage } from "../shared/messages";
@@ -6,6 +7,7 @@ import { GuideSession } from "./guideSession";
 import { TrailAdapter } from "../trail/TrailAdapter";
 import { OpenCodeAdapter } from "../agent/OpenCodeAdapter";
 import { LanternStore } from "../storage/store";
+import { parseSpan } from "../trail/graph";
 
 function buildWebviewHtml(template: string, webview: vscode.Webview, webviewRoot: vscode.Uri): string {
   const nonce = randomBytes(16).toString("base64");
@@ -19,7 +21,7 @@ function buildWebviewHtml(template: string, webview: vscode.Webview, webviewRoot
   const csp = [
     "default-src 'none'",
     `img-src ${webview.cspSource} data:`,
-    `style-src ${webview.cspSource}`,
+    `style-src ${webview.cspSource} 'unsafe-inline'`,
     `script-src 'nonce-${nonce}'`,
     `font-src ${webview.cspSource}`,
   ].join("; ");
@@ -36,6 +38,7 @@ export class LanternPanel {
   private static readonly lastStates = new Map<string, UiState>();
   private readonly debug: UiState | undefined;
   private readonly session: GuideSession;
+  private readonly root: string | null;
   private started = false;
 
   static getStates(): Record<string, UiState> {
@@ -100,6 +103,7 @@ export class LanternPanel {
     private readonly output: vscode.OutputChannel,
     private readonly panel: vscode.WebviewPanel,
   ) {
+    this.root = root;
     this.debug = debugState(process.env.LANTERN_DEBUG_STATE);
     const store = root ? LanternStore.forRepo(context.globalStorageUri.fsPath, root) : undefined;
     const trail = new TrailAdapter({
@@ -196,6 +200,75 @@ export class LanternPanel {
     if (message.type === "select-stop") {
       await this.session.selectStop(message.stopIndex);
       return;
+    }
+    if (message.type === "back") {
+      await this.session.back();
+      return;
+    }
+    if (message.type === "next") {
+      await this.session.next();
+      return;
+    }
+    if (message.type === "answer-question") {
+      await this.session.answerQuestion(message.optionIndex);
+      return;
+    }
+    if (message.type === "skip-question") {
+      await this.session.skipQuestion();
+      return;
+    }
+    if (message.type === "continue-question") {
+      await this.session.continueAfterQuestion();
+      return;
+    }
+    if (message.type === "start-over") {
+      await this.session.startOver();
+      return;
+    }
+    if (message.type === "ask") {
+      this.output.appendLine(`[ask] ${message.question.slice(0, 120)}`);
+      await this.session.ask(message.question);
+      return;
+    }
+    if (message.type === "stop-ask") {
+      this.session.stopAsk();
+      return;
+    }
+    if (message.type === "open-in-file") {
+      await this.openInFile(message.path, message.span);
+      return;
+    }
+  }
+
+  private async openInFile(relativePath: string, span: string): Promise<void> {
+    const root = this.root;
+    if (!root) return;
+    const parsed = parseSpan(span);
+    if (!parsed) return;
+    const rootAbs = path.resolve(root);
+    const absolute = path.resolve(rootAbs, relativePath);
+    if (absolute !== rootAbs && !absolute.startsWith(rootAbs + path.sep)) {
+      this.output.appendLine(`[open-in-file] rejected path outside workspace: ${relativePath}`);
+      return;
+    }
+    try {
+      const uri = vscode.Uri.file(absolute);
+      const document = await vscode.workspace.openTextDocument(uri);
+      const startLine = Math.min(Math.max(0, parsed.start - 1), document.lineCount - 1);
+      const endLine = Math.min(Math.max(startLine, parsed.end - 1), document.lineCount - 1);
+      const editor = await vscode.window.showTextDocument(document, {
+        viewColumn: vscode.ViewColumn.Beside,
+        preview: false,
+        preserveFocus: false,
+      });
+      const range = new vscode.Range(startLine, 0, endLine, document.lineAt(endLine).text.length);
+      editor.selection = new vscode.Selection(range.start, range.end);
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      this.output.appendLine(`[open-in-file] ${relativePath} ${span}`);
+    } catch (error) {
+      this.output.appendLine(
+        `[open-in-file] failed for ${relativePath}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 }

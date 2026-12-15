@@ -131,6 +131,7 @@ export async function generateProposals(
 export interface TourRequest {
   flow?: FlowProposal;
   goal?: string;
+  goalSource?: GoalSource;
   signal?: AbortSignal;
 }
 
@@ -144,15 +145,13 @@ export async function generateTour(deps: GenerationDeps, request: TourRequest): 
   const graphStamp = deps.trail.graphStamp();
 
   let seedNodeId: string;
-  let goalSource: GoalSource;
+  let goalSource: GoalSource = request.goalSource ?? (request.flow ? "proposal" : "student");
   if (request.flow) {
     seedNodeId = request.flow.startNodeId;
-    goalSource = "proposal";
     if (!snapshot.nodes.has(seedNodeId)) {
       throw new GenerationError("tour-invalid", `The chosen flow starts at a node that is no longer in the graph: ${seedNodeId}`);
     }
   } else {
-    goalSource = "student";
     const askResult = await deps.trail.ask(goal as string, 8);
     const mapped = mapAskHits(snapshot, askResult);
     if (mapped.length === 0) {

@@ -58,10 +58,63 @@ export interface GeneratingState {
   flowTitle: string;
 }
 
+export interface TourCodeView {
+  path: string;
+  lines: string[];
+}
+
+export interface NeighborRef {
+  nodeId: string;
+  name: string;
+  path: string;
+  span: string;
+  relation: "calls" | "references";
+  stopIndex: number | null;
+}
+
+export interface TourNeighbors {
+  incoming: NeighborRef[];
+  outgoing: NeighborRef[];
+}
+
+export interface QuestionBlock {
+  stopIndex: number;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  answered: boolean;
+  chosenIndex?: number;
+  correct?: boolean;
+  skipped?: boolean;
+}
+
+export interface AskMessage {
+  id: string;
+  role: "you" | "openCode" | "error";
+  stopIndex: number;
+  stopTitle: string;
+  text: string;
+  detail?: string;
+  question?: string;
+}
+
+export interface AskingState {
+  stopIndex: number;
+}
+
 export interface TouringState {
   kind: "touring";
   tour: Tour;
   currentStop: number;
+  visited: number[];
+  code: TourCodeView | null;
+  neighbors: TourNeighbors;
+  question: QuestionBlock | null;
+  messages: AskMessage[];
+  asking: AskingState | null;
+  finished: boolean;
+  stale: boolean;
 }
 
 export type UiState =
@@ -82,4 +135,13 @@ export type WebviewToHostMessage =
   | { type: "generate-goal"; goal: string }
   | { type: "regenerate" }
   | { type: "resume-tour"; tourId: string }
-  | { type: "select-stop"; stopIndex: number };
+  | { type: "select-stop"; stopIndex: number }
+  | { type: "back" }
+  | { type: "next" }
+  | { type: "answer-question"; optionIndex: number }
+  | { type: "skip-question" }
+  | { type: "continue-question" }
+  | { type: "start-over" }
+  | { type: "ask"; question: string }
+  | { type: "stop-ask" }
+  | { type: "open-in-file"; path: string; span: string };

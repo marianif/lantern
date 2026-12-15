@@ -22,7 +22,7 @@
 | [0002-m1-extension-shell.md](0002-m1-extension-shell.md) | verified | M1 | `01-flow.md` F0, tab states; `03-editor.md` shell/state surfaces; `05-build.md` M1 |
 | [0003-m2-graph-validation.md](0003-m2-graph-validation.md) | verified | M2 | `02-model.md` V1–V12, storage, Graph facts; `05-build.md` M2 |
 | [0004-m3-agent-tour.md](0004-m3-agent-tour.md) | verified | M3 | `01-flow.md` F1–F2, F6 cache; `04-agent.md` context, prompts, validation pipeline; `05-build.md` M3 |
-| 0005-m4-walk-ask | pending | M4 | `01-flow.md` F3–F6, Errors; `03-editor.md` touring; `05-build.md` M4, acceptance checklist |
+| [0005-m4-walk-ask.md](0005-m4-walk-ask.md) | verified | M4 | `01-flow.md` F3–F6, Errors; `03-editor.md` touring; `05-build.md` M4, acceptance checklist |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 

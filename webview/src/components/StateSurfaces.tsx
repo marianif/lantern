@@ -1,13 +1,12 @@
 import { useState } from "react";
 import type { ErrorAction, ErrorState, UiState } from "../../../src/shared/messages";
+import { TouringSurface, type TouringHandlers } from "./TouringSurface";
 
-export interface StateHandlers {
-  onAction: (action: ErrorAction) => void;
+export interface StateHandlers extends TouringHandlers {
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
-  onSelectStop: (stopIndex: number) => void;
 }
 
 export function CheckingSurface() {
@@ -160,69 +159,6 @@ export function GeneratingSurface({
   );
 }
 
-export function TouringSurface({
-  tour,
-  currentStop,
-  onAction,
-  onSelectStop,
-}: {
-  tour: { title: string; stops: Array<{ nodeId: string; title: string; why: string; path: string; span: string; name: string }> };
-  currentStop: number;
-  onAction: (action: ErrorAction) => void;
-  onSelectStop: (stopIndex: number) => void;
-}) {
-  const index = Math.min(Math.max(0, currentStop), tour.stops.length - 1);
-  const stop = tour.stops[index];
-  return (
-    <main className="lantern-touring">
-      <header className="tour-header">
-        <div className="tour-heading">
-          <h1 className="tour-title">{tour.title}</h1>
-          <span className="tour-progress">
-            Stop {index + 1} of {tour.stops.length}
-          </span>
-        </div>
-        <button
-          type="button"
-          className="ghost-button"
-          onClick={() => onAction({ id: "choose-another-flow", label: "Choose another flow" })}
-        >
-          Choose another flow
-        </button>
-      </header>
-      <nav className="timeline-nav" aria-label="Tour stops">
-        <ol className="timeline">
-          {tour.stops.map((item, i) => {
-            const status = i === index ? "current" : i < index ? "visited" : "upcoming";
-            return (
-              <li key={`${item.nodeId}-${i}`} className={`timeline-entry ${status}`}>
-                <button
-                  type="button"
-                  className={`timeline-item ${status}`}
-                  aria-label={`Stop ${i + 1}: ${item.title}`}
-                  aria-current={i === index ? "step" : undefined}
-                  onClick={() => onSelectStop(i)}
-                >
-                  <span className="timeline-dot" aria-hidden="true" />
-                  <span className="timeline-text">{item.title}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-      <section className="tour-stop-summary" aria-live="polite">
-        <p className="stop-kicker">Why we are here</p>
-        <h2 className="stop-title">{stop.title}</h2>
-        <p className="stop-why">{stop.why}</p>
-        <p className="stop-location">
-          {stop.path}:{stop.span} · {stop.name}
-        </p>
-      </section>
-    </main>
-  );
-}
-
 export function ErrorSurface({ state, onAction }: { state: ErrorState; onAction: (action: ErrorAction) => void }) {
   return (
     <main className="lantern-state lantern-state-centered" role="alert">
@@ -270,14 +206,7 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
     case "generating":
       return <GeneratingSurface flowTitle={state.flowTitle} onAction={handlers.onAction} />;
     case "touring":
-      return (
-        <TouringSurface
-          tour={state.tour}
-          currentStop={state.currentStop}
-          onAction={handlers.onAction}
-          onSelectStop={handlers.onSelectStop}
-        />
-      );
+      return <TouringSurface state={state} handlers={handlers} />;
     case "error":
       return <ErrorSurface state={state} onAction={handlers.onAction} />;
   }

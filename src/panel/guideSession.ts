@@ -1,8 +1,28 @@
-import type { ActionId, ErrorClass, ErrorState, RecentTourSummary, SettingId, UiState } from "../shared/messages";
-import type { FlowProposal, TourProgress } from "../shared/schema";
-import { AgentCancelledError, AgentError, type AgentRunner } from "../agent/OpenCodeAdapter";
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import type {
+  ActionId,
+  AskMessage,
+  AskingState,
+  ErrorClass,
+  ErrorState,
+  NeighborRef,
+  QuestionBlock,
+  RecentTourSummary,
+  SettingId,
+  TourCodeView,
+  TouringState,
+  TourNeighbors,
+  UiState,
+} from "../shared/messages";
+import type { FlowProposal, GoalSource, Tour, TourProgress } from "../shared/schema";
+import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/OpenCodeAdapter";
+import { ASK_TIMEOUT_MS } from "../agent/config";
+import { buildAskContext } from "../agent/context";
+import { buildAskPrompt } from "../agent/prompts";
 import { TrailError, type TrailAskResult, type TrailMap, type TrailStatus } from "../trail/TrailAdapter";
-import type { GraphSnapshot } from "../trail/graph";
+import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
 import type { LanternStore } from "../storage/store";
 import { GenerationError, generateProposals, generateTour } from "../tours/generate";
 import { errorState, summarizeDetail } from "./states";
@@ -27,7 +47,15 @@ export interface GuideSessionOptions {
 
 const UNSUPPORTED: ErrorClass = "unsupported-graph-layout";
 
-type LastRequest = { type: "proposals" } | { type: "tour"; flow?: FlowProposal; goal?: string };
+interface TourStartRequest {
+  flow?: FlowProposal;
+  goal?: string;
+  goalSource?: GoalSource;
+}
+
+type LastRequest = { type: "proposals" } | ({ type: "tour" } & TourStartRequest);
+
+const DEFAULT_PROGRESS: TourProgress = { currentStop: 0, visited: [], answers: {} };
 
 export class GuideSession {
   private state: UiState = { kind: "checking" };
@@ -36,6 +64,18 @@ export class GuideSession {
   private lastFlows: FlowProposal[] = [];
   private previousState: UiState | null = null;
   private abortController: AbortController | null = null;
+
+  // Tour session state (in memory; progress and tours are persisted by the store).
+  private tour: Tour | null = null;
+  private currentStop = 0;
+  private progress: TourProgress | null = null;
+  private pendingQuestionStop: number | null = null;
+  private finished = false;
+  private askMessages: AskMessage[] = [];
+  private asking: AskingState | null = null;
+  private askAbort: AbortController | null = null;
+  private tourStale = false;
+  private readonly ignoredStaleTourIds = new Set<string>();
 
   constructor(private readonly options: GuideSessionOptions) {}
 
@@ -82,8 +122,31 @@ export class GuideSession {
     return errorState(UNSUPPORTED, detail);
   }
 
+  // ---------------------------------------------------------------- F0 / F1 / F2
+
   async start(): Promise<void> {
     await this.check();
+  }
+
+  private normalizeProgress(raw: TourProgress | null, tour: Tour): TourProgress {
+    if (!raw) return { currentStop: 0, visited: [], answers: {} };
+    const currentStop =
+      Number.isInteger(raw.currentStop) && raw.currentStop >= 0 && raw.currentStop < tour.stops.length
+        ? raw.currentStop
+        : 0;
+    const visited = Array.isArray(raw.visited)
+      ? Array.from(
+          new Set(raw.visited.filter((value) => Number.isInteger(value) && value >= 0 && value < tour.stops.length)),
+        ).sort((a, b) => a - b)
+      : [];
+    const answers: TourProgress["answers"] = {};
+    if (raw.answers && typeof raw.answers === "object") {
+      for (const [key, value] of Object.entries(raw.answers)) {
+        const order = Number(key);
+        if (Number.isInteger(order) && order >= 0 && order < tour.stops.length) answers[order] = value;
+      }
+    }
+    return { currentStop, visited, answers };
   }
 
   private async check(): Promise<void> {
@@ -98,6 +161,23 @@ export class GuideSession {
       if (runId !== this.opSeq) return;
       if (status.codeMap === null) {
         this.setState(errorState("graph-missing"));
+        return;
+      }
+      const store = this.options.store;
+      const currentId = store?.getCurrentTourId() ?? null;
+      const savedTour = currentId ? (store?.loadTour(currentId) ?? null) : null;
+      if (savedTour) {
+        const progress = this.normalizeProgress(store?.loadTourProgress(savedTour.id) ?? null, savedTour);
+        this.abortAskSilently();
+        this.askMessages = [];
+        this.tour = savedTour;
+        this.currentStop = progress.currentStop;
+        this.progress = progress;
+        this.pendingQuestionStop = null;
+        this.finished = false;
+        this.tourStale = this.computeStale(savedTour);
+        store?.setCurrentTourId(savedTour.id);
+        this.postTouring();
         return;
       }
       this.setState({ kind: "proposing" });
@@ -120,6 +200,7 @@ export class GuideSession {
   }
 
   private showChoosing(flows: FlowProposal[]): void {
+    this.abortAskSilently();
     this.lastFlows = flows;
     this.setState({ kind: "choosing", flows, recentTours: this.recentTours() });
   }
@@ -171,10 +252,11 @@ export class GuideSession {
     await this.loadProposals(runId, ignoreCache);
   }
 
-  private async startTour(request: { flow?: FlowProposal; goal?: string }): Promise<void> {
+  private async startTour(request: TourStartRequest): Promise<void> {
     const agent = this.options.agent;
     const root = this.options.root;
     if (!agent || !root) return;
+    this.abortAskSilently();
     const runId = ++this.opSeq;
     const controller = new AbortController();
     this.abortController = controller;
@@ -183,7 +265,12 @@ export class GuideSession {
     }
     const flow = request.flow;
     const goal = request.goal;
-    this.lastRequest = { type: "tour", ...(flow ? { flow } : {}), ...(goal ? { goal } : {}) };
+    this.lastRequest = {
+      type: "tour",
+      ...(flow ? { flow } : {}),
+      ...(goal ? { goal } : {}),
+      ...(request.goalSource ? { goalSource: request.goalSource } : {}),
+    };
     this.setState({ kind: "generating", flowTitle: flow?.title ?? goal ?? "" });
     try {
       const tour = await generateTour(
@@ -196,6 +283,7 @@ export class GuideSession {
         {
           ...(flow ? { flow } : {}),
           ...(goal ? { goal } : {}),
+          ...(request.goalSource ? { goalSource: request.goalSource } : {}),
           signal: controller.signal,
         },
       );
@@ -206,7 +294,15 @@ export class GuideSession {
       const progress: TourProgress = { currentStop: 0, visited: [], answers: {} };
       this.options.store?.saveTourProgress(tour.id, progress);
       this.options.store?.setCurrentTourId(tour.id);
-      this.setState({ kind: "touring", tour, currentStop: 0 });
+      this.tour = tour;
+      this.currentStop = 0;
+      this.progress = progress;
+      this.pendingQuestionStop = null;
+      this.finished = false;
+      this.askMessages = [];
+      this.asking = null;
+      this.tourStale = this.computeStale(tour);
+      this.postTouring();
     } catch (error) {
       if (controller.signal.aborted || runId !== this.opSeq) return;
       this.abortController = null;
@@ -236,31 +332,339 @@ export class GuideSession {
     const store = this.options.store;
     const tour = store?.loadTour(tourId);
     if (!tour) return;
-    const progress = store?.loadTourProgress(tourId);
-    const currentStop = progress ? Math.min(Math.max(0, progress.currentStop), tour.stops.length - 1) : 0;
+    const progress = this.normalizeProgress(store?.loadTourProgress(tourId) ?? null, tour);
+    this.abortAskSilently();
     this.opSeq++;
     this.abortController = null;
     this.previousState = null;
     this.lastRequest = null;
+    if (this.tour?.id !== tour.id) this.askMessages = [];
+    this.tour = tour;
+    this.currentStop = progress.currentStop;
+    this.progress = progress;
+    this.pendingQuestionStop = null;
+    this.finished = false;
+    this.tourStale = this.computeStale(tour);
     store?.setCurrentTourId(tourId);
-    this.setState({ kind: "touring", tour, currentStop });
+    this.postTouring();
+  }
+
+  // ---------------------------------------------------------------- F3 / F5 / F6
+
+  private computeStale(tour: Tour): boolean {
+    const root = this.options.root;
+    if (!root) return false;
+    try {
+      const snapshot = this.options.trail.snapshot();
+      if (this.options.trail.graphStamp() !== tour.graphStamp) return true;
+      for (const stop of tour.stops) {
+        const node = snapshot.nodes.get(stop.nodeId);
+        if (!node || node.path !== stop.path) return true;
+        const parsed = parseSpan(stop.span);
+        if (!parsed) return true;
+        const absolute = path.join(root, stop.path);
+        let lines: string[];
+        try {
+          lines = fs.readFileSync(absolute, "utf8").split("\n");
+        } catch {
+          return true;
+        }
+        if (parsed.start < 1 || parsed.start > parsed.end || parsed.end > lines.length) return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  private loadCode(relativePath: string): TourCodeView | null {
+    const root = this.options.root;
+    if (!root) return null;
+    try {
+      const text = fs.readFileSync(path.join(root, relativePath), "utf8");
+      const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
+      return { path: relativePath, lines };
+    } catch {
+      return null;
+    }
+  }
+
+  private buildNeighbors(tour: Tour, nodeId: string): TourNeighbors {
+    const incoming: NeighborRef[] = [];
+    const outgoing: NeighborRef[] = [];
+    try {
+      const snapshot = this.options.trail.snapshot();
+      for (const item of neighbors(snapshot, nodeId, { direction: "both" })) {
+        const stopIndex = tour.stops.findIndex((stop) => stop.nodeId === item.node.id);
+        const ref: NeighborRef = {
+          nodeId: item.node.id,
+          name: item.node.name,
+          path: item.node.path,
+          span: item.node.span,
+          relation: item.relation,
+          stopIndex: stopIndex >= 0 ? stopIndex : null,
+        };
+        if (item.direction === "in") incoming.push(ref);
+        else outgoing.push(ref);
+      }
+    } catch {
+      // graph unavailable: empty neighbor lists
+    }
+    return { incoming, outgoing };
+  }
+
+  private buildQuestion(tour: Tour, stopIndex: number): QuestionBlock | null {
+    const stop = tour.stops[stopIndex];
+    if (this.pendingQuestionStop !== stopIndex || !stop?.question || !this.progress) return null;
+    const question = stop.question;
+    const answer = this.progress.answers[stopIndex];
+    const block: QuestionBlock = {
+      stopIndex,
+      prompt: question.prompt,
+      options: question.options,
+      correctIndex: question.correctIndex,
+      explanation: question.explanation,
+      answered: answer !== undefined,
+    };
+    if (answer) {
+      block.chosenIndex = answer.chosenIndex;
+      block.correct = answer.correct;
+      if (answer.skipped) block.skipped = true;
+    }
+    return block;
+  }
+
+  private makeTouringState(): TouringState {
+    const tour = this.tour as Tour;
+    const stop = tour.stops[this.currentStop];
+    const progress = this.progress ?? DEFAULT_PROGRESS;
+    return {
+      kind: "touring",
+      tour,
+      currentStop: this.currentStop,
+      visited: progress.visited,
+      code: this.loadCode(stop.path),
+      neighbors: this.buildNeighbors(tour, stop.nodeId),
+      question: this.buildQuestion(tour, this.currentStop),
+      messages: this.askMessages.map((message) => ({ ...message })),
+      asking: this.asking ? { ...this.asking } : null,
+      finished: this.finished,
+      stale: this.tourStale && !this.ignoredStaleTourIds.has(tour.id),
+    };
+  }
+
+  private postTouring(): void {
+    if (!this.tour) return;
+    this.setState(this.makeTouringState());
+  }
+
+  private saveProgress(): void {
+    if (this.tour && this.progress) {
+      this.options.store?.saveTourProgress(this.tour.id, { ...this.progress, answers: { ...this.progress.answers } });
+    }
+  }
+
+  private goToStop(stopIndex: number): void {
+    if (!this.tour || !this.progress) return;
+    this.currentStop = stopIndex;
+    this.pendingQuestionStop = null;
+    this.finished = false;
+    const visited = Array.from(new Set([...this.progress.visited, stopIndex])).sort((a, b) => a - b);
+    this.progress = { ...this.progress, currentStop: stopIndex, visited };
+    this.saveProgress();
+    this.postTouring();
+  }
+
+  private advanceAfterStop(): void {
+    if (!this.tour) return;
+    const last = this.tour.stops.length - 1;
+    this.pendingQuestionStop = null;
+    if (this.currentStop >= last) {
+      this.finished = true;
+      if (this.progress) {
+        this.progress = { ...this.progress, currentStop: this.currentStop };
+        this.saveProgress();
+      }
+      this.postTouring();
+      return;
+    }
+    this.goToStop(this.currentStop + 1);
+  }
+
+  async next(): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    const stop = this.tour.stops[this.currentStop];
+    if (!stop) return;
+    if (stop.question && this.progress.answers[this.currentStop] === undefined) {
+      if (this.pendingQuestionStop !== this.currentStop) {
+        this.pendingQuestionStop = this.currentStop;
+        this.postTouring();
+      }
+      return;
+    }
+    this.advanceAfterStop();
+  }
+
+  async back(): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    if (this.currentStop <= 0) return;
+    this.goToStop(this.currentStop - 1);
   }
 
   async selectStop(stopIndex: number): Promise<void> {
-    if (this.state.kind !== "touring") return;
-    if (!Number.isInteger(stopIndex) || stopIndex < 0 || stopIndex >= this.state.tour.stops.length) return;
-    const tour = this.state.tour;
-    const store = this.options.store;
-    const existing = store?.loadTourProgress(tour.id) ?? this.defaultProgress(this.state.currentStop);
-    const visited = Array.from(new Set([...existing.visited, stopIndex])).sort((a, b) => a - b);
-    const progress: TourProgress = { ...existing, currentStop: stopIndex, visited };
-    store?.saveTourProgress(tour.id, progress);
-    this.setState({ kind: "touring", tour, currentStop: stopIndex });
+    if (this.state.kind !== "touring" || !this.tour) return;
+    if (!Number.isInteger(stopIndex) || stopIndex < 0 || stopIndex >= this.tour.stops.length) return;
+    if (stopIndex === this.currentStop && !this.finished) return;
+    if (!this.progress) this.progress = this.normalizeProgress(null, this.tour);
+    this.goToStop(stopIndex);
   }
 
-  private defaultProgress(currentStop: number): TourProgress {
-    return { currentStop, visited: [], answers: {} };
+  async answerQuestion(optionIndex: number): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    if (this.pendingQuestionStop !== this.currentStop) return;
+    const question = this.tour.stops[this.currentStop]?.question;
+    if (!question || this.progress.answers[this.currentStop] !== undefined) return;
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= question.options.length) return;
+    const correct = optionIndex === question.correctIndex;
+    this.progress = {
+      ...this.progress,
+      answers: { ...this.progress.answers, [this.currentStop]: { chosenIndex: optionIndex, correct } },
+    };
+    this.saveProgress();
+    this.postTouring();
   }
+
+  async skipQuestion(): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    if (this.pendingQuestionStop !== this.currentStop) return;
+    const question = this.tour.stops[this.currentStop]?.question;
+    if (!question || this.progress.answers[this.currentStop] !== undefined) return;
+    this.progress = {
+      ...this.progress,
+      answers: {
+        ...this.progress.answers,
+        [this.currentStop]: { chosenIndex: -1, correct: false, skipped: true },
+      },
+    };
+    this.saveProgress();
+    this.advanceAfterStop();
+  }
+
+  async continueAfterQuestion(): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    if (this.pendingQuestionStop !== this.currentStop) return;
+    const answer = this.progress.answers[this.currentStop];
+    if (!answer || answer.skipped) return;
+    this.advanceAfterStop();
+  }
+
+  async startOver(): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour) return;
+    this.abortAskSilently();
+    this.progress = { currentStop: 0, visited: [], answers: {} };
+    this.currentStop = 0;
+    this.pendingQuestionStop = null;
+    this.finished = false;
+    this.saveProgress();
+    this.postTouring();
+  }
+
+  // ---------------------------------------------------------------- F4 ask
+
+  private abortAskSilently(): void {
+    if (this.askAbort) {
+      const controller = this.askAbort;
+      this.askAbort = null;
+      controller.abort();
+    }
+    this.asking = null;
+  }
+
+  async ask(question: string): Promise<void> {
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    const agent = this.options.agent;
+    const root = this.options.root;
+    if (!agent || !root) return;
+    if (this.asking || this.askAbort) return;
+    const tour = this.tour;
+    const stopIndex = this.currentStop;
+    const stop = tour.stops[stopIndex];
+    if (!stop) return;
+    const stopTitle = stop.title;
+    this.askMessages.push({ id: randomUUID(), role: "you", stopIndex, stopTitle, text: trimmed });
+    const controller = new AbortController();
+    this.askAbort = controller;
+    this.asking = { stopIndex };
+    this.postTouring();
+    try {
+      const snapshot = this.options.trail.snapshot();
+      const context = buildAskContext({ root, snapshot, tour, stopIndex, question: trimmed });
+      const prompt = buildAskPrompt(context);
+      const run = await collectRun(agent, {
+        prompt,
+        ...(tour.openCodeSessionId ? { sessionId: tour.openCodeSessionId } : {}),
+        title: "Lantern — ask",
+        signal: controller.signal,
+        timeoutMs: ASK_TIMEOUT_MS,
+      });
+      if (controller.signal.aborted || this.askAbort !== controller) return;
+      if (this.tour?.id !== tour.id || this.state.kind !== "touring") return;
+      this.askAbort = null;
+      this.asking = null;
+      if (run.sessionId && run.sessionId !== tour.openCodeSessionId) {
+        tour.openCodeSessionId = run.sessionId;
+        this.options.store?.saveTour(tour);
+      }
+      const answer = run.text.trim();
+      this.askMessages.push({
+        id: randomUUID(),
+        role: "openCode",
+        stopIndex,
+        stopTitle,
+        text: answer || "OpenCode returned an empty answer.",
+      });
+      this.postTouring();
+    } catch (error) {
+      if (controller.signal.aborted || this.askAbort !== controller) return;
+      if (error instanceof AgentCancelledError) return;
+      this.askAbort = null;
+      this.asking = null;
+      let text = "OpenCode could not complete the request.";
+      let detail: string | undefined;
+      if (error instanceof AgentError) {
+        if (error.failureClass === "agent-timeout") {
+          text = "OpenCode is not responding.";
+        } else {
+          detail = error.detail ? summarizeDetail(error.detail) : error.message;
+        }
+      } else if (error instanceof Error) {
+        detail = summarizeDetail(error.message);
+      }
+      this.askMessages.push({
+        id: randomUUID(),
+        role: "error",
+        stopIndex,
+        stopTitle,
+        text,
+        ...(detail ? { detail } : {}),
+        question: trimmed,
+      });
+      if (this.tour?.id === tour.id && this.state.kind === "touring") this.postTouring();
+    }
+  }
+
+  stopAsk(): void {
+    if (!this.askAbort) return;
+    const controller = this.askAbort;
+    this.askAbort = null;
+    this.asking = null;
+    controller.abort();
+    if (this.state.kind === "touring" && this.tour) this.postTouring();
+  }
+
+  // ---------------------------------------------------------------- actions
 
   private cancelGeneration(): void {
     const controller = this.abortController;
@@ -275,6 +679,19 @@ export class GuideSession {
     } else {
       this.showChoosing(this.lastFlows);
     }
+  }
+
+  private async regenerateCurrentTour(): Promise<void> {
+    if (!this.tour) return;
+    const previous = this.tour;
+    const flow: FlowProposal = {
+      id: previous.id,
+      title: previous.title,
+      goal: previous.goal,
+      startNodeId: previous.stops[0].nodeId,
+      startPath: previous.stops[0].path,
+    };
+    await this.startTour({ flow, goalSource: previous.goalSource });
   }
 
   async handleAction(action: ActionId, setting?: SettingId): Promise<void> {
@@ -293,7 +710,11 @@ export class GuideSession {
     if (action === "retry") {
       if (this.lastRequest?.type === "tour") {
         const request = this.lastRequest;
-        await this.startTour(request.flow ? { flow: request.flow } : { goal: request.goal as string });
+        await this.startTour({
+          ...(request.flow ? { flow: request.flow } : {}),
+          ...(request.goal ? { goal: request.goal } : {}),
+          ...(request.goalSource ? { goalSource: request.goalSource } : {}),
+        });
         return;
       }
       if (this.lastRequest?.type === "proposals") {
@@ -305,6 +726,7 @@ export class GuideSession {
     }
     if (action === "choose-another-flow") {
       this.opSeq++;
+      this.abortAskSilently();
       const stamp = this.safeGraphStamp();
       const cached = stamp ? this.options.store?.loadProposalSet(stamp) : null;
       if (cached) {
@@ -323,7 +745,19 @@ export class GuideSession {
       this.showChoosing(this.lastFlows);
       return;
     }
-    // regenerate-tour / ignore belong to the M4 stale banner.
+    if (action === "ignore") {
+      if (this.state.kind === "touring" && this.tour) {
+        this.ignoredStaleTourIds.add(this.tour.id);
+        this.postTouring();
+      }
+      return;
+    }
+    if (action === "regenerate-tour") {
+      if (this.state.kind === "touring" && this.tour) {
+        await this.regenerateCurrentTour();
+      }
+      return;
+    }
   }
 
   private safeGraphStamp(): string | null {

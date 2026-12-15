@@ -12,6 +12,30 @@ async function waitForState(api, predicate, timeoutMs = 20000) {
   return states;
 }
 
+function parseSpan(span) {
+  const match = /^L(\d+)-L?(\d+)$/.exec(span);
+  if (!match) return null;
+  return { start: Number(match[1]), end: Number(match[2]) };
+}
+
+async function waitForTouring(api, key, timeoutMs) {
+  const states = await waitForState(api, (s) => s.kind === "choosing" || s.kind === "touring" || s.kind === "error", timeoutMs);
+  let state = states[key];
+  assert.ok(state, "panel posted a state for the workspace folder; got keys " + JSON.stringify(Object.keys(states)));
+  if (state.kind === "touring") return state;
+  assert.strictEqual(state.kind, "choosing", "expected choosing/touring, got " + JSON.stringify(state));
+  assert.ok(Array.isArray(state.flows) && state.flows.length >= 1 && state.flows.length <= 5, "expected 1-5 usable flows, got " + JSON.stringify(state.flows));
+  const flow = state.flows[0];
+  console.log("LANTERN_CHOSEN_FLOW=" + JSON.stringify({ id: flow.id, title: flow.title, goal: flow.goal, startNodeId: flow.startNodeId }));
+  assert.strictEqual(typeof api.dispatchMessage, "function", "activate exposes dispatchMessage for host tests");
+  await api.dispatchMessage(key, { type: "choose-flow", flowId: flow.id });
+  const after = await waitForState(api, (s) => s.kind === "touring" || s.kind === "error", timeoutMs);
+  console.log("LANTERN_STATES_TOUR=" + JSON.stringify(after));
+  state = after[key];
+  assert.strictEqual(state.kind, "touring", "expected touring after generation, got " + JSON.stringify(state));
+  return state;
+}
+
 exports.run = async function () {
   const expected = process.env.LANTERN_SMOKE_EXPECT || "touring";
   const ext = vscode.extensions.getExtension("local.lantern");
@@ -24,37 +48,126 @@ exports.run = async function () {
   const key = folders[0].uri.fsPath;
 
   if (expected === "touring") {
-    let states = await waitForState(api, (s) => s.kind === "choosing" || s.kind === "error", 180000);
-    console.log("LANTERN_STATES_PROPOSALS=" + JSON.stringify(states));
-    const choosing = states[key];
-    assert.ok(choosing, "panel posted a state for the workspace folder; got keys " + JSON.stringify(Object.keys(states)));
-    assert.strictEqual(choosing.kind, "choosing", "expected choosing after proposals, got " + JSON.stringify(choosing));
-    assert.ok(Array.isArray(choosing.flows) && choosing.flows.length >= 1 && choosing.flows.length <= 5, "expected 1-5 usable flows, got " + JSON.stringify(choosing.flows));
-    const flow = choosing.flows[0];
-    console.log("LANTERN_CHOSEN_FLOW=" + JSON.stringify({ id: flow.id, title: flow.title, goal: flow.goal, startNodeId: flow.startNodeId }));
-    assert.strictEqual(typeof api.dispatchMessage, "function", "activate exposes dispatchMessage for host tests");
-    await api.dispatchMessage(key, { type: "choose-flow", flowId: flow.id });
-    const after = await waitForState(api, (s) => s.kind === "touring" || s.kind === "error", 330000);
-    console.log("LANTERN_STATES_TOUR=" + JSON.stringify(after));
-    const touring = after[key];
-    assert.ok(touring, "panel posted a state after tour generation");
-    assert.strictEqual(touring.kind, "touring", "expected touring after generation, got " + JSON.stringify(touring));
-    assert.ok(touring.tour.stops.length >= 3 && touring.tour.stops.length <= 10, "expected 3-10 stops");
+    let state = await waitForTouring(api, key, 330000);
+    assert.ok(state.tour.stops.length >= 3 && state.tour.stops.length <= 10, "expected 3-10 stops");
     console.log("LANTERN_TOUR=" + JSON.stringify({
-      id: touring.tour.id,
-      title: touring.tour.title,
-      stopCount: touring.tour.stops.length,
-      stops: touring.tour.stops.map((s) => ({ order: s.order, nodeId: s.nodeId, title: s.title, relation: s.relationFromPrevious })),
+      id: state.tour.id,
+      title: state.tour.title,
+      stopCount: state.tour.stops.length,
+      stops: state.tour.stops.map((s) => ({ order: s.order, nodeId: s.nodeId, title: s.title, relation: s.relationFromPrevious })),
     }));
+    console.log("LANTERN_TOUR_VIEW=" + JSON.stringify({
+      currentStop: state.currentStop,
+      visited: state.visited,
+      codePath: state.code && state.code.path,
+      codeLines: state.code && state.code.lines.length,
+      incoming: state.neighbors.incoming.length,
+      outgoing: state.neighbors.outgoing.length,
+      stale: state.stale,
+      finished: state.finished,
+      hasQuestion: Boolean(state.question),
+      messages: state.messages.length,
+    }));
+    assert.ok(state.code && state.code.lines.length > 0, "expected code lines for the current stop");
+    assert.ok(Array.isArray(state.neighbors.incoming) && Array.isArray(state.neighbors.outgoing), "expected neighbor lists");
+    assert.strictEqual(state.stale, false, "expected a fresh tour not to be stale");
+    assert.strictEqual(state.finished, false);
+
+    // select-stop jump and back to stop 0
+    if (state.tour.stops.length > 1) {
+      const target = state.currentStop === 0 ? 1 : 0;
+      await api.dispatchMessage(key, { type: "select-stop", stopIndex: target });
+      let jumped = api.getStates()[key];
+      assert.strictEqual(jumped.kind, "touring");
+      assert.strictEqual(jumped.currentStop, target);
+      assert.strictEqual(jumped.code && jumped.code.path, state.tour.stops[target].path);
+      console.log("LANTERN_SELECT_STOP_OK currentStop=" + jumped.currentStop + " codePath=" + (jumped.code && jumped.code.path));
+      if (target !== 0) {
+        await api.dispatchMessage(key, { type: "select-stop", stopIndex: 0 });
+        jumped = api.getStates()[key];
+        assert.strictEqual(jumped.currentStop, 0);
+      }
+    }
+
+    // Next: question gate -> answer correctly -> continue, then skip the next question if present
+    await api.dispatchMessage(key, { type: "next" });
+    state = api.getStates()[key];
+    assert.strictEqual(state.kind, "touring");
+    if (state.question && !state.question.answered) {
+      console.log("LANTERN_QUESTION_PENDING=" + JSON.stringify({ prompt: state.question.prompt, options: state.question.options }));
+      await api.dispatchMessage(key, { type: "answer-question", optionIndex: state.question.correctIndex });
+      state = api.getStates()[key];
+      assert.ok(state.question && state.question.answered && state.question.correct === true, "expected correct answer feedback");
+      console.log("LANTERN_QUESTION_ANSWERED_CORRECT");
+      await api.dispatchMessage(key, { type: "continue-question" });
+      state = api.getStates()[key];
+      assert.strictEqual(state.kind, "touring");
+      assert.strictEqual(state.currentStop, 1, "expected Continue to advance to stop 1");
+      console.log("LANTERN_CONTINUE_OK currentStop=" + state.currentStop);
+    } else {
+      assert.strictEqual(state.currentStop, 1, "expected Next to advance to stop 1 when no question is present");
+      console.log("LANTERN_NEXT_ADVANCED currentStop=" + state.currentStop);
+    }
+
+    if (!state.finished && state.currentStop < state.tour.stops.length - 1) {
+      await api.dispatchMessage(key, { type: "next" });
+      state = api.getStates()[key];
+      if (state.question && !state.question.answered) {
+        await api.dispatchMessage(key, { type: "skip-question" });
+        state = api.getStates()[key];
+        assert.ok(state.currentStop === 2 || state.finished, "expected Skip question to advance");
+        console.log("LANTERN_SKIP_OK currentStop=" + state.currentStop);
+      }
+    }
+
+    // open-in-file on the current stop: native editor opens beside with the span selected
+    const currentStop = state.tour.stops[state.currentStop];
+    const span = parseSpan(currentStop.span);
+    await api.dispatchMessage(key, { type: "open-in-file", path: currentStop.path, span: currentStop.span });
+    const editor = vscode.window.activeTextEditor;
+    assert.ok(editor, "expected an active native editor after open-in-file");
+    assert.ok(editor.document.uri.fsPath.endsWith(currentStop.path), "expected " + currentStop.path + ", got " + editor.document.uri.fsPath);
+    assert.ok(span, "expected a parseable span");
+    assert.strictEqual(editor.selection.start.line, span.start - 1, "expected span start line selected");
+    console.log("LANTERN_OPEN_IN_FILE_OK=" + JSON.stringify({ path: currentStop.path, selectionStart: editor.selection.start.line, selectionEnd: editor.selection.end.line }));
+    const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
+    assert.ok(tabs.includes("Lantern"), "expected the Lantern tab to stay open; got " + JSON.stringify(tabs));
+
+    // Ask OpenCode at the current stop (real agent; skipped when LANTERN_SMOKE_ASK=0)
+    if (process.env.LANTERN_SMOKE_ASK !== "0") {
+      const askStart = Date.now();
+      await api.dispatchMessage(key, { type: "ask", question: "Why does this stop matter in this flow?" });
+      const afterAsk = api.getStates()[key];
+      const last = afterAsk.messages[afterAsk.messages.length - 1];
+      console.log("LANTERN_ASK_RESULT=" + JSON.stringify({
+        elapsedMs: Date.now() - askStart,
+        messages: afterAsk.messages.slice(-2).map((m) => ({ role: m.role, stopTitle: m.stopTitle, text: (m.text || "").slice(0, 200), detail: m.detail })),
+      }));
+      assert.strictEqual(afterAsk.kind, "touring");
+      assert.strictEqual(afterAsk.asking, null, "expected asking to clear");
+      assert.ok(afterAsk.messages.some((m) => m.role === "you"), "expected the student message");
+      assert.ok(last && last.role === "openCode", "expected an OpenCode answer, got " + JSON.stringify(last));
+      assert.ok(last.text.length > 0, "expected a non-empty answer");
+      console.log("LANTERN_ASK_OK");
+    }
+
+    // Finish: jump to the last stop, Next -> Finish state, then Start over
+    await api.dispatchMessage(key, { type: "select-stop", stopIndex: state.tour.stops.length - 1 });
+    state = api.getStates()[key];
+    assert.strictEqual(state.currentStop, state.tour.stops.length - 1);
+    await api.dispatchMessage(key, { type: "next" });
+    state = api.getStates()[key];
+    assert.strictEqual(state.finished, true, "expected Finish tour to complete the tour");
+    console.log("LANTERN_FINISH_OK");
+    await api.dispatchMessage(key, { type: "start-over" });
+    state = api.getStates()[key];
+    assert.strictEqual(state.finished, false);
+    assert.strictEqual(state.currentStop, 0);
+    assert.deepStrictEqual(state.visited, []);
+    console.log("LANTERN_START_OVER_OK");
     console.log("LANTERN_SMOKE_TOUR_OK");
-    assert.strictEqual(touring.currentStop, 0);
-    await api.dispatchMessage(key, { type: "select-stop", stopIndex: 1 });
-    const moved = api.getStates()[key];
-    assert.strictEqual(moved.kind, "touring");
-    assert.strictEqual(moved.currentStop, 1);
-    console.log("LANTERN_SELECT_STOP_OK");
   } else {
-    const states = await waitForState(api, (s) => s.kind === "proposing" || s.kind === "error" || s.kind === "choosing");
+    const states = await waitForState(api, (s) => s.kind === "proposing" || s.kind === "error" || s.kind === "choosing" || s.kind === "touring");
     console.log("LANTERN_STATES=" + JSON.stringify(states));
     const state = states[key];
     assert.ok(state, "panel posted a state for the workspace folder; got keys " + JSON.stringify(Object.keys(states)));
@@ -68,9 +181,6 @@ exports.run = async function () {
         console.log("LANTERN_STATES_AFTER_BUILD=" + JSON.stringify(after));
         const finalState = after[key];
         assert.ok(finalState.kind === "choosing" || finalState.kind === "proposing", "expected choosing/proposing after real trail build, got " + JSON.stringify(finalState));
-        if (finalState.kind === "proposing" && api.dispatchMessage) {
-          // With the M3 agent the tab may move on from proposing to choosing; allow either.
-        }
         console.log("LANTERN_SMOKE_BUILD_OK");
       }
     } else if (expected === "proposing" || expected === "choosing") {

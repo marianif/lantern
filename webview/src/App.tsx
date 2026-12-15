@@ -37,6 +37,15 @@ export function App() {
           onRegenerate={() => post({ type: "regenerate" })}
           onResumeTour={(tourId) => post({ type: "resume-tour", tourId })}
           onSelectStop={(stopIndex) => post({ type: "select-stop", stopIndex })}
+          onBack={() => post({ type: "back" })}
+          onNext={() => post({ type: "next" })}
+          onAnswerQuestion={(optionIndex) => post({ type: "answer-question", optionIndex })}
+          onSkipQuestion={() => post({ type: "skip-question" })}
+          onContinueQuestion={() => post({ type: "continue-question" })}
+          onStartOver={() => post({ type: "start-over" })}
+          onAsk={(question) => post({ type: "ask", question })}
+          onStopAsk={() => post({ type: "stop-ask" })}
+          onOpenInFile={(path, span) => post({ type: "open-in-file", path, span })}
         />
       ) : null}
     </div>
