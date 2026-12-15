@@ -1,0 +1,103 @@
+# 05 — Build plan
+
+> **Answers:** stack, repo layout, planned extension manifest, external commands, milestones, acceptance checklist, deliberately deferred work.
+> **Does not answer:** how it behaves (`docs/01-flow.md` to `docs/04-agent.md`).
+> **Backed by:** `package.json` and code once implementation starts.
+
+## Stack (decided for MVP)
+
+- **Language:** TypeScript (strict), Node 24 (the machine has nvm node 24.21.0), npm.
+- **Host:** VS Code Extension API, desktop; tested on VS Code **1.150.0**. Declare `engines.vscode` at the current version when scaffolding (minimum 1.90).
+- **Host bundling:** esbuild (CJS, node target, `vscode` external).
+- **Webview:** Vite + React + TypeScript, built to static assets under `dist/webview/`; plain CSS using VS Code theme variables; **Shiki** for read-only syntax highlighting (bundled, two themes); zod for shared schema validation; `markdown-it` with HTML disabled for ask answers; no UI component library.
+- **Tests:** vitest — validation V1–V12, JSON extraction, adapters (fake process/event streams), storage, context builders, using fixtures cut from a real `wiring.json`.
+- **Packaging:** `@vscode/vsce` for a local `.vsix`; no Marketplace publish in the MVP.
+- **No** Python, no server of our own, no database: JSON files in `globalStorageUri`.
+
+## Repo layout (target)
+
+```
+waymark/
+  PRODUCT.md
+  AGENTS.md
+  README.md
+  docs/01-flow.md … 05-build.md
+  package.json
+  tsconfig.json
+  esbuild.mjs                    host bundle + watch
+  src/
+    extension.ts                 activate/deactivate, commands, settings, shell PATH
+    panel/WaymarkPanel.ts        WebviewPanel lifecycle, message router, CSP
+    trail/TrailAdapter.ts        status, build, map, ask, callers, skeleton, snapshot, graphStamp
+    trail/graph.ts               wiring.json types, span parsing, neighbors
+    agent/OpenCodeAdapter.ts     spawn, event parsing, sessions, abort
+    agent/context.ts             proposal context, tour slice, ask context
+    agent/prompts/               proposals.md, tour.md, ask.md, repair.md
+    agent/json.ts                JSON extraction + repair loop
+    tours/validate.ts            V1–V12
+    tours/generate.ts            proposals + tour generation orchestration
+    storage/store.ts             proposals, tours, progress (globalStorageUri)
+    shared/schema.ts             zod schemas + TS types (host and webview contract)
+    shared/messages.ts           host <-> webview message union
+  webview/
+    index.html
+    src/main.tsx, App.tsx
+    src/components/              Timeline, CodePane, GuidePane, AskBox, QuestionBlock, Proposals, StateSurfaces
+    src/styles.css
+  tests/
+    fixtures/                    small wiring.json, sample source files, fake agent streams
+    *.test.ts
+  .vscode/launch.json            Extension Development Host
+```
+
+The layout is a plan; files may be renamed, but the contracts in `docs/02-model.md` and the host/webview boundary stay.
+
+## Extension manifest (planned)
+
+- `name`: `waymark`; `displayName`: `Waymark`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the command.
+- Contributes:
+  - command `waymark.open` — title `Waymark: Apri guida`;
+  - configuration: `waymark.trailPath` (string, default `trail`), `waymark.opencodePath` (string, default `opencode`), `waymark.opencodeModel` (string, default `""`, uses OpenCode's default);
+  - no custom language, grammar or explorer view in the MVP.
+- `extensionKind: ["workspace"]`. Webview with strict CSP (`default-src 'none'`, nonce for scripts, `style-src` with the webview's own stylesheet and inline style attributes needed by Shiki).
+
+## External commands
+
+- **Trail:** `trail status <root> --json`, `trail build <root>`, `trail map <root> --json --no-refresh`, `trail ask <goal> <root> --json --no-refresh -n 8`, `trail callers <symbol> <root> --json --no-refresh --direction in|out [--depth 1]`, `trail skeleton <file> <root> --json --no-refresh`; graph snapshot from `.trail/cache/.graph/wiring.json` behind `TrailAdapter`. Tested: Trail 0.30.5.
+- **OpenCode:** `opencode run --format json [--session <id>] [--model <id>] [--title <text>]` in the repo root. Tested: OpenCode 2.4.3. Exact flags and event schema confirmed in M0.
+- No other external binaries.
+
+## Milestones
+
+**M0 — Spike (timeboxed).** On Trackly (Trail graph already present: 3,369 nodes, 6,047 edges):
+- (a) run `opencode run --format json` with a self-contained JSON-only prompt; confirm streaming events, session id, prompt delivery, no tool-permission block, and latency on the student's default model;
+- (b) load `wiring.json` with a throwaway script, resolve one real flow (e.g. how an expense is created/saved) into 3–10 validated stops;
+- (c) write findings into `docs/04-agent.md` (or an ADR if a contract changes).
+Exit: evidence that both adapters are feasible.
+
+**M1 — Runs as an extension.** Scaffold extension + webview; command opens the tab; `checking` / `proposing` / error surfaces render from fake messages; `trail status` and `trail build` wired; settings and login-shell PATH resolution. Exit: F0 works in the Extension Development Host on Trackly.
+
+**M2 — Graph and validation.** TrailAdapter snapshot + graphStamp + neighbor queries; zod schemas; validator V1–V12 with unit tests on fixture graph. Exit: tests green; a hand-written valid draft enriches to a Tour and invalid ones fail with codes.
+
+**M3 — Agent and tour.** OpenCodeAdapter (spawn, NDJSON events, session, abort, timeouts); JSON extraction + repair; context builders; proposals → choosing → tour generation; persistence. Exit: a real flow generates on Trackly and appears in the timeline.
+
+**M4 — Walk and ask.** Code pane (Shiki, context toggle, highlight, `Apri nel file`), guide pane (why, relation, neighbors), prediction questions, ask streaming + sanitized Markdown + clickable refs, progress/resume, stale banner, finish state. Exit: the acceptance checklist passes on Trackly.
+
+## Acceptance checklist (MVP done when all true on Trackly)
+
+- [ ] `Waymark: Apri guida` on a repo without `.trail` offers `Costruisci con Trail` and proceeds after the build.
+- [ ] Proposals: 3–5 real flows, Italian titles, start nodes exist; `Rigenera` works.
+- [ ] A tour on a chosen flow shows 3–10 stops; every stop opens the right file at the right span; 100% of stops pass V1–V12.
+- [ ] Timeline jumps, `Indietro`/`Avanti`, Alt+Left/Right, current stop visual and ARIA state work.
+- [ ] Relation badges show the true direction for graph edges and `salto concettuale` + note when no edge exists.
+- [ ] At least one prediction question works end-to-end: answer, feedback, explanation, skip.
+- [ ] Ask streams an Italian answer anchored to the current stop, sanitized, refs clickable, `Ferma` cancels.
+- [ ] `Apri nel file` selects the span in the native editor and focuses it.
+- [ ] Closing and reopening VS Code restores the tour and progress; changing the graph shows the stale banner and `Rigenera percorso` succeeds.
+- [ ] Every error in `docs/01-flow.md` (Errors) appears with the right message and action; cancel/timeout never crashes the tab.
+- [ ] No network calls from the extension; no writes into the repo by Waymark.
+- [ ] Light, Dark and High Contrast themes read correctly; readable at 13px; panes stack under 820px width.
+
+## Deliberately later (not deleted)
+
+Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; graded quizzes and spaced repetition; learning diary or voice export; mini flow-graph view; optional Trail `--deep` summaries; direct OpenCode server API/websocket; Copilot/LM API or other providers; Windows/Linux testing; VS Code for the web; i18n beyond Italian UI copy and English docs.
