@@ -173,6 +173,7 @@ describe("StateView surfaces (from host messages)", () => {
     expect(html).toContain("Choose a path");
     expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
     expect(html).toContain('aria-label="Change guide model. Current: OpenCode · opencode-go · deepseek-v4.1-flash"');
+    expect(html).toContain(">Change backend</button>");
     expect(html).toContain(">Regenerate</button>");
     expect(html).toContain("Save an expense");
     expect(html).toContain("From submit to the model.");
@@ -227,6 +228,7 @@ describe("TouringSurface M4", () => {
     expect(html).toContain(">Choose another flow</button>");
     expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
     expect(html).toContain('title="Change guide model"');
+    expect(html).toContain(">Change backend</button>");
     expect(html).toContain('aria-label="Tour stops"');
     expect(html).toContain('aria-label="Stop 1: Entry point"');
     expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);

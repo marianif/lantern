@@ -34,7 +34,7 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 
 ### Header (fixed)
 
-Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
+Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Change backend`, `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
 
 ### Timeline (fixed, under the header)
 
@@ -75,7 +75,7 @@ Clicking a stop jumps to it (F3).
 
 - **`indexing`** — centered: `Building the code map…`, muted note `Trail is indexing the repository.`, indeterminate progress bar; no other controls.
 - **`proposing`** — heading `Choose a path`, subtitle `Reading the code map…`, 3 skeleton cards (no spinner-only screen).
-- **`choosing`** — heading `Choose a path`, model indicator button and `Regenerate` ghost button on the right; list of flow cards (single column, max width ~720px): title, goal, `Starts at {file}` in muted mono; the free-text row below (`Or describe what you want to understand…`, input, `Generate tour`); `Resume` section below when recent tours exist: rows with tour title, `Stop {i} of {n}`, `Continue`.
+- **`choosing`** — heading `Choose a path`, model indicator button, `Change backend` and `Regenerate` ghost buttons on the right; list of flow cards (single column, max width ~720px): title, goal, `Starts at {file}` in muted mono; the free-text row below (`Or describe what you want to understand…`, input, `Generate tour`); `Resume` section below when recent tours exist: rows with tour title, `Stop {i} of {n}`, `Continue`.
 - **`generating`** — centered: chosen flow title, `Building the route…`, indeterminate progress bar, `Cancel`.
 - **`error`** — centered card: message, muted detail (stderr summary if any), primary button (and optional secondary). Copy and actions: `docs/01-flow.md` Errors.
 - **`touring` edge** — no separate empty state: a tour always has 3–10 stops.
@@ -115,17 +115,17 @@ These strings are the source of truth until implemented; code identifiers and me
 | Where | Copy |
 |---|---|
 | Command palette | `Lantern: Open guide`, `Lantern: Select guide model`, `Lantern: Select guide backend` |
-| Guide backend | Backend picker placeholder `Select the guide backend`, items `OpenCode`, `Codex`, current item description `Current`; error action `Change backend`; workspace override warning `This workspace overrides lantern.backend in its settings.` |
+| Guide backend | Header/choosing button `Change backend`; backend picker placeholder `Select the guide backend`, items `OpenCode`, `Codex`, current item description `Current`; error action `Change backend`; workspace override warning `This workspace overrides lantern.backend in its settings.` |
 | Guide model | Header/choosing indicator `Guide: {Backend} · {model}` with `{Backend}` = `OpenCode` or `Codex` and `{model}` = `default model` or `provider · model#variant`; tooltip/aria `Change guide model`; error action `Change model`; picker first item `Use the default model` (description `OpenCode's configured default` / `Current · OpenCode's configured default`), current item description `Current`, placeholder `Select the guide model`, progress `Loading OpenCode models…`; manual fallback prompt `Could not list OpenCode models. Enter a model id (provider/model), or leave empty for the default.`; Codex manual prompt `Enter a model id for Codex, or leave empty for its default.`; workspace override warning `This workspace overrides lantern.opencodeModel in its settings.` (or `lantern.codexModel`) |
 | Choosing heading | `Choose a path` |
-| Choosing actions | `Regenerate`, `Resume`, `Continue`, `Generate tour` |
+| Choosing actions | `Change backend`, `Regenerate`, `Resume`, `Continue`, `Generate tour` |
 | Choosing free text | `Or describe what you want to understand…` · placeholder `e.g. How is an expense saved?` |
 | Flow card meta | `Starts at {file}` |
 | Checking | `Checking the code map…` |
 | Proposing | `Reading the code map…` |
 | Generating | `Building the route…`, `Cancel` |
 | Indexing | `Building the code map…`, `Trail is indexing the repository.` |
-| Header | `Stop {i} of {n}`, `Choose another flow` |
+| Header | `Stop {i} of {n}`, `Change backend`, `Choose another flow` |
 | Guide sections | `Why we are here`, `Where we came from`, `Start of the route`, `Who calls it`, `What it calls`, `None`, `and {n} more` |
 | Relation badges | `calls`, `is called by`, `references`, `is referenced by`, `conceptual jump` |
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |

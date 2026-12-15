@@ -64,6 +64,7 @@ export function ChoosingSurface({
   onRegenerate,
   onResumeTour,
   onChangeModel,
+  onChangeBackend,
 }: {
   flows: Array<{ id: string; title: string; goal: string; startPath: string }>;
   recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
@@ -74,6 +75,7 @@ export function ChoosingSurface({
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
   onChangeModel: () => void;
+  onChangeBackend: () => void;
 }) {
   const [goal, setGoal] = useState("");
   const trimmed = goal.trim();
@@ -84,6 +86,9 @@ export function ChoosingSurface({
           <h1 className="surface-heading">Choose a path</h1>
           <div className="choosing-header-actions">
             <GuideModelButton backend={guideBackend} model={guideModel} onClick={onChangeModel} />
+            <button type="button" className="ghost-button" onClick={onChangeBackend}>
+              Change backend
+            </button>
             <button type="button" className="ghost-button" onClick={onRegenerate}>
               Regenerate
             </button>
@@ -215,6 +220,7 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
           onRegenerate={handlers.onRegenerate}
           onResumeTour={handlers.onResumeTour}
           onChangeModel={() => handlers.onAction({ id: "select-model", label: "Change model" })}
+          onChangeBackend={() => handlers.onAction({ id: "select-backend", label: "Change backend" })}
         />
       );
     case "generating":

@@ -12,7 +12,7 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified) and pluggable agent backends with Codex CLI (M6 verified; Claude Code and Gemini CLI are M6b). Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified) and pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b). Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
@@ -52,7 +52,7 @@ Trail graph  ──►  TrailAdapter  ──►  context builders  ──►  Co
 | Node.js + npm | Node 24 (tested with `v24.21.0`). |
 | [Trail](https://github.com/trailhq/Trail-Code) CLI | Tested with Trail 0.30.5. Must be reachable from your login-shell `PATH`, or set `lantern.trailPath`. The target repo needs a Trail code map (`.trail/cache/.graph/wiring.json` or `graft/.graph/wiring.json`); the tab can run *Build with Trail* if it is missing. |
 | OpenCode CLI | Default backend. Tested with OpenCode 2.4.3 and a configured model. Must be on your login-shell `PATH`, or set `lantern.opencodePath`. Uses your OpenCode configuration and exposes its model catalog through `opencode models`; no API key lives in Lantern. |
-| Codex CLI (optional) | Native backend. Tested with codex-cli 0.163.0; must be logged in (`codex login`). Must be on your login-shell `PATH`, or set `lantern.codexPath`. Runs with `--sandbox read-only`; model entered manually. |
+| Codex CLI (optional) | Native backend. Tested live with codex-cli 0.163.0 (tour generation and follow-up ask); must be logged in (`codex login`). Must be on your login-shell `PATH`, or set `lantern.codexPath`. Runs with `--sandbox read-only`; model entered manually. |
 
 ## Development setup
 
@@ -81,7 +81,7 @@ The F5 launch task runs `npm run build` first.
 
 1. Open a repository that has a Trail code map and run **`Lantern: Open guide`**.
 2. Lantern checks the map, then asks the guide for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop.
-3. Before generating, check the backend and model shown in the header (next to `Regenerate`). Run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`.
+3. Before generating, check the backend and model shown in the header (next to `Regenerate`). Click `Change backend` or run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`. The same `Guide:` and `Change backend` controls stay in the tour header, so they are available even when an existing tour reopens directly at its saved stop.
 4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works.
 5. Walk the timeline:
    - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
@@ -150,7 +150,8 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - Only macOS + VS Code desktop has been exercised.
 - OpenCode `--format json` delivers each text part whole (no token streaming), and the default OpenCode profile may use tools while planning; expect tour generation to take anywhere from tens of seconds to a few minutes with a local model. The tour timeout is 300 seconds.
 - A tour needs a Trail code map; the graph is read from known Trail graph locations and resolved at generation time.
-- OpenCode is the default and fully verified backend. Codex CLI is a native backend whose adapter is covered by fake-stream tests and a real CLI handshake/failure check; a live Codex tour/ask needs `codex login` on your machine. Claude Code and Gemini CLI adapters are pending M6b (those CLIs were not available on the development machine); their models remain reachable through OpenCode when configured there.
+- OpenCode is the default backend and Codex CLI is the native alternative (verified live on Trackly: fresh tour and follow-up ask); Codex needs `codex login`. Claude Code and Gemini CLI adapters are pending M6b (those CLIs were not available on the development machine); their models remain reachable through OpenCode when configured there.
+- Local models can occasionally produce an invalid draft even after the one repair retry (for example a missing node or a question on the last stop); the validator rejects it and `Retry` or `Choose another flow` starts a fresh attempt. This was observed with Codex on one Trackly flow while another flow succeeded.
 - The OpenCode model picker lists exactly the models `opencode models` reports; Codex models are entered manually.
 - Ask conversations stay in memory for the tab session and are not persisted.
 - No `.vsix` packaging script yet; run from source via the Extension Development Host.
@@ -159,7 +160,7 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 ## Roadmap
 
 - **M5 — Guide model selection** (done): pick any model your OpenCode configuration exposes; provider-neutral guide copy.
-- **M6 — Agent backends** (done): pluggable backend contract, native Codex CLI adapter, generic `agentSession` with migration, backend-aware picker and errors.
+- **M6 — Agent backends** (done, live-verified with Codex): pluggable backend contract, native Codex CLI adapter, generic `agentSession` with migration, backend-aware picker and errors.
 - **M6b — Claude Code and Gemini CLI backends** (pending): same contract once those CLIs are available for real-CLI spikes and verification.
 - **M7 — Flow map**: a compact graph of the tour stops, with prediction questions answered on the map.
 - **M8 — Practice in the real editor**: tasks verified against real graph spans in the native editor.

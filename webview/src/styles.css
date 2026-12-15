@@ -230,6 +230,11 @@ body {
   outline-offset: 2px;
 }
 
+.tour-header-actions .ghost-button,
+.choosing-header-actions .ghost-button {
+  flex-shrink: 0;
+}
+
 .choosing-state {
   display: flex;
   justify-content: center;

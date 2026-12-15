@@ -384,6 +384,13 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
           <button
             type="button"
             className="ghost-button"
+            onClick={() => handlers.onAction({ id: "select-backend", label: "Change backend" })}
+          >
+            Change backend
+          </button>
+          <button
+            type="button"
+            className="ghost-button"
             onClick={() => handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })}
           >
             Choose another flow

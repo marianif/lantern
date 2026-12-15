@@ -111,6 +111,7 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 ## F7 — Choose the guide backend and model
 
 1. Backend entry points:
+   - the `Change backend` button in the `choosing` and `touring` headers (F1, F3) — visible even when an existing tour is restored directly in `touring`;
    - the command **`Lantern: Select guide backend`** from the command palette;
    - the secondary `Change backend` action on the `agent-missing` error surface (Errors);
    - the setting `lantern.backend` (`opencode` default, `codex`).
