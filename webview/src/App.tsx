@@ -40,6 +40,7 @@ export function App() {
           onBack={() => post({ type: "back" })}
           onNext={() => post({ type: "next" })}
           onAnswerQuestion={(optionIndex) => post({ type: "answer-question", optionIndex })}
+          onAnswerNode={(nodeId) => post({ type: "answer-question-node", nodeId })}
           onSkipQuestion={() => post({ type: "skip-question" })}
           onContinueQuestion={() => post({ type: "continue-question" })}
           onStartOver={() => post({ type: "start-over" })}

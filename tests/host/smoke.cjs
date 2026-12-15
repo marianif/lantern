@@ -130,10 +130,19 @@ exports.run = async function () {
     state = api.getStates()[key];
     assert.strictEqual(state.kind, "touring");
     if (state.question && !state.question.answered) {
-      console.log("LANTERN_QUESTION_PENDING=" + JSON.stringify({ prompt: state.question.prompt, options: state.question.options }));
-      await api.dispatchMessage(key, { type: "answer-question", optionIndex: state.question.correctIndex });
-      state = api.getStates()[key];
-      assert.ok(state.question && state.question.answered && state.question.correct === true, "expected correct answer feedback");
+      const pendingQuestion = state.question;
+      console.log("LANTERN_QUESTION_PENDING=" + JSON.stringify({ prompt: pendingQuestion.prompt, options: pendingQuestion.options }));
+      if (pendingQuestion.map && pendingQuestion.map.candidates.length >= 2) {
+        console.log("LANTERN_MAP_QUESTION=" + JSON.stringify({ from: pendingQuestion.map.fromLabel, candidates: pendingQuestion.map.candidates.map((candidate) => candidate.name), correctNodeId: pendingQuestion.map.correctNodeId }));
+        await api.dispatchMessage(key, { type: "answer-question-node", nodeId: pendingQuestion.map.correctNodeId });
+        state = api.getStates()[key];
+        assert.ok(state.question && state.question.answered && state.question.correct === true, "expected correct map answer feedback");
+        console.log("LANTERN_MAP_ANSWER_OK");
+      } else {
+        await api.dispatchMessage(key, { type: "answer-question", optionIndex: pendingQuestion.correctIndex });
+        state = api.getStates()[key];
+        assert.ok(state.question && state.question.answered && state.question.correct === true, "expected correct answer feedback");
+      }
       console.log("LANTERN_QUESTION_ANSWERED_CORRECT");
       await api.dispatchMessage(key, { type: "continue-question" });
       state = api.getStates()[key];

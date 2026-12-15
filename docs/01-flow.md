@@ -65,7 +65,7 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 ## F3 — Walk the tour
 
 1. Header shows the tour title, `Stop {i} of {n}`, `Choose another flow`.
-2. Timeline shows stops 1..n. Clicking a stop jumps directly to it (no question gate on a direct jump); progress marks visited stops. `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
+2. The flow map shows stops 1..n as nodes connected by their relation edges (`calls`, `is called by`, `references`, `is referenced by`, or a dashed `conceptual jump` with its note). Clicking a stop jumps directly to it (no question gate on a direct jump); progress marks visited stops. `Back` / `Next` (and Alt+Left / Alt+Right when the tab has focus) move one stop.
 3. Code pane shows the current stop's symbol source at its real file lines, read-only, with line numbers and the span highlighted:
    - default window: 8 lines before and 8 lines after the symbol span, clamped to the file; omitted regions appear as a thin `⋯` row;
    - `Show more context` expands to the whole file (still read-only); `Show less context` collapses;
@@ -75,11 +75,13 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - `Where we came from`: relation badge + previous stop title (a link to that stop), or `Start of the route` on stop 1; when the relation is `conceptual`, the `jumpNote`;
    - `Who calls it` and `What it calls`: neighbor lists derived from the graph. A neighbor that is a stop of this tour jumps to it; any other neighbor opens in the native editor at its span. Lists show up to 6 items, the rest behind `and {n} more`.
 5. Moving forward from stop `i` to stop `i+1` with `Next`:
-   - If stop `i` has an unanswered `question`: show the question block in the guide pane (`Where do we go next?`, one button per option, `Skip question`).
-     - Clicking an option records the answer and reveals `Correct` or `Not quite`, marks the correct option, shows the explanation and a `Continue` button. `Continue` advances to stop `i+1`.
+   - If stop `i` has an unanswered `question`: show the question block in the guide pane (`Where do we go next?`, `Skip question`).
+     - When the extension can derive a next-stop map from the graph, the question is answered by picking a candidate node (`Pick the next stop on the map from {name}`): the candidates are the real next tour stop plus up to three distinct graph neighbors of the current stop (calls/references, excluding the current stop and already visited stops), sorted by symbol name. Clicking the next tour stop is correct; any other candidate records a wrong answer with `chosenNodeId` and no option index.
+     - Otherwise the question shows one button per option from the tour; clicking an option records that index.
+     - Both forms reveal `Correct` or `Not quite`, mark the correct (and, if wrong, the chosen) item, show the explanation and a `Continue` button. `Continue` advances to stop `i+1`.
      - `Skip question` advances immediately without feedback; the question counts as skipped.
    - Otherwise advance immediately.
-   - Answers and skips are stored in `TourProgress.answers` (`docs/02-model.md`).
+   - Answers and skips are stored in `TourProgress.answers` (`docs/02-model.md`); a correct map answer stores the original `correctIndex`, a wrong map answer stores `chosenIndex: -1` and `chosenNodeId`.
 6. On the last stop the forward button reads `Finish tour` and goes to F5. There is no question on the last stop.
 7. Current stop, visited stops and answers are persisted per tour after every change.
 

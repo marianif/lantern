@@ -536,3 +536,60 @@ describe("GuideSession M6 — agent backends and sessions", () => {
     });
   });
 });
+
+describe("GuideSession M7 — flow map question", () => {
+  it("builds candidates from graph neighbors, ignores unknown nodes and records a wrong map answer", async () => {
+    const { guide, states, store } = await startTouring();
+    await guide.next();
+    const question = latestTouring(states).question;
+    expect(question?.answered).toBe(false);
+    const map = question?.map;
+    expect(map).toBeTruthy();
+    if (!map) throw new Error("expected a next-stop map");
+    expect(map.fromLabel).toBe("submitExpense");
+    expect(map.correctNodeId).toBe("src/store.ts#saveExpense");
+    const names = map.candidates.map((candidate) => candidate.name);
+    expect(names).toContain("saveExpense");
+    expect(names).toContain("reportExpense");
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+    expect(map.candidates.length).toBeGreaterThanOrEqual(2);
+    expect(map.candidates.length).toBeLessThanOrEqual(4);
+
+    await guide.answerQuestionNode("src/store.ts#doesNotExist");
+    expect(latestTouring(states).question?.answered).toBe(false);
+
+    const wrongNode = map.candidates.find((candidate) => candidate.nodeId !== map.correctNodeId);
+    if (!wrongNode) throw new Error("expected a wrong candidate");
+    await guide.answerQuestionNode(wrongNode.nodeId);
+    const wrong = latestTouring(states).question;
+    expect(wrong).toMatchObject({
+      answered: true,
+      correct: false,
+      chosenIndex: -1,
+      chosenNodeId: wrongNode.nodeId,
+    });
+    expect(store.loadTourProgress(latestTouring(states).tour.id)?.answers[0]).toEqual({
+      chosenIndex: -1,
+      correct: false,
+      chosenNodeId: wrongNode.nodeId,
+    });
+    await guide.answerQuestionNode(map.correctNodeId);
+    expect(latestTouring(states).question?.chosenNodeId).toBe(wrongNode.nodeId);
+    await guide.continueAfterQuestion();
+    expect(latestTouring(states).currentStop).toBe(1);
+  });
+
+  it("records a correct map answer with the original option index", async () => {
+    const { guide, states } = await startTouring();
+    await guide.next();
+    const map = latestTouring(states).question?.map;
+    if (!map) throw new Error("expected a next-stop map");
+    await guide.answerQuestionNode(map.correctNodeId);
+    expect(latestTouring(states).question).toMatchObject({
+      answered: true,
+      correct: true,
+      chosenIndex: 0,
+    });
+    expect(latestTouring(states).question?.chosenNodeId).toBeUndefined();
+  });
+});

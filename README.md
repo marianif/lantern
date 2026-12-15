@@ -12,14 +12,15 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified) and pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b). Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b) and the flow map (M7 verified). Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
 - **Guided path proposals** — reads the repository's Trail graph and asks the local agent for 3–5 real flows (for example *Save a new expense through the store*). You can also describe a goal in your own words.
 - **Validated tours** — the agent plans 3–10 stops; every stop is resolved to a real node, file and line span. Relations are checked against the graph (`calls`, `called_by`, `references`, `referenced_by`, or an explicit `conceptual jump` with a note). Invalid drafts get one repair retry.
-- **A dedicated editor tab** — timeline, read-only code pane with Shiki highlighting and the exact span highlighted, and a guide pane with *Why we are here*, *Where we came from*, *Who calls it* / *What it calls*.
-- **Questions before the reveal** — before moving to the next stop you answer *Where do we go next?*, get immediate feedback and the explanation, or skip. Answers and visited stops are persisted.
+- **A dedicated editor tab** — flow map of the route, read-only code pane with Shiki highlighting and the exact span highlighted, and a guide pane with *Why we are here*, *Where we came from*, *Who calls it* / *What it calls*.
+- **Flow map** — stops are nodes connected by labelled Trail edges (`calls`, `is called by`, `references`, `is referenced by`, dashed `conceptual jump` with its note), with visited/current/upcoming states; click or keyboard-activate any stop to jump there.
+- **Questions before the reveal** — before moving to the next stop you answer *Where do we go next?*, often by picking the next stop on a small map whose candidates are real Trail graph neighbors (the correct one is deterministically the next tour stop). Text-option questions remain the fallback, answers and visited stops are persisted, and you can skip.
 - **Guide backend and model selection** — choose the agent backend with `Lantern: Select guide backend`: **OpenCode** (default) or **Codex CLI** (native backend, runs with a read-only sandbox). The header shows `Guide: OpenCode · provider · model` or `Guide: Codex · model`. `Lantern: Select guide model` (or the `Guide:` button) lists the models your OpenCode configuration exposes (for example OpenCode Go, Anthropic, OpenAI, Google or local models), grouped by provider, with OpenCode's default as an option; for Codex it asks for a model id (empty = Codex's default).
 - **Ask the guide about the current stop** — answers are grounded in the current stop's code and graph context, rendered as sanitized Markdown, and `path:line` references open the native editor.
 - **Open in file** — jumps to the real file with the stop span selected, keeping the Lantern tab open beside it.
@@ -83,9 +84,10 @@ The F5 launch task runs `npm run build` first.
 2. Lantern checks the map, then asks the guide for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop.
 3. Before generating, check the backend and model shown in the header (next to `Regenerate`). Click `Change backend` or run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`. The same `Guide:` and `Change backend` controls stay in the tour header, so they are available even when an existing tour reopens directly at its saved stop.
 4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works.
-5. Walk the timeline:
+5. Walk the flow map:
+   - **Flow map:** nodes for every stop with labelled edges, current/visited/upcoming states; click a node to jump there.
    - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
-   - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, and the ask composer.
+   - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question (a candidate map when the graph provides neighbors), and the ask composer.
    - **Ask the guide:** press Enter or `Cmd/Ctrl+Enter` to send, `Shift+Enter` for a newline, `Stop` to cancel a pending request. The waiting indicator reads `The guide is thinking…`.
    - **Footer:** `Back` / `Next` (`Finish tour` on the last stop); `Alt+Left` / `Alt+Right` also move between stops when focus is outside an input.
 6. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file`.
@@ -109,7 +111,7 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 .
 ├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
 ├── docs/                   sources of truth (flow, model, editor tab, agent, build plan)
-├── specs/                  lean spec-driven work log, one file per milestone (M0–M6 verified; M6b pending)
+├── specs/                  lean spec-driven work log, one file per milestone (M0–M7 verified; M6b pending)
 ├── src/
 │   ├── extension.ts        activation, command, workspace folder picker
 │   ├── panel/              webview panel, GuideSession state machine, error/copy mapping, model picker
@@ -131,7 +133,7 @@ Design documents:
 - [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts, failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M6 work log.
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M7 work log.
 
 ## Testing
 
@@ -141,7 +143,7 @@ npm test
 npm run build
 ```
 
-The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage and legacy session migration, OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (including ask history fallback), generation repair loops, GuideSession state, SSR rendering of every surface, Markdown sanitization and Shiki highlighting.
+The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage and legacy session migration, OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (including ask history fallback), generation repair loops, GuideSession state (including flow-map question grading), SSR rendering of every surface (flow map states/edges, map question), Markdown sanitization and Shiki highlighting.
 
 `tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0007` Findings for the commands and observed results).
 
@@ -162,8 +164,8 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - **M5 — Guide model selection** (done): pick any model your OpenCode configuration exposes; provider-neutral guide copy.
 - **M6 — Agent backends** (done, live-verified with Codex): pluggable backend contract, native Codex CLI adapter, generic `agentSession` with migration, backend-aware picker and errors.
 - **M6b — Claude Code and Gemini CLI backends** (pending): same contract once those CLIs are available for real-CLI spikes and verification.
-- **M7 — Flow map**: a compact graph of the tour stops, with prediction questions answered on the map.
-- **M8 — Practice in the real editor**: tasks verified against real graph spans in the native editor.
+- **M7 — Flow map** (done): flow-map navigation with labelled edges and conceptual jumps; prediction questions answered by picking the next stop among real graph neighbors.
+- **M8 — Practice in the real editor** (next): tasks verified against real graph spans in the native editor.
 - **M9 — Learning paths**: a mini-course that sequences several flows across tours.
 - **M10 — Teach it back**: the student explains the flow in their own words and gets rubric-grounded feedback.
 

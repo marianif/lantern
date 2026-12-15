@@ -82,6 +82,19 @@ export interface TourNeighbors {
   outgoing: NeighborRef[];
 }
 
+export interface NextStopCandidate {
+  nodeId: string;
+  name: string;
+  path: string;
+  span: string;
+}
+
+export interface NextStopMap {
+  fromLabel: string;
+  candidates: NextStopCandidate[];
+  correctNodeId: string;
+}
+
 export interface QuestionBlock {
   stopIndex: number;
   prompt: string;
@@ -92,6 +105,8 @@ export interface QuestionBlock {
   chosenIndex?: number;
   correct?: boolean;
   skipped?: boolean;
+  chosenNodeId?: string;
+  map?: NextStopMap;
 }
 
 export interface AskMessage {
@@ -146,6 +161,7 @@ export type WebviewToHostMessage =
   | { type: "back" }
   | { type: "next" }
   | { type: "answer-question"; optionIndex: number }
+  | { type: "answer-question-node"; nodeId: string }
   | { type: "skip-question" }
   | { type: "continue-question" }
   | { type: "start-over" }

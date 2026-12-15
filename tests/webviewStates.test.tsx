@@ -15,6 +15,7 @@ const handlers = {
   onBack: () => {},
   onNext: () => {},
   onAnswerQuestion: () => {},
+  onAnswerNode: () => {},
   onSkipQuestion: () => {},
   onContinueQuestion: () => {},
   onStartOver: () => {},
@@ -229,7 +230,7 @@ describe("TouringSurface M4", () => {
     expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
     expect(html).toContain('title="Change guide model"');
     expect(html).toContain(">Change backend</button>");
-    expect(html).toContain('aria-label="Tour stops"');
+    expect(html).toContain('aria-label="Flow map"');
     expect(html).toContain('aria-label="Stop 1: Entry point"');
     expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);
 
@@ -269,7 +270,7 @@ describe("TouringSurface M4", () => {
     expect(conceptual).toContain("The saved expense conforms to this interface.");
     expect(conceptual).toContain(">Finish tour</button>");
     expect(conceptual).toContain(">Save</button>");
-    expect(conceptual).toContain("class=\"timeline-item visited\"");
+    expect(conceptual).toContain("class=\"flow-node visited\"");
   });
 
   it("truncates neighbor lists to 6 items with an and N more button", () => {
@@ -394,5 +395,75 @@ describe("TouringSurface M4", () => {
     const html = render(makeTouring({ code: null }));
     expect(html).toContain("Code unavailable.");
     expect(html).toContain(">Open in file</button>");
+  });
+
+  it("renders the flow map with node states and labelled edges", () => {
+    const html = render(makeTouring({ currentStop: 1, visited: [0, 1] }));
+    expect(html).toContain('aria-label="Flow map"');
+    expect(html).toContain('class="flow-node visited"');
+    expect(html).toContain('class="flow-node current"');
+    expect(html).toContain('class="flow-node upcoming"');
+    expect(html).toContain('class="flow-edge graph"');
+    expect(html).toContain('<span class="flow-edge-label">calls</span>');
+    expect(html).toContain('class="flow-edge conceptual"');
+    expect(html).toContain('<span class="flow-edge-label">conceptual jump</span>');
+    expect(html).toContain("The saved expense conforms to this interface.");
+    expect((html.match(/aria-current="step"/g) ?? []).length).toBe(1);
+  });
+
+  it("renders a map-based prediction question over real candidate nodes", () => {
+    const base = {
+      stopIndex: 0,
+      prompt: "Where do we go next?",
+      options: ["Save the expense", "Skip the save"],
+      correctIndex: 0,
+      explanation: "It calls Save the expense first.",
+    };
+    const map = {
+      fromLabel: "submitExpense",
+      correctNodeId: "src/store.ts#saveExpense",
+      candidates: [
+        { nodeId: "src/store.ts#reportExpense", name: "reportExpense", path: "src/store.ts", span: "L8-L12" },
+        { nodeId: "src/store.ts#saveExpense", name: "saveExpense", path: "src/store.ts", span: "L3-L6" },
+      ],
+    };
+    const pending = render(makeTouring({ question: { ...base, answered: false, map } }));
+    expect(pending).toContain("Pick the next stop on the map");
+    expect(pending).toContain("<strong>submitExpense</strong>");
+    expect(pending).toContain("reportExpense");
+    expect(pending).toContain("saveExpense");
+    expect(pending).toContain("src/store.ts:L8-L12");
+    expect(pending).toContain("src/store.ts:L3-L6");
+    expect((pending.match(/role="radio"/g) ?? []).length).toBe(2);
+    expect(pending).not.toContain("Skip the save");
+    expect(pending).toContain(">Skip question</button>");
+
+    const wrong = render(
+      makeTouring({
+        question: {
+          ...base,
+          answered: true,
+          chosenIndex: -1,
+          chosenNodeId: "src/store.ts#reportExpense",
+          correct: false,
+          map,
+        },
+      }),
+    );
+    expect(wrong).toContain("Not quite");
+    expect(wrong).toContain("question-option map-candidate incorrect");
+    expect(wrong).toContain("question-option map-candidate correct");
+    expect(wrong).toContain("It calls Save the expense first.");
+    expect(wrong).toContain(">Continue</button>");
+
+    const right = render(
+      makeTouring({
+        question: { ...base, answered: true, chosenIndex: 0, correct: true, map },
+      }),
+    );
+    expect(right).toContain("Correct");
+    expect(right).not.toContain("Not quite");
+    expect(right).toContain("question-option map-candidate correct");
+    expect(right).not.toContain("question-option map-candidate incorrect");
   });
 });

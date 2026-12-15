@@ -248,6 +248,10 @@ export class LanternPanel {
       await this.session.answerQuestion(message.optionIndex);
       return;
     }
+    if (message.type === "answer-question-node") {
+      await this.session.answerQuestionNode(message.nodeId);
+      return;
+    }
     if (message.type === "skip-question") {
       await this.session.skipQuestion();
       return;

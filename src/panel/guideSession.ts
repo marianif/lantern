@@ -8,6 +8,8 @@ import type {
   ErrorClass,
   ErrorState,
   NeighborRef,
+  NextStopCandidate,
+  NextStopMap,
   QuestionBlock,
   RecentTourSummary,
   SettingId,
@@ -443,11 +445,41 @@ export class GuideSession {
     return { incoming, outgoing };
   }
 
+  private buildNextStopMap(tour: Tour, stopIndex: number): NextStopMap | null {
+    const current = tour.stops[stopIndex];
+    const next = tour.stops[stopIndex + 1];
+    if (!current || !next) return null;
+    const visitedIds = new Set(tour.stops.slice(0, stopIndex).map((stop) => stop.nodeId));
+    const byId = new Map<string, NextStopCandidate>();
+    byId.set(next.nodeId, { nodeId: next.nodeId, name: next.name, path: next.path, span: next.span });
+    const usedNames = new Set([next.name]);
+    try {
+      const snapshot = this.options.trail.snapshot();
+      for (const item of neighbors(snapshot, current.nodeId, { direction: "both" })) {
+        const node = item.node;
+        if (node.id === current.nodeId || node.id === next.nodeId) continue;
+        if (visitedIds.has(node.id) || byId.has(node.id) || usedNames.has(node.name)) continue;
+        byId.set(node.id, { nodeId: node.id, name: node.name, path: node.path, span: node.span });
+        usedNames.add(node.name);
+        if (byId.size >= 4) break;
+      }
+    } catch {
+      // graph unavailable: only the next stop is known
+    }
+    if (byId.size < 2) return null;
+    return {
+      fromLabel: current.name,
+      candidates: Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      correctNodeId: next.nodeId,
+    };
+  }
+
   private buildQuestion(tour: Tour, stopIndex: number): QuestionBlock | null {
     const stop = tour.stops[stopIndex];
     if (this.pendingQuestionStop !== stopIndex || !stop?.question || !this.progress) return null;
     const question = stop.question;
     const answer = this.progress.answers[stopIndex];
+    const map = this.buildNextStopMap(tour, stopIndex);
     const block: QuestionBlock = {
       stopIndex,
       prompt: question.prompt,
@@ -455,11 +487,13 @@ export class GuideSession {
       correctIndex: question.correctIndex,
       explanation: question.explanation,
       answered: answer !== undefined,
+      ...(map ? { map } : {}),
     };
     if (answer) {
       block.chosenIndex = answer.chosenIndex;
       block.correct = answer.correct;
       if (answer.skipped) block.skipped = true;
+      if (answer.chosenNodeId) block.chosenNodeId = answer.chosenNodeId;
     }
     return block;
   }
@@ -561,6 +595,25 @@ export class GuideSession {
     this.progress = {
       ...this.progress,
       answers: { ...this.progress.answers, [this.currentStop]: { chosenIndex: optionIndex, correct } },
+    };
+    this.saveProgress();
+    this.postTouring();
+  }
+
+  async answerQuestionNode(nodeId: string): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
+    if (this.pendingQuestionStop !== this.currentStop) return;
+    const question = this.tour.stops[this.currentStop]?.question;
+    if (!question || this.progress.answers[this.currentStop] !== undefined) return;
+    const map = this.buildNextStopMap(this.tour, this.currentStop);
+    if (!map || !map.candidates.some((candidate) => candidate.nodeId === nodeId)) return;
+    const correct = nodeId === map.correctNodeId;
+    const answer = correct
+      ? { chosenIndex: question.correctIndex, correct: true }
+      : { chosenIndex: -1, correct: false, chosenNodeId: nodeId };
+    this.progress = {
+      ...this.progress,
+      answers: { ...this.progress.answers, [this.currentStop]: answer },
     };
     this.saveProgress();
     this.postTouring();

@@ -8,6 +8,7 @@ import type {
   TouringState,
 } from "../../../src/shared/messages";
 import { CodePane } from "./CodePane";
+import { FlowMap, RELATION_LABEL } from "./FlowMap";
 import { GuideModelButton } from "./GuideModelButton";
 import { renderAnswerMarkdown } from "../markdown";
 
@@ -17,6 +18,7 @@ export interface TouringHandlers {
   onBack: () => void;
   onNext: () => void;
   onAnswerQuestion: (optionIndex: number) => void;
+  onAnswerNode: (nodeId: string) => void;
   onSkipQuestion: () => void;
   onContinueQuestion: () => void;
   onStartOver: () => void;
@@ -24,14 +26,6 @@ export interface TouringHandlers {
   onStopAsk: () => void;
   onOpenInFile: (path: string, span: string) => void;
 }
-
-const RELATION_LABEL: Record<string, string> = {
-  calls: "calls",
-  called_by: "is called by",
-  references: "references",
-  referenced_by: "is referenced by",
-  conceptual: "conceptual jump",
-};
 
 function NeighborList({
   heading,
@@ -88,16 +82,20 @@ function NeighborList({
 function QuestionBlockView({
   question,
   onAnswer,
+  onAnswerNode,
   onSkip,
   onContinue,
 }: {
   question: QuestionBlock;
   onAnswer: (optionIndex: number) => void;
+  onAnswerNode: (nodeId: string) => void;
   onSkip: () => void;
   onContinue: () => void;
 }) {
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const continueRef = useRef<HTMLButtonElement | null>(null);
+  const map = question.map;
+  const optionCount = map ? map.candidates.length : question.options.length;
 
   useEffect(() => {
     if (question.answered) continueRef.current?.focus();
@@ -106,7 +104,7 @@ function QuestionBlockView({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (question.answered) return;
-    const count = question.options.length;
+    const count = optionCount;
     if (count === 0) return;
     const active = optionRefs.current.findIndex((element) => element === document.activeElement);
     if (event.key === "ArrowDown" || event.key === "ArrowRight") {
@@ -121,34 +119,77 @@ function QuestionBlockView({
   return (
     <section className="guide-section question-block" aria-label="Question">
       <h2 className="question-prompt">{question.prompt}</h2>
-      <div className="question-options" role="radiogroup" aria-label={question.prompt} onKeyDown={handleKeyDown}>
-        {question.options.map((option, index) => {
-          const isCorrect = question.answered && index === question.correctIndex;
-          const isChosen = question.answered && question.chosenIndex === index;
-          const classNames = ["question-option"];
-          if (isCorrect) classNames.push("correct");
-          if (isChosen && !isCorrect) classNames.push("incorrect");
-          return (
-            <button
-              key={index}
-              ref={(element) => {
-                optionRefs.current[index] = element;
-              }}
-              type="button"
-              role="radio"
-              aria-checked={isChosen}
-              className={classNames.join(" ")}
-              disabled={question.answered}
-              onClick={() => onAnswer(index)}
-            >
-              <span className="question-option-marker" aria-hidden="true">
-                {isCorrect ? "✓" : isChosen ? "✕" : ""}
-              </span>
-              <span>{option}</span>
-            </button>
-          );
-        })}
-      </div>
+      {map ? (
+        <div className="next-stop-map" role="radiogroup" aria-label={question.prompt} onKeyDown={handleKeyDown}>
+          <p className="next-stop-map-hint">
+            Pick the next stop on the map from <strong>{map.fromLabel}</strong>
+          </p>
+          <div className="question-options next-stop-candidates">
+            {map.candidates.map((candidate, index) => {
+              const isCorrect = question.answered && candidate.nodeId === map.correctNodeId;
+              const isChosen =
+                question.answered &&
+                (question.chosenNodeId !== undefined
+                  ? candidate.nodeId === question.chosenNodeId
+                  : question.correct === true && candidate.nodeId === map.correctNodeId);
+              const classNames = ["question-option", "map-candidate"];
+              if (isCorrect) classNames.push("correct");
+              if (isChosen && !isCorrect) classNames.push("incorrect");
+              return (
+                <button
+                  key={candidate.nodeId}
+                  ref={(element) => {
+                    optionRefs.current[index] = element;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={isChosen}
+                  className={classNames.join(" ")}
+                  disabled={question.answered}
+                  onClick={() => onAnswerNode(candidate.nodeId)}
+                >
+                  <span className="question-option-marker" aria-hidden="true">
+                    {isCorrect ? "✓" : isChosen ? "✕" : ""}
+                  </span>
+                  <span className="map-candidate-name">{candidate.name}</span>
+                  <span className="map-candidate-meta">
+                    {candidate.path}:{candidate.span}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="question-options" role="radiogroup" aria-label={question.prompt} onKeyDown={handleKeyDown}>
+          {question.options.map((option, index) => {
+            const isCorrect = question.answered && index === question.correctIndex;
+            const isChosen = question.answered && question.chosenIndex === index;
+            const classNames = ["question-option"];
+            if (isCorrect) classNames.push("correct");
+            if (isChosen && !isCorrect) classNames.push("incorrect");
+            return (
+              <button
+                key={index}
+                ref={(element) => {
+                  optionRefs.current[index] = element;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={isChosen}
+                className={classNames.join(" ")}
+                disabled={question.answered}
+                onClick={() => onAnswer(index)}
+              >
+                <span className="question-option-marker" aria-hidden="true">
+                  {isCorrect ? "✓" : isChosen ? "✕" : ""}
+                </span>
+                <span>{option}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {question.answered ? (
         <div className="question-feedback" role="status">
           <p className={question.correct ? "feedback feedback-correct" : "feedback feedback-incorrect"}>
@@ -418,27 +459,12 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
           </div>
         </div>
       ) : null}
-      <nav className="timeline-nav" aria-label="Tour stops">
-        <ol className="timeline">
-          {tour.stops.map((item, i) => {
-            const status = i === index ? "current" : visited.includes(i) ? "visited" : "upcoming";
-            return (
-              <li key={`${item.nodeId}-${i}`} className={`timeline-entry ${status}`}>
-                <button
-                  type="button"
-                  className={`timeline-item ${status}`}
-                  aria-label={`Stop ${i + 1}: ${item.title}`}
-                  aria-current={i === index ? "step" : undefined}
-                  onClick={() => handlers.onSelectStop(i)}
-                >
-                  <span className="timeline-dot" aria-hidden="true" />
-                  <span className="timeline-text">{item.title}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
+      <FlowMap
+        tour={tour}
+        currentStop={currentStop}
+        visited={visited}
+        onSelectStop={handlers.onSelectStop}
+      />
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
@@ -503,6 +529,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
                   <QuestionBlockView
                     question={question}
                     onAnswer={handlers.onAnswerQuestion}
+                    onAnswerNode={handlers.onAnswerNode}
                     onSkip={handlers.onSkipQuestion}
                     onContinue={handlers.onContinueQuestion}
                   />
