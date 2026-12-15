@@ -28,5 +28,9 @@ describe("TrailAdapter with the real trail CLI", () => {
     const status = await trail.status();
     expect(status.codeMap).not.toBeNull();
     expect(status.codeMap?.nodes).toBeGreaterThanOrEqual(1);
+    const loaded = trail.loadGraph();
+    expect(loaded.graphFile.endsWith(path.join(".graph", "wiring.json"))).toBe(true);
+    expect(loaded.graphStamp).toMatch(/^[0-9a-f]{16}$/);
+    expect(loaded.snapshot.nodes.size).toBeGreaterThanOrEqual(1);
   }, 60000);
 });

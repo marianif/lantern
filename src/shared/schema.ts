@@ -1,0 +1,113 @@
+import { z } from "zod";
+
+export const RELATIONS = ["calls", "called_by", "references", "referenced_by", "conceptual"] as const;
+export const relationSchema = z.enum(RELATIONS);
+export type Relation = z.infer<typeof relationSchema>;
+
+export const RELATION_LABELS: Record<Relation, string> = {
+  calls: "calls",
+  called_by: "is called by",
+  references: "references",
+  referenced_by: "is referenced by",
+  conceptual: "conceptual jump",
+};
+
+export const questionSchema = z.object({
+  prompt: z.string(),
+  options: z.array(z.string()),
+  correctIndex: z.number().int(),
+  explanation: z.string(),
+});
+export type Question = z.infer<typeof questionSchema>;
+
+export const stopSchema = z.object({
+  order: z.number().int(),
+  nodeId: z.string(),
+  path: z.string(),
+  span: z.string(),
+  name: z.string(),
+  kind: z.string(),
+  title: z.string(),
+  why: z.string(),
+  relationFromPrevious: relationSchema.nullable(),
+  jumpNote: z.string().optional(),
+  question: questionSchema.optional(),
+});
+export type Stop = z.infer<typeof stopSchema>;
+
+export const tourSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: z.string(),
+  repoKey: z.string(),
+  graphStamp: z.string(),
+  title: z.string(),
+  goal: z.string(),
+  goalSource: z.enum(["proposal", "student"]),
+  createdAt: z.string(),
+  openCodeSessionId: z.string().optional(),
+  stops: z.array(stopSchema),
+});
+export type Tour = z.infer<typeof tourSchema>;
+
+export const flowProposalSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  goal: z.string(),
+  startNodeId: z.string(),
+  startPath: z.string(),
+});
+export type FlowProposal = z.infer<typeof flowProposalSchema>;
+
+export const proposalSetSchema = z.object({
+  graphStamp: z.string(),
+  generatedAt: z.string(),
+  flows: z.array(flowProposalSchema),
+});
+export type ProposalSet = z.infer<typeof proposalSetSchema>;
+
+export const questionAnswerSchema = z.object({
+  chosenIndex: z.number().int(),
+  correct: z.boolean(),
+  skipped: z.boolean().optional(),
+});
+export type QuestionAnswer = z.infer<typeof questionAnswerSchema>;
+
+export const tourProgressSchema = z.object({
+  currentStop: z.number().int(),
+  visited: z.array(z.number().int()),
+  answers: z.record(z.string(), questionAnswerSchema),
+});
+export type TourProgress = {
+  currentStop: number;
+  visited: number[];
+  answers: Record<number, QuestionAnswer>;
+};
+
+// Untrusted agent drafts: shape only; copy limits and rules V1–V12 live in the validator.
+export const flowProposalDraftSchema = z.object({
+  title: z.string(),
+  goal: z.string(),
+  startNodeId: z.string(),
+});
+export const flowProposalsDraftSchema = z.object({
+  flows: z.array(flowProposalDraftSchema),
+});
+export type FlowProposalDraft = z.infer<typeof flowProposalDraftSchema>;
+export type FlowProposalsDraft = z.infer<typeof flowProposalsDraftSchema>;
+
+export const tourStopDraftSchema = z.object({
+  nodeId: z.string(),
+  title: z.string(),
+  why: z.string(),
+  relationFromPrevious: relationSchema.nullable(),
+  jumpNote: z.string().optional(),
+  question: questionSchema.optional(),
+});
+export const tourDraftSchema = z.object({
+  title: z.string(),
+  goal: z.string(),
+  stops: z.array(tourStopDraftSchema),
+});
+export type TourDraft = z.infer<typeof tourDraftSchema>;
+
+export type GoalSource = Tour["goalSource"];

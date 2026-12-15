@@ -2,7 +2,7 @@
 
 > **Answers:** how Lantern talks to Trail (graph engine) and to the local OpenCode agent; what goes into context and prompts; how outputs are validated; transport, timeouts, failure handling.
 > **Does not answer:** data shapes (`docs/02-model.md`), states and UI (`docs/01-flow.md`, `docs/03-editor.md`), build steps (`docs/05-build.md`).
-> **Backed by:** `src/agent/prompts/*.md` and the adapters once code exists. Facts marked **verified in M0** come from `specs/0001-m0-spike.md` and `spikes/m0/`.
+> **Backed by:** `src/trail/*` (TrailAdapter, graph, shell), `src/agent/*` + `src/agent/prompts/*.md` (M3–M4). Facts marked **verified in M0** come from `specs/0001-m0-spike.md` and `spikes/m0/`.
 
 ## TrailAdapter
 
@@ -15,11 +15,12 @@
   - `trail ask <goal> <root> --json --no-refresh -n 8` — seed hits for a student-typed goal.
   - `trail callers <symbol> <root> --json --no-refresh [--direction out] [--depth 1]` — guide-pane neighbor lists.
   - `trail skeleton <file> <root> --json --no-refresh` — optional compact signatures.
+  - `trail callers --json` (observed in M2): `{ query, matches: [{ symbol: { id, name, kind, path, span }, hits: [{ id, relation, depth, name, kind, path, span }] }], saved: { files, baselineChars } }`; the adapter adds `--no-refresh` and validates this shape.
 - **Verified JSON shapes (Trail 0.30.5, M0):**
   - `trail status --json`: `{ codeMap: { nodes, inSync }, learnings: { repo, branches, personal }, workspace, week: { savedTokens } }`.
   - `trail map --json`: `{ totals: { files, symbols, edges, languages[] }, dirs, scopes: [{ scope, dirs: [{ path, files, symbols, languages, hubs: [{ name, kind, path, span, inDegree }], isFile }], dropped }], hotspots, dropped, saved }`.
   - `trail ask --json -n 8`: `{ query, mode: "lexical", hits: [{ kind, title, pointer: "path:Lstart-Lend", snippet, score, scope }], scopes, coverage, coverageStrong, notesChecked }`. A hit `pointer` is not a node id: resolve it to a node by matching `path` and `span` in the graph snapshot. Lexical queries can rank marketing/blog pages first; the seed list must be down-ranked by graph degree (isolated hits are poor starts).
-- **Graph snapshot:** nodes and edges are read from the graph directory Trail uses for the repo: `.trail/cache/.graph/wiring.json` in a Trail-wired repo (Trackly: 2,949,640 bytes, `graphStamp` `7c6e1052fff45890`), `<root>/graft/.graph/wiring.json` after a plain `trail build` on an unwired repo (M1 finding). The adapter resolves the graph directory through Trail and never hardcodes `.trail/cache`; implemented in M2. Interface: `snapshot(): { nodes: Map<NodeId, GraphNode>, edges: GraphEdge[] }`. If the file is missing or does not parse on a recognized Trail version → `unsupported-graph-layout`. No other module reads this file.
+- **Graph snapshot (implemented in M2, `src/trail/graph.ts` + `TrailAdapter`):** nodes and edges are read from `.trail/cache/.graph/wiring.json` in a Trail-wired repo (Trackly: 2,949,640 bytes, `graphStamp` `7c6e1052fff45890`), else `<root>/graft/.graph/wiring.json` after a plain `trail build` on an unwired repo (M1 finding). The adapter checks both layouts in that order and never hardcodes `.trail/cache`; snapshot and `graphStamp` (sha256 first 16) are cached by `(file, mtimeMs, size)`. Interface: `loadGraph(): { snapshot, graphFile, graphStamp }`, `snapshot()`, `graphStamp()`, `neighbors(nodeId, { direction, relations })` (calls + references only, contains/imports excluded). Missing file → `graph-missing`; unparsable file → `unsupported-graph-layout`. No other module reads this file.
 - **graphStamp:** first 16 hex chars of sha256 of the `wiring.json` bytes; cached in memory by `(absolutePath, mtimeMs, size)`.
 - **Sources for the code pane and prompts:** node `path` + `span` resolved against root, read with `fs.readFile`; span regex `^L(\d+)-L?(\d+)$` (observed forms `"L19-L91"`, `"L13-L13"`). Line bounds use `text.split('\n').length` — see `docs/02-model.md` (Graph facts) for the trailing-newline rule.
 - **No network, no telemetry.** All Trail calls run with the repo root as `cwd`.

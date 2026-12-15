@@ -2,7 +2,7 @@
 
 > **Answers:** entities, fields, relations, invariants, validation rules, storage.
 > **Does not answer:** screens (`docs/03-editor.md`), prompts and transport (`docs/04-agent.md`), product scope (`PRODUCT.md`).
-> **Backed by:** once code exists, the zod schema in `src/shared/schema.ts` is the machine contract; until then this document is the contract.
+> **Backed by:** `src/shared/schema.ts` (zod schemas and types) is the machine contract; `src/tours/validate.ts` implements V1–V12 and `src/storage/store.ts` implements Storage. This document states the invariants and rules.
 
 All schema keys, types, enum values and content are English.
 
@@ -142,7 +142,7 @@ The extension overwrites the agent's structural relation with the true graph rel
 
 ## Graph facts (Trail 0.30.5)
 
-- Graph file: in a Trail-wired repo `<root>/.trail/cache/.graph/wiring.json`; a plain `trail build` on an unwired repo writes `<root>/graft/.graph/wiring.json` (and adds `.ignore` / `.gitignore` to the repo). JSON is `{ meta, nodes[], edges[] }`. Resolve the graph directory through Trail; never assume one fixed path (M1 finding, see `specs/0002-m1-extension-shell.md`).
+- Graph file: in a Trail-wired repo `<root>/.trail/cache/.graph/wiring.json`; a plain `trail build` on an unwired repo writes `<root>/graft/.graph/wiring.json` (and adds `.ignore` / `.gitignore` to the repo). JSON is `{ meta, nodes[], edges[] }`. The adapter checks both Trail layouts in that order; never assume one fixed path (M1 finding, see `specs/0002-m1-extension-shell.md`).
 - `meta`: `version`, `nodeCount`, `edgeCount`, `languages[]`, `scopes[]`.
 - `nodes[]`: `id` (e.g. `app.config.ts#AppVariant` or `server/foo.ts#handleAdmin`), `name`, `kind` (`function`, `method`, `class`, `interface`, `type`, `struct`, `enum`, `file`, `module` observed), `path`, `span` (`"L19-L91"`), `signature`, `exported`, `origin`, `summary`, `crux`.
 - `edges[]`: `source`, `target`, `relation` (`contains`, `calls`, `imports`, `extends`, `references`, `implements` observed), `confidence` (`extracted`, `inferred`).

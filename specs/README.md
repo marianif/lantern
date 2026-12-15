@@ -20,7 +20,7 @@
 |---|---|---|---|
 | [0001-m0-spike.md](0001-m0-spike.md) | verified | M0 | `04-agent.md` TrailAdapter, OpenCodeAdapter; `05-build.md` M0; `02-model.md` Graph facts |
 | [0002-m1-extension-shell.md](0002-m1-extension-shell.md) | verified | M1 | `01-flow.md` F0, tab states; `03-editor.md` shell/state surfaces; `05-build.md` M1 |
-| 0003-m2-graph-validation | pending | M2 | `02-model.md` V1–V12, storage, Graph facts; `05-build.md` M2 |
+| [0003-m2-graph-validation.md](0003-m2-graph-validation.md) | verified | M2 | `02-model.md` V1–V12, storage, Graph facts; `05-build.md` M2 |
 | 0004-m3-agent-tour | pending | M3 | `01-flow.md` F1–F2, F6 cache; `04-agent.md` context, prompts, validation pipeline; `05-build.md` M3 |
 | 0005-m4-walk-ask | pending | M4 | `01-flow.md` F3–F6, Errors; `03-editor.md` touring; `05-build.md` M4, acceptance checklist |
 

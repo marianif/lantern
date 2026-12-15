@@ -35,6 +35,7 @@ export class GuideSession {
     if (error instanceof TrailError) {
       const detail = error.detail ? summarizeDetail(error.detail) : undefined;
       if (error.failureClass === "trail-missing") return errorState("trail-missing");
+      if (error.failureClass === "graph-missing") return errorState("graph-missing");
       if (error.failureClass === "build-failed") return errorState("build-failed", detail);
       return errorState(UNSUPPORTED, detail);
     }

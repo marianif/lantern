@@ -2,7 +2,7 @@
 
 > **Answers:** stack, repo layout, planned extension manifest, external commands, milestones, acceptance checklist, deliberately deferred work.
 > **Does not answer:** how it behaves (`docs/01-flow.md` to `docs/04-agent.md`).
-> **Backed by:** `package.json` and code once implementation starts.
+> **Backed by:** `package.json` and the code in `src/` + `webview/`.
 
 ## Stack (decided for MVP)
 
