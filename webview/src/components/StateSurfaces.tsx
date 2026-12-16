@@ -20,6 +20,7 @@ export interface StateHandlers extends TouringHandlers {
   onCreatePath: () => void;
   onOpenPath: (pathId: string) => void;
   onStartPathStep: (pathId: string, stepIndex: number) => void;
+  onStartReview: () => void;
 }
 
 export function CheckingSurface() {
@@ -70,11 +71,13 @@ export function ChoosingSurface({
   recentTours,
   paths,
   activeFile,
+  reviewDue,
   guideModel,
   guideBackend,
   onChooseFlow,
   onGenerateGoal,
   onTourFile,
+  onStartReview,
   onRegenerate,
   onResumeTour,
   onCreatePath,
@@ -86,11 +89,13 @@ export function ChoosingSurface({
   recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
   paths: LearningPathSummary[];
   activeFile?: ActiveFileChoice | null;
+  reviewDue?: number;
   guideModel: string;
   guideBackend: AgentBackendId;
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onTourFile: (filePath: string) => void;
+  onStartReview: () => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
   onCreatePath: () => void;
@@ -121,6 +126,16 @@ export function ChoosingSurface({
               Tour the file you're reading
             </button>
             <span className="muted file-tour-path">{activeFile.path}</span>
+          </div>
+        ) : null}
+        {(reviewDue ?? 0) > 0 ? (
+          <div className="review-row">
+            <button type="button" className="action-button secondary" onClick={onStartReview}>
+              Review due
+            </button>
+            <span className="muted">
+              {reviewDue} missed question{reviewDue === 1 ? "" : "s"} from past tours
+            </span>
           </div>
         ) : null}
         <div className="flow-list">
@@ -345,11 +360,13 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
           recentTours={state.recentTours}
           paths={state.paths}
           activeFile={state.activeFile ?? null}
+          reviewDue={state.reviewDue ?? 0}
           guideModel={state.guideModel}
           guideBackend={state.guideBackend}
           onChooseFlow={handlers.onChooseFlow}
           onGenerateGoal={handlers.onGenerateGoal}
           onTourFile={handlers.onTourFile}
+          onStartReview={handlers.onStartReview}
           onRegenerate={handlers.onRegenerate}
           onResumeTour={handlers.onResumeTour}
           onCreatePath={handlers.onCreatePath}

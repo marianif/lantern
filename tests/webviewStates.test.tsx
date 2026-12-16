@@ -10,6 +10,7 @@ const handlers = {
   onChooseFlow: () => {},
   onGenerateGoal: () => {},
   onTourFile: () => {},
+  onStartReview: () => {},
   onRegenerate: () => {},
   onResumeTour: () => {},
   onCreatePath: () => {},
@@ -580,5 +581,55 @@ describe("StateView — file tour affordance", () => {
     expect(none).not.toContain("Tour the file");
     const omitted = render(base);
     expect(omitted).not.toContain("Tour the file");
+  });
+});
+
+describe("StateView — spaced review", () => {
+  const baseChoosing = {
+    kind: "choosing" as const,
+    flows: [
+      { id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
+      { id: "f2", title: "Report an expense", goal: "Format a row.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
+    ],
+    recentTours: [],
+    paths: [],
+    guideModel: "",
+    guideBackend: "opencode" as const,
+  };
+
+  it("renders the Review due row with pluralized missed-question copy when items are due", () => {
+    const two = render({ ...baseChoosing, reviewDue: 2 });
+    expect(two).toContain(">Review due</button>");
+    expect(two).toContain("2 missed questions from past tours");
+    const one = render({ ...baseChoosing, reviewDue: 1 });
+    expect(one).toContain("1 missed question from past tours");
+    expect(one).not.toContain("1 missed questions");
+    expect(render({ ...baseChoosing, reviewDue: 0 })).not.toContain("Review due");
+    expect(render(baseChoosing)).not.toContain("Review due");
+  });
+
+  it("hides Start over and Explain it back on a review finish and pluralizes one stop", () => {
+    const html = render(makeTouring({ finished: true, currentStop: 2, review: true, teachBack: null }));
+    expect(html).toContain("Tour complete");
+    expect(html).toContain("How an expense is saved");
+    expect(html).toContain("3 stops");
+    expect(html).toContain(">Choose another flow</button>");
+    expect(html).toContain(">Open last file</button>");
+    expect(html).not.toContain(">Start over</button>");
+    expect(html).not.toContain("Explain it back");
+    expect(html).not.toContain("Submit explanation");
+
+    const tour = makeTour();
+    const single = render(
+      makeTouring({
+        finished: true,
+        currentStop: 0,
+        review: true,
+        teachBack: null,
+        tour: { ...tour, stops: [tour.stops[0]!] },
+      }),
+    );
+    expect(single).toContain("1 stop");
+    expect(single).not.toContain("1 stops");
   });
 });

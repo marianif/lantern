@@ -22,7 +22,14 @@ import type {
   TourNeighbors,
   UiState,
 } from "../shared/messages";
-import type { FlowProposal, GoalSource, LearningPath, Tour, TourProgress } from "../shared/schema";
+import type { FlowProposal, GoalSource, LearningPath, ReviewItem, Stop, Tour, TourProgress } from "../shared/schema";
+import {
+  REVIEW_MAX_ITEMS,
+  dueReviewItems,
+  recordReviewAnswer,
+  recordReviewMiss,
+  reviewItemId,
+} from "../review/schedule";
 import { normalizeAgentBackend, type AgentBackendId } from "../shared/backend";
 import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/agent";
 import { getAgentBackend } from "../agent/backends";
@@ -56,6 +63,8 @@ export interface GuideSessionOptions {
   getBackend?: () => string;
   /** Workspace-relative path of the file the student was last reading, if any. */
   getActiveFile?: () => string | null;
+  /** Clock used for spaced review scheduling; defaults to the wall clock. */
+  now?: () => Date;
 }
 
 const UNSUPPORTED: ErrorClass = "unsupported-graph-layout";
@@ -70,6 +79,12 @@ interface TourStartRequest {
 type LastRequest = { type: "proposals" } | ({ type: "tour" } & TourStartRequest);
 
 const DEFAULT_PROGRESS: TourProgress = { currentStop: 0, visited: [], answers: {} };
+
+interface ReviewCandidate {
+  item: ReviewItem;
+  source: Tour;
+  stopIndex: number;
+}
 
 export class GuideSession {
   private state: UiState = { kind: "checking" };
@@ -92,8 +107,14 @@ export class GuideSession {
   private readonly ignoredStaleTourIds = new Set<string>();
   private teachBack: (TeachBackBlock & { tourId: string }) | null = null;
   private teachBackSeq = 0;
+  /** Present while an ephemeral Review due mini-tour is active; maps stop order to review item id. */
+  private review: { itemIds: string[] } | null = null;
 
   constructor(private readonly options: GuideSessionOptions) {}
+
+  private currentTime(): Date {
+    return (this.options.now ?? (() => new Date()))();
+  }
 
   getState(): UiState {
     return this.state;
@@ -289,6 +310,17 @@ export class GuideSession {
 
   private showChoosing(flows: FlowProposal[]): void {
     this.abortAskSilently();
+    if (this.review) {
+      this.review = null;
+      this.tour = null;
+      this.progress = null;
+      this.finished = false;
+      this.pendingQuestionStop = null;
+      this.tourStale = false;
+      this.askMessages = [];
+      this.asking = null;
+      this.teachBack = null;
+    }
     this.lastFlows = flows;
     this.setState({
       kind: "choosing",
@@ -296,9 +328,48 @@ export class GuideSession {
       recentTours: this.recentTours(),
       paths: this.recentPaths(),
       activeFile: this.activeFileContext(),
+      reviewDue: this.dueReviewCandidates().length,
       guideModel: this.guideModel(),
       guideBackend: this.guideBackend(),
     });
+  }
+
+  private dueReviewCandidates(): ReviewCandidate[] {
+    const store = this.options.store;
+    if (!store) return [];
+    const candidates: ReviewCandidate[] = [];
+    for (const item of dueReviewItems(store.loadReviewItems(), this.currentTime())) {
+      const source = store.loadTour(item.tourId);
+      const stop = source?.stops[item.stopIndex];
+      if (!source || !stop || stop.question === undefined) continue;
+      candidates.push({ item, source, stopIndex: item.stopIndex });
+    }
+    return candidates;
+  }
+
+  private enqueueReviewMiss(tour: Tour, stopIndex: number, result: "incorrect" | "skipped"): void {
+    const stop = tour.stops[stopIndex];
+    const store = this.options.store;
+    if (!stop?.question || !store || this.review) return;
+    const id = reviewItemId(tour.id, stopIndex);
+    const existing = store.loadReviewItems().find((item) => item.id === id);
+    store.saveReviewItem(
+      recordReviewMiss(
+        { tourId: tour.id, stopIndex, nodeId: stop.nodeId },
+        existing,
+        this.currentTime(),
+        result,
+      ),
+    );
+  }
+
+  private recordReviewOutcome(stopIndex: number, result: "correct" | "incorrect" | "skipped"): void {
+    const store = this.options.store;
+    const itemId = this.review?.itemIds[stopIndex];
+    if (!store || !itemId) return;
+    const item = store.loadReviewItems().find((candidate) => candidate.id === itemId);
+    if (!item) return;
+    store.saveReviewItem(recordReviewAnswer(item, result, this.currentTime()));
   }
 
   private async loadProposals(runId: number, ignoreCache: boolean): Promise<void> {
@@ -363,6 +434,7 @@ export class GuideSession {
     const flow = request.flow;
     const goal = request.goal;
     const filePath = request.filePath?.trim() || undefined;
+    this.review = null;
     this.lastRequest = {
       type: "tour",
       ...(flow ? { flow } : {}),
@@ -438,6 +510,72 @@ export class GuideSession {
     await this.startTour({ filePath: normalized });
   }
 
+  async startReview(): Promise<void> {
+    if (this.state.kind !== "choosing") return;
+    const store = this.options.store;
+    if (!store) return;
+    const candidates = this.dueReviewCandidates();
+    if (candidates.length === 0) {
+      this.setState({ ...this.state, reviewDue: 0 });
+      return;
+    }
+    const picked: ReviewCandidate[] = [];
+    const seenNodes = new Set<string>();
+    for (const candidate of candidates) {
+      const stop = candidate.source.stops[candidate.stopIndex];
+      if (!stop || seenNodes.has(stop.nodeId)) continue;
+      seenNodes.add(stop.nodeId);
+      picked.push(candidate);
+      if (picked.length >= REVIEW_MAX_ITEMS) break;
+    }
+    if (picked.length === 0) return;
+    const now = this.currentTime();
+    const stops: Stop[] = picked.map((candidate, index) => {
+      const sourceStop = candidate.source.stops[candidate.stopIndex] as Stop;
+      const { jumpNote: _previousJumpNote, ...base } = sourceStop;
+      const transition = index === 0 ? null : "conceptual";
+      let jumpNote: string | undefined;
+      if (index > 0) {
+        const title =
+          candidate.source.title.length > 180 ? `${candidate.source.title.slice(0, 179)}…` : candidate.source.title;
+        jumpNote = `Review from "${title}"`;
+      }
+      return {
+        ...base,
+        order: index,
+        relationFromPrevious: transition,
+        ...(jumpNote ? { jumpNote } : {}),
+      };
+    });
+    const tour: Tour = {
+      schemaVersion: 1,
+      id: `review-${randomUUID()}`,
+      repoKey: store.repoKey,
+      graphStamp: this.safeGraphStamp() ?? "",
+      title: "Review due",
+      goal: `Recall ${stops.length} concept${stops.length === 1 ? "" : "s"} you missed in earlier tours.`,
+      goalSource: "review",
+      createdAt: now.toISOString(),
+      stops,
+    };
+    this.abortAskSilently();
+    this.opSeq++;
+    this.abortController = null;
+    this.previousState = null;
+    this.lastRequest = null;
+    this.review = { itemIds: picked.map((candidate) => candidate.item.id) };
+    this.tour = tour;
+    this.currentStop = 0;
+    this.progress = { currentStop: 0, visited: [], answers: {} };
+    this.finished = false;
+    this.pendingQuestionStop = null;
+    this.tourStale = false;
+    this.askMessages = [];
+    this.asking = null;
+    this.teachBack = null;
+    this.postTouring();
+  }
+
   async regenerate(): Promise<void> {
     await this.runProposals(true);
   }
@@ -507,6 +645,7 @@ export class GuideSession {
     this.abortController = null;
     this.previousState = null;
     this.lastRequest = null;
+    this.review = null;
     if (this.tour?.id !== tour.id) {
       this.askMessages = [];
       this.teachBack = null;
@@ -680,11 +819,12 @@ export class GuideSession {
       messages: this.askMessages.map((message) => ({ ...message })),
       asking: this.asking ? { ...this.asking } : null,
       finished: this.finished,
-      stale: this.tourStale && !this.ignoredStaleTourIds.has(tour.id),
+      stale: this.tourStale && !this.ignoredStaleTourIds.has(tour.id) && !this.review,
       guideModel: this.guideModel(),
       guideBackend: this.guideBackend(),
       learningPath: this.contextForTour(tour.id),
-      teachBack: this.finished ? this.buildTeachBackView(tour) : null,
+      teachBack: this.finished && !this.review ? this.buildTeachBackView(tour) : null,
+      ...(this.review ? { review: true } : {}),
     };
   }
 
@@ -694,7 +834,7 @@ export class GuideSession {
   }
 
   private saveProgress(): void {
-    if (this.tour && this.progress) {
+    if (this.tour && this.progress && !this.review) {
       this.options.store?.saveTourProgress(this.tour.id, { ...this.progress, answers: { ...this.progress.answers } });
     }
   }
@@ -766,6 +906,8 @@ export class GuideSession {
       answers: { ...this.progress.answers, [this.currentStop]: { chosenIndex: optionIndex, correct } },
     };
     this.saveProgress();
+    if (this.review) this.recordReviewOutcome(this.currentStop, correct ? "correct" : "incorrect");
+    else if (!correct) this.enqueueReviewMiss(this.tour, this.currentStop, "incorrect");
     this.postTouring();
   }
 
@@ -782,6 +924,8 @@ export class GuideSession {
       },
     };
     this.saveProgress();
+    if (this.review) this.recordReviewOutcome(this.currentStop, "skipped");
+    else this.enqueueReviewMiss(this.tour, this.currentStop, "skipped");
     this.advanceAfterStop();
   }
 
@@ -794,7 +938,7 @@ export class GuideSession {
   }
 
   async startOver(): Promise<void> {
-    if (this.state.kind !== "touring" || !this.tour) return;
+    if (this.state.kind !== "touring" || !this.tour || this.review) return;
     this.abortAskSilently();
     this.progress = { currentStop: 0, visited: [], answers: {} };
     this.currentStop = 0;
@@ -928,7 +1072,7 @@ export class GuideSession {
   async submitTeachBack(response: string): Promise<void> {
     const trimmed = response.trim();
     if (!trimmed) return;
-    if (this.state.kind !== "touring" || !this.tour || !this.finished) return;
+    if (this.state.kind !== "touring" || !this.tour || !this.finished || this.review) return;
     const agent = this.options.agent;
     const root = this.options.root;
     if (!agent || !root) return;
@@ -1008,7 +1152,7 @@ export class GuideSession {
   }
 
   private async regenerateCurrentTour(): Promise<void> {
-    if (!this.tour) return;
+    if (!this.tour || this.review) return;
     const previous = this.tour;
     if (previous.scope?.kind === "file") {
       await this.startTour({ filePath: previous.scope.path, goalSource: "file" });

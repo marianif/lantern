@@ -306,6 +306,11 @@ export class LanternPanel {
       await this.session.startPathStep(message.pathId, message.stepIndex);
       return;
     }
+    if (message.type === "start-review") {
+      this.output.appendLine("[start-review]");
+      await this.session.startReview();
+      return;
+    }
     if (message.type === "resume-tour") {
       this.output.appendLine(`[resume-tour] ${message.tourId}`);
       await this.session.resumeTour(message.tourId);

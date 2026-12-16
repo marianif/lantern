@@ -56,7 +56,7 @@ export const tourSchema = z
     graphStamp: z.string(),
     title: z.string(),
     goal: z.string(),
-    goalSource: z.enum(["proposal", "student", "file"]),
+    goalSource: z.enum(["proposal", "student", "file", "review"]),
     scope: tourScopeSchema.optional(),
     createdAt: z.string(),
     agentSession: agentSessionSchema.optional(),
@@ -133,6 +133,24 @@ export const teachBackRecordSchema = z.object({
   submittedAt: z.string(),
 });
 export type TeachBackRecord = z.infer<typeof teachBackRecordSchema>;
+
+export const REVIEW_RESULTS = ["correct", "incorrect", "skipped"] as const;
+export const reviewResultSchema = z.enum(REVIEW_RESULTS);
+export type ReviewResult = z.infer<typeof reviewResultSchema>;
+
+export const reviewItemSchema = z.object({
+  id: z.string(),
+  tourId: z.string(),
+  stopIndex: z.number().int().nonnegative(),
+  nodeId: z.string(),
+  box: z.number().int().nonnegative(),
+  dueAt: z.string(),
+  lapses: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  lastReviewedAt: z.string().optional(),
+  lastResult: reviewResultSchema.optional(),
+});
+export type ReviewItem = z.infer<typeof reviewItemSchema>;
 
 // Untrusted agent drafts: shape only; copy limits and rules V1–V12 live in the validator.
 export const flowProposalDraftSchema = z.object({

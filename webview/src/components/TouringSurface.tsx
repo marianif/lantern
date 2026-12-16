@@ -423,6 +423,7 @@ function TourComplete({
   stopCount,
   learningPath,
   teachBack,
+  review,
   onStartOver,
   onChooseAnotherFlow,
   onOpenLastFile,
@@ -434,6 +435,7 @@ function TourComplete({
   stopCount: number;
   learningPath: LearningPathContext | null;
   teachBack: TeachBackBlock | null;
+  review: boolean;
   onStartOver: () => void;
   onChooseAnotherFlow: () => void;
   onOpenLastFile: () => void;
@@ -445,16 +447,20 @@ function TourComplete({
     <section className="tour-complete" aria-label="Tour complete">
       <h2 className="tour-complete-heading">Tour complete</h2>
       <p className="tour-complete-title">{tourTitle}</p>
-      <p className="tour-complete-count">{stopCount} stops</p>
+      <p className="tour-complete-count">
+        {stopCount} {stopCount === 1 ? "stop" : "stops"}
+      </p>
       {learningPath ? (
         <p className="tour-complete-path">
           {`Learning path · Step ${learningPath.stepIndex + 1} of ${learningPath.stepCount}: ${learningPath.title}`}
         </p>
       ) : null}
       <div className="tour-complete-actions">
-        <button type="button" className="action-button primary" onClick={() => onStartOver()}>
-          Start over
-        </button>
+        {review ? null : (
+          <button type="button" className="action-button primary" onClick={() => onStartOver()}>
+            Start over
+          </button>
+        )}
         {learningPath ? (
           <button
             type="button"
@@ -464,14 +470,20 @@ function TourComplete({
             Continue path
           </button>
         ) : null}
-        <button type="button" className="action-button secondary" onClick={() => onChooseAnotherFlow()}>
+        <button
+          type="button"
+          className={review ? "action-button primary" : "action-button secondary"}
+          onClick={() => onChooseAnotherFlow()}
+        >
           Choose another flow
         </button>
         <button type="button" className="action-button secondary" onClick={() => onOpenLastFile()}>
           Open last file
         </button>
       </div>
-      <TeachBackSection block={teachBack} onSubmit={onSubmitTeachBack} onOpenInFile={onOpenInFile} />
+      {review ? null : (
+        <TeachBackSection block={teachBack} onSubmit={onSubmitTeachBack} onOpenInFile={onOpenInFile} />
+      )}
     </section>
   );
 }
@@ -491,6 +503,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
     guideBackend,
     learningPath,
     teachBack,
+    review,
   } = state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
@@ -581,6 +594,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
           stopCount={total}
           learningPath={learningPath}
           teachBack={teachBack}
+          review={review === true}
           onStartOver={() => handlers.onStartOver()}
           onChooseAnotherFlow={() =>
             handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })

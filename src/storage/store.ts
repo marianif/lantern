@@ -4,11 +4,13 @@ import { z } from "zod";
 import {
   learningPathSchema,
   proposalSetSchema,
+  reviewItemSchema,
   teachBackRecordSchema,
   tourProgressSchema,
   tourSchema,
   type LearningPath,
   type ProposalSet,
+  type ReviewItem,
   type TeachBackRecord,
   type Tour,
   type TourProgress,
@@ -166,6 +168,26 @@ export class LanternStore {
       if (parsed.success) paths.push(parsed.data);
     }
     return paths.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  loadReviewItems(): ReviewItem[] {
+    const raw = this.readJson(this.repoDir("reviews.json"));
+    if (!Array.isArray(raw)) return [];
+    const items: ReviewItem[] = [];
+    for (const entry of raw) {
+      const parsed = reviewItemSchema.safeParse(entry);
+      if (parsed.success) items.push(parsed.data);
+    }
+    return items;
+  }
+
+  saveReviewItem(item: ReviewItem): void {
+    const parsed = reviewItemSchema.parse(item);
+    const all = this.loadReviewItems();
+    const index = all.findIndex((existing) => existing.id === parsed.id);
+    if (index >= 0) all[index] = parsed;
+    else all.push(parsed);
+    this.writeJson(this.repoDir("reviews.json"), all);
   }
 
   saveTeachBack(tourId: string, record: TeachBackRecord): void {

@@ -40,6 +40,7 @@ export function App() {
           onCreatePath={() => post({ type: "create-path" })}
           onOpenPath={(pathId) => post({ type: "open-path", pathId })}
           onStartPathStep={(pathId, stepIndex) => post({ type: "start-path-step", pathId, stepIndex })}
+          onStartReview={() => post({ type: "start-review" })}
           onSelectStop={(stopIndex) => post({ type: "select-stop", stopIndex })}
           onBack={() => post({ type: "back" })}
           onNext={() => post({ type: "next" })}

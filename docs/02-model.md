@@ -48,7 +48,7 @@ interface Tour {
   graphStamp: string;          // graph fingerprint at generation time
   title: string;
   goal: string;                // from the proposal, the student or the file tour
-  goalSource: "proposal" | "student" | "file";
+  goalSource: "proposal" | "student" | "file" | "review";
   scope?: { kind: "file"; path: string }; // present on tours of one file
   createdAt: string;           // ISO 8601
   agentSession?: {             // backend session for ask follow-ups (migrated from legacy openCodeSessionId)
@@ -102,6 +102,19 @@ interface TeachBackRecord {
   response: string;            // the student's explanation
   feedback: string;            // guide Markdown (sanitized on render)
   submittedAt: string;
+}
+
+interface ReviewItem {
+  id: string;                  // `${tourId}:${stopIndex}`
+  tourId: string;
+  stopIndex: number;
+  nodeId: NodeId;
+  box: number;                 // 0-based index into 1/3/7/16/35-day intervals (cap 4)
+  dueAt: string;               // ISO 8601; due when dueAt <= now
+  lapses: number;              // times the question was missed or skipped
+  createdAt: string;           // ISO 8601, preserved across misses
+  lastReviewedAt?: string;     // ISO 8601 of the last review answer
+  lastResult?: "correct" | "incorrect" | "skipped";
 }
 ```
 
@@ -194,6 +207,7 @@ lantern/
     progress.json           # Record<tourId, TourProgress>
     current.json            # { "currentTourId": string | null }
     tours/<tourId>.json     # Tour
+    reviews.json            # ReviewItem[] (spaced review queue)
     learningPaths/<id>.json # LearningPath (2–4 steps, createdAt newest first in lists)
     teachBacks/<tourId>.json # TeachBackRecord (latest successful explanation)
 ```
@@ -201,7 +215,7 @@ lantern/
 - `repoKey` = first 16 hex chars of sha256 of the realpath of the repo root.
 - A tour is saved once, right after validation, then updated only for `agentSession` (generation or ask) — stops and prose never change after save. Loading a legacy tour with `openCodeSessionId` migrates it in memory to `agentSession: { backend: "opencode", sessionId }`; the next save writes only the generic field.
 - `progress.json` is written after every stop/question/answer change and on `Finish tour` (`completed: true`); malformed entries are skipped on load.
-- `tours/<tourId>.json` is also updated when the agent session id is first learned or changes (ask, teach back); `learningPaths/<id>.json` is written when created and when a step's `tourId` is set; `teachBacks/<tourId>.json` is written only after a successful evaluation.
+- `tours/<tourId>.json` is also updated when the agent session id is first learned or changes (ask, teach back); `learningPaths/<id>.json` is written when created and when a step's `tourId` is set; `teachBacks/<tourId>.json` is written only after a successful evaluation; `reviews.json` is upserted by item `id` whenever a question is missed/skipped in a flow or file tour or answered in a review (malformed entries are skipped on load). Review due mini-tours (`goalSource: "review"`) are synthesized in memory from stored stops; they are never saved to `tours/` and have no stored progress. `Start over` clears `TourProgress.completed` as before; leaving a review returns to `choosing` with the recomputed due count.
 - Deleting `repos/<repoKey>/` resets the repo's Lantern state; no UI for it in the MVP.
 - `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Regenerate` bypasses the cache.
 - Current tour per repo lives in `current.json`; cleared or replaced when a new tour is generated, set to null only if the tour no longer exists.

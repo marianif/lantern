@@ -70,6 +70,7 @@ export interface ChoosingState {
   recentTours: RecentTourSummary[];
   paths: LearningPathSummary[];
   activeFile?: ActiveFileChoice | null;
+  reviewDue?: number;
   guideModel: string;
   guideBackend: AgentBackendId;
 }
@@ -174,6 +175,7 @@ export interface TouringState {
   guideBackend: AgentBackendId;
   learningPath: LearningPathContext | null;
   teachBack: TeachBackBlock | null;
+  review?: boolean;
 }
 
 export type UiState =
@@ -198,6 +200,7 @@ export type WebviewToHostMessage =
   | { type: "create-path" }
   | { type: "open-path"; pathId: string }
   | { type: "start-path-step"; pathId: string; stepIndex: number }
+  | { type: "start-review" }
   | { type: "resume-tour"; tourId: string }
   | { type: "select-stop"; stopIndex: number }
   | { type: "back" }

@@ -22,10 +22,10 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `checking`: resolve the repo root, run `trail status`, load the graph.
 - `indexing`: the student asked to run `trail build`; on success back to `checking`.
 - `proposing`: build the graph context and call the agent for flow proposals.
-- `choosing`: show proposals, learning paths, free-text goal and recent tours.
+- `choosing`: show proposals, learning paths, spaced-review row when due, free-text goal and recent tours.
 - `generating`: the agent plans a tour for the chosen flow, goal or file; validation and enrichment.
 - `path`: learning path overview (ordered flows, completion from tour progress).
-- `touring`: code pane + guide pane (no timeline; navigation via `Back`/`Next` and the guide-pane links).
+- `touring`: code pane + guide pane (no timeline; navigation via `Back`/`Next` and the guide-pane links); also hosts the ephemeral `Review due` mini-tour.
 - `asking`: an ask is waiting for its answer in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
 - `error`: a recoverable surface with one primary action (see Errors).
 
@@ -50,6 +50,7 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - `Regenerate` (ignores cache);
    - free-text field `Or describe what you want to understand…` with placeholder `e.g. How is an expense saved?` and button `Generate tour`;
    - a `Resume` section when recent tours exist for this repo (tour title, `Stop i of n`, `Continue`);
+   - when at least one review question is due, a row with button `Review due` and muted `{n} missed question(s) from past tours` (F11);
    - when the active workspace file (the last editor focused in this repo) has at least 3 symbol nodes in the graph, a row `Tour the file you're reading` with the file path; clicking it → F10. The row refreshes when the student switches editor.
 3. Clicking a card → F2 with `goalSource: "proposal"`.
 4. Submitting free text → F2 with `goalSource: "student"`; the agent builds the tour from that goal directly (no proposal cards).
@@ -157,6 +158,15 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 2. A file with fewer than 3 symbol nodes (including a file with no symbols in the graph) does not call the agent: it goes to the `file-not-tourable` error surface (Errors); the detail states how many symbols were found.
 3. Otherwise the extension enters `generating` with the file path as the subject, builds the file context (`docs/04-agent.md`), calls the agent for a tour draft and validates it with V1–V12 plus V13 (every stop must be a symbol node in that file). The resulting Tour carries `scope: { kind: "file", path }` and `goalSource: "file"` (`docs/02-model.md`); the one repair retry applies as in F2. Within the existing `why` text, the prompt also asks the guide to make each part's role/layer clear when relevant, state the data contract at that boundary (what goes in and what comes out), and explain why the part is separate from its caller or callee when an intermediate step could look redundant; this uses no new fields and no new controls.
 4. Walking, questions, ask, explain it back, resume, finish and `Start over` work as F3–F6/F9; the recent tours list shows file tours by their title. File tours never belong to a learning path. `Regenerate tour` (stale banner) and `Retry` keep the file scope; `Cancel` during generation returns to the previous surface.
+
+## F11 — Review due (spaced review)
+
+1. **Queueing:** in any flow or file tour, answering a prediction question incorrectly or skipping it records/updates a `ReviewItem` (`docs/02-model.md`) due in **1 day** at box 0, incrementing `lapses` and keeping `createdAt`; correct first-time answers are not queued. The item id is `{tourId}:{stopIndex}`; a repeat miss resets `box` to 0 and the due date to +1 day.
+2. **Schedule:** intervals are **1, 3, 7, 16, 35 days** (`box` indexes the next interval, capped at 4). On a review answer: correct → `box + 1` (cap 4) and due after that interval's days (`+3, +7, +16, +35, +35` from the answer time), `lapses` unchanged, `lastReviewedAt` set, `lastResult: "correct"`; incorrect or skipped → `box = 0`, due +1 day, `lapses + 1`, `lastResult: "incorrect" | "skipped"`. A question answered in a normal tour does not alter an existing schedule except as a miss/skip above.
+3. **Entry:** when `choosing` is shown and at least one valid item is due (`dueAt <= now`, source tour and stop with question still loadable), the row `Review due` appears with the number of due items (`{n} missed question(s) from past tours`). It is not shown while nothing is due; no agent call is made anywhere in review.
+4. **Start:** `Review due` starts an in-memory `Review due` mini-tour (`goalSource: "review"`, ephemeral id `review-…`) made of up to **3** due items, sorted oldest due first with stable tie-breakers, skipping duplicate `nodeId`s. Each stop reuses the source stop's `nodeId`, `path`, `span`, `name`, `kind`, `title`, `why`, `question` and span; transitions after the first are `conceptual` with `jumpNote: Review from "{source tour title}"` (first `relationFromPrevious: null`). Review tours are never saved to `tours/`, never change `currentTourId` and never write `progress.json`; due items not selected remain queued.
+5. **Walk:** the mini-tour reuses the `touring` surface, questions, `Back`/`Next`, neighbors, ask and finish. Answers update `reviews.json` immediately; the review tour's own progress stays in memory. The finish surface shows `Tour complete`, optional `{n} stop(s)`, `Choose another flow` (primary) and `Open last file`; `Start over` and `Explain it back` are hidden and ignored by the host; `Next`/`Finish tour` complete the session. Leaving with `Choose another flow` returns to `choosing` with the due count recomputed.
+6. **Reopen / limits:** schedules persist across reloads; that due count drives the next `Review due` row. Closing the tab mid-session does not restore the ephemeral mini-tour (answered items keep their updated schedules; unanswered due items remain due). There is no review command, dedicated screen, or automatic agent call.
 
 ## Errors
 
