@@ -36,12 +36,16 @@ export function App() {
           onGenerateGoal={(goal) => post({ type: "generate-goal", goal })}
           onRegenerate={() => post({ type: "regenerate" })}
           onResumeTour={(tourId) => post({ type: "resume-tour", tourId })}
+          onCreatePath={() => post({ type: "create-path" })}
+          onOpenPath={(pathId) => post({ type: "open-path", pathId })}
+          onStartPathStep={(pathId, stepIndex) => post({ type: "start-path-step", pathId, stepIndex })}
           onSelectStop={(stopIndex) => post({ type: "select-stop", stopIndex })}
           onBack={() => post({ type: "back" })}
           onNext={() => post({ type: "next" })}
           onAnswerQuestion={(optionIndex) => post({ type: "answer-question", optionIndex })}
           onSkipQuestion={() => post({ type: "skip-question" })}
           onContinueQuestion={() => post({ type: "continue-question" })}
+          onTeachBack={(response) => post({ type: "teach-back", response })}
           onStartOver={() => post({ type: "start-over" })}
           onAsk={(question) => post({ type: "ask", question })}
           onStopAsk={() => post({ type: "stop-ask" })}

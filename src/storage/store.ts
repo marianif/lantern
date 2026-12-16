@@ -2,10 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
+  learningPathSchema,
   proposalSetSchema,
+  teachBackRecordSchema,
   tourProgressSchema,
   tourSchema,
+  type LearningPath,
   type ProposalSet,
+  type TeachBackRecord,
   type Tour,
   type TourProgress,
 } from "../shared/schema";
@@ -22,7 +26,12 @@ function normalizeProgress(raw: unknown): TourProgress | null {
     if (!Number.isInteger(index)) return null;
     answers[index] = value;
   }
-  return { currentStop: parsed.data.currentStop, visited: parsed.data.visited, answers };
+  return {
+    currentStop: parsed.data.currentStop,
+    visited: parsed.data.visited,
+    answers,
+    ...(parsed.data.completed === true ? { completed: true } : {}),
+  };
 }
 
 export class LanternStore {
@@ -129,5 +138,44 @@ export class LanternStore {
 
   setCurrentTourId(tourId: string | null): void {
     this.writeJson(this.repoDir("current.json"), { currentTourId: tourId });
+  }
+
+  saveLearningPath(path: LearningPath): void {
+    const parsed = learningPathSchema.parse(path);
+    this.writeJson(this.repoDir("learningPaths", `${parsed.id}.json`), parsed);
+  }
+
+  loadLearningPath(pathId: string): LearningPath | null {
+    const raw = this.readJson(this.repoDir("learningPaths", `${pathId}.json`));
+    const parsed = learningPathSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  }
+
+  listLearningPaths(): LearningPath[] {
+    const dir = this.repoDir("learningPaths");
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir).filter((name) => name.endsWith(".json"));
+    } catch {
+      return [];
+    }
+    const paths: LearningPath[] = [];
+    for (const name of names) {
+      const raw = this.readJson(path.join(dir, name));
+      const parsed = learningPathSchema.safeParse(raw);
+      if (parsed.success) paths.push(parsed.data);
+    }
+    return paths.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  saveTeachBack(tourId: string, record: TeachBackRecord): void {
+    const parsed = teachBackRecordSchema.parse(record);
+    this.writeJson(this.repoDir("teachBacks", `${tourId}.json`), parsed);
+  }
+
+  loadTeachBack(tourId: string): TeachBackRecord | null {
+    const raw = this.readJson(this.repoDir("teachBacks", `${tourId}.json`));
+    const parsed = teachBackRecordSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
   }
 }

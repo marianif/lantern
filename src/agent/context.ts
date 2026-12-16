@@ -8,6 +8,7 @@ import type { Tour } from "../shared/schema";
 export const PROPOSAL_CONTEXT_BUDGET = 24_000;
 export const TOUR_SLICE_BUDGET = 32_000;
 export const ASK_CONTEXT_BUDGET = 16_000;
+export const TEACH_BACK_CONTEXT_BUDGET = 14_000;
 
 export function compactNodeLine(node: GraphNode): string {
   const signature = (node.signature ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
@@ -331,4 +332,37 @@ export function buildAskContext(input: AskContextInput): string {
     result = `${result.slice(0, ASK_CONTEXT_BUDGET - questionLine.length - 30)}…${questionLine}`;
   }
   return clampContext(result, ASK_CONTEXT_BUDGET);
+}
+
+export interface TeachBackContextInput {
+  root: string;
+  tour: Tour;
+  response: string;
+}
+
+export function buildTeachBackContext(input: TeachBackContextInput): string {
+  const { root, tour, response } = input;
+  const responseText = response.trim().slice(0, 4000);
+  const stopLines = tour.stops
+    .map((item) => {
+      const relation = item.relationFromPrevious ?? "start";
+      const jump = item.jumpNote ? ` | jump: ${item.jumpNote}` : "";
+      return `${item.order} | ${item.title} | ${item.name} (${item.kind}) | ${item.path}:${item.span} | relation: ${relation}${jump} | why: ${item.why}`;
+    })
+    .join("\n");
+  const head = [`Tour: ${tour.title}`, `Goal: ${tour.goal}`, `Stops:\n${stopLines}`].join("\n\n");
+  const responseBlock = `Student explanation:\n${responseText}`;
+  const excerptHeader = `\n\nSource excerpts:`;
+  const budgetLeft = TEACH_BACK_CONTEXT_BUDGET - head.length - responseBlock.length - excerptHeader.length - 40;
+  let excerpts = "";
+  if (budgetLeft > 200) {
+    for (const stop of tour.stops) {
+      const code = readExcerptBySpan(root, stop.path, stop.span, 20);
+      if (!code) continue;
+      const block = `\n### Stop ${stop.order + 1}: ${stop.name} (${stop.path}:${stop.span})\n\`\`\`\n${code}\n\`\`\``;
+      if (excerpts.length + block.length > budgetLeft) break;
+      excerpts += block;
+    }
+  }
+  return clampContext(`${head}${excerpts ? `${excerptHeader}${excerpts}` : ""}\n\n${responseBlock}`, TEACH_BACK_CONTEXT_BUDGET);
 }

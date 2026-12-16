@@ -3,8 +3,10 @@ import type {
   AskMessage,
   AskingState,
   ErrorAction,
+  LearningPathContext,
   NeighborRef,
   QuestionBlock,
+  TeachBackBlock,
   TouringState,
 } from "../../../src/shared/messages";
 import { CodePane } from "./CodePane";
@@ -20,6 +22,8 @@ export interface TouringHandlers {
   onSkipQuestion: () => void;
   onContinueQuestion: () => void;
   onStartOver: () => void;
+  onTeachBack: (response: string) => void;
+  onOpenPath: (pathId: string) => void;
   onAsk: (question: string) => void;
   onStopAsk: () => void;
   onOpenInFile: (path: string, span: string) => void;
@@ -302,28 +306,164 @@ function AskComposer({
   );
 }
 
+function TeachBackSection({
+  block,
+  onSubmit,
+  onOpenInFile,
+}: {
+  block: TeachBackBlock | null;
+  onSubmit: (response: string) => void;
+  onOpenInFile: (path: string, span: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState(false);
+  const showForm = !block || (!block.evaluating && !block.feedback && !block.error) || (block.feedback !== undefined && editing);
+  const handleMarkdownClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    const link = target.closest("a.lantern-code-ref") as HTMLAnchorElement | null;
+    if (!link) return;
+    event.preventDefault();
+    const pathValue = link.getAttribute("data-path");
+    const line = Number(link.getAttribute("data-line"));
+    const endLine = Number(link.getAttribute("data-end-line"));
+    if (pathValue && Number.isInteger(line) && line > 0) {
+      const end = Number.isInteger(endLine) && endLine >= line ? endLine : line;
+      onOpenInFile(pathValue, `L${line}-L${end}`);
+    }
+  };
+  const submit = () => {
+    const text = draft.trim();
+    if (!text) return;
+    onSubmit(text);
+    setDraft("");
+    setEditing(false);
+  };
+  return (
+    <section className="teach-back" aria-label="Explain it back">
+      <h2 className="teach-back-heading">Explain it back</h2>
+      <p className="teach-back-note">In 2–3 sentences: what does this flow do, in what order, and why does each step matter?</p>
+      {block && !showForm && block.evaluating ? (
+        <div className="teach-back-block" role="status">
+          <p className="teach-back-response-label">Your explanation</p>
+          <p className="teach-back-response">{block.response}</p>
+          <p className="asking-indicator">The guide is reading your explanation…</p>
+        </div>
+      ) : null}
+      {block && !showForm && block.error ? (
+        <div className="teach-back-block">
+          <p className="teach-back-response-label">Your explanation</p>
+          <p className="teach-back-response">{block.response}</p>
+          <div className="ask-error" role="alert">
+            {block.errorDetail ? <p className="error-detail">{block.errorDetail}</p> : null}
+            <p className="ask-text">{block.error}</p>
+            <button type="button" className="action-button secondary" onClick={() => onSubmit(block.response)}>
+              Retry
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {block && !showForm && block.feedback && !block.evaluating && !block.error ? (
+        <div className="teach-back-block">
+          <p className="teach-back-response-label">Your explanation</p>
+          <p className="teach-back-response">{block.response}</p>
+          <div
+            className="ask-markdown teach-back-feedback"
+            onClick={handleMarkdownClick}
+            dangerouslySetInnerHTML={{ __html: renderAnswerMarkdown(block.feedback) }}
+          />
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => {
+              setDraft(block.response);
+              setEditing(true);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+      {showForm ? (
+        <form
+          className="teach-back-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          <label className="sr-only" htmlFor="lantern-teach-back">
+            Explain the flow in your own words
+          </label>
+          <textarea
+            id="lantern-teach-back"
+            className="teach-back-input"
+            rows={3}
+            placeholder="Write how this flow works in your own words…"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="teach-back-actions">
+            <button type="submit" className="action-button primary" disabled={!draft.trim()}>
+              Submit explanation
+            </button>
+            {block?.feedback ? (
+              <button type="button" className="ghost-button" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+    </section>
+  );
+}
+
 function TourComplete({
   tourTitle,
   stopCount,
+  learningPath,
+  teachBack,
   onStartOver,
   onChooseAnotherFlow,
   onOpenLastFile,
+  onContinuePath,
+  onSubmitTeachBack,
+  onOpenInFile,
 }: {
   tourTitle: string;
   stopCount: number;
+  learningPath: LearningPathContext | null;
+  teachBack: TeachBackBlock | null;
   onStartOver: () => void;
   onChooseAnotherFlow: () => void;
   onOpenLastFile: () => void;
+  onContinuePath: (pathId: string) => void;
+  onSubmitTeachBack: (response: string) => void;
+  onOpenInFile: (path: string, span: string) => void;
 }) {
   return (
-    <section className="tour-complete" role="status" aria-live="polite">
+    <section className="tour-complete" aria-label="Tour complete">
       <h2 className="tour-complete-heading">Tour complete</h2>
       <p className="tour-complete-title">{tourTitle}</p>
       <p className="tour-complete-count">{stopCount} stops</p>
+      {learningPath ? (
+        <p className="tour-complete-path">
+          {`Learning path · Step ${learningPath.stepIndex + 1} of ${learningPath.stepCount}: ${learningPath.title}`}
+        </p>
+      ) : null}
       <div className="tour-complete-actions">
         <button type="button" className="action-button primary" onClick={() => onStartOver()}>
           Start over
         </button>
+        {learningPath ? (
+          <button
+            type="button"
+            className="action-button secondary"
+            onClick={() => onContinuePath(learningPath.pathId)}
+          >
+            Continue path
+          </button>
+        ) : null}
         <button type="button" className="action-button secondary" onClick={() => onChooseAnotherFlow()}>
           Choose another flow
         </button>
@@ -331,13 +471,27 @@ function TourComplete({
           Open last file
         </button>
       </div>
+      <TeachBackSection block={teachBack} onSubmit={onSubmitTeachBack} onOpenInFile={onOpenInFile} />
     </section>
   );
 }
 
 export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
-  const { tour, currentStop, code, neighbors, question, messages, asking, finished, stale, guideModel, guideBackend } =
-    state;
+  const {
+    tour,
+    currentStop,
+    code,
+    neighbors,
+    question,
+    messages,
+    asking,
+    finished,
+    stale,
+    guideModel,
+    guideBackend,
+    learningPath,
+    teachBack,
+  } = state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
   const stop = tour.stops[index];
@@ -425,11 +579,16 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
         <TourComplete
           tourTitle={tour.title}
           stopCount={total}
+          learningPath={learningPath}
+          teachBack={teachBack}
           onStartOver={() => handlers.onStartOver()}
           onChooseAnotherFlow={() =>
             handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })
           }
           onOpenLastFile={() => handlers.onOpenInFile(lastStop.path, lastStop.span)}
+          onContinuePath={handlers.onOpenPath}
+          onSubmitTeachBack={handlers.onTeachBack}
+          onOpenInFile={handlers.onOpenInFile}
         />
       ) : (
         <>

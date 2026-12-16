@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ASK_CONTEXT_BUDGET,
   PROPOSAL_CONTEXT_BUDGET,
+  TEACH_BACK_CONTEXT_BUDGET,
   TOUR_SLICE_BUDGET,
   buildAskContext,
   buildProposalContext,
+  buildTeachBackContext,
   buildTourSlice,
   compactNodeLine,
   isModelish,
@@ -15,7 +17,13 @@ import {
   readNodeExcerpt,
   trimTrailMap,
 } from "../src/agent/context";
-import { buildAskPrompt, buildProposalsPrompt, buildRepairPrompt, buildTourPrompt } from "../src/agent/prompts";
+import {
+  buildAskPrompt,
+  buildProposalsPrompt,
+  buildRepairPrompt,
+  buildTeachBackPrompt,
+  buildTourPrompt,
+} from "../src/agent/prompts";
 import type { TrailAskResult, TrailMap } from "../src/trail/TrailAdapter";
 import type { Tour } from "../src/shared/schema";
 import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
@@ -264,5 +272,29 @@ describe("prompt builders", () => {
     expect(repair).toContain("- V8: the last stop must not have a question.");
     expect(repair).toContain("Previous output:\nPREVIOUS");
     expect(buildRepairPrompt({ previousOutput: "X", issues: [] })).toContain("JSON object was not found");
+
+    const teachBack = buildTeachBackPrompt("TEACH_CONTEXT");
+    expect(teachBack).toContain("reviewing a student's explanation");
+    expect(teachBack).toContain("Evaluate the student's explanation");
+    expect(teachBack).toContain("Context:\nTEACH_CONTEXT");
+    expect(teachBack).not.toContain("{{");
+  });
+});
+
+describe("buildTeachBackContext", () => {
+  it("includes the tour, stop reasons, source excerpts and the student's explanation within budget", () => {
+    const context = buildTeachBackContext({
+      root: FIXTURE_ROOT,
+      tour: fixtureTour(),
+      response: "submitExpense saves the record through saveExpense and createExpense.",
+    });
+    expect(context.length).toBeLessThanOrEqual(TEACH_BACK_CONTEXT_BUDGET);
+    expect(context).toContain("Tour: How an expense is saved");
+    expect(context).toContain("why: saveExpense builds the Expense.");
+    expect(context).toContain("Source excerpts:");
+    expect(context).toContain("export function saveExpense");
+    expect(context).toContain(
+      "Student explanation:\nsubmitExpense saves the record through saveExpense and createExpense.",
+    );
   });
 });

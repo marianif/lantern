@@ -12,7 +12,7 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified) and pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b). Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
@@ -23,6 +23,8 @@ Because implementation is not learned by watching an agent do it. It is learned 
 - **Guide backend and model selection** — choose the agent backend with `Lantern: Select guide backend`: **OpenCode** (default) or **Codex CLI** (native backend, runs with a read-only sandbox). The header shows `Guide: OpenCode · provider · model` or `Guide: Codex · model`. `Lantern: Select guide model` (or the `Guide:` button) lists the models your OpenCode configuration exposes (for example OpenCode Go, Anthropic, OpenAI, Google or local models), grouped by provider, with OpenCode's default as an option; for Codex it asks for a model id (empty = Codex's default).
 - **Ask the guide about the current stop** — answers are grounded in the current stop's code and graph context, rendered as sanitized Markdown, and `path:line` references open the native editor.
 - **Open in file** — jumps to the real file with the stop span selected, keeping the Lantern tab open beside it.
+- **Learning paths** — turn 2–4 proposed flows into a mini-course ordered by real graph reachability (`Start a learning path`); an overview shows completed/active/upcoming steps, lazily generates each step's tour, tracks completion, and lets you `Review`, `Start`/`Continue`, or `Continue path` from the end of a tour.
+- **Explain it back** — at `Tour complete` you write a 2–4 sentence explanation of the flow; the local guide evaluates it against the tour and real code excerpts with a rubric (verdict, what you got right with `path:line` citations, one gap, a follow-up question), shows the Markdown feedback, and persists it per tour. Errors keep your text for `Retry`; `Try again` submits a new version.
 - **Stale detection** — if the graph or the code changed after a tour was generated, a banner offers *Regenerate tour* or *Ignore*.
 - **Local first** — Trail runs locally, the agent backend (OpenCode or Codex) runs locally with your configuration, and tours/progress live in VS Code's extension storage. Nothing is sent to a Lantern service.
 
@@ -82,13 +84,13 @@ The F5 launch task runs `npm run build` first.
 1. Open a repository that has a Trail code map and run **`Lantern: Open guide`**.
 2. Lantern checks the map, then asks the guide for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop.
 3. Before generating, check the backend and model shown in the header (next to `Regenerate`). Click `Change backend` or run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`. The same `Guide:` and `Change backend` controls stay in the tour header, so they are available even when an existing tour reopens directly at its saved stop.
-4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works.
+4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works. Or click `Start a learning path` to walk 2–4 flows in dependency order; open saved paths from `Learning paths` and use `Start`/`Continue`/`Review` per step.
 5. Walk the tour:
    - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
    - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, and the ask composer.
    - **Ask the guide:** press Enter or `Cmd/Ctrl+Enter` to send, `Shift+Enter` for a newline, `Stop` to cancel a pending request. The waiting indicator reads `The guide is thinking…`.
    - **Footer:** `Back` / `Next` (`Finish tour` on the last stop); `Alt+Left` / `Alt+Right` also move between stops when focus is outside an input.
-6. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file`.
+6. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file` (plus `Continue path` when the tour is a path step). Under those actions, `Explain it back` asks for a 2–4 sentence explanation of the flow and replies with rubric feedback citing `path:line` references; use `Try again` to rewrite it.
 
 ### Settings
 
@@ -126,12 +128,12 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 Design documents:
 
 - [PRODUCT.md](PRODUCT.md) — why Lantern exists, who it is for, what v1 does and does not do.
-- [docs/01-flow.md](docs/01-flow.md) — flows F0–F7, tab states, error copy.
-- [docs/02-model.md](docs/02-model.md) — Tour/Stop contract (`agentSession`), validation V1–V12, storage.
+- [docs/01-flow.md](docs/01-flow.md) — flows F0–F9, tab states, error copy.
+- [docs/02-model.md](docs/02-model.md) — Tour/Stop, LearningPath, TeachBackRecord, `agentSession`, validation V1–V12, storage.
 - [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
-- [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts, failure classes.
+- [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M6 work log.
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M10 work log (M7/M8 dropped).
 
 ## Testing
 
@@ -141,9 +143,9 @@ npm test
 npm run build
 ```
 
-The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage and legacy session migration, OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (including ask history fallback), generation repair loops, GuideSession state, SSR rendering of every surface, Markdown sanitization and Shiki highlighting.
+The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage (including learning paths, teach-back records and legacy session migration), OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (ask history + teach-back context), learning path ordering/builder, generation repair loops, GuideSession state (path creation/steps/completion and teach-back evaluation/retry), SSR rendering of every surface (choosing paths, path overview, finish teach-back form/feedback/errors), Markdown sanitization and Shiki highlighting.
 
-`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0007` Findings for the commands and observed results).
+`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0011` Findings for the commands and observed results).
 
 ## Known limitations (MVP)
 
@@ -154,6 +156,8 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - Local models can occasionally produce an invalid draft even after the one repair retry (for example a missing node or a question on the last stop); the validator rejects it and `Retry` or `Choose another flow` starts a fresh attempt. This was observed with Codex on one Trackly flow while another flow succeeded.
 - The OpenCode model picker lists exactly the models `opencode models` reports; Codex models are entered manually.
 - Ask conversations stay in memory for the tab session and are not persisted.
+- Learning paths are ordered deterministically by graph reachability of the proposed flows (not agent-authored); each step's tour is generated lazily, so starting a step costs one tour-generation call.
+- Explain-it-back feedback keeps only the latest successful attempt per tour and cannot be cancelled while evaluating (120 s timeout).
 - No `.vsix` packaging script yet; run from source via the Extension Development Host.
 - Deferred features are listed in [docs/05-build.md](docs/05-build.md).
 
@@ -162,10 +166,10 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - **M5 — Guide model selection** (done): pick any model your OpenCode configuration exposes; provider-neutral guide copy.
 - **M6 — Agent backends** (done, live-verified with Codex): pluggable backend contract, native Codex CLI adapter, generic `agentSession` with migration, backend-aware picker and errors.
 - **M6b — Claude Code and Gemini CLI backends** (pending): same contract once those CLIs are available for real-CLI spikes and verification.
-- **M7 — Flow map**: a compact graph of the tour stops, with prediction questions answered on the map.
-- **M8 — Practice in the real editor**: tasks verified against real graph spans in the native editor.
-- **M9 — Learning paths**: a mini-course that sequences several flows across tours.
-- **M10 — Teach it back**: the student explains the flow in their own words and gets rubric-grounded feedback.
+- **M7 — Flow map** (dropped): removed after review; the tour is walked with `Back`/`Next`, shortcuts and guide-pane links.
+- **M8 — Practice in the real editor** (dropped): removed after review as too trivial.
+- **M9 — Learning paths** (done): 2–4 flows ordered by graph reachability, step progress across tours, lazy tour generation.
+- **M10 — Teach it back** (done): end-of-tour written explanation with rubric feedback, real `path:line` citations, retry and persistence.
 
 ## License
 

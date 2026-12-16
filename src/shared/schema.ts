@@ -91,12 +91,41 @@ export const tourProgressSchema = z.object({
   currentStop: z.number().int(),
   visited: z.array(z.number().int()),
   answers: z.record(z.string(), questionAnswerSchema),
+  completed: z.boolean().optional(),
 });
 export type TourProgress = {
   currentStop: number;
   visited: number[];
   answers: Record<number, QuestionAnswer>;
+  completed?: boolean;
 };
+
+export const learningPathStepSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  goal: z.string(),
+  startNodeId: z.string(),
+  startPath: z.string(),
+  tourId: z.string().optional(),
+});
+export type LearningPathStep = z.infer<typeof learningPathStepSchema>;
+
+export const learningPathSchema = z.object({
+  id: z.string(),
+  repoKey: z.string(),
+  createdAt: z.string(),
+  title: z.string(),
+  goal: z.string(),
+  steps: z.array(learningPathStepSchema).min(2).max(4),
+});
+export type LearningPath = z.infer<typeof learningPathSchema>;
+
+export const teachBackRecordSchema = z.object({
+  response: z.string(),
+  feedback: z.string(),
+  submittedAt: z.string(),
+});
+export type TeachBackRecord = z.infer<typeof teachBackRecordSchema>;
 
 // Untrusted agent drafts: shape only; copy limits and rules V1–V12 live in the validator.
 export const flowProposalDraftSchema = z.object({

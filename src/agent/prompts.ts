@@ -1,6 +1,7 @@
 import proposalsTemplate from "./prompts/proposals.md";
 import tourTemplate from "./prompts/tour.md";
 import askTemplate from "./prompts/ask.md";
+import teachBackTemplate from "./prompts/teachback.md";
 import repairTemplate from "./prompts/repair.md";
 
 function fill(template: string, values: Record<string, string>): string {
@@ -37,6 +38,10 @@ export function buildTourPrompt(input: TourPromptInput): string {
 
 export function buildAskPrompt(context: string): string {
   return fill(askTemplate, { context });
+}
+
+export function buildTeachBackPrompt(context: string): string {
+  return fill(teachBackTemplate, { context });
 }
 
 export interface RepairIssue {

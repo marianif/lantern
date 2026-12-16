@@ -125,7 +125,14 @@ export function debugState(name: string | undefined): UiState | undefined {
     case "proposing":
       return { kind: "proposing" };
     case "choosing":
-      return { kind: "choosing", flows: SAMPLE_FLOWS, recentTours: [], guideModel: "", guideBackend: "opencode" };
+      return {
+        kind: "choosing",
+        flows: SAMPLE_FLOWS,
+        recentTours: [],
+        paths: [],
+        guideModel: "",
+        guideBackend: "opencode",
+      };
     case "generating":
       return { kind: "generating", flowTitle: "Save an expense" };
     case "error-trail-missing":

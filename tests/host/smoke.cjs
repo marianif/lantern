@@ -75,6 +75,11 @@ exports.run = async function () {
       guideModel: state.guideModel,
       guideBackend: state.guideBackend,
     }));
+    if (state.finished) {
+      await api.dispatchMessage(key, { type: "start-over" });
+      state = api.getStates()[key];
+      assert.strictEqual(state.kind, "touring");
+    }
     assert.ok(state.code && state.code.lines.length > 0, "expected code lines for the current stop");
     assert.ok(Array.isArray(state.neighbors.incoming) && Array.isArray(state.neighbors.outgoing), "expected neighbor lists");
     assert.strictEqual(state.stale, false, "expected a fresh tour not to be stale");
@@ -195,6 +200,29 @@ exports.run = async function () {
     state = api.getStates()[key];
     assert.strictEqual(state.finished, true, "expected Finish tour to complete the tour");
     console.log("LANTERN_FINISH_OK");
+
+    // Explain it back with the real agent at TourComplete (M10)
+    if (process.env.LANTERN_SMOKE_TEACH_BACK !== "0") {
+      const teachStart = Date.now();
+      const explanation = "The tour opens the SQLite database once, migrates the schema, and hydrates the repository snapshot from all tables through the mappers into Redux state.";
+      await api.dispatchMessage(key, { type: "teach-back", response: explanation });
+      const withTeach = api.getStates()[key];
+      const block = withTeach.teachBack;
+      console.log("LANTERN_TEACH_BACK_RESULT=" + JSON.stringify({
+        elapsedMs: Date.now() - teachStart,
+        evaluating: block && block.evaluating,
+        error: block && block.error,
+        errorDetail: block && block.errorDetail,
+        feedback: block && (block.feedback || "").slice(0, 240),
+      }));
+      assert.strictEqual(withTeach.kind, "touring");
+      assert.strictEqual(withTeach.finished, true);
+      assert.ok(block && block.response === explanation, "expected the teach-back response to be stored");
+      assert.strictEqual(block.evaluating, false, "expected teach-back evaluating to clear");
+      assert.ok(block.feedback && block.feedback.length > 0, "expected teach-back feedback; got " + JSON.stringify(block));
+      console.log("LANTERN_TEACH_BACK_OK");
+    }
+
     await api.dispatchMessage(key, { type: "start-over" });
     state = api.getStates()[key];
     assert.strictEqual(state.finished, false);
@@ -202,6 +230,23 @@ exports.run = async function () {
     assert.deepStrictEqual(state.visited, []);
     console.log("LANTERN_START_OVER_OK");
     console.log("LANTERN_SMOKE_TOUR_OK");
+
+    // Learning path from the cached proposals (M9)
+    await api.dispatchMessage(key, { type: "action", action: "choose-another-flow" });
+    const choosingStates = await waitForState(api, (s) => s.kind === "choosing" || s.kind === "error", 30000);
+    const choosing = choosingStates[key];
+    assert.strictEqual(choosing.kind, "choosing", "expected choosing for learning path; got " + JSON.stringify(choosing));
+    assert.ok(Array.isArray(choosing.paths), "expected choosing.paths");
+    await api.dispatchMessage(key, { type: "create-path" });
+    const pathStates = await waitForState(api, (s) => s.kind === "path" || s.kind === "error", 10000);
+    const pathState = pathStates[key];
+    assert.strictEqual(pathState.kind, "path", "expected path state; got " + JSON.stringify(pathState));
+    assert.ok(pathState.steps.length >= 2 && pathState.steps.length <= 4, "expected a 2-4 step path; got " + pathState.steps.length);
+    assert.strictEqual(pathState.steps[0].status, "active");
+    console.log("LANTERN_PATH_OK=" + JSON.stringify({
+      title: pathState.title,
+      steps: pathState.steps.map((step) => ({ index: step.index, title: step.title, status: step.status })),
+    }));
   } else {
     const states = await waitForState(api, (s) => s.kind === "proposing" || s.kind === "error" || s.kind === "choosing" || s.kind === "touring");
     console.log("LANTERN_STATES=" + JSON.stringify(states));

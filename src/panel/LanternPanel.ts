@@ -227,6 +227,21 @@ export class LanternPanel {
       await this.session.regenerate();
       return;
     }
+    if (message.type === "create-path") {
+      this.output.appendLine("[create-path]");
+      await this.session.createLearningPath();
+      return;
+    }
+    if (message.type === "open-path") {
+      this.output.appendLine(`[open-path] ${message.pathId}`);
+      await this.session.openPath(message.pathId);
+      return;
+    }
+    if (message.type === "start-path-step") {
+      this.output.appendLine(`[start-path-step] ${message.pathId} step=${message.stepIndex}`);
+      await this.session.startPathStep(message.pathId, message.stepIndex);
+      return;
+    }
     if (message.type === "resume-tour") {
       this.output.appendLine(`[resume-tour] ${message.tourId}`);
       await this.session.resumeTour(message.tourId);
@@ -254,6 +269,11 @@ export class LanternPanel {
     }
     if (message.type === "continue-question") {
       await this.session.continueAfterQuestion();
+      return;
+    }
+    if (message.type === "teach-back") {
+      this.output.appendLine(`[teach-back] ${message.response.slice(0, 100)}`);
+      await this.session.submitTeachBack(message.response);
       return;
     }
     if (message.type === "start-over") {

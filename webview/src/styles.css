@@ -242,6 +242,126 @@ body {
   padding-bottom: 40px;
 }
 
+.path-state {
+  display: flex;
+  justify-content: center;
+  padding: 32px 20px 48px;
+  overflow-y: auto;
+}
+
+.path-inner {
+  width: 100%;
+  max-width: 760px;
+}
+
+.path-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.path-kicker {
+  margin: 0 0 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.path-complete {
+  margin: 0 0 14px;
+  color: var(--vscode-testing-iconPassed, var(--vscode-focusBorder));
+  font-weight: 600;
+}
+
+.path-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.path-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+}
+
+.path-step.completed {
+  background: var(--vscode-sideBar-background);
+}
+
+.path-step.active {
+  border-color: var(--vscode-focusBorder);
+}
+
+.path-step-number {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--vscode-descriptionForeground);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.path-step.completed .path-step-number {
+  border-color: var(--vscode-descriptionForeground);
+  background: var(--vscode-descriptionForeground);
+  color: var(--vscode-editor-background);
+}
+
+.path-step.active .path-step-number {
+  border-color: var(--vscode-focusBorder);
+  color: var(--vscode-foreground);
+  font-weight: 600;
+}
+
+.path-step-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.path-step-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.path-step-goal {
+  margin: 2px 0 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.path-step-meta {
+  margin: 4px 0 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+
+.path-create-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.paths-section {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
 .choosing-inner {
   width: 100%;
   max-width: 720px;
@@ -908,6 +1028,104 @@ body {
   justify-content: center;
   gap: 8px;
   margin-top: 12px;
+}
+
+.tour-complete-path {
+  margin: 4px 0 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.teach-back {
+  width: 100%;
+  max-width: 640px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--vscode-panel-border);
+  text-align: left;
+}
+
+.teach-back-heading {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.teach-back-note {
+  margin: 0 0 10px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.teach-back-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.teach-back-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.teach-back-input:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.teach-back-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.teach-back-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.teach-back-response-label {
+  margin: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.teach-back-response {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--vscode-panel-border);
+  color: var(--vscode-foreground);
+  white-space: pre-wrap;
+}
+
+.teach-back-feedback {
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: var(--vscode-sideBar-background);
+}
+
+.teach-back-feedback p {
+  margin: 0 0 8px;
+}
+
+.teach-back-feedback p:last-child {
+  margin-bottom: 0;
+}
+
+.teach-back .ghost-button {
+  align-self: flex-start;
 }
 
 .sr-only {

@@ -76,6 +76,31 @@ interface TourProgress {
   visited: number[];           // stop orders, ascending, unique
   answers: Record<number, { chosenIndex: number; correct: boolean; skipped?: boolean }>;
   // key = stop order of the question (the stop before the transition)
+  completed?: boolean;         // true after Finish tour; cleared by Start over
+}
+
+interface LearningPathStep {
+  id: string;                  // flow id
+  title: string;
+  goal: string;
+  startNodeId: NodeId;
+  startPath: string;           // derived from the graph
+  tourId?: string;             // set lazily when the step is started
+}
+
+interface LearningPath {
+  id: string;                  // uuid
+  repoKey: string;
+  createdAt: string;
+  title: string;               // "Main flows of this repository"
+  goal: string;                // "Walk {n} real flows in dependency order, then explain the system back in your own words."
+  steps: LearningPathStep[];   // 2–4, ordered by graph reachability
+}
+
+interface TeachBackRecord {
+  response: string;            // the student's explanation
+  feedback: string;            // guide Markdown (sanitized on render)
+  submittedAt: string;
 }
 ```
 
@@ -166,11 +191,14 @@ lantern/
     progress.json           # Record<tourId, TourProgress>
     current.json            # { "currentTourId": string | null }
     tours/<tourId>.json     # Tour
+    learningPaths/<id>.json # LearningPath (2–4 steps, createdAt newest first in lists)
+    teachBacks/<tourId>.json # TeachBackRecord (latest successful explanation)
 ```
 
 - `repoKey` = first 16 hex chars of sha256 of the realpath of the repo root.
 - A tour is saved once, right after validation, then updated only for `agentSession` (generation or ask) — stops and prose never change after save. Loading a legacy tour with `openCodeSessionId` migrates it in memory to `agentSession: { backend: "opencode", sessionId }`; the next save writes only the generic field.
-- `progress.json` is written after every stop/question/answer change.
+- `progress.json` is written after every stop/question/answer change and on `Finish tour` (`completed: true`); malformed entries are skipped on load.
+- `tours/<tourId>.json` is also updated when the agent session id is first learned or changes (ask, teach back); `learningPaths/<id>.json` is written when created and when a step's `tourId` is set; `teachBacks/<tourId>.json` is written only after a successful evaluation.
 - Deleting `repos/<repoKey>/` resets the repo's Lantern state; no UI for it in the MVP.
 - `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Regenerate` bypasses the cache.
 - Current tour per repo lives in `current.json`; cleared or replaced when a new tour is generated, set to null only if the tour no longer exists.

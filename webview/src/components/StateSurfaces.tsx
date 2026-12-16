@@ -1,5 +1,11 @@
 import { useState } from "react";
-import type { ErrorAction, ErrorState, UiState } from "../../../src/shared/messages";
+import type {
+  ErrorAction,
+  ErrorState,
+  LearningPathSummary,
+  PathState,
+  UiState,
+} from "../../../src/shared/messages";
 import type { AgentBackendId } from "../../../src/shared/backend";
 import { GuideModelButton } from "./GuideModelButton";
 import { TouringSurface, type TouringHandlers } from "./TouringSurface";
@@ -9,6 +15,9 @@ export interface StateHandlers extends TouringHandlers {
   onGenerateGoal: (goal: string) => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
+  onCreatePath: () => void;
+  onOpenPath: (pathId: string) => void;
+  onStartPathStep: (pathId: string, stepIndex: number) => void;
 }
 
 export function CheckingSurface() {
@@ -57,23 +66,29 @@ export function ProposingSurface() {
 export function ChoosingSurface({
   flows,
   recentTours,
+  paths,
   guideModel,
   guideBackend,
   onChooseFlow,
   onGenerateGoal,
   onRegenerate,
   onResumeTour,
+  onCreatePath,
+  onOpenPath,
   onChangeModel,
   onChangeBackend,
 }: {
   flows: Array<{ id: string; title: string; goal: string; startPath: string }>;
   recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
+  paths: LearningPathSummary[];
   guideModel: string;
   guideBackend: AgentBackendId;
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
+  onCreatePath: () => void;
+  onOpenPath: (pathId: string) => void;
   onChangeModel: () => void;
   onChangeBackend: () => void;
 }) {
@@ -103,6 +118,38 @@ export function ChoosingSurface({
             </button>
           ))}
         </div>
+        {flows.length >= 2 ? (
+          <div className="path-create-row">
+            <button type="button" className="action-button secondary" onClick={onCreatePath}>
+              Start a learning path
+            </button>
+            <span className="muted">
+              Walk {Math.min(4, flows.length)} flows in order, then explain them back.
+            </span>
+          </div>
+        ) : null}
+        {paths.length > 0 ? (
+          <section className="paths-section" aria-labelledby="lantern-paths-heading">
+            <h2 id="lantern-paths-heading" className="resume-heading">
+              Learning paths
+            </h2>
+            <ul className="resume-list">
+              {paths.map((path) => (
+                <li key={path.id} className="resume-row">
+                  <div className="resume-text">
+                    <p className="resume-title">{path.title}</p>
+                    <p className="resume-meta">
+                      {path.completedSteps} of {path.stepCount} steps done · {path.goal}
+                    </p>
+                  </div>
+                  <button type="button" className="action-button secondary" onClick={() => onOpenPath(path.id)}>
+                    Open path
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         <form
           className="goal-form"
           onSubmit={(event) => {
@@ -149,6 +196,75 @@ export function ChoosingSurface({
             </ul>
           </section>
         ) : null}
+      </div>
+    </main>
+  );
+}
+
+export function PathSurface({
+  state,
+  onAction,
+  onStartPathStep,
+}: {
+  state: PathState;
+  onAction: (action: ErrorAction) => void;
+  onStartPathStep: (pathId: string, stepIndex: number) => void;
+}) {
+  return (
+    <main className="lantern-state path-state">
+      <div className="path-inner">
+        <div className="path-header">
+          <div>
+            <p className="path-kicker">Learning path</p>
+            <h1 className="surface-heading">{state.title}</h1>
+            <p className="surface-subtitle">{state.goal}</p>
+          </div>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => onAction({ id: "choose-another-flow", label: "Back to flows" })}
+          >
+            Back to flows
+          </button>
+        </div>
+        {state.completed ? (
+          <p className="path-complete" role="status">
+            <span aria-hidden="true">✓</span> Learning path complete
+          </p>
+        ) : null}
+        <ol className="path-steps">
+          {state.steps.map((step) => (
+            <li key={step.index} className={`path-step ${step.status}`}>
+              <span className="path-step-number" aria-hidden="true">
+                {step.status === "completed" ? "✓" : step.index + 1}
+              </span>
+              <div className="path-step-text">
+                <p className="path-step-title">{step.title}</p>
+                <p className="path-step-goal">{step.goal}</p>
+                <p className="path-step-meta">
+                  {step.status === "completed" ? "Completed" : step.status === "active" ? "Next up" : "Upcoming"}
+                </p>
+              </div>
+              {step.status === "completed" ? (
+                <button
+                  type="button"
+                  className="action-button secondary"
+                  onClick={() => onStartPathStep(state.pathId, step.index)}
+                >
+                  Review
+                </button>
+              ) : step.status === "active" ? (
+                <button
+                  type="button"
+                  className="action-button primary"
+                  onClick={() => onStartPathStep(state.pathId, step.index)}
+                >
+                  {step.hasTour ? "Continue" : "Start"}
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ol>
       </div>
     </main>
   );
@@ -213,16 +329,21 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
         <ChoosingSurface
           flows={state.flows}
           recentTours={state.recentTours}
+          paths={state.paths}
           guideModel={state.guideModel}
           guideBackend={state.guideBackend}
           onChooseFlow={handlers.onChooseFlow}
           onGenerateGoal={handlers.onGenerateGoal}
           onRegenerate={handlers.onRegenerate}
           onResumeTour={handlers.onResumeTour}
+          onCreatePath={handlers.onCreatePath}
+          onOpenPath={handlers.onOpenPath}
           onChangeModel={() => handlers.onAction({ id: "select-model", label: "Change model" })}
           onChangeBackend={() => handlers.onAction({ id: "select-backend", label: "Change backend" })}
         />
       );
+    case "path":
+      return <PathSurface state={state} onAction={handlers.onAction} onStartPathStep={handlers.onStartPathStep} />;
     case "generating":
       return <GeneratingSurface flowTitle={state.flowTitle} onAction={handlers.onAction} />;
     case "touring":

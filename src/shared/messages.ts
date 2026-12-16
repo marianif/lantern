@@ -50,12 +50,55 @@ export interface RecentTourSummary {
   stopCount: number;
 }
 
+export interface LearningPathSummary {
+  id: string;
+  title: string;
+  goal: string;
+  completedSteps: number;
+  stepCount: number;
+}
+
 export interface ChoosingState {
   kind: "choosing";
   flows: FlowProposal[];
   recentTours: RecentTourSummary[];
+  paths: LearningPathSummary[];
   guideModel: string;
   guideBackend: AgentBackendId;
+}
+
+export interface PathStepView {
+  index: number;
+  title: string;
+  goal: string;
+  status: "completed" | "active" | "upcoming";
+  hasTour: boolean;
+}
+
+export interface PathState {
+  kind: "path";
+  pathId: string;
+  title: string;
+  goal: string;
+  steps: PathStepView[];
+  completed: boolean;
+  activeStepIndex: number;
+}
+
+export interface LearningPathContext {
+  pathId: string;
+  title: string;
+  stepIndex: number;
+  stepCount: number;
+}
+
+export interface TeachBackBlock {
+  response: string;
+  feedback?: string;
+  submittedAt?: string;
+  evaluating: boolean;
+  error?: string;
+  errorDetail?: string;
 }
 
 export interface GeneratingState {
@@ -122,6 +165,8 @@ export interface TouringState {
   stale: boolean;
   guideModel: string;
   guideBackend: AgentBackendId;
+  learningPath: LearningPathContext | null;
+  teachBack: TeachBackBlock | null;
 }
 
 export type UiState =
@@ -130,6 +175,7 @@ export type UiState =
   | { kind: "proposing" }
   | ChoosingState
   | GeneratingState
+  | PathState
   | TouringState
   | ErrorState;
 
@@ -141,6 +187,9 @@ export type WebviewToHostMessage =
   | { type: "choose-flow"; flowId: string }
   | { type: "generate-goal"; goal: string }
   | { type: "regenerate" }
+  | { type: "create-path" }
+  | { type: "open-path"; pathId: string }
+  | { type: "start-path-step"; pathId: string; stepIndex: number }
   | { type: "resume-tour"; tourId: string }
   | { type: "select-stop"; stopIndex: number }
   | { type: "back" }
@@ -148,6 +197,7 @@ export type WebviewToHostMessage =
   | { type: "answer-question"; optionIndex: number }
   | { type: "skip-question" }
   | { type: "continue-question" }
+  | { type: "teach-back"; response: string }
   | { type: "start-over" }
   | { type: "ask"; question: string }
   | { type: "stop-ask" }

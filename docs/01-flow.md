@@ -22,8 +22,9 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `checking`: resolve the repo root, run `trail status`, load the graph.
 - `indexing`: the student asked to run `trail build`; on success back to `checking`.
 - `proposing`: build the graph context and call the agent for flow proposals.
-- `choosing`: show proposals, free-text goal and recent tours.
+- `choosing`: show proposals, learning paths, free-text goal and recent tours.
 - `generating`: the agent plans a tour for the chosen flow or goal; validation and enrichment.
+- `path`: learning path overview (ordered flows, completion from tour progress).
 - `touring`: code pane + guide pane (no timeline; navigation via `Back`/`Next` and the guide-pane links).
 - `asking`: an ask is waiting for its answer in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
 - `error`: a recoverable surface with one primary action (see Errors).
@@ -93,11 +94,13 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 
 ## F5 — Finish
 
-`Tour complete` with tour title and stop count; actions:
+`Tour complete` with tour title, stop count and, when the tour is a step of a learning path, a line `Learning path · Step {i} of {n}: {title}` plus `Continue path`. Actions:
 
-- `Start over` → stop 0, same tour; `currentStop` reset to 0, `visited` and `answers` cleared so the student can replay.
+- `Start over` → stop 0, same tour; `currentStop` reset to 0, `visited`, `answers` and `completed` cleared so the student can replay.
+- `Continue path` → F8 path overview for that path (when present).
 - `Choose another flow` → F1.
 - `Open last file` → native editor at the last stop span.
+- **Explain it back** (F9) appears inside the finish surface.
 
 ## F6 — Reopen, staleness, changes
 
@@ -124,6 +127,26 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 4. For a backend without a model catalog (Codex), an input box asks for a model id (`Enter a model id for Codex, or leave empty for its default.`); empty uses the backend's configured default.
 5. The selection writes the backend's model setting (`lantern.opencodeModel` or `lantern.codexModel`) in the user (Global) settings; a workspace override triggers the same warning pattern. The header always shows the effective backend and model.
 6. Open panels refresh their indicator through the configuration change. The selected backend and model apply to subsequent agent runs (proposals, tours, ask); an already running request keeps its backend/model. Existing tours keep their stored `agentSession`; a session is resumed only on the same backend.
+
+## F8 — Learning path
+
+1. In `choosing`, when at least two flows are available, `Start a learning path` appears with the hint `Walk {n} flows in order, then explain them back.` (`n = min(4, flows.length)`). Existing paths are listed under `Learning paths` with title, `{completed} of {n} steps done` and `Open path`.
+2. Creating a path orders the proposed flows by graph reachability between their start nodes (outgoing `calls`/`references` BFS, stable Kahn by proposal order; mutual pairs keep proposal order), takes 2–4 flows, and persists a `LearningPath` with title `Main flows of this repository` and goal `Walk {n} real flows in dependency order, then explain the system back in your own words.` No agent call is made.
+3. The path overview (`path` state) shows each step with status:
+   - `completed` — the step's tour exists and its `TourProgress.completed` is true; action `Review`;
+   - `active` — first non-completed step; action `Start` when no tour exists, `Continue` when the step's tour was already generated;
+   - `upcoming` — later steps, no action.
+   When every step is completed the overview shows `Learning path complete`. `Back to flows` returns to `choosing` (cached proposals when available).
+4. `Start`/`Continue` generates the step's tour lazily from the stored flow (`generateTour`), records `steps[i].tourId`, saves the path and enters `touring` with `learningPath` context (`pathId`, `title`, `stepIndex`, `stepCount`). `Review` resumes the existing tour at its saved state (a completed tour opens directly at `Tour complete`).
+5. Completion is derived from tour progress: walking a step to its last stop and pressing `Finish tour` saves `completed: true`; `Start over` clears it. Reopening the path reflects the new status.
+
+## F9 — Explain it back
+
+1. In the finish surface (F5), the student sees `Explain it back`, the note `In 2–3 sentences: what does this flow do, in what order, and why does each step matter?`, a textarea with placeholder `Write how this flow works in your own words…` and `Submit explanation` (disabled while empty).
+2. Submitting persists nothing until evaluation finishes: the block shows the submitted response and `The guide is reading your explanation…`. The request goes to the active agent backend with the tour title/goal, every stop (title, symbol/kind, path:span, relation, jump note, why), real source excerpts within a 14k-char context budget and the student's explanation (capped at 4,000 chars). It continues the tour's agent session when its backend matches and supports sessions, and uses `TEACH_BACK_TIMEOUT_MS = 120 s`.
+3. On success the response is stored in `teachBacks/<tourId>.json` with the generated Markdown feedback and `submittedAt`; the block renders sanitized Markdown with clickable `path:line` references and `Try again` (opens the form prefilled to submit a new version, overwriting the record).
+4. On timeout/missing backend/agent error, an inline error appears with the response preserved and `Retry`; the last successful record is not overwritten. A second submission while evaluating is ignored.
+5. The feedback is restored when the tour is reopened (a completed tour opens at `Tour complete`). `Start over` leaves the stored record in place but hides the block until the tour is finished again.
 
 ## Errors
 

@@ -11,6 +11,9 @@ const handlers = {
   onGenerateGoal: () => {},
   onRegenerate: () => {},
   onResumeTour: () => {},
+  onCreatePath: () => {},
+  onOpenPath: () => {},
+  onStartPathStep: () => {},
   onSelectStop: () => {},
   onBack: () => {},
   onNext: () => {},
@@ -18,6 +21,7 @@ const handlers = {
   onSkipQuestion: () => {},
   onContinueQuestion: () => {},
   onStartOver: () => {},
+  onTeachBack: () => {},
   onAsk: () => {},
   onStopAsk: () => {},
   onOpenInFile: () => {},
@@ -108,6 +112,8 @@ function makeTouring(overrides: Partial<TouringState> = {}): TouringState {
     stale: false,
     guideModel: "opencode-go/deepseek-v4.1-flash",
     guideBackend: "opencode",
+    learningPath: null,
+    teachBack: null,
     ...overrides,
   };
 }
@@ -166,6 +172,7 @@ describe("StateView surfaces (from host messages)", () => {
         { id: "f2", title: "Report an expense", goal: "Format a row for display.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
       ],
       recentTours: [{ id: "t1", title: "How an expense is saved", currentStop: 1, stopCount: 4 }],
+      paths: [],
       guideModel: "opencode-go/deepseek-v4.1-flash",
       guideBackend: "opencode",
     };
@@ -189,7 +196,7 @@ describe("StateView surfaces (from host messages)", () => {
   });
 
   it("omits Resume when there are no recent tours and shows the default model label", () => {
-    const html = render({ kind: "choosing", flows: [], recentTours: [], guideModel: "", guideBackend: "opencode" });
+    const html = render({ kind: "choosing", flows: [], recentTours: [], paths: [], guideModel: "", guideBackend: "opencode" });
     expect(html).toContain("Choose a path");
     expect(html).toContain("Guide: OpenCode · default model");
     expect(html).not.toContain(">Resume</h2>");
@@ -200,6 +207,7 @@ describe("StateView surfaces (from host messages)", () => {
       kind: "choosing",
       flows: [],
       recentTours: [],
+      paths: [],
       guideModel: "",
       guideBackend: "codex",
     });
@@ -394,5 +402,153 @@ describe("TouringSurface M4", () => {
     const html = render(makeTouring({ code: null }));
     expect(html).toContain("Code unavailable.");
     expect(html).toContain(">Open in file</button>");
+  });
+});
+
+describe("StateView M9/M10 — learning paths and teach back", () => {
+  it("offers Start a learning path when there are flows and lists saved paths", () => {
+    const createHtml = render({
+      kind: "choosing",
+      flows: [
+        { id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
+        { id: "f2", title: "Report an expense", goal: "Format a row.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
+      ],
+      recentTours: [],
+      paths: [],
+      guideModel: "",
+      guideBackend: "opencode",
+    });
+    expect(createHtml).toContain(">Start a learning path</button>");
+    expect(createHtml).toContain("Walk 2 flows in order, then explain them back.");
+    expect(createHtml).not.toContain(">Learning paths</h2>");
+
+    const pathsHtml = render({
+      kind: "choosing",
+      flows: [],
+      recentTours: [],
+      paths: [
+        {
+          id: "p1",
+          title: "Main flows of this repository",
+          goal: "Walk 2 real flows in dependency order, then explain the system back in your own words.",
+          completedSteps: 1,
+          stepCount: 2,
+        },
+      ],
+      guideModel: "",
+      guideBackend: "opencode",
+    });
+    expect(pathsHtml).toContain(">Learning paths</h2>");
+    expect(pathsHtml).toContain("Main flows of this repository");
+    expect(pathsHtml).toContain("1 of 2 steps done");
+    expect(pathsHtml).toContain(">Open path</button>");
+    expect(pathsHtml).not.toContain(">Start a learning path</button>");
+  });
+
+  it("renders the learning path overview with step statuses and actions", () => {
+    const state: UiState = {
+      kind: "path",
+      pathId: "p1",
+      title: "Main flows of this repository",
+      goal: "Walk 3 real flows in dependency order, then explain the system back in your own words.",
+      steps: [
+        { index: 0, title: "Save an expense", goal: "From submit to the model.", status: "completed", hasTour: true },
+        { index: 1, title: "Report an expense", goal: "Format a row for display.", status: "active", hasTour: false },
+        { index: 2, title: "The Expense model", goal: "Where the shape is declared.", status: "upcoming", hasTour: false },
+      ],
+      completed: false,
+      activeStepIndex: 1,
+    };
+    const html = render(state);
+    expect(html).toContain("Learning path");
+    expect(html).toContain("Main flows of this repository");
+    expect(html).toContain(">Back to flows</button>");
+    expect(html).toContain("Completed");
+    expect(html).toContain("Next up");
+    expect(html).toContain("Upcoming");
+    expect(html).toContain(">Review</button>");
+    expect(html).toContain(">Start</button>");
+    expect(html).not.toContain(">Continue</button>");
+    expect(html).not.toContain("Learning path complete");
+
+    const completed = render({
+      ...state,
+      completed: true,
+      activeStepIndex: 3,
+      steps: state.steps.map((step) => ({ ...step, status: "completed" as const, hasTour: true })),
+    });
+    expect(completed).toContain("Learning path complete");
+    expect(completed).not.toContain(">Start</button>");
+    expect((completed.match(/>Review<\/button>/g) ?? []).length).toBe(3);
+  });
+
+  it("renders Continue path on TourComplete only when the tour belongs to a path", () => {
+    const withoutPath = render(makeTouring({ finished: true, currentStop: 2 }));
+    expect(withoutPath).not.toContain(">Continue path</button>");
+    expect(withoutPath).not.toContain("Learning path · Step");
+
+    const withPath = render(
+      makeTouring({
+        finished: true,
+        currentStop: 2,
+        learningPath: { pathId: "p1", title: "Main flows of this repository", stepIndex: 1, stepCount: 3 },
+      }),
+    );
+    expect(withPath).toContain("Learning path · Step 2 of 3: Main flows of this repository");
+    expect(withPath).toContain(">Continue path</button>");
+  });
+
+  it("renders the explain-it-back form, evaluating, error retry and sanitized feedback", () => {
+    const base = render(makeTouring({ finished: true, currentStop: 2 }));
+    expect(base).toContain("Explain it back");
+    expect(base).toContain("In 2–3 sentences: what does this flow do, in what order, and why does each step matter?");
+    expect(base).toContain('placeholder="Write how this flow works in your own words…"');
+    expect(base).toContain(">Submit explanation</button>");
+
+    const evaluating = render(
+      makeTouring({
+        finished: true,
+        currentStop: 2,
+        teachBack: { response: "submitExpense calls saveExpense.", evaluating: true },
+      }),
+    );
+    expect(evaluating).toContain("submitExpense calls saveExpense.");
+    expect(evaluating).toContain("The guide is reading your explanation…");
+    expect(evaluating).not.toContain(">Submit explanation</button>");
+
+    const errored = render(
+      makeTouring({
+        finished: true,
+        currentStop: 2,
+        teachBack: {
+          response: "submitExpense calls saveExpense.",
+          evaluating: false,
+          error: "The guide is not responding.",
+          errorDetail: "timeout",
+        },
+      }),
+    );
+    expect(errored).toContain("The guide is not responding.");
+    expect(errored).toContain("timeout");
+    expect(errored).toContain(">Retry</button>");
+
+    const feedback = render(
+      makeTouring({
+        finished: true,
+        currentStop: 2,
+        teachBack: {
+          response: "submitExpense calls saveExpense.",
+          feedback: "**Strong**\n\nYou traced the call. Check src/store.ts:3-5 for the model. <script>x</script>",
+          submittedAt: "2026-12-16T10:00:00.000Z",
+          evaluating: false,
+        },
+      }),
+    );
+    expect(feedback).toContain("Your explanation");
+    expect(feedback).toContain("<strong>Strong</strong>");
+    expect(feedback).toContain('class="lantern-code-ref" data-path="src/store.ts" data-line="3" data-end-line="5"');
+    expect(feedback).not.toContain("<script>x</script>");
+    expect(feedback).toContain(">Try again</button>");
+    expect(feedback).not.toContain(">Submit explanation</button>");
   });
 });

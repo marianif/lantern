@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LanternStore } from "../src/storage/store";
 import { repoKeyFor } from "../src/storage/paths";
-import type { ProposalSet, Tour, TourProgress } from "../src/shared/schema";
+import type { LearningPath, ProposalSet, Tour, TourProgress } from "../src/shared/schema";
 import { loadFixtureGraph } from "./helpers";
 
 const tempDirs: string[] = [];
@@ -199,5 +199,36 @@ describe("LanternStore", () => {
     };
     store.saveTour(codexTour);
     expect(store.loadTour("codex-tour")?.agentSession).toEqual({ backend: "codex", sessionId: "thr_1" });
+  });
+
+  it("saves, lists and loads learning paths and teach-back records", () => {
+    const base = tempDir("lantern-paths-");
+    const root = tempDir("lantern-repo-");
+    const store = LanternStore.forRepo(base, root);
+    const path: LearningPath = {
+      id: "path-old",
+      repoKey: store.repoKey,
+      createdAt: "2026-12-15T12:00:00.000Z",
+      title: "Main flows of this repository",
+      goal: "Walk 2 real flows in dependency order, then explain the system back in your own words.",
+      steps: [
+        { id: "a", title: "Entry", goal: "Start.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
+        { id: "b", title: "Save", goal: "Save.", startNodeId: "src/store.ts#saveExpense", startPath: "src/store.ts" },
+      ],
+    };
+    const newer: LearningPath = { ...path, id: "path-new", createdAt: "2026-12-16T12:00:00.000Z", steps: [{ ...path.steps[0], tourId: "tour-1" }, path.steps[1]] };
+    store.saveLearningPath(path);
+    store.saveLearningPath(newer);
+    expect(store.loadLearningPath("path-old")).toEqual(path);
+    expect(store.loadLearningPath("missing")).toBeNull();
+    expect(store.listLearningPaths().map((item) => item.id)).toEqual(["path-new", "path-old"]);
+
+    store.saveTeachBack("tour-1", { response: "It saves.", feedback: "**Strong**", submittedAt: "2026-12-16T12:00:00.000Z" });
+    expect(store.loadTeachBack("tour-1")).toEqual({
+      response: "It saves.",
+      feedback: "**Strong**",
+      submittedAt: "2026-12-16T12:00:00.000Z",
+    });
+    expect(store.loadTeachBack("missing")).toBeNull();
   });
 });

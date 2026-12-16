@@ -11,7 +11,7 @@ import {
   type AgentRunRequest,
   type AgentRunner,
 } from "../src/agent/agent";
-import { ASK_TIMEOUT_MS } from "../src/agent/config";
+import { ASK_TIMEOUT_MS, TEACH_BACK_TIMEOUT_MS } from "../src/agent/config";
 import { LanternStore } from "../src/storage/store";
 import { FIXTURE_ROOT, loadFixtureGraph } from "./helpers";
 
@@ -534,5 +534,184 @@ describe("GuideSession M6 — agent backends and sessions", () => {
       text: "The guide is not installed or not on PATH.",
       question: "Anyone there?",
     });
+  });
+});
+
+async function finishCurrentTour(guide: GuideSession): Promise<void> {
+  for (let i = 0; i < 12; i++) {
+    const state = guide.getState();
+    if (state.kind !== "touring") throw new Error(`expected touring, got ${state.kind}`);
+    if (state.finished) return;
+    if (state.question && !state.question.answered) {
+      await guide.answerQuestion(state.question.correctIndex);
+      await guide.continueAfterQuestion();
+    } else {
+      await guide.next();
+    }
+  }
+  throw new Error("tour did not finish");
+}
+
+describe("GuideSession M9 — learning paths", () => {
+  it("creates a persisted 2–4 step path from the proposed flows in dependency order", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }]);
+    const { guide } = makeSession(agent, store);
+    await guide.start();
+    expect(guide.getState().kind).toBe("choosing");
+    const choosing = guide.getState();
+    if (choosing.kind !== "choosing") throw new Error("expected choosing");
+    expect(choosing.paths).toEqual([]);
+
+    await guide.createLearningPath();
+    const pathState = guide.getState();
+    if (pathState.kind !== "path") throw new Error("expected path state");
+    expect(pathState.title).toBe("Main flows of this repository");
+    expect(pathState.steps).toHaveLength(3);
+    expect(pathState.steps.map((step) => step.title)).toEqual([
+      "Save an expense",
+      "Report an expense",
+      "The Expense model",
+    ]);
+    expect(pathState.steps.map((step) => step.status)).toEqual(["active", "upcoming", "upcoming"]);
+    expect(pathState).toMatchObject({ completed: false, activeStepIndex: 0 });
+    expect(store.listLearningPaths().map((item) => item.id)).toEqual([pathState.pathId]);
+  });
+
+  it("starts a path step lazily, records completion, advances the active step and resumes completed steps", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }, { text: tourJson() }, { text: tourJson() }]);
+    const { guide } = makeSession(agent, store);
+    await guide.start();
+    await guide.createLearningPath();
+    const pathState = guide.getState();
+    if (pathState.kind !== "path") throw new Error("expected path state");
+
+    await guide.startPathStep(pathState.pathId, 0);
+    const touring = guide.getState();
+    if (touring.kind !== "touring") throw new Error("expected touring");
+    expect(touring.learningPath).toEqual({
+      pathId: pathState.pathId,
+      title: "Main flows of this repository",
+      stepIndex: 0,
+      stepCount: 3,
+    });
+    const stepTourId = store.loadLearningPath(pathState.pathId)?.steps[0]?.tourId;
+    expect(stepTourId).toBe(touring.tour.id);
+    expect(agent.calls).toHaveLength(2);
+
+    await finishCurrentTour(guide);
+    expect(store.loadTourProgress(stepTourId as string)?.completed).toBe(true);
+
+    await guide.openPath(pathState.pathId);
+    const afterFirst = guide.getState();
+    if (afterFirst.kind !== "path") throw new Error("expected path state");
+    expect(afterFirst.steps.map((step) => step.status)).toEqual(["completed", "active", "upcoming"]);
+    expect(afterFirst).toMatchObject({ completed: false, activeStepIndex: 1 });
+
+    await guide.startPathStep(pathState.pathId, 0);
+    const reviewed = guide.getState();
+    if (reviewed.kind !== "touring") throw new Error("expected touring");
+    expect(reviewed.finished).toBe(true);
+    expect(reviewed.learningPath?.stepIndex).toBe(0);
+
+    await guide.startPathStep(pathState.pathId, 1);
+    const second = guide.getState();
+    if (second.kind !== "touring") throw new Error("expected touring");
+    expect(second.learningPath?.stepIndex).toBe(1);
+    expect(store.loadLearningPath(pathState.pathId)?.steps[1]?.tourId).toBe(second.tour.id);
+    expect(store.loadLearningPath(pathState.pathId)?.steps[0]?.tourId).toBe(stepTourId);
+  });
+
+  it("marks the path complete when every step tour has completed progress", async () => {
+    const store = makeStore();
+    const agent = new ScriptAgent([{ text: proposalsJson() }]);
+    const { guide } = makeSession(agent, store);
+    await guide.start();
+    await guide.createLearningPath();
+    const created = guide.getState();
+    if (created.kind !== "path") throw new Error("expected path state");
+    const stored = store.loadLearningPath(created.pathId);
+    if (!stored) throw new Error("expected stored path");
+    for (const [index, step] of stored.steps.entries()) {
+      step.tourId = `tour-step-${index}`;
+      store.saveTourProgress(step.tourId, { currentStop: 0, visited: [0], answers: {}, completed: true });
+    }
+    store.saveLearningPath(stored);
+    await guide.openPath(created.pathId);
+    const complete = guide.getState();
+    if (complete.kind !== "path") throw new Error("expected path state");
+    expect(complete.completed).toBe(true);
+    expect(complete.activeStepIndex).toBe(stored.steps.length);
+    expect(complete.steps.every((step) => step.status === "completed")).toBe(true);
+  });
+});
+
+describe("GuideSession M10 — explain it back", () => {
+  const explanation = "submitExpense calls saveExpense, which creates the Expense record.";
+
+  it("evaluates the explanation after finishing, persists feedback, reuses the session and restores on reopen", async () => {
+    const feedback = "**Strong**\n\nYou traced the flow. Next, check `src/store.ts:3-6` for the model shape.";
+    const { guide, states, store, agent } = await startTouring([{ text: feedback }]);
+    await guide.submitTeachBack(explanation);
+    expect(agent.calls).toHaveLength(2);
+    expect(latestTouring(states).teachBack).toBeNull();
+
+    await finishCurrentTour(guide);
+    const finished = latestTouring(states);
+    expect(finished.finished).toBe(true);
+    expect(finished.teachBack).toBeNull();
+
+    await guide.submitTeachBack(explanation);
+    const evaluated = latestTouring(states);
+    expect(evaluated.finished).toBe(true);
+    expect(evaluated.teachBack).toMatchObject({
+      response: explanation,
+      feedback,
+      evaluating: false,
+    });
+    expect(evaluated.teachBack?.submittedAt).toBeTruthy();
+    expect(agent.calls).toHaveLength(3);
+    const call = agent.calls[2]!;
+    expect(call.title).toBe("Lantern — teach back");
+    expect(call.timeoutMs).toBe(TEACH_BACK_TIMEOUT_MS);
+    expect(call.sessionId).toBe("ses_guide");
+    expect(call.prompt).toContain(`Student explanation:\n${explanation}`);
+    expect(call.prompt).toContain("Source excerpts:");
+    expect(call.prompt).toContain("reviewing a student's explanation");
+    expect(store.loadTeachBack(evaluated.tour.id)).toEqual({
+      response: explanation,
+      feedback,
+      submittedAt: evaluated.teachBack?.submittedAt,
+    });
+
+    const fresh = makeSession(new ScriptAgent([]), store);
+    await fresh.guide.start();
+    const restored = latestTouring(fresh.states);
+    expect(restored.finished).toBe(true);
+    expect(restored.teachBack).toMatchObject({ response: explanation, feedback, evaluating: false });
+  });
+
+  it("maps timeout errors inline, keeps the response for retry and succeeds on retry", async () => {
+    const feedback = "**Almost there**\n\nName the call from `src/ui.ts:3-6`.";
+    const { guide, states, store, agent } = await startTouring([
+      { error: new AgentError("agent-timeout", "OpenCode timed out") },
+      { text: feedback },
+    ]);
+    await finishCurrentTour(guide);
+    await guide.submitTeachBack(explanation);
+    const errored = latestTouring(states);
+    expect(errored.teachBack).toMatchObject({
+      response: explanation,
+      evaluating: false,
+      error: "The guide is not responding.",
+    });
+    expect(errored.teachBack?.feedback).toBeUndefined();
+    expect(store.loadTeachBack(errored.tour.id)).toBeNull();
+
+    await guide.submitTeachBack(errored.teachBack?.response ?? explanation);
+    const retried = latestTouring(states);
+    expect(retried.teachBack).toMatchObject({ response: explanation, feedback, evaluating: false });
+    expect(agent.calls).toHaveLength(4);
   });
 });

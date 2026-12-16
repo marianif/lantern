@@ -7,26 +7,32 @@ import type {
   AskingState,
   ErrorClass,
   ErrorState,
+  LearningPathContext,
+  LearningPathSummary,
   NeighborRef,
+  PathState,
+  PathStepView,
   QuestionBlock,
   RecentTourSummary,
   SettingId,
+  TeachBackBlock,
   TourCodeView,
   TouringState,
   TourNeighbors,
   UiState,
 } from "../shared/messages";
-import type { FlowProposal, GoalSource, Tour, TourProgress } from "../shared/schema";
+import type { FlowProposal, GoalSource, LearningPath, Tour, TourProgress } from "../shared/schema";
 import { normalizeAgentBackend, type AgentBackendId } from "../shared/backend";
 import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/agent";
 import { getAgentBackend } from "../agent/backends";
-import { ASK_TIMEOUT_MS } from "../agent/config";
-import { buildAskContext, type AskHistoryTurn } from "../agent/context";
-import { buildAskPrompt } from "../agent/prompts";
+import { ASK_TIMEOUT_MS, TEACH_BACK_TIMEOUT_MS } from "../agent/config";
+import { buildAskContext, buildTeachBackContext, type AskHistoryTurn } from "../agent/context";
+import { buildAskPrompt, buildTeachBackPrompt } from "../agent/prompts";
 import { TrailError, type TrailAskResult, type TrailMap, type TrailStatus } from "../trail/TrailAdapter";
 import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
 import type { LanternStore } from "../storage/store";
 import { GenerationError, generateProposals, generateTour } from "../tours/generate";
+import { buildLearningPath } from "./learningPaths";
 import { errorState, summarizeDetail } from "./states";
 
 export interface TrailPort {
@@ -80,6 +86,8 @@ export class GuideSession {
   private askAbort: AbortController | null = null;
   private tourStale = false;
   private readonly ignoredStaleTourIds = new Set<string>();
+  private teachBack: (TeachBackBlock & { tourId: string }) | null = null;
+  private teachBackSeq = 0;
 
   constructor(private readonly options: GuideSessionOptions) {}
 
@@ -168,7 +176,12 @@ export class GuideSession {
         if (Number.isInteger(order) && order >= 0 && order < tour.stops.length) answers[order] = value;
       }
     }
-    return { currentStop, visited, answers };
+    return {
+      currentStop,
+      visited,
+      answers,
+      ...(raw.completed === true ? { completed: true } : {}),
+    };
   }
 
   private async check(): Promise<void> {
@@ -196,7 +209,7 @@ export class GuideSession {
         this.currentStop = progress.currentStop;
         this.progress = progress;
         this.pendingQuestionStop = null;
-        this.finished = false;
+        this.finished = Boolean(progress.completed);
         this.tourStale = this.computeStale(savedTour);
         store?.setCurrentTourId(savedTour.id);
         this.postTouring();
@@ -221,6 +234,21 @@ export class GuideSession {
     });
   }
 
+  private recentPaths(): LearningPathSummary[] {
+    const store = this.options.store;
+    if (!store) return [];
+    return store.listLearningPaths().slice(0, 5).map((learningPath) => {
+      const steps = this.buildPathSteps(learningPath);
+      return {
+        id: learningPath.id,
+        title: learningPath.title,
+        goal: learningPath.goal,
+        completedSteps: steps.filter((step) => step.status === "completed").length,
+        stepCount: steps.length,
+      };
+    });
+  }
+
   private showChoosing(flows: FlowProposal[]): void {
     this.abortAskSilently();
     this.lastFlows = flows;
@@ -228,6 +256,7 @@ export class GuideSession {
       kind: "choosing",
       flows,
       recentTours: this.recentTours(),
+      paths: this.recentPaths(),
       guideModel: this.guideModel(),
       guideBackend: this.guideBackend(),
     });
@@ -281,15 +310,15 @@ export class GuideSession {
     await this.loadProposals(runId, ignoreCache);
   }
 
-  private async startTour(request: TourStartRequest): Promise<void> {
+  private async startTour(request: TourStartRequest): Promise<Tour | undefined> {
     const agent = this.options.agent;
     const root = this.options.root;
-    if (!agent || !root) return;
+    if (!agent || !root) return undefined;
     this.abortAskSilently();
     const runId = ++this.opSeq;
     const controller = new AbortController();
     this.abortController = controller;
-    if (this.state.kind === "choosing" || this.state.kind === "touring") {
+    if (this.state.kind === "choosing" || this.state.kind === "touring" || this.state.kind === "path") {
       this.previousState = this.state;
     }
     const flow = request.flow;
@@ -317,7 +346,7 @@ export class GuideSession {
           signal: controller.signal,
         },
       );
-      if (controller.signal.aborted || runId !== this.opSeq) return;
+      if (controller.signal.aborted || runId !== this.opSeq) return undefined;
       this.abortController = null;
       this.previousState = null;
       this.lastRequest = null;
@@ -329,15 +358,18 @@ export class GuideSession {
       this.progress = progress;
       this.pendingQuestionStop = null;
       this.finished = false;
+      this.teachBack = null;
       this.askMessages = [];
       this.asking = null;
       this.tourStale = this.computeStale(tour);
       this.postTouring();
+      return tour;
     } catch (error) {
-      if (controller.signal.aborted || runId !== this.opSeq) return;
+      if (controller.signal.aborted || runId !== this.opSeq) return undefined;
       this.abortController = null;
-      if (error instanceof AgentCancelledError) return;
+      if (error instanceof AgentCancelledError) return undefined;
       this.setState(this.toErrorState(error));
+      return undefined;
     }
   }
 
@@ -358,6 +390,61 @@ export class GuideSession {
     await this.runProposals(true);
   }
 
+  async createLearningPath(): Promise<void> {
+    if (this.state.kind !== "choosing") return;
+    const root = this.options.root;
+    const flows = this.state.flows;
+    if (!root || flows.length < 2) return;
+    let snapshot: GraphSnapshot | null = null;
+    try {
+      snapshot = this.options.trail.snapshot();
+    } catch {
+      snapshot = null;
+    }
+    const path = buildLearningPath(flows, { root, snapshot });
+    if (!path) return;
+    this.options.store?.saveLearningPath(path);
+    this.abortAskSilently();
+    this.opSeq++;
+    this.setState(this.buildPathState(path));
+  }
+
+  async openPath(pathId: string): Promise<void> {
+    const path = this.options.store?.loadLearningPath(pathId);
+    if (!path) return;
+    this.abortAskSilently();
+    this.opSeq++;
+    this.setState(this.buildPathState(path));
+  }
+
+  async startPathStep(pathId: string, stepIndex: number): Promise<void> {
+    const store = this.options.store;
+    const path = store?.loadLearningPath(pathId);
+    if (!path) return;
+    const step = path.steps[stepIndex];
+    if (!step) return;
+    if (step.tourId) {
+      const existing = store?.loadTour(step.tourId);
+      if (existing) {
+        await this.resumeTour(existing.id);
+        return;
+      }
+    }
+    const flow: FlowProposal = {
+      id: step.id,
+      title: step.title,
+      goal: step.goal,
+      startNodeId: step.startNodeId,
+      startPath: step.startPath,
+    };
+    const tour = await this.startTour({ flow });
+    if (tour) {
+      step.tourId = tour.id;
+      store?.saveLearningPath(path);
+      if (this.state.kind === "touring" && this.tour?.id === tour.id) this.postTouring();
+    }
+  }
+
   async resumeTour(tourId: string): Promise<void> {
     const store = this.options.store;
     const tour = store?.loadTour(tourId);
@@ -368,12 +455,15 @@ export class GuideSession {
     this.abortController = null;
     this.previousState = null;
     this.lastRequest = null;
-    if (this.tour?.id !== tour.id) this.askMessages = [];
+    if (this.tour?.id !== tour.id) {
+      this.askMessages = [];
+      this.teachBack = null;
+    }
     this.tour = tour;
     this.currentStop = progress.currentStop;
     this.progress = progress;
     this.pendingQuestionStop = null;
-    this.finished = false;
+    this.finished = Boolean(progress.completed);
     this.tourStale = this.computeStale(tour);
     store?.setCurrentTourId(tourId);
     this.postTouring();
@@ -464,6 +554,65 @@ export class GuideSession {
     return block;
   }
 
+  private buildPathSteps(path: LearningPath): PathStepView[] {
+    const store = this.options.store;
+    const rows = path.steps.map((step, index) => ({
+      index,
+      title: step.title,
+      goal: step.goal,
+      hasTour: Boolean(step.tourId),
+      completed: Boolean(step.tourId && store?.loadTourProgress(step.tourId)?.completed === true),
+    }));
+    const active = rows.findIndex((row) => !row.completed);
+    return rows.map(({ completed, ...row }) => ({
+      ...row,
+      status: completed ? "completed" : row.index === active ? "active" : "upcoming",
+    }));
+  }
+
+  private buildPathState(path: LearningPath): PathState {
+    const steps = this.buildPathSteps(path);
+    const active = steps.findIndex((step) => step.status === "active");
+    return {
+      kind: "path",
+      pathId: path.id,
+      title: path.title,
+      goal: path.goal,
+      steps,
+      completed: active === -1,
+      activeStepIndex: active === -1 ? steps.length : active,
+    };
+  }
+
+  private contextForTour(tourId: string): LearningPathContext | null {
+    const store = this.options.store;
+    if (!store) return null;
+    for (const path of store.listLearningPaths()) {
+      const stepIndex = path.steps.findIndex((step) => step.tourId === tourId);
+      if (stepIndex >= 0) {
+        return { pathId: path.id, title: path.title, stepIndex, stepCount: path.steps.length };
+      }
+    }
+    return null;
+  }
+
+  private buildTeachBackView(tour: Tour): TeachBackBlock | null {
+    if (this.teachBack && this.teachBack.tourId === tour.id) {
+      return {
+        response: this.teachBack.response,
+        ...(this.teachBack.feedback !== undefined ? { feedback: this.teachBack.feedback } : {}),
+        ...(this.teachBack.submittedAt !== undefined ? { submittedAt: this.teachBack.submittedAt } : {}),
+        evaluating: this.teachBack.evaluating,
+        ...(this.teachBack.error !== undefined ? { error: this.teachBack.error } : {}),
+        ...(this.teachBack.errorDetail !== undefined ? { errorDetail: this.teachBack.errorDetail } : {}),
+      };
+    }
+    const record = this.options.store?.loadTeachBack(tour.id);
+    return record
+      ? { response: record.response, feedback: record.feedback, submittedAt: record.submittedAt, evaluating: false }
+      : null;
+  }
+
   private makeTouringState(): TouringState {
     const tour = this.tour as Tour;
     const stop = tour.stops[this.currentStop];
@@ -482,6 +631,8 @@ export class GuideSession {
       stale: this.tourStale && !this.ignoredStaleTourIds.has(tour.id),
       guideModel: this.guideModel(),
       guideBackend: this.guideBackend(),
+      learningPath: this.contextForTour(tour.id),
+      teachBack: this.finished ? this.buildTeachBackView(tour) : null,
     };
   }
 
@@ -514,7 +665,7 @@ export class GuideSession {
     if (this.currentStop >= last) {
       this.finished = true;
       if (this.progress) {
-        this.progress = { ...this.progress, currentStop: this.currentStop };
+        this.progress = { ...this.progress, currentStop: this.currentStop, completed: true };
         this.saveProgress();
       }
       this.postTouring();
@@ -720,6 +871,71 @@ export class GuideSession {
     this.asking = null;
     controller.abort();
     if (this.state.kind === "touring" && this.tour) this.postTouring();
+  }
+
+  async submitTeachBack(response: string): Promise<void> {
+    const trimmed = response.trim();
+    if (!trimmed) return;
+    if (this.state.kind !== "touring" || !this.tour || !this.finished) return;
+    const agent = this.options.agent;
+    const root = this.options.root;
+    if (!agent || !root) return;
+    if (this.teachBack?.tourId === this.tour.id && this.teachBack.evaluating) return;
+    const tour = this.tour;
+    const seq = ++this.teachBackSeq;
+    this.teachBack = { tourId: tour.id, response: trimmed, evaluating: true };
+    this.postTouring();
+    try {
+      const context = buildTeachBackContext({ root, tour, response: trimmed });
+      const prompt = buildTeachBackPrompt(context);
+      const backend = this.guideBackend();
+      const descriptor = getAgentBackend(backend);
+      const resumeId =
+        descriptor.capabilities.sessions && tour.agentSession?.backend === backend
+          ? tour.agentSession.sessionId
+          : undefined;
+      const run = await collectRun(agent, {
+        prompt,
+        ...(resumeId ? { sessionId: resumeId } : {}),
+        title: "Lantern — teach back",
+        signal: new AbortController().signal,
+        timeoutMs: TEACH_BACK_TIMEOUT_MS,
+      });
+      if (seq !== this.teachBackSeq || this.tour?.id !== tour.id) return;
+      if (
+        run.sessionId &&
+        (!tour.agentSession ||
+          tour.agentSession.backend !== backend ||
+          tour.agentSession.sessionId !== run.sessionId)
+      ) {
+        tour.agentSession = { backend, sessionId: run.sessionId };
+        this.options.store?.saveTour(tour);
+      }
+      const feedback = run.text.trim() || "The guide returned an empty review.";
+      const submittedAt = new Date().toISOString();
+      this.options.store?.saveTeachBack(tour.id, { response: trimmed, feedback, submittedAt });
+      this.teachBack = { tourId: tour.id, response: trimmed, feedback, submittedAt, evaluating: false };
+      if (this.state.kind === "touring" && this.tour?.id === tour.id) this.postTouring();
+    } catch (error) {
+      if (seq !== this.teachBackSeq || this.tour?.id !== tour.id) return;
+      let message = "The guide could not review the explanation.";
+      let detail: string | undefined;
+      if (error instanceof AgentError) {
+        if (error.failureClass === "agent-missing") message = "The guide is not installed or not on PATH.";
+        else if (error.failureClass === "agent-timeout") message = "The guide is not responding.";
+        else detail = error.detail ? summarizeDetail(error.detail) : error.message;
+      } else if (error instanceof Error) {
+        detail = summarizeDetail(error.message);
+      }
+      this.teachBack = {
+        tourId: tour.id,
+        response: trimmed,
+        evaluating: false,
+        error: message,
+        ...(detail ? { errorDetail: detail } : {}),
+      };
+      if (this.state.kind === "touring" && this.tour?.id === tour.id) this.postTouring();
+    }
   }
 
   // ---------------------------------------------------------------- actions
