@@ -33,6 +33,7 @@ export function App() {
           state={state}
           onAction={handleAction}
           onChooseFlow={(flowId) => post({ type: "choose-flow", flowId })}
+          onChooseEntryPoint={(nodeId) => post({ type: "choose-entry-point", nodeId })}
           onGenerateGoal={(goal) => post({ type: "generate-goal", goal })}
           onTourFile={(filePath) => post({ type: "tour-file", filePath })}
           onRegenerate={() => post({ type: "regenerate" })}

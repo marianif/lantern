@@ -7,6 +7,7 @@ import type {
   AskMessage,
   AskingState,
   ErrorClass,
+  EntryPointView,
   ErrorState,
   LearningPathContext,
   LearningPathSummary,
@@ -38,6 +39,7 @@ import { buildAskContext, buildTeachBackContext, type AskHistoryTurn } from "../
 import { buildAskPrompt, buildTeachBackPrompt } from "../agent/prompts";
 import { TrailError, type TrailAskResult, type TrailMap, type TrailStatus } from "../trail/TrailAdapter";
 import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
+import { discoverEntryPoints } from "../trail/entryPoints";
 import type { LanternStore } from "../storage/store";
 import { GenerationError, generateProposals, generateTour } from "../tours/generate";
 import { buildLearningPath } from "./learningPaths";
@@ -79,6 +81,7 @@ interface TourStartRequest {
 type LastRequest = { type: "proposals" } | ({ type: "tour" } & TourStartRequest);
 
 const DEFAULT_PROGRESS: TourProgress = { currentStop: 0, visited: [], answers: {} };
+const ENTRY_POINT_CHOICE_LIMIT = 4;
 
 interface ReviewCandidate {
   item: ReviewItem;
@@ -308,6 +311,19 @@ export class GuideSession {
     });
   }
 
+  private entryPointViews(): EntryPointView[] {
+    const root = this.options.root;
+    if (!root) return [];
+    try {
+      const snapshot = this.options.trail.snapshot();
+      return discoverEntryPoints({ root, snapshot, limit: ENTRY_POINT_CHOICE_LIMIT }).map(
+        ({ nodeId, name, path, span, reason }) => ({ nodeId, name, path, span, reason }),
+      );
+    } catch {
+      return [];
+    }
+  }
+
   private showChoosing(flows: FlowProposal[]): void {
     this.abortAskSilently();
     if (this.review) {
@@ -329,6 +345,7 @@ export class GuideSession {
       paths: this.recentPaths(),
       activeFile: this.activeFileContext(),
       reviewDue: this.dueReviewCandidates().length,
+      entryPoints: this.entryPointViews(),
       guideModel: this.guideModel(),
       guideBackend: this.guideBackend(),
     });
@@ -405,6 +422,18 @@ export class GuideSession {
     } catch (error) {
       if (runId !== this.opSeq) return;
       if (error instanceof AgentCancelledError) return;
+      if (
+        error instanceof GenerationError &&
+        (error.failureClass === "no-proposals" || error.failureClass === "agent-nonjson")
+      ) {
+        const entryPoints = this.entryPointViews();
+        if (entryPoints.length > 0) {
+          this.lastRequest = null;
+          this.lastFlows = [];
+          this.showChoosing([]);
+          return;
+        }
+      }
       this.lastRequest = { type: "proposals" };
       this.setState(this.toErrorState(error));
     }
@@ -491,6 +520,21 @@ export class GuideSession {
     const flows = this.state.kind === "choosing" ? this.state.flows : this.lastFlows;
     const flow = flows.find((item) => item.id === flowId);
     if (!flow) return;
+    await this.startTour({ flow });
+  }
+
+  async chooseEntryPoint(nodeId: string): Promise<void> {
+    if (this.state.kind !== "choosing") return;
+    const entry = (this.state.entryPoints ?? []).find((item) => item.nodeId === nodeId);
+    if (!entry) return;
+    const label = entry.name.length > 45 ? `${entry.name.slice(0, 44)}…` : entry.name;
+    const flow: FlowProposal = {
+      id: randomUUID(),
+      title: `Start at ${label}`.slice(0, 60),
+      goal: `Read the flow that starts at ${label} (${entry.reason}).`.slice(0, 140),
+      startNodeId: entry.nodeId,
+      startPath: entry.path,
+    };
     await this.startTour({ flow });
   }
 

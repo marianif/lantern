@@ -276,6 +276,11 @@ export class LanternPanel {
       await this.session.chooseFlow(message.flowId);
       return;
     }
+    if (message.type === "choose-entry-point") {
+      this.output.appendLine(`[choose-entry-point] ${message.nodeId}`);
+      await this.session.chooseEntryPoint(message.nodeId);
+      return;
+    }
     if (message.type === "generate-goal") {
       this.output.appendLine(`[generate-goal] ${message.goal.slice(0, 120)}`);
       await this.session.generateFromGoal(message.goal);

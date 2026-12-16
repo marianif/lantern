@@ -371,7 +371,8 @@ body {
   overflow-wrap: anywhere;
 }
 
-.paths-section {
+.paths-section,
+.entrypoint-section {
   margin-top: 22px;
   padding-top: 14px;
   border-top: 1px solid var(--vscode-panel-border);

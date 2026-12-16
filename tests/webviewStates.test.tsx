@@ -8,6 +8,7 @@ import type { Stop, Tour } from "../src/shared/schema";
 const handlers = {
   onAction: () => {},
   onChooseFlow: () => {},
+  onChooseEntryPoint: () => {},
   onGenerateGoal: () => {},
   onTourFile: () => {},
   onStartReview: () => {},
@@ -631,5 +632,38 @@ describe("StateView — spaced review", () => {
     );
     expect(single).toContain("1 stop");
     expect(single).not.toContain("1 stops");
+  });
+});
+
+describe("StateView — deterministic entry points", () => {
+  const base = {
+    kind: "choosing" as const,
+    flows: [],
+    recentTours: [],
+    paths: [],
+    guideModel: "",
+    guideBackend: "opencode" as const,
+  };
+
+  it("renders entry-point chapter cards with name, reason and path span", () => {
+    const html = render({
+      ...base,
+      entryPoints: [
+        { nodeId: "src/orders.controller.ts#OrdersController", name: "OrdersController", path: "src/orders.controller.ts", span: "L1-L7", reason: "HTTP route" },
+        { nodeId: "src/lambda/handler.ts#handler", name: "handler", path: "src/lambda/handler.ts", span: "L1-L3", reason: "Request handler" },
+      ],
+    });
+    expect(html).toContain("Start from an entry point");
+    expect(html).toContain("OrdersController");
+    expect(html).toContain("HTTP route");
+    expect(html).toContain("src/orders.controller.ts:L1-L7");
+    expect(html).toContain("handler");
+    expect(html).toContain("Request handler");
+    expect(html).toContain("src/lambda/handler.ts:L1-L3");
+  });
+
+  it("hides the entry-point section when no chapter is discovered", () => {
+    expect(render({ ...base, entryPoints: [] })).not.toContain("Start from an entry point");
+    expect(render(base)).not.toContain("Start from an entry point");
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type {
   ActiveFileChoice,
+  EntryPointView,
   ErrorAction,
   ErrorState,
   LearningPathSummary,
@@ -13,6 +14,7 @@ import { TouringSurface, type TouringHandlers } from "./TouringSurface";
 
 export interface StateHandlers extends TouringHandlers {
   onChooseFlow: (flowId: string) => void;
+  onChooseEntryPoint: (nodeId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onTourFile: (filePath: string) => void;
   onRegenerate: () => void;
@@ -72,9 +74,11 @@ export function ChoosingSurface({
   paths,
   activeFile,
   reviewDue,
+  entryPoints,
   guideModel,
   guideBackend,
   onChooseFlow,
+  onChooseEntryPoint,
   onGenerateGoal,
   onTourFile,
   onStartReview,
@@ -90,9 +94,11 @@ export function ChoosingSurface({
   paths: LearningPathSummary[];
   activeFile?: ActiveFileChoice | null;
   reviewDue?: number;
+  entryPoints?: EntryPointView[];
   guideModel: string;
   guideBackend: AgentBackendId;
   onChooseFlow: (flowId: string) => void;
+  onChooseEntryPoint: (nodeId: string) => void;
   onGenerateGoal: (goal: string) => void;
   onTourFile: (filePath: string) => void;
   onStartReview: () => void;
@@ -147,6 +153,29 @@ export function ChoosingSurface({
             </button>
           ))}
         </div>
+        {(entryPoints ?? []).length > 0 ? (
+          <section className="entrypoint-section" aria-labelledby="lantern-entrypoints-heading">
+            <h2 id="lantern-entrypoints-heading" className="resume-heading">
+              Start from an entry point
+            </h2>
+            <div className="flow-list">
+              {(entryPoints ?? []).map((entry) => (
+                <button
+                  key={entry.nodeId}
+                  type="button"
+                  className="flow-card"
+                  onClick={() => onChooseEntryPoint(entry.nodeId)}
+                >
+                  <span className="flow-title">{entry.name}</span>
+                  <span className="flow-goal">{entry.reason}</span>
+                  <span className="flow-start">
+                    {entry.path}:{entry.span}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
         {flows.length >= 2 ? (
           <div className="path-create-row">
             <button type="button" className="action-button secondary" onClick={onCreatePath}>
@@ -361,9 +390,11 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
           paths={state.paths}
           activeFile={state.activeFile ?? null}
           reviewDue={state.reviewDue ?? 0}
+          entryPoints={state.entryPoints ?? []}
           guideModel={state.guideModel}
           guideBackend={state.guideBackend}
           onChooseFlow={handlers.onChooseFlow}
+          onChooseEntryPoint={handlers.onChooseEntryPoint}
           onGenerateGoal={handlers.onGenerateGoal}
           onTourFile={handlers.onTourFile}
           onStartReview={handlers.onStartReview}

@@ -32,6 +32,7 @@
 | [0012-file-tour.md](0012-file-tour.md) | verified | M11 | `01-flow.md` F10, Errors `file-not-tourable`; `02-model.md` Tour.scope/goalSource `file`, V13; `03-editor.md` choosing file row, command copy; `04-agent.md` file tour context/prompt; `05-build.md` M11 + deferred backlog |
 | [0013-file-tour-enrichment.md](0013-file-tour-enrichment.md) | verified | M12 | `04-agent.md` filetour prompt guidance; `01-flow.md` F10 explanation content; `05-build.md` M12 + deferred backlog wording |
 | [0014-spaced-review.md](0014-spaced-review.md) | verified | M13 | `01-flow.md` F11 Review due; `02-model.md` ReviewItem, reviews.json, goalSource `review`; `03-editor.md` review row and finish; `05-build.md` M13 |
+| [0015-entry-point-discovery.md](0015-entry-point-discovery.md) | verified | M14 | `01-flow.md` F12 entry-point discovery, choosing cards/fallback; `03-editor.md` entry-point cards/copy; `04-agent.md` proposal context/prompt anchors; `05-build.md` M14 |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -48,6 +49,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `01-flow.md` F8 learning path, F9 explain it back | 0011 |
 | `01-flow.md` F10 file tour, `file-not-tourable` error | 0012 |
 | `01-flow.md` F11 Review due (spaced review) | 0014 |
+| `01-flow.md` F12 deterministic entry-point discovery, proposal fallback | 0015 |
 | `01-flow.md` Errors | 0002, 0004, 0005, 0006, 0007 |
 | `02-model.md` entities and rules V1–V12 | 0003 |
 | `02-model.md` Tour.agentSession migration, Storage | 0003, 0004, 0005, 0007 |
@@ -61,6 +63,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `03-editor.md` path overview, teach-back surface, copy | 0011 |
 | `03-editor.md` file tour row, `Lantern: Tour this file` copy | 0012 |
 | `03-editor.md` Review due row, review finish copy | 0014 |
+| `03-editor.md` entry-point chapter cards + copy | 0015 |
 | `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
 | `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
 | `04-agent.md` Agent backends, CodexAdapter, ask session fallback | 0007, 0008 |
@@ -68,6 +71,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `04-agent.md` Context builders, Prompts, Validation pipeline | 0004, 0007 |
 | `04-agent.md` teach-back context, prompt, timeout | 0011 |
 | `04-agent.md` file tour context, prompt, `file-not-tourable`, V13 pipeline | 0012 |
+| `04-agent.md` proposal context entry-point chapters + prompt anchors | 0015 |
 | `05-build.md` M0 | 0001 |
 | `05-build.md` M1 | 0002 |
 | `05-build.md` M2 | 0003 |
@@ -79,6 +83,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M11 file tour, deferred backlog | 0012 |
 | `05-build.md` M12 prompt-only file tour enrichment | 0013 |
 | `05-build.md` M13 spaced review | 0014 |
+| `05-build.md` M14 entry-point discovery | 0015 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

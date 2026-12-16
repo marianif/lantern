@@ -22,7 +22,7 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `checking`: resolve the repo root, run `trail status`, load the graph.
 - `indexing`: the student asked to run `trail build`; on success back to `checking`.
 - `proposing`: build the graph context and call the agent for flow proposals.
-- `choosing`: show proposals, learning paths, spaced-review row when due, free-text goal and recent tours.
+- `choosing`: show proposals, deterministic entry-point chapters, learning paths, spaced-review row when due, free-text goal and recent tours.
 - `generating`: the agent plans a tour for the chosen flow, goal or file; validation and enrichment.
 - `path`: learning path overview (ordered flows, completion from tour progress).
 - `touring`: code pane + guide pane (no timeline; navigation via `Back`/`Next` and the guide-pane links); also hosts the ephemeral `Review due` mini-tour.
@@ -51,11 +51,12 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - free-text field `Or describe what you want to understand…` with placeholder `e.g. How is an expense saved?` and button `Generate tour`;
    - a `Resume` section when recent tours exist for this repo (tour title, `Stop i of n`, `Continue`);
    - when at least one review question is due, a row with button `Review due` and muted `{n} missed question(s) from past tours` (F11);
+   - when deterministic discovery finds entry points, a `Start from an entry point` section with up to 4 chapter cards (name, reason, `path:span`); clicking one starts a tour from that node with the flow `Start at {name}` (F12);
    - when the active workspace file (the last editor focused in this repo) has at least 3 symbol nodes in the graph, a row `Tour the file you're reading` with the file path; clicking it → F10. The row refreshes when the student switches editor.
 3. Clicking a card → F2 with `goalSource: "proposal"`.
 4. Submitting free text → F2 with `goalSource: "student"`; the agent builds the tour from that goal directly (no proposal cards).
 5. Clicking a recent tour → `touring` at its saved stop (F6).
-6. No usable proposals after the repair retry → error surface `The agent did not produce any valid paths.` actions `Retry`, `Describe a goal yourself`.
+6. No usable proposals after the repair retry → if deterministic entry-point chapters exist, `choosing` is shown with an empty flow list and the chapter cards (no error surface); otherwise error surface `The agent did not produce any valid paths.` actions `Retry`, `Describe a goal yourself` (F12).
 
 ## F2 — Generate the tour
 
@@ -167,6 +168,24 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 4. **Start:** `Review due` starts an in-memory `Review due` mini-tour (`goalSource: "review"`, ephemeral id `review-…`) made of up to **3** due items, sorted oldest due first with stable tie-breakers, skipping duplicate `nodeId`s. Each stop reuses the source stop's `nodeId`, `path`, `span`, `name`, `kind`, `title`, `why` and `question`; transitions after the first are `conceptual` with `jumpNote: Review from "{source tour title}"` (first `relationFromPrevious: null`). Review tours are never saved to `tours/`, never change `currentTourId` and never write `progress.json`; due items not selected remain queued.
 5. **Walk:** the mini-tour reuses the `touring` surface, questions, `Back`/`Next`, neighbors, ask and finish. Answers update `reviews.json` immediately; the review tour's own progress stays in memory. The finish surface shows `Tour complete`, optional `{n} stop(s)`, `Choose another flow` (primary) and `Open last file`; `Start over` and `Explain it back` are hidden and ignored by the host; `Next`/`Finish tour` complete the session. Leaving with `Choose another flow` returns to `choosing` with the due count recomputed.
 6. **Reopen / limits:** schedules persist across reloads; that due count drives the next `Review due` row. Closing the tab mid-session does not restore the ephemeral mini-tour (answered items keep their updated schedules; unanswered due items remain due). There is no review command, dedicated screen, or automatic agent call.
+
+## F12 — Entry-point discovery (deterministic)
+
+1. **Candidates:** `discoverEntryPoints` (`src/trail/entryPoints.ts`) reads the Trail graph snapshot and bounded source windows; no agent call, no network, same inputs → same ordered list. Candidate nodes are symbols with `kind` in `function`, `method`, `class`, `struct`. Excluded paths: tests/specs/fixtures/e2e/stories/mocks; build/generated folders (`dist`, `build`, `out`, `coverage`, `node_modules`, `vendor`, `generated`, `migrations`); config/boilerplate (`*.config.*`, named tool configs, `*.d.ts`, `package.json`).
+2. **Source signals:** for the top 120 pre-ranked candidates, read at most 80 lines of the node span plus 5 leading lines (to catch decorators) and take the highest-scoring signal:
+   - `App entry` (74): `registerRootComponent(`, `registerHeadlessTask(`, `AppRegistry.registerComponent(`;
+   - `UI root` (72): `createRoot(`, `ReactDOM.createRoot/render/hydrate`, `@main`, `createApp(`, `app.mount(`;
+   - `CLI entry point` (70): `if __name__ == "__main__"`; (58) `@click.command`/`@command`, `process.argv`;
+   - `Scheduled or event handler` (68): `@Cron`, `@Interval`, `@Timeout`, `@Scheduled`, `@EventPattern`, `@MessagePattern`, `@EventHandler`, `@OnEvent`;
+   - `HTTP route` (66): `@Controller`, `@Get/@Post/@Put/@Patch/@Delete`, `@Route`, `@RequestMapping` and Spring mapping decorators, `app/router/server.get|post|put|patch|delete|all|route(`, Flask/FastAPI `@app.route/@app.get/...`, Next/route handlers `export (async) function|const GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS`;
+   - `Request handler` (64): `exports.handler`, `export const/function handler`, `function handler(`, `lambdaHandler`, `handleRequest`, `handleEvent`, `onRequest`, `onEvent`;
+   - `Main entry point` (60): `func main(`, `fn main(`, `static void main(`, `export (async) function main`, `function main(`.
+   Generic timer calls (`setTimeout`/`setInterval`) are deliberately not source signals: they appear in almost every component and produced false positives on Trackly.
+3. **Name/path hints:** before token hints, path directories `app/`, `pages/`, `routes/`, `screens/` yield `UI route` (38) and basenames `ui` or `root` yield `UI entry` (28). Then tokenized name (camelCase split) + path, first match among: `Route or controller` (32; route/routes/controller/controllers/endpoint/endpoints/api), `Handler` (30; handler/handlers/webhook/webhooks/listener/listeners/lambda), `Background job` (28; worker/job/jobs/cron/task/tasks/queue/queues), `CLI or command` (28; cli/bin/command/commands/script/scripts/main), `UI entry` (26; page/pages/screen/screens/view/views/app), `Startup entry` (26; server/index/entry/bootstrap).
+4. **Graph score:** +10 when the node has no incoming `calls` edge, +5 when `exported`, plus `min(outgoing reachable calls/references nodes, 25)` with reach bounded to depth 4 and 200 nodes. Final score = source signal + path/token hint + the graph terms. Reasons: source signal reason, else path/token hint reason, else `Exported symbol with no internal callers`, `Exported symbol`, or `Symbol entry candidate`. Sorting: score desc, reach desc, path asc, id asc; default limit 8 (proposal context top 20; `choosing` cards top 4). On Trackly (M14 probe) the top chapters were `website-next/app/llms.txt/route.ts#GET` (`HTTP route`) followed by Expo Router screens under `src/app/**` (`UI route`).
+5. **Proposal anchors:** the proposal context (`docs/04-agent.md`) lists `## Entry-point chapters` with `nodeId | kind | name | path:span | reason | score` (top 20), and the proposals prompt tells the guide to anchor flows at those real nodes and prefer distinct chapters when they fit the repo (they are anchors, not a whitelist).
+6. **Choosing cards and start:** `choosing` carries `entryPoints` (`nodeId`, `name`, `path`, `span`, `reason`) and renders `Start from an entry point` with up to 4 flow-style cards. Selecting one sends `choose-entry-point { nodeId }`; the host accepts only a `nodeId` currently listed in `choosing.entryPoints`, builds a flow with id uuid v4, title `Start at {name}` (name clipped to 45 chars + `…` if longer, title ≤ 60), goal `Read the flow that starts at {name} ({reason}).` (≤ 140), `startNodeId`, `startPath`, and runs F2 as for a proposed flow (`goalSource` becomes `"proposal"` on the saved tour, as with any flow).
+7. **Proposal-failure fallback:** when proposal generation fails with `no-proposals` or `agent-nonjson` after its repair retry and discovery returns at least one chapter, the tab shows `choosing` with `flows: []`, the entry-point cards, free-text goal, review row and resume still available — no error surface. Other failures (`agent-missing`, `agent-error`, `agent-timeout`, `stale`, `trail-missing`, etc.) still surface their errors.
 
 ## Errors
 

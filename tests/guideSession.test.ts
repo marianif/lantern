@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GuideSession, type TrailPort } from "../src/panel/guideSession";
 import type { SettingId, UiState } from "../src/shared/messages";
 import { TrailAdapter, TrailError } from "../src/trail/TrailAdapter";
+import type { GraphSnapshot } from "../src/trail/graph";
 import {
   AgentCancelledError,
   AgentError,
@@ -226,11 +227,17 @@ describe("GuideSession M3 — proposals, tours, persistence", () => {
     });
   }
 
-  function genPort(): TrailPort {
+  const noEntrySnapshot: GraphSnapshot = {
+    ...fixture.snapshot,
+    nodes: new Map([["src/model.ts#Expense", fixture.snapshot.nodes.get("src/model.ts#Expense")!]]),
+    edges: [],
+  };
+
+  function genPort(snapshot: GraphSnapshot = fixture.snapshot): TrailPort {
     return {
       status: async () => ({ codeMap: { nodes: 10, inSync: true } }),
       build: async () => {},
-      snapshot: () => fixture.snapshot,
+      snapshot: () => snapshot,
       graphStamp: () => fixture.stamp,
       map: async () => ({}),
       ask: async (query) => ({
@@ -246,12 +253,12 @@ describe("GuideSession M3 — proposals, tours, persistence", () => {
     return LanternStore.forRepo(base, FIXTURE_ROOT);
   }
 
-  function genSession(agent: AgentRunner, store: LanternStore) {
+  function genSession(agent: AgentRunner, store: LanternStore, snapshot: GraphSnapshot = fixture.snapshot) {
     const states: UiState[] = [];
     const settings: SettingId[] = [];
     const guide = new GuideSession({
       root: FIXTURE_ROOT,
-      trail: genPort(),
+      trail: genPort(snapshot),
       agent,
       store,
       post: (state) => states.push(state),
@@ -391,7 +398,7 @@ describe("GuideSession M3 — proposals, tours, persistence", () => {
     expect(errored).toMatchObject({ kind: "error", errorClass: "agent-timeout" });
 
     const failing = new ScriptAgent([{ text: "no json" }, { text: "still no json" }]);
-    const second = genSession(failing, makeStore());
+    const second = genSession(failing, makeStore(), noEntrySnapshot);
     await second.guide.start();
     const secondError = second.states[second.states.length - 1];
     expect(secondError).toMatchObject({ kind: "error", errorClass: "agent-nonjson" });
@@ -406,7 +413,7 @@ describe("GuideSession M3 — proposals, tours, persistence", () => {
       flows: [{ title: "One", goal: "Too few.", startNodeId: "src/ui.ts#submitExpense" }],
     });
     const failing = new ScriptAgent([{ text: invalid }, { text: invalid }]);
-    const { guide, states } = genSession(failing, makeStore());
+    const { guide, states } = genSession(failing, makeStore(), noEntrySnapshot);
     await guide.start();
     const errored = states[states.length - 1];
     expect(errored).toMatchObject({ kind: "error", errorClass: "no-proposals" });

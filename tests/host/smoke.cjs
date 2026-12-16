@@ -25,6 +25,8 @@ async function waitForTouring(api, key, timeoutMs) {
   if (state.kind === "touring") return state;
   assert.strictEqual(state.kind, "choosing", "expected choosing/touring, got " + JSON.stringify(state));
   assert.ok(Array.isArray(state.flows) && state.flows.length >= 1 && state.flows.length <= 5, "expected 1-5 usable flows, got " + JSON.stringify(state.flows));
+  assert.ok(Array.isArray(state.entryPoints), "expected choosing.entryPoints to be an array");
+  console.log("LANTERN_ENTRY_POINTS=" + JSON.stringify(state.entryPoints.map((entry) => ({ nodeId: entry.nodeId, name: entry.name, path: entry.path, span: entry.span, reason: entry.reason }))));
   const flow = state.flows[0];
   console.log("LANTERN_CHOSEN_FLOW=" + JSON.stringify({ id: flow.id, title: flow.title, goal: flow.goal, startNodeId: flow.startNodeId }));
   assert.strictEqual(typeof api.dispatchMessage, "function", "activate exposes dispatchMessage for host tests");

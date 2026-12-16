@@ -4,6 +4,7 @@ import type { GraphNode, GraphSnapshot, SnapshotNeighbor } from "../trail/graph"
 import { neighbors, parseSpan } from "../trail/graph";
 import type { TrailAskHit, TrailAskResult, TrailMap } from "../trail/TrailAdapter";
 import type { Tour } from "../shared/schema";
+import { discoverEntryPoints } from "../trail/entryPoints";
 
 export const PROPOSAL_CONTEXT_BUDGET = 24_000;
 export const TOUR_SLICE_BUDGET = 32_000;
@@ -19,7 +20,6 @@ export function compactNodeLine(node: GraphNode): string {
 const MODEL_NAME = /(model|entity|schema|store|database|db|table|record)/i;
 const MODEL_PATH = /(^|[\/._-])(models?|entities|entity|schema|store|db|database|types?)([\/._-]|$)/i;
 const MODEL_KINDS = new Set(["interface", "type", "class", "struct", "enum"]);
-const ENTRY_NAME = /(route|handler|screen|command|\bmain\b|\bindex\b|entry|page|controller|service|thunk|hook|use[A-Z])/i;
 
 export function isModelish(node: GraphNode): boolean {
   if (!MODEL_KINDS.has(node.kind)) return false;
@@ -34,15 +34,6 @@ function flowDegree(snapshot: GraphSnapshot): Map<string, number> {
     degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
   }
   return degree;
-}
-
-function incomingCount(snapshot: GraphSnapshot): Map<string, number> {
-  const incoming = new Map<string, number>();
-  for (const edge of snapshot.edges) {
-    if (edge.relation !== "calls" && edge.relation !== "references") continue;
-    incoming.set(edge.target, (incoming.get(edge.target) ?? 0) + 1);
-  }
-  return incoming;
 }
 
 function byDegreeThenId(degree: Map<string, number>) {
@@ -119,12 +110,8 @@ export interface ProposalContextInput {
 export function buildProposalContext(input: ProposalContextInput): string {
   const { root, snapshot, map, askResult, goal } = input;
   const degree = flowDegree(snapshot);
-  const incoming = incomingCount(snapshot);
   const nodes = [...snapshot.nodes.values()];
-  const entrypoints = nodes
-    .filter((node) => node.kind !== "file" && (ENTRY_NAME.test(`${node.name} ${node.path}`) || (incoming.get(node.id) ?? 0) >= 5))
-    .sort(byDegreeThenId(degree))
-    .slice(0, 40);
+  const entryPoints = discoverEntryPoints({ root, snapshot, limit: 20 });
   const models = nodes.filter(isModelish).sort(byDegreeThenId(degree)).slice(0, 40);
   const hubs = [...nodes].sort(byDegreeThenId(degree)).slice(0, 30);
   const seeds = mapAskHits(snapshot, askResult).slice(0, 12);
@@ -133,7 +120,10 @@ export function buildProposalContext(input: ProposalContextInput): string {
   const languages = snapshot.meta?.languages?.length ? `, languages: ${snapshot.meta.languages.join(", ")}` : "";
   parts.push(`Repository: ${path.basename(root) || root}\nGraph: ${snapshot.nodes.size} nodes, ${snapshot.edges.length} edges${languages}`);
   parts.push(`## Map (scopes/dirs/hubs)\n${trimTrailMap(map)}`);
-  parts.push(`## Candidate entrypoints\n${entrypoints.length ? entrypoints.map(compactNodeLine).join("\n") : "None found."}`);
+  const entryLines = entryPoints.length
+    ? entryPoints.map((entry) => `${entry.nodeId} | ${entry.kind} | ${entry.name} | ${entry.path}:${entry.span} | ${entry.reason} | score=${entry.score}`).join("\n")
+    : "None found.";
+  parts.push(`## Entry-point chapters\n${entryLines}`);
   parts.push(`## Model-ish nodes\n${models.length ? models.map(compactNodeLine).join("\n") : "None found."}`);
   parts.push(`## Hubs\n${hubs.length ? hubs.map(compactNodeLine).join("\n") : "None found."}`);
   if (goal || seeds.length > 0) {

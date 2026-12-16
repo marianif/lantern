@@ -64,6 +64,14 @@ export interface ActiveFileChoice {
   available: boolean;
 }
 
+export interface EntryPointView {
+  nodeId: string;
+  name: string;
+  path: string;
+  span: string;
+  reason: string;
+}
+
 export interface ChoosingState {
   kind: "choosing";
   flows: FlowProposal[];
@@ -71,6 +79,7 @@ export interface ChoosingState {
   paths: LearningPathSummary[];
   activeFile?: ActiveFileChoice | null;
   reviewDue?: number;
+  entryPoints?: EntryPointView[];
   guideModel: string;
   guideBackend: AgentBackendId;
 }
@@ -194,6 +203,7 @@ export type WebviewToHostMessage =
   | { type: "ready" }
   | { type: "action"; action: ActionId; setting?: SettingId }
   | { type: "choose-flow"; flowId: string }
+  | { type: "choose-entry-point"; nodeId: string }
   | { type: "generate-goal"; goal: string }
   | { type: "tour-file"; filePath: string }
   | { type: "regenerate" }

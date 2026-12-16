@@ -139,7 +139,7 @@ describe("node heuristics and ask mapping", () => {
 });
 
 describe("buildProposalContext", () => {
-  it("includes repo header, map, entrypoints, model nodes, hubs and goal hits within budget", () => {
+  it("includes repo header, map, entry-point chapters, model nodes, hubs and goal hits within budget", () => {
     const text = buildProposalContext({
       root: FIXTURE_ROOT,
       snapshot: fixture.snapshot,
@@ -151,7 +151,8 @@ describe("buildProposalContext", () => {
     expect(text).toContain("Repository: tiny-repo");
     expect(text).toContain("Graph: 10 nodes, 16 edges, languages: typescript");
     expect(text).toContain("## Map (scopes/dirs/hubs)");
-    expect(text).toContain("## Candidate entrypoints");
+    expect(text).toContain("## Entry-point chapters");
+    expect(text).toContain("src/ui.ts#submitExpense | function | submitExpense | src/ui.ts:L3-L6 | UI entry | score=");
     expect(text).toContain("## Model-ish nodes");
     expect(text).toContain("## Hubs");
     expect(text).toContain("src/model.ts#Expense | interface | Expense");
