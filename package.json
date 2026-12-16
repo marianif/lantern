@@ -37,7 +37,8 @@
   "activationEvents": [
     "onCommand:lantern.open",
     "onCommand:lantern.selectModel",
-    "onCommand:lantern.selectBackend"
+    "onCommand:lantern.selectBackend",
+    "onCommand:lantern.tourFile"
   ],
   "contributes": {
     "commands": [
@@ -52,6 +53,10 @@
       {
         "command": "lantern.selectBackend",
         "title": "Lantern: Select guide backend"
+      },
+      {
+        "command": "lantern.tourFile",
+        "title": "Lantern: Tour this file"
       }
     ],
     "configuration": {
@@ -92,6 +97,22 @@
           "description": "Model id passed to Codex (empty uses Codex's configured default). Run 'Lantern: Select guide model' to enter one."
         }
       }
+    },
+    "menus": {
+      "editor/context": [
+        {
+          "command": "lantern.tourFile",
+          "when": "resourceScheme == file",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "lantern.tourFile",
+          "when": "resourceScheme == file && !explorerResourceIsFolder",
+          "group": "navigation"
+        }
+      ]
     }
   },
   "scripts": {

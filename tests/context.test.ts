@@ -4,10 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ASK_CONTEXT_BUDGET,
+  FILE_TOUR_CONTEXT_BUDGET,
   PROPOSAL_CONTEXT_BUDGET,
   TEACH_BACK_CONTEXT_BUDGET,
   TOUR_SLICE_BUDGET,
   buildAskContext,
+  buildFileTourContext,
   buildProposalContext,
   buildTeachBackContext,
   buildTourSlice,
@@ -19,6 +21,7 @@ import {
 } from "../src/agent/context";
 import {
   buildAskPrompt,
+  buildFileTourPrompt,
   buildProposalsPrompt,
   buildRepairPrompt,
   buildTeachBackPrompt,
@@ -296,5 +299,31 @@ describe("buildTeachBackContext", () => {
     expect(context).toContain(
       "Student explanation:\nsubmitExpense saves the record through saveExpense and createExpense.",
     );
+  });
+});
+describe("buildFileTourContext", () => {
+  it("lists the symbols of one file with internal relations and numbered source within budget", () => {
+    const storeText = buildFileTourContext({ root: FIXTURE_ROOT, snapshot: fixture.snapshot, filePath: "src/store.ts" });
+    expect(storeText).toContain("File: src/store.ts (3 symbols in the graph)");
+    expect(storeText).toContain("src/store.ts#saveExpense | function | saveExpense | src/store.ts:L3-L6");
+    expect(storeText).toContain("src/store.ts#updateExpense");
+    expect(storeText).toContain("src/store.ts#reportExpense");
+    expect(storeText).not.toContain("src/ui.ts#submitExpense");
+    expect(storeText).toContain("## Relations inside this file\nNone found.");
+    expect(storeText).toContain("## Source");
+    expect(storeText).toContain("1: ");
+    expect(storeText.length).toBeLessThanOrEqual(FILE_TOUR_CONTEXT_BUDGET);
+
+    const modelText = buildFileTourContext({ root: FIXTURE_ROOT, snapshot: fixture.snapshot, filePath: "src/model.ts" });
+    expect(modelText).toContain("src/model.ts#createExpense -> src/model.ts#Expense | references");
+    expect(modelText).not.toContain("src/model.ts |"); // the file-kind node is not offered as a stop
+  });
+
+  it("builds the file tour prompt with the path and instructions", () => {
+    const prompt = buildFileTourPrompt({ filePath: "src/store.ts", context: "NODE_CONTEXT" });
+    expect(prompt).toContain("File: src/store.ts");
+    expect(prompt).toContain("3 to 10 stops");
+    expect(prompt).toContain("File context:\nNODE_CONTEXT");
+    expect(prompt).not.toContain("{{");
   });
 });

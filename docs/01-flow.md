@@ -23,7 +23,7 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `indexing`: the student asked to run `trail build`; on success back to `checking`.
 - `proposing`: build the graph context and call the agent for flow proposals.
 - `choosing`: show proposals, learning paths, free-text goal and recent tours.
-- `generating`: the agent plans a tour for the chosen flow or goal; validation and enrichment.
+- `generating`: the agent plans a tour for the chosen flow, goal or file; validation and enrichment.
 - `path`: learning path overview (ordered flows, completion from tour progress).
 - `touring`: code pane + guide pane (no timeline; navigation via `Back`/`Next` and the guide-pane links).
 - `asking`: an ask is waiting for its answer in the guide pane. It is a substate of `touring`: the rest of the tab stays usable, a second concurrent ask is disabled.
@@ -49,7 +49,8 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - 3–5 flow cards (title, goal one-liner, `Starts at <file>`);
    - `Regenerate` (ignores cache);
    - free-text field `Or describe what you want to understand…` with placeholder `e.g. How is an expense saved?` and button `Generate tour`;
-   - a `Resume` section when recent tours exist for this repo (tour title, `Stop i of n`, `Continue`).
+   - a `Resume` section when recent tours exist for this repo (tour title, `Stop i of n`, `Continue`);
+   - when the active workspace file (the last editor focused in this repo) has at least 3 symbol nodes in the graph, a row `Tour the file you're reading` with the file path; clicking it → F10. The row refreshes when the student switches editor.
 3. Clicking a card → F2 with `goalSource: "proposal"`.
 4. Submitting free text → F2 with `goalSource: "student"`; the agent builds the tour from that goal directly (no proposal cards).
 5. Clicking a recent tour → `touring` at its saved stop (F6).
@@ -57,7 +58,7 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 
 ## F2 — Generate the tour
 
-1. Enter `generating` (`Building the route…`, chosen flow title, `Cancel`).
+1. Enter `generating` (`Building the route…`, chosen flow title, free-text goal or file path, `Cancel`).
 2. The extension builds the bounded graph slice for the flow or goal, calls the agent for a tour draft, validates and enriches it (`docs/02-model.md`, `docs/04-agent.md`).
 3. On success: persist the tour, set it as current, enter `touring` at stop 0.
 4. Invalid draft: one repair retry; still invalid → `tour-invalid` surface with `Retry`, `Choose another flow`.
@@ -148,6 +149,15 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 4. On timeout/missing backend/agent error, an inline error appears with the response preserved and `Retry`; the last successful record is not overwritten. A second submission while evaluating is ignored.
 5. The feedback is restored when the tour is reopened (a completed tour opens at `Tour complete`). `Start over` leaves the stored record in place but hides the block until the tour is finished again.
 
+## F10 — Tour the file you are reading
+
+1. Entry points:
+   - command **`Lantern: Tour this file`** from the Command Palette or the editor/explorer context menu of a workspace file. It resolves the file's workspace folder, opens or reveals the Lantern tab and starts the tour of that file.
+   - in `choosing`, the row `Tour the file you're reading` with the active file path (F1).
+2. A file with fewer than 3 symbol nodes (including a file with no symbols in the graph) does not call the agent: it goes to the `file-not-tourable` error surface (Errors); the detail states how many symbols were found.
+3. Otherwise the extension enters `generating` with the file path as the subject, builds the file context (`docs/04-agent.md`), calls the agent for a tour draft and validates it with V1–V12 plus V13 (every stop must be a symbol node in that file). The resulting Tour carries `scope: { kind: "file", path }` and `goalSource: "file"` (`docs/02-model.md`); the one repair retry applies as in F2.
+4. Walking, questions, ask, explain it back, resume, finish and `Start over` work as F3–F6/F9; the recent tours list shows file tours by their title. File tours never belong to a learning path. `Regenerate tour` (stale banner) and `Retry` keep the file scope; `Cancel` during generation returns to the previous surface.
+
 ## Errors
 
 One row per failure class (`docs/04-agent.md` lists the classes).
@@ -164,5 +174,6 @@ One row per failure class (`docs/04-agent.md` lists the classes).
 | `agent-nonjson` | `The agent's response is not valid.` | `Retry`, `Change model` |
 | `tour-invalid` | `The tour is invalid: some stops do not exist in the code.` | `Retry`, `Choose another flow` |
 | `no-proposals` | `The agent did not produce any valid paths.` | `Retry`, `Describe a goal yourself` |
+| `file-not-tourable` | `This file cannot be toured with the current code map.` + detail (`Only {n} symbols in {path}; a tour needs at least 3.` or `No symbols were found in {path}.`) | `Choose another flow` |
 | stale tour | banner `The code changed after this tour was generated.` | `Regenerate tour`, `Ignore` |
 | `unsupported-graph-layout` | `This version of Trail is not supported (tested with 0.30.5).` | `Open settings` |

@@ -9,6 +9,7 @@ export const PROPOSAL_CONTEXT_BUDGET = 24_000;
 export const TOUR_SLICE_BUDGET = 32_000;
 export const ASK_CONTEXT_BUDGET = 16_000;
 export const TEACH_BACK_CONTEXT_BUDGET = 14_000;
+export const FILE_TOUR_CONTEXT_BUDGET = 32_000;
 
 export function compactNodeLine(node: GraphNode): string {
   const signature = (node.signature ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
@@ -263,6 +264,67 @@ export function buildTourSlice(input: TourSliceInput): TourSliceResult {
     excerptsAdded++;
   }
   return { text: clampContext(text, maxChars), offeredNodeIds };
+}
+
+export interface FileTourContextInput {
+  root: string;
+  snapshot: GraphSnapshot;
+  filePath: string;
+}
+
+/** Symbol nodes that belong to one repo-relative file, ordered by source position. */
+export function fileTourNodes(snapshot: GraphSnapshot, filePath: string): GraphNode[] {
+  return [...snapshot.nodes.values()]
+    .filter((node) => node.path === filePath && node.kind !== "file")
+    .sort((a, b) => {
+      const startA = parseSpan(a.span)?.start ?? 0;
+      const startB = parseSpan(b.span)?.start ?? 0;
+      const endA = parseSpan(a.span)?.end ?? 0;
+      const endB = parseSpan(b.span)?.end ?? 0;
+      return startA - startB || endA - endB || a.id.localeCompare(b.id);
+    });
+}
+
+export function buildFileTourContext(input: FileTourContextInput): string {
+  const { root, snapshot, filePath } = input;
+  const nodes = fileTourNodes(snapshot, filePath);
+  const ids = new Set(nodes.map((node) => node.id));
+  const relations = snapshot.edges
+    .filter(
+      (edge) =>
+        (edge.relation === "calls" || edge.relation === "references") && ids.has(edge.source) && ids.has(edge.target),
+    )
+    .slice(0, 120)
+    .map((edge) => `${edge.source} -> ${edge.target} | ${edge.relation}`);
+  const maxChars = FILE_TOUR_CONTEXT_BUDGET;
+  const head = [
+    `Repository: ${path.basename(root) || root}
+File: ${filePath} (${nodes.length} symbols in the graph)`,
+    `## Nodes in this file\n${nodes.slice(0, 120).map(compactNodeLine).join("\n") || "None found."}`,
+    `## Relations inside this file\n${relations.length ? relations.join("\n") : "None found."}`,
+  ].join("\n\n");
+  let text = head;
+  let source = "";
+  try {
+    source = fs.readFileSync(path.join(root, filePath), "utf8");
+  } catch {
+    source = "";
+  }
+  const header = "\n\n## Source\n```\n";
+  const footer = "\n```";
+  if (source) {
+    const numbered = source
+      .replace(/\r/g, "")
+      .split("\n")
+      .map((line, index) => `${index + 1}: ${line}`)
+      .join("\n");
+    const available = maxChars - text.length - header.length - footer.length;
+    if (available > 100) {
+      const clipped = numbered.length > available ? `${numbered.slice(0, available - 20)}\n…(truncated)` : numbered;
+      text += `${header}${clipped}${footer}`;
+    }
+  }
+  return clampContext(text, maxChars);
 }
 
 export interface AskHistoryTurn {

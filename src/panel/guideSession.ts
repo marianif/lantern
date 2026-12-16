@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type {
   ActionId,
+  ActiveFileChoice,
   AskMessage,
   AskingState,
   ErrorClass,
@@ -53,6 +54,8 @@ export interface GuideSessionOptions {
   store?: LanternStore;
   getModel?: () => string;
   getBackend?: () => string;
+  /** Workspace-relative path of the file the student was last reading, if any. */
+  getActiveFile?: () => string | null;
 }
 
 const UNSUPPORTED: ErrorClass = "unsupported-graph-layout";
@@ -61,6 +64,7 @@ interface TourStartRequest {
   flow?: FlowProposal;
   goal?: string;
   goalSource?: GoalSource;
+  filePath?: string;
 }
 
 type LastRequest = { type: "proposals" } | ({ type: "tour" } & TourStartRequest);
@@ -111,6 +115,34 @@ export class GuideSession {
     }
   }
 
+  private activeFileContext(): ActiveFileChoice | null {
+    const raw = this.options.getActiveFile?.();
+    const file = raw?.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!file) return null;
+    let symbols = 0;
+    try {
+      const snapshot = this.options.trail.snapshot();
+      for (const node of snapshot.nodes.values()) {
+        if (node.path === file && node.kind !== "file") symbols++;
+      }
+    } catch {
+      symbols = 0;
+    }
+    return { path: file, available: symbols >= 3 };
+  }
+
+  /** Refresh the active-file affordance in choosing after the student switches editor. */
+  refreshActiveFile(): void {
+    const state = this.state;
+    if (state.kind !== "choosing") return;
+    const next = this.activeFileContext();
+    const previous = state.activeFile ?? null;
+    if ((previous?.path ?? null) === (next?.path ?? null) && (previous?.available ?? false) === (next?.available ?? false)) {
+      return;
+    }
+    this.setState({ ...state, activeFile: next });
+  }
+
   private setState(state: UiState): void {
     this.state = state;
     this.options.post(state);
@@ -143,6 +175,12 @@ export class GuideSession {
       return errorState("agent-error", detail);
     }
     if (error instanceof GenerationError) {
+      if (error.failureClass === "file-not-tourable") {
+        return errorState(
+          "file-not-tourable",
+          error.issues.length > 0 ? this.issueDetail(error) : summarizeDetail(error.message),
+        );
+      }
       if (error.failureClass === "no-proposals") return errorState("no-proposals", this.issueDetail(error));
       if (error.failureClass === "agent-nonjson") return errorState("agent-nonjson", this.issueDetail(error));
       if (error.failureClass === "tour-invalid") return errorState("tour-invalid", this.issueDetail(error));
@@ -257,6 +295,7 @@ export class GuideSession {
       flows,
       recentTours: this.recentTours(),
       paths: this.recentPaths(),
+      activeFile: this.activeFileContext(),
       guideModel: this.guideModel(),
       guideBackend: this.guideBackend(),
     });
@@ -323,13 +362,15 @@ export class GuideSession {
     }
     const flow = request.flow;
     const goal = request.goal;
+    const filePath = request.filePath?.trim() || undefined;
     this.lastRequest = {
       type: "tour",
       ...(flow ? { flow } : {}),
       ...(goal ? { goal } : {}),
       ...(request.goalSource ? { goalSource: request.goalSource } : {}),
+      ...(filePath ? { filePath } : {}),
     };
-    this.setState({ kind: "generating", flowTitle: flow?.title ?? goal ?? "" });
+    this.setState({ kind: "generating", flowTitle: flow?.title ?? goal ?? filePath ?? "" });
     try {
       const tour = await generateTour(
         {
@@ -343,6 +384,7 @@ export class GuideSession {
           ...(flow ? { flow } : {}),
           ...(goal ? { goal } : {}),
           ...(request.goalSource ? { goalSource: request.goalSource } : {}),
+          ...(filePath ? { filePath } : {}),
           signal: controller.signal,
         },
       );
@@ -384,6 +426,16 @@ export class GuideSession {
     const trimmed = goal.trim();
     if (!trimmed) return;
     await this.startTour({ goal: trimmed });
+  }
+
+  async startFileTour(filePath: string): Promise<void> {
+    const normalized = filePath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!normalized) return;
+    if (!this.options.root) {
+      this.setState(errorState("no-workspace"));
+      return;
+    }
+    await this.startTour({ filePath: normalized });
   }
 
   async regenerate(): Promise<void> {
@@ -958,6 +1010,10 @@ export class GuideSession {
   private async regenerateCurrentTour(): Promise<void> {
     if (!this.tour) return;
     const previous = this.tour;
+    if (previous.scope?.kind === "file") {
+      await this.startTour({ filePath: previous.scope.path, goalSource: "file" });
+      return;
+    }
     const flow: FlowProposal = {
       id: previous.id,
       title: previous.title,
@@ -988,6 +1044,7 @@ export class GuideSession {
           ...(request.flow ? { flow: request.flow } : {}),
           ...(request.goal ? { goal: request.goal } : {}),
           ...(request.goalSource ? { goalSource: request.goalSource } : {}),
+          ...(request.filePath ? { filePath: request.filePath } : {}),
         });
         return;
       }

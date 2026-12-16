@@ -356,6 +356,20 @@ body {
   margin-top: 14px;
 }
 
+.file-tour-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.file-tour-path {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .paths-section {
   margin-top: 22px;
   padding-top: 14px;

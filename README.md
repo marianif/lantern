@@ -12,11 +12,12 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live) and the lean file tour (`Lantern: Tour this file`, M11 verified live). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
 - **Guided path proposals** — reads the repository's Trail graph and asks the local agent for 3–5 real flows (for example *Save a new expense through the store*). You can also describe a goal in your own words.
+- **Tour the file you're reading** — lean file tour of the active workspace file, either from the `Tour the file you're reading` row in `choosing` (shown when the file has at least 3 symbol nodes in the graph) or from the `Lantern: Tour this file` command/palette/editor and explorer context menus. The guide plans a reading tour of that single file across its different parts, and every stop is validated to belong to the file (V13). Files with fewer than 3 symbol nodes show a clear error instead of calling the agent.
 - **Validated tours** — the agent plans 3–10 stops; every stop is resolved to a real node, file and line span. Relations are checked against the graph (`calls`, `called_by`, `references`, `referenced_by`, or an explicit `conceptual jump` with a note). Invalid drafts get one repair retry.
 - **A dedicated editor tab** — read-only code pane with Shiki highlighting and the exact span highlighted, and a guide pane with *Why we are here*, *Where we came from*, *Who calls it* / *What it calls*.
 - **Questions before the reveal** — before moving to the next stop you answer *Where do we go next?*, get immediate feedback and the explanation, or skip. Answers and visited stops are persisted.
@@ -36,14 +37,14 @@ Trail graph  ──►  TrailAdapter  ──►  context builders  ──►  Co
                                                               └─ Codex (`codex exec --json`, read-only sandbox)
                                                                       │
                                                                       ▼
-                                                  validate V1–V12 + one repair retry
+                                                  validate V1–V13 + one repair retry
                                                                       │
                                                                       ▼
                                        Lantern tab (editor webview)  ◄──  LanternStore (global storage)
 ```
 
 - `docs/04-agent.md` holds the Trail and agent backend integration details, context budgets, prompts and validation pipeline.
-- `docs/02-model.md` is the Tour/Stop contract (including `agentSession`), validation rules V1–V12 and storage layout.
+- `docs/02-model.md` is the Tour/Stop contract (including `agentSession` and file `scope`), validation rules V1–V13 and storage layout.
 
 ## Requirements
 
@@ -84,7 +85,7 @@ The F5 launch task runs `npm run build` first.
 1. Open a repository that has a Trail code map and run **`Lantern: Open guide`**.
 2. Lantern checks the map, then asks the guide for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop.
 3. Before generating, check the backend and model shown in the header (next to `Regenerate`). Click `Change backend` or run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`. The same `Guide:` and `Change backend` controls stay in the tour header, so they are available even when an existing tour reopens directly at its saved stop.
-4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works. Or click `Start a learning path` to walk 2–4 flows in dependency order; open saved paths from `Learning paths` and use `Start`/`Continue`/`Review` per step.
+4. Pick a flow card or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works. Or click `Start a learning path` to walk 2–4 flows in dependency order; open saved paths from `Learning paths` and use `Start`/`Continue`/`Review` per step. To walk the file you are reading instead, click `Tour the file you're reading` (or right-click a file / run `Lantern: Tour this file`).
 5. Walk the tour:
    - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
    - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, and the ask composer.
@@ -111,13 +112,13 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 .
 ├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
 ├── docs/                   sources of truth (flow, model, editor tab, agent, build plan)
-├── specs/                  lean spec-driven work log, one file per milestone (M0–M6 verified; M6b pending)
+├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M11 verified; M6b pending)
 ├── src/
 │   ├── extension.ts        activation, command, workspace folder picker
 │   ├── panel/              webview panel, GuideSession state machine, error/copy mapping, model picker
 │   ├── trail/              Trail CLI adapter, graph snapshot/stamp/neighbors, shell PATH
 │   ├── agent/              agent contract, backend registry (OpenCode, Codex adapters), model catalog, JSON extraction, context builders, prompt files
-│   ├── tours/              generator with one repair retry, validator V1–V12
+│   ├── tours/              generator with one repair retry, validator V1–V13
 │   ├── storage/            repo key + JSON store in VS Code global storage
 │   └── shared/             message and zod schema contracts
 ├── webview/                Vite + React webview: state surfaces, code pane (Shiki), tour surface
@@ -128,12 +129,12 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 Design documents:
 
 - [PRODUCT.md](PRODUCT.md) — why Lantern exists, who it is for, what v1 does and does not do.
-- [docs/01-flow.md](docs/01-flow.md) — flows F0–F9, tab states, error copy.
-- [docs/02-model.md](docs/02-model.md) — Tour/Stop, LearningPath, TeachBackRecord, `agentSession`, validation V1–V12, storage.
+- [docs/01-flow.md](docs/01-flow.md) — flows F0–F10, tab states, error copy.
+- [docs/02-model.md](docs/02-model.md) — Tour/Stop, file `scope`, LearningPath, TeachBackRecord, `agentSession`, validation V1–V13, storage.
 - [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
-- [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back), failure classes.
+- [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back and file tour), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M10 work log (M7/M8 dropped).
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M11 work log (M7/M8 dropped).
 
 ## Testing
 
@@ -143,9 +144,9 @@ npm test
 npm run build
 ```
 
-The vitest suites cover the validator (V1–V12, one failing test per rule), graph snapshot/stamp/callers, storage (including learning paths, teach-back records and legacy session migration), OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (ask history + teach-back context), learning path ordering/builder, generation repair loops, GuideSession state (path creation/steps/completion and teach-back evaluation/retry), SSR rendering of every surface (choosing paths, path overview, finish teach-back form/feedback/errors), Markdown sanitization and Shiki highlighting.
+The vitest suites cover the validator (V1–V13, one failing test per rule), graph snapshot/stamp/callers, storage (including learning paths, teach-back records and legacy session migration), OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (ask history, teach-back and file tour context), learning path ordering/builder, generation repair loops, GuideSession state (path creation/steps/completion, teach-back evaluation/retry and file tour), SSR rendering of every surface (choosing paths, file tour row, path overview, finish teach-back form/feedback/errors), Markdown sanitization and Shiki highlighting.
 
-`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0011` Findings for the commands and observed results).
+`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0012` Findings for the commands and observed results). Set `LANTERN_SMOKE_FILE_TOUR=1` to also run a real tour of the active file through the `lantern.tourFile` command.
 
 ## Known limitations (MVP)
 
@@ -156,6 +157,7 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - Local models can occasionally produce an invalid draft even after the one repair retry (for example a missing node or a question on the last stop); the validator rejects it and `Retry` or `Choose another flow` starts a fresh attempt. This was observed with Codex on one Trackly flow while another flow succeeded.
 - The OpenCode model picker lists exactly the models `opencode models` reports; Codex models are entered manually.
 - Ask conversations stay in memory for the tab session and are not persisted.
+- A file tour is the lean version: it plans 3–10 stops across the file's symbol nodes (at least 3 required) and shows the same tour surfaces as a flow tour. Role/layer tags, data-contract lines and boundary explanations are deferred to a follow-up increment; large files have their numbered source clipped to the 32k context budget.
 - Learning paths are ordered deterministically by graph reachability of the proposed flows (not agent-authored); each step's tour is generated lazily, so starting a step costs one tour-generation call.
 - Explain-it-back feedback keeps only the latest successful attempt per tour and cannot be cancelled while evaluating (120 s timeout).
 - No `.vsix` packaging script yet; run from source via the Extension Development Host.
@@ -170,6 +172,8 @@ The vitest suites cover the validator (V1–V12, one failing test per rule), gra
 - **M8 — Practice in the real editor** (dropped): removed after review as too trivial.
 - **M9 — Learning paths** (done): 2–4 flows ordered by graph reachability, step progress across tours, lazy tour generation.
 - **M10 — Teach it back** (done): end-of-tour written explanation with rubric feedback, real `path:line` citations, retry and persistence.
+- **M11 — Tour this file** (done, live-verified on Trackly): lean guided tour of the active file via `Tour the file you're reading` or `Lantern: Tour this file`; 3–10 stops validated to stay inside the file (`scope`, `goalSource: "file"`, V13); `file-not-tourable` for files with fewer than 3 symbol nodes.
+- **Deferred backlog** (not scheduled): cross-language/framework idiom translator, syntax side-note presets, deterministic entry-point discovery, role/layer tagging, dependency & blast-radius preview, data-contract tracker, boundary explainer, concept glossary, module/folder read order; plus a Copilot-style side panel and a visual design pass for the webview (see [docs/05-build.md](docs/05-build.md)).
 
 ## License
 

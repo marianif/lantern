@@ -29,6 +29,7 @@
 | 0009-m6b-claude-gemini-backends | pending | M6b | `04-agent.md` Claude Code / Gemini CLI adapters after real-CLI spikes |
 | [0010-remove-timeline.md](0010-remove-timeline.md) | verified | UI simplification | `01-flow.md` tab states/F3; `03-editor.md` anatomy/accessibility; `README.md` |
 | [0011-m9-m10-path-teachback.md](0011-m9-m10-path-teachback.md) | verified | M9 + M10 | `01-flow.md` F8/F9; `02-model.md` learning path + teach back; `03-editor.md` path overview + TourComplete; `04-agent.md` teach-back prompt/context; `05-build.md` M9/M10 |
+| [0012-file-tour.md](0012-file-tour.md) | verified | M11 | `01-flow.md` F10, Errors `file-not-tourable`; `02-model.md` Tour.scope/goalSource `file`, V13; `03-editor.md` choosing file row, command copy; `04-agent.md` file tour context/prompt; `05-build.md` M11 + deferred backlog |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -43,21 +44,25 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `01-flow.md` F6 | 0004, 0005 |
 | `01-flow.md` F7 | 0006, 0007, 0008 |
 | `01-flow.md` F8 learning path, F9 explain it back | 0011 |
+| `01-flow.md` F10 file tour, `file-not-tourable` error | 0012 |
 | `01-flow.md` Errors | 0002, 0004, 0005, 0006, 0007 |
 | `02-model.md` entities and rules V1–V12 | 0003 |
 | `02-model.md` Tour.agentSession migration, Storage | 0003, 0004, 0005, 0007 |
 | `02-model.md` LearningPath, TeachBackRecord, TourProgress.completed | 0011 |
+| `02-model.md` Tour.scope, goalSource `file`, V13 | 0012 |
 | `02-model.md` Graph facts | 0001, 0003 |
 | `03-editor.md` shell, choosing, generating, errors | 0002, 0004, 0006, 0007, 0011 |
 | `03-editor.md` touring panes, question, ask, finish | 0005, 0006, 0007, 0010, 0011 |
 | `03-editor.md` guide backend/model indicator, UI copy | 0006, 0007, 0008, 0011 |
 | `03-editor.md` path overview, teach-back surface, copy | 0011 |
+| `03-editor.md` file tour row, `Lantern: Tour this file` copy | 0012 |
 | `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
 | `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
 | `04-agent.md` Agent backends, CodexAdapter, ask session fallback | 0007, 0008 |
 | `04-agent.md` Claude Code / Gemini CLI backends | 0009 (pending M6b) |
 | `04-agent.md` Context builders, Prompts, Validation pipeline | 0004, 0007 |
 | `04-agent.md` teach-back context, prompt, timeout | 0011 |
+| `04-agent.md` file tour context, prompt, `file-not-tourable`, V13 pipeline | 0012 |
 | `05-build.md` M0 | 0001 |
 | `05-build.md` M1 | 0002 |
 | `05-build.md` M2 | 0003 |
@@ -66,6 +71,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M5, M6b–M10 roadmap | 0006, 0007, 0011 |
 | `05-build.md` M6 | 0007, 0008 |
 | `05-build.md` M7/M8 dropped, M9/M10 implemented | 0011 |
+| `05-build.md` M11 file tour, deferred backlog | 0012 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

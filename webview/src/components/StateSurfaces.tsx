@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+  ActiveFileChoice,
   ErrorAction,
   ErrorState,
   LearningPathSummary,
@@ -13,6 +14,7 @@ import { TouringSurface, type TouringHandlers } from "./TouringSurface";
 export interface StateHandlers extends TouringHandlers {
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
+  onTourFile: (filePath: string) => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
   onCreatePath: () => void;
@@ -67,10 +69,12 @@ export function ChoosingSurface({
   flows,
   recentTours,
   paths,
+  activeFile,
   guideModel,
   guideBackend,
   onChooseFlow,
   onGenerateGoal,
+  onTourFile,
   onRegenerate,
   onResumeTour,
   onCreatePath,
@@ -81,10 +85,12 @@ export function ChoosingSurface({
   flows: Array<{ id: string; title: string; goal: string; startPath: string }>;
   recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
   paths: LearningPathSummary[];
+  activeFile?: ActiveFileChoice | null;
   guideModel: string;
   guideBackend: AgentBackendId;
   onChooseFlow: (flowId: string) => void;
   onGenerateGoal: (goal: string) => void;
+  onTourFile: (filePath: string) => void;
   onRegenerate: () => void;
   onResumeTour: (tourId: string) => void;
   onCreatePath: () => void;
@@ -109,6 +115,14 @@ export function ChoosingSurface({
             </button>
           </div>
         </div>
+        {activeFile?.available ? (
+          <div className="file-tour-row">
+            <button type="button" className="action-button secondary" onClick={() => onTourFile(activeFile.path)}>
+              Tour the file you're reading
+            </button>
+            <span className="muted file-tour-path">{activeFile.path}</span>
+          </div>
+        ) : null}
         <div className="flow-list">
           {flows.map((flow) => (
             <button key={flow.id} type="button" className="flow-card" onClick={() => onChooseFlow(flow.id)}>
@@ -330,10 +344,12 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
           flows={state.flows}
           recentTours={state.recentTours}
           paths={state.paths}
+          activeFile={state.activeFile ?? null}
           guideModel={state.guideModel}
           guideBackend={state.guideBackend}
           onChooseFlow={handlers.onChooseFlow}
           onGenerateGoal={handlers.onGenerateGoal}
+          onTourFile={handlers.onTourFile}
           onRegenerate={handlers.onRegenerate}
           onResumeTour={handlers.onResumeTour}
           onCreatePath={handlers.onCreatePath}

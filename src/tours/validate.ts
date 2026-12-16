@@ -20,7 +20,7 @@ import {
 } from "../shared/schema";
 import { repoKeyFor } from "../storage/paths";
 
-export type ValidationCode = "shape" | "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7" | "V8" | "V9" | "V10" | "V11" | "V12";
+export type ValidationCode = "shape" | "V1" | "V2" | "V3" | "V4" | "V5" | "V6" | "V7" | "V8" | "V9" | "V10" | "V11" | "V12" | "V13";
 export type ValidationFailure = "tour-invalid" | "proposals-invalid" | "stale";
 
 export interface ValidationIssue {
@@ -46,6 +46,8 @@ export interface TourContext extends DraftContext {
   goalSource: GoalSource;
   repoKey?: string;
   agentSession?: AgentSession;
+  /** When set, the tour is scoped to one file and every stop must belong to it (V13). */
+  filePath?: string;
 }
 
 interface ShapeErrorLike {
@@ -178,6 +180,13 @@ export function validateTourDraft(raw: unknown, ctx: TourContext): ValidationRes
       issues.push({ code: "V2", message: `stops[${i}]: node "${input.nodeId}" is duplicated.`, stopIndex: i });
     }
     seen.add(input.nodeId);
+    if (node && ctx.filePath && node.path !== ctx.filePath) {
+      issues.push({
+        code: "V13",
+        message: `stops[${i}]: node "${input.nodeId}" is not in ${ctx.filePath}.`,
+        stopIndex: i,
+      });
+    }
 
     const stopTitle = boundedText(input.title, `stops[${i}].title`, 80, issues, "V7", i);
     const why = boundedText(input.why, `stops[${i}].why`, 400, issues, "V7", i);
@@ -249,6 +258,7 @@ export function validateTourDraft(raw: unknown, ctx: TourContext): ValidationRes
     title,
     goal,
     goalSource: ctx.goalSource,
+    ...(ctx.filePath ? { scope: { kind: "file" as const, path: ctx.filePath } } : {}),
     createdAt: now().toISOString(),
     ...(ctx.agentSession ? { agentSession: ctx.agentSession } : {}),
     stops,

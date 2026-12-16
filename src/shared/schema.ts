@@ -42,6 +42,12 @@ export const agentSessionSchema = z.object({
 });
 export type AgentSession = z.infer<typeof agentSessionSchema>;
 
+export const tourScopeSchema = z.object({
+  kind: z.literal("file"),
+  path: z.string(),
+});
+export type TourScope = z.infer<typeof tourScopeSchema>;
+
 export const tourSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -50,7 +56,8 @@ export const tourSchema = z
     graphStamp: z.string(),
     title: z.string(),
     goal: z.string(),
-    goalSource: z.enum(["proposal", "student"]),
+    goalSource: z.enum(["proposal", "student", "file"]),
+    scope: tourScopeSchema.optional(),
     createdAt: z.string(),
     agentSession: agentSessionSchema.optional(),
     openCodeSessionId: z.string().optional(),

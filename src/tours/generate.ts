@@ -7,8 +7,8 @@ import type { LanternStore } from "../storage/store";
 import { AgentCancelledError, AgentError, collectRun, type AgentRunner } from "../agent/agent";
 import { PROPOSAL_TIMEOUT_MS, TOUR_TIMEOUT_MS } from "../agent/config";
 import { extractJson } from "../agent/json";
-import { buildProposalContext, buildTourSlice, mapAskHits } from "../agent/context";
-import { buildProposalsPrompt, buildRepairPrompt, buildTourPrompt } from "../agent/prompts";
+import { buildFileTourContext, buildProposalContext, buildTourSlice, fileTourNodes, mapAskHits } from "../agent/context";
+import { buildFileTourPrompt, buildProposalsPrompt, buildRepairPrompt, buildTourPrompt } from "../agent/prompts";
 import { validateProposalDraft, validateTourDraft, type ValidationIssue } from "./validate";
 import type { RepairIssue } from "../agent/prompts";
 
@@ -31,7 +31,7 @@ export interface GenerationDeps {
   agentBackend?: AgentBackendId;
 }
 
-export type GenerationFailure = "no-proposals" | "tour-invalid" | "agent-nonjson" | "stale";
+export type GenerationFailure = "no-proposals" | "tour-invalid" | "agent-nonjson" | "stale" | "file-not-tourable";
 
 export class GenerationError extends Error {
   constructor(
@@ -136,49 +136,66 @@ export interface TourRequest {
   flow?: FlowProposal;
   goal?: string;
   goalSource?: GoalSource;
+  /** Relative path of the file to tour; implies goalSource "file" and a file-scoped tour. */
+  filePath?: string;
   signal?: AbortSignal;
 }
 
 export async function generateTour(deps: GenerationDeps, request: TourRequest): Promise<Tour> {
   const signal = request.signal ?? new AbortController().signal;
+  const filePath = request.filePath?.trim() || undefined;
   const goal = request.goal?.trim();
-  if (!request.flow && !goal) {
-    throw new GenerationError("tour-invalid", "A flow or a goal is required to generate a tour.");
+  if (!request.flow && !goal && !filePath) {
+    throw new GenerationError("tour-invalid", "A flow, a goal or a file is required to generate a tour.");
   }
   const snapshot = deps.trail.snapshot();
   const graphStamp = deps.trail.graphStamp();
 
-  let seedNodeId: string;
-  let goalSource: GoalSource = request.goalSource ?? (request.flow ? "proposal" : "student");
-  if (request.flow) {
-    seedNodeId = request.flow.startNodeId;
-    if (!snapshot.nodes.has(seedNodeId)) {
-      throw new GenerationError("tour-invalid", `The chosen flow starts at a node that is no longer in the graph: ${seedNodeId}`);
+  const goalSource: GoalSource = request.goalSource ?? (filePath ? "file" : request.flow ? "proposal" : "student");
+  let firstPrompt: string;
+  if (filePath) {
+    const candidates = fileTourNodes(snapshot, filePath);
+    if (candidates.length < 3) {
+      throw new GenerationError(
+        "file-not-tourable",
+        candidates.length === 0
+          ? `No symbols were found in ${filePath}.`
+          : `Only ${candidates.length} symbol${candidates.length === 1 ? "" : "s"} in ${filePath}; a tour needs at least 3.`,
+      );
     }
+    const context = buildFileTourContext({ root: deps.root, snapshot, filePath });
+    firstPrompt = buildFileTourPrompt({ filePath, context });
   } else {
-    const askResult = await deps.trail.ask(goal as string, 8);
-    const mapped = mapAskHits(snapshot, askResult);
-    if (mapped.length === 0) {
-      throw new GenerationError("no-proposals", `No graph node matches the goal: ${goal}`);
+    let seedNodeId: string;
+    if (request.flow) {
+      seedNodeId = request.flow.startNodeId;
+      if (!snapshot.nodes.has(seedNodeId)) {
+        throw new GenerationError("tour-invalid", `The chosen flow starts at a node that is no longer in the graph: ${seedNodeId}`);
+      }
+    } else {
+      const askResult = await deps.trail.ask(goal as string, 8);
+      const mapped = mapAskHits(snapshot, askResult);
+      if (mapped.length === 0) {
+        throw new GenerationError("no-proposals", `No graph node matches the goal: ${goal}`);
+      }
+      seedNodeId = mapped[0].node.id;
     }
-    seedNodeId = mapped[0].node.id;
+    const slice = buildTourSlice({ root: deps.root, snapshot, seedNodeId });
+    firstPrompt = buildTourPrompt({
+      ...(request.flow
+        ? {
+            flow: {
+              title: request.flow.title,
+              goal: request.flow.goal,
+              startNodeId: request.flow.startNodeId,
+            },
+          }
+        : {}),
+      ...(goal ? { goal } : {}),
+      seedNodeId,
+      context: slice.text,
+    });
   }
-
-  const slice = buildTourSlice({ root: deps.root, snapshot, seedNodeId });
-  const firstPrompt = buildTourPrompt({
-    ...(request.flow
-      ? {
-          flow: {
-            title: request.flow.title,
-            goal: request.flow.goal,
-            startNodeId: request.flow.startNodeId,
-          },
-        }
-      : {}),
-    ...(goal ? { goal } : {}),
-    seedNodeId,
-    context: slice.text,
-  });
 
   let sessionId: string | undefined;
   let previousOutput = "";
@@ -210,6 +227,7 @@ export async function generateTour(deps: GenerationDeps, request: TourRequest): 
       graphStamp,
       currentGraphStamp: deps.trail.graphStamp(),
       goalSource,
+      ...(filePath ? { filePath } : {}),
       ...(sessionId
         ? { agentSession: { backend: normalizeAgentBackend(deps.agentBackend), sessionId } }
         : {}),

@@ -497,3 +497,35 @@ describe("validateProposalDraft", () => {
     if (!r4.ok) expect(codes(r4)).toContain("shape");
   });
 });
+describe("validateTourDraft — V13 file scope", () => {
+  function fileDraft(): any {
+    return {
+      title: "Inside the store",
+      goal: "Read src/store.ts from save to report.",
+      stops: [
+        { nodeId: "src/store.ts#saveExpense", title: "Save", why: "Starts the store API.", relationFromPrevious: null },
+        { nodeId: "src/store.ts#updateExpense", title: "Update", why: "Updates an existing record.", relationFromPrevious: "conceptual", jumpNote: "Next function in the file." },
+        { nodeId: "src/store.ts#reportExpense", title: "Report", why: "Formats the record.", relationFromPrevious: "conceptual", jumpNote: "Last function in the file." },
+      ],
+    };
+  }
+
+  it("attaches the file scope and accepts stops inside that file", () => {
+    const res = validateTourDraft(fileDraft(), ctx({ filePath: "src/store.ts", goalSource: "file" }));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.scope).toEqual({ kind: "file", path: "src/store.ts" });
+    expect(res.value.goalSource).toBe("file");
+    expect(res.value.stops.map((stop) => stop.path)).toEqual(["src/store.ts", "src/store.ts", "src/store.ts"]);
+  });
+
+  it("rejects a stop outside the scoped file", () => {
+    const draft = fileDraft();
+    draft.stops[1].nodeId = "src/ui.ts#submitExpense";
+    draft.stops[2].nodeId = "src/model.ts#Expense";
+    const res = validateTourDraft(draft, ctx({ filePath: "src/store.ts", goalSource: "file" }));
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(codes(res)).toContain("V13");
+  });
+});

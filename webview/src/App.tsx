@@ -34,6 +34,7 @@ export function App() {
           onAction={handleAction}
           onChooseFlow={(flowId) => post({ type: "choose-flow", flowId })}
           onGenerateGoal={(goal) => post({ type: "generate-goal", goal })}
+          onTourFile={(filePath) => post({ type: "tour-file", filePath })}
           onRegenerate={() => post({ type: "regenerate" })}
           onResumeTour={(tourId) => post({ type: "resume-tour", tourId })}
           onCreatePath={() => post({ type: "create-path" })}

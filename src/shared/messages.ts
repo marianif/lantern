@@ -12,6 +12,7 @@ export type ErrorClass =
   | "agent-nonjson"
   | "tour-invalid"
   | "no-proposals"
+  | "file-not-tourable"
   | "stale"
   | "unsupported-graph-layout";
 
@@ -58,11 +59,17 @@ export interface LearningPathSummary {
   stepCount: number;
 }
 
+export interface ActiveFileChoice {
+  path: string;
+  available: boolean;
+}
+
 export interface ChoosingState {
   kind: "choosing";
   flows: FlowProposal[];
   recentTours: RecentTourSummary[];
   paths: LearningPathSummary[];
+  activeFile?: ActiveFileChoice | null;
   guideModel: string;
   guideBackend: AgentBackendId;
 }
@@ -186,6 +193,7 @@ export type WebviewToHostMessage =
   | { type: "action"; action: ActionId; setting?: SettingId }
   | { type: "choose-flow"; flowId: string }
   | { type: "generate-goal"; goal: string }
+  | { type: "tour-file"; filePath: string }
   | { type: "regenerate" }
   | { type: "create-path" }
   | { type: "open-path"; pathId: string }

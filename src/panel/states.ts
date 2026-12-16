@@ -50,6 +50,10 @@ const COPY: Record<StaticErrorClass, { message: string; actions: ErrorAction[] }
     message: "The agent did not produce any valid paths.",
     actions: [RETRY, { id: "describe-goal", label: "Describe a goal yourself" }],
   },
+  "file-not-tourable": {
+    message: "This file cannot be toured with the current code map.",
+    actions: [{ id: "choose-another-flow", label: "Choose another flow" }],
+  },
   stale: {
     message: "The code changed after this tour was generated.",
     actions: [{ id: "regenerate-tour", label: "Regenerate tour" }, { id: "ignore", label: "Ignore" }],
@@ -155,6 +159,8 @@ export function debugState(name: string | undefined): UiState | undefined {
       return errorState("tour-invalid");
     case "error-no-proposals":
       return errorState("no-proposals");
+    case "error-file-not-tourable":
+      return errorState("file-not-tourable");
     case "error-unsupported-graph-layout":
       return errorState("unsupported-graph-layout");
     case "error-no-workspace":

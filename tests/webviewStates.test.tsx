@@ -9,6 +9,7 @@ const handlers = {
   onAction: () => {},
   onChooseFlow: () => {},
   onGenerateGoal: () => {},
+  onTourFile: () => {},
   onRegenerate: () => {},
   onResumeTour: () => {},
   onCreatePath: () => {},
@@ -550,5 +551,34 @@ describe("StateView M9/M10 — learning paths and teach back", () => {
     expect(feedback).not.toContain("<script>x</script>");
     expect(feedback).toContain(">Try again</button>");
     expect(feedback).not.toContain(">Submit explanation</button>");
+  });
+});
+
+describe("StateView — file tour affordance", () => {
+  const base = {
+    kind: "choosing" as const,
+    flows: [
+      { id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
+      { id: "f2", title: "Report an expense", goal: "Format a row.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
+    ],
+    recentTours: [],
+    paths: [],
+    guideModel: "",
+    guideBackend: "opencode" as const,
+  };
+
+  it("offers Tour the file you're reading when the active file has enough symbols", () => {
+    const html = render({ ...base, activeFile: { path: "src/store.ts", available: true } });
+    expect(html).toContain("Tour the file you&#x27;re reading");
+    expect(html).toContain("src/store.ts");
+  });
+
+  it("hides the file tour affordance when the active file is unavailable or absent", () => {
+    const unavailable = render({ ...base, activeFile: { path: "package.json", available: false } });
+    expect(unavailable).not.toContain("Tour the file");
+    const none = render({ ...base, activeFile: null });
+    expect(none).not.toContain("Tour the file");
+    const omitted = render(base);
+    expect(omitted).not.toContain("Tour the file");
   });
 });

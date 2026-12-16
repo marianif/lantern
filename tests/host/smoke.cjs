@@ -247,6 +247,39 @@ exports.run = async function () {
       title: pathState.title,
       steps: pathState.steps.map((step) => ({ index: step.index, title: step.title, status: step.status })),
     }));
+
+    // Tour of the active file via the real command (M11 file tour)
+    if (process.env.LANTERN_SMOKE_FILE_TOUR === "1") {
+      const filePath = process.env.LANTERN_SMOKE_FILE_TOUR_PATH || "src/db/sqlite.ts";
+      assert.ok(registered.includes("lantern.tourFile"), "expected lantern.tourFile command");
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(key + "/" + filePath));
+      await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: false });
+      const fileStart = Date.now();
+      await vscode.commands.executeCommand("lantern.tourFile");
+      const fileStates = await waitForState(
+        api,
+        (s) => (s.kind === "touring" && s.tour && s.tour.scope && s.tour.scope.kind === "file") || (s.kind === "error" && s.errorClass === "file-not-tourable"),
+        330000,
+      );
+      const fileState = fileStates[key];
+      if (fileState && fileState.kind === "error") {
+        assert.fail("expected a file tour, got error " + JSON.stringify(fileState));
+      }
+      assert.ok(fileState && fileState.kind === "touring", "expected file tour touring state; got " + JSON.stringify(fileState && fileState.kind));
+      assert.strictEqual(fileState.tour.scope.kind, "file");
+      assert.strictEqual(fileState.tour.scope.path, filePath);
+      assert.strictEqual(fileState.tour.goalSource, "file");
+      assert.ok(fileState.tour.stops.length >= 3 && fileState.tour.stops.length <= 10, "expected 3-10 stops");
+      assert.ok(fileState.tour.stops.every((stop) => stop.path === filePath), "expected every stop inside " + filePath);
+      assert.ok(fileState.code && fileState.code.path === filePath, "expected code pane on the file");
+      console.log("LANTERN_FILE_TOUR_OK=" + JSON.stringify({
+        elapsedMs: Date.now() - fileStart,
+        title: fileState.tour.title,
+        path: fileState.tour.scope.path,
+        stopCount: fileState.tour.stops.length,
+        stops: fileState.tour.stops.map((stop) => ({ order: stop.order, nodeId: stop.nodeId, title: stop.title, relation: stop.relationFromPrevious })),
+      }));
+    }
   } else {
     const states = await waitForState(api, (s) => s.kind === "proposing" || s.kind === "error" || s.kind === "choosing" || s.kind === "touring");
     console.log("LANTERN_STATES=" + JSON.stringify(states));

@@ -10,7 +10,7 @@
 - **Host:** VS Code Extension API, desktop; tested on VS Code **1.150.0**. Declare `engines.vscode` at the current version when scaffolding (minimum 1.90).
 - **Host bundling:** esbuild (CJS, node target, `vscode` external).
 - **Webview:** Vite + React + TypeScript, built to static assets under `dist/webview/`; plain CSS using VS Code theme variables; **Shiki** for read-only syntax highlighting (bundled, two themes); zod for shared schema validation; `markdown-it` with HTML disabled for ask answers; no UI component library.
-- **Tests:** vitest — validation V1–V12, JSON extraction, adapters (fake process/event streams), storage, context builders, using fixtures cut from a real `wiring.json`.
+- **Tests:** vitest — validation V1–V13, JSON extraction, adapters (fake process/event streams), storage, context builders, using fixtures cut from a real `wiring.json`.
 - **Packaging:** `@vscode/vsce` for a local `.vsix`; no Marketplace publish in the MVP.
 - **No** Python, no server of our own, no database: JSON files in `globalStorageUri`.
 
@@ -32,9 +32,9 @@ lantern/
     trail/graph.ts               wiring.json types, span parsing, neighbors
     agent/OpenCodeAdapter.ts     spawn, event parsing, sessions, abort
     agent/context.ts             proposal context, tour slice, ask context
-    agent/prompts/               proposals.md, tour.md, ask.md, repair.md
+    agent/prompts/               proposals.md, tour.md, filetour.md, ask.md, teachback.md, repair.md
     agent/json.ts                JSON extraction + repair loop
-    tours/validate.ts            V1–V12
+    tours/validate.ts            V1–V13
     tours/generate.ts            proposals + tour generation orchestration
     storage/store.ts             proposals, tours, progress (globalStorageUri)
     shared/schema.ts             zod schemas + TS types (host and webview contract)
@@ -56,7 +56,8 @@ The layout is a plan; files may be renamed, but the contracts in `docs/02-model.
 
 - `name`: `lantern`; `displayName`: `Lantern`; `publisher`: `local`; `main`: `./dist/extension.js`; activation on the commands.
 - Contributes:
-  - commands `lantern.open` — `Lantern: Open guide` — `lantern.selectModel` — `Lantern: Select guide model` — and `lantern.selectBackend` — `Lantern: Select guide backend`;
+  - commands `lantern.open` — `Lantern: Open guide` — `lantern.selectModel` — `Lantern: Select guide model` — `lantern.selectBackend` — `Lantern: Select guide backend` — and `lantern.tourFile` — `Lantern: Tour this file` (editor and explorer file context menus);
+  - menus: `lantern.tourFile` in `editor/context` and `explorer/context` for file resources;
   - configuration: `lantern.trailPath` (string, default `trail`), `lantern.backend` (`opencode` default | `codex`), `lantern.opencodePath` (string, default `opencode`), `lantern.opencodeModel` (string, default `""`, uses OpenCode's default), `lantern.codexPath` (string, default `codex`), `lantern.codexModel` (string, default `""`, uses Codex's default). Picker selections update the Global target, never workspace settings;
   - no custom language, grammar or explorer view in the MVP.
 - `extensionKind: ["workspace"]`. Webview with strict CSP (`default-src 'none'`, nonce for scripts, `style-src` with the webview's own stylesheet and inline style attributes needed by Shiki).
@@ -100,11 +101,13 @@ Exit: evidence that both adapters are feasible.
 
 **M10 — Teach it back.** Implemented as `Explain it back` on TourComplete: `buildTeachBackContext` (tour stops + why + excerpts within 14k), `prompts/teachback.md` rubric prompt, 120 s timeout, session reuse on matching backend, persisted `teachBacks/<tourId>.json`, sanitized Markdown with clickable `path:line` references (`Try again`), inline timeout/missing/error handling (`Retry`), restored on reopen. Exit achieved: responses and feedback persist, live-verified on Trackly (`specs/0011-m9-m10-path-teachback.md`), no code changes by the agent.
 
+**M11 — Tour this file.** A lean guided tour of the active workspace file, in addition to flow tours. Implemented: `Tour.scope` + `goalSource: "file"`; `buildFileTourContext` (symbol nodes of the file, internal relations, numbered source within 32k) + `prompts/filetour.md`; `generateTour` accepts `filePath` and rejects files with fewer than 3 symbol nodes before any agent call (`file-not-tourable`); V13 enforces that every stop belongs to the scoped file; `Lantern: Tour this file` command (editor/explorer context menu + palette) and `Tour the file you're reading` row in `choosing` when the active workspace file has at least 3 symbol nodes; active-file tracking in `LanternPanel` refreshes the row on editor changes; retry/regenerate/cancel keep the file scope. Exit achieved: real file tour generated and walked on Trackly (`specs/0012-file-tour.md`). Deferred enrichment (role/layer tags, contract lines, boundary explainer) is recorded under Deliberately later.
+
 ## Acceptance checklist (MVP done when all true on Trackly)
 
 - [ ] `Lantern: Open guide` on a repo without `.trail` offers `Build with Trail` and proceeds after the build.
 - [ ] Proposals: 3–5 real flows, English titles, start nodes exist; `Regenerate` works.
-- [ ] A tour on a chosen flow shows 3–10 stops; every stop opens the right file at the right span; 100% of stops pass V1–V12.
+- [ ] A tour on a chosen flow shows 3–10 stops; every stop opens the right file at the right span; 100% of stops pass V1–V13.
 - [ ] `Back`/`Next` and Alt+Left/Right move between stops; guide-pane stop links jump directly (no timeline strip).
 - [ ] Relation badges show the true direction for graph edges and `conceptual jump` + note when no edge exists.
 - [ ] At least one prediction question works end-to-end: answer, feedback, explanation, skip.
@@ -119,6 +122,10 @@ Exit: evidence that both adapters are feasible.
 
 Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; learning diary or voice export; optional Trail `--deep` summaries; token-level answer streaming via the OpenCode server API/websocket (the MVP delivers complete text parts); a no-tools or read-only OpenCode agent profile; VS Code Language Model API (Copilot) as an agent backend; Windows/Linux testing; VS Code for the web; additional languages.
 
-Parked for after the core e-learning features (not in M5–M10): per-stop notes and a spaced-review queue, Socratic ask mode with a hint ladder, a concept glossary, and an exportable end-of-tour summary card.
+Parked for after the core e-learning features (not in M5–M11): per-stop notes and a spaced-review queue, Socratic ask mode with a hint ladder, a concept glossary, and an exportable end-of-tour summary card.
+
+Deferred from the onboarding brainstorm (not in M11, not deleted): **cross-language / framework idiom translator** (translate language/framework mechanisms into the student's existing mental model); syntax and language side-note presets on demand anchored to the current stop; deterministic entry-point discovery as proposal anchors ("chapters"); role/layer tagging per stop (ingress, validation, business rule, data access, infrastructure); dependency and blast-radius preview; data contract and payload tracker; why-is-it-here boundary explainer; concept glossary anchored to the node; guided read order for a module or folder (generalizing the file tour). On the interface side: a Copilot-style side panel (secondary sidebar) with the native editor as the code stage, and a dedicated visual design pass for the webview.
+
+Note: the file tour in M11 is the lean version (context, prompt, V13, command, choosing row). Role tags, contract lines and boundary explanations are intentionally left to a follow-up increment.
 
 Claude Code and Gemini CLI native adapters are tracked as M6b (pending) until their CLIs are available for spikes; OpenCode already reaches Claude, Gemini, GPT and other provider models through its configuration and model picker.

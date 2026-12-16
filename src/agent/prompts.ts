@@ -1,5 +1,6 @@
 import proposalsTemplate from "./prompts/proposals.md";
 import tourTemplate from "./prompts/tour.md";
+import fileTourTemplate from "./prompts/filetour.md";
 import askTemplate from "./prompts/ask.md";
 import teachBackTemplate from "./prompts/teachback.md";
 import repairTemplate from "./prompts/repair.md";
@@ -34,6 +35,15 @@ export function buildTourPrompt(input: TourPromptInput): string {
     seed_node_id: input.seedNodeId,
     context: input.context,
   });
+}
+
+export interface FileTourPromptInput {
+  filePath: string;
+  context: string;
+}
+
+export function buildFileTourPrompt(input: FileTourPromptInput): string {
+  return fill(fileTourTemplate, { file_path: input.filePath, context: input.context });
 }
 
 export function buildAskPrompt(context: string): string {

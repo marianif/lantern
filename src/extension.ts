@@ -60,6 +60,31 @@ export function activate(context: vscode.ExtensionContext): LanternApi {
   });
   context.subscriptions.push(selectBackendCommand);
 
+  const tourFileCommand = vscode.commands.registerCommand("lantern.tourFile", async (resource?: vscode.Uri) => {
+    const uri = resource instanceof vscode.Uri ? resource : vscode.window.activeTextEditor?.document.uri;
+    if (!uri || uri.scheme !== "file") {
+      await LanternPanel.createOrShow(context, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null, output);
+      return;
+    }
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const folder = vscode.workspace.getWorkspaceFolder(uri) ?? (folders.length === 1 ? folders[0] : undefined);
+    if (!folder) {
+      await LanternPanel.createOrShow(context, null, output);
+      return;
+    }
+    const root = folder.uri.fsPath;
+    const rootAbs = path.resolve(root);
+    const targetAbs = path.resolve(uri.fsPath);
+    if (targetAbs === rootAbs || !targetAbs.startsWith(rootAbs + path.sep)) {
+      await LanternPanel.createOrShow(context, root, output);
+      return;
+    }
+    const relative = path.relative(rootAbs, targetAbs).split(path.sep).join("/");
+    output.appendLine(`[tour-file] ${relative}`);
+    await LanternPanel.openFileTour(context, root, output, relative);
+  });
+  context.subscriptions.push(tourFileCommand);
+
   return {
     getStates: () => LanternPanel.getStates(),
     dispatchAction: (root, action, setting) => LanternPanel.dispatchAction(root, action, setting),

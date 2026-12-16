@@ -329,3 +329,52 @@ describe("generateTour", () => {
     expect(errored.calls).toHaveLength(1);
   });
 });
+function validFileTourDraft(): Record<string, unknown> {
+  return {
+    title: "Inside the store",
+    goal: "Read src/store.ts from save to report.",
+    stops: [
+      { nodeId: "src/store.ts#saveExpense", title: "Save", why: "Starts the store API.", relationFromPrevious: null },
+      { nodeId: "src/store.ts#updateExpense", title: "Update", why: "Updates a record.", relationFromPrevious: "conceptual", jumpNote: "Next function in the file." },
+      { nodeId: "src/store.ts#reportExpense", title: "Report", why: "Formats a record.", relationFromPrevious: "conceptual", jumpNote: "Last function in the file." },
+    ],
+  };
+}
+
+describe("generateTour — file tour", () => {
+  it("uses the file context and prompt, validates the file scope, saves it with goalSource file", async () => {
+    const trail = makeTrail();
+    const store = makeStore();
+    const agent = new ScriptedAgent([{ text: JSON.stringify(validFileTourDraft()) }]);
+    const tour = await generateTour(deps(agent, trail.trail, store), { filePath: "src/store.ts" });
+    expect(tour.scope).toEqual({ kind: "file", path: "src/store.ts" });
+    expect(tour.goalSource).toBe("file");
+    expect(tour.stops.map((stop) => stop.nodeId)).toEqual([
+      "src/store.ts#saveExpense",
+      "src/store.ts#updateExpense",
+      "src/store.ts#reportExpense",
+    ]);
+    expect(agent.calls).toHaveLength(1);
+    expect(agent.calls[0].title).toBe("Lantern — tour");
+    expect(agent.calls[0].timeoutMs).toBe(TOUR_TIMEOUT_MS);
+    expect(agent.calls[0].prompt).toContain("Plan a guided reading tour of ONE file");
+    expect(agent.calls[0].prompt).toContain("File: src/store.ts");
+    expect(agent.calls[0].prompt).toContain("src/store.ts#saveExpense | function | saveExpense | src/store.ts:L3-L6");
+    expect(agent.calls[0].prompt).not.toContain("src/ui.ts#submitExpense");
+    expect(store.loadTour(tour.id)).toEqual(tour);
+  });
+
+  it("fails with file-not-tourable before calling the agent when the file has fewer than 3 symbols", async () => {
+    const trail = makeTrail();
+    const agent = new ScriptedAgent([]);
+    await expect(generateTour(deps(agent, trail.trail), { filePath: "src/model.ts" })).rejects.toMatchObject({
+      failureClass: "file-not-tourable",
+      message: "Only 2 symbols in src/model.ts; a tour needs at least 3.",
+    });
+    await expect(generateTour(deps(agent, trail.trail), { filePath: "README.md" })).rejects.toMatchObject({
+      failureClass: "file-not-tourable",
+      message: "No symbols were found in README.md.",
+    });
+    expect(agent.calls).toHaveLength(0);
+  });
+});

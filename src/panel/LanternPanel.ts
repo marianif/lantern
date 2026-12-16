@@ -42,6 +42,7 @@ export class LanternPanel {
   private readonly session: GuideSession;
   private readonly root: string | null;
   private started = false;
+  private pendingFileTour: string | null = null;
 
   static getStates(): Record<string, UiState> {
     return Object.fromEntries(LanternPanel.lastStates.entries());
@@ -71,6 +72,32 @@ export class LanternPanel {
     }
     const panel = await LanternPanel.create(context, root, key, output);
     LanternPanel.panels.set(key, panel);
+  }
+
+  static async openFileTour(
+    context: vscode.ExtensionContext,
+    root: string | null,
+    output: vscode.OutputChannel,
+    relativePath: string,
+  ): Promise<void> {
+    const key = panelKey(root);
+    const existing = LanternPanel.panels.get(key);
+    if (existing) {
+      existing.panel.reveal(vscode.ViewColumn.Active);
+      await existing.requestFileTour(relativePath);
+      return;
+    }
+    const panel = await LanternPanel.create(context, root, key, output);
+    LanternPanel.panels.set(key, panel);
+    await panel.requestFileTour(relativePath);
+  }
+
+  private async requestFileTour(relativePath: string): Promise<void> {
+    if (this.started) {
+      await this.session.startFileTour(relativePath);
+      return;
+    }
+    this.pendingFileTour = relativePath;
   }
 
   private static async create(
@@ -126,6 +153,25 @@ export class LanternPanel {
     const getBackendId = () =>
       normalizeAgentBackend(vscode.workspace.getConfiguration("lantern").get<string>("backend", "opencode"));
     const getModel = () => getSetting(getAgentBackend(getBackendId()).modelSetting);
+    let activeFile: string | null = null;
+    const relativeToRoot = (editor: vscode.TextEditor | undefined): string | null | undefined => {
+      if (!editor) return undefined;
+      const uri = editor.document.uri;
+      if (uri.scheme !== "file") return undefined;
+      if (!root) return null;
+      const rootAbs = path.resolve(root);
+      const absolute = path.resolve(uri.fsPath);
+      if (absolute === rootAbs || !absolute.startsWith(rootAbs + path.sep)) return null;
+      return path.relative(rootAbs, absolute).split(path.sep).join("/");
+    };
+    const updateActiveFile = (editor: vscode.TextEditor | undefined): boolean => {
+      const relative = relativeToRoot(editor);
+      if (relative === undefined) return false;
+      if (relative === activeFile) return false;
+      activeFile = relative;
+      return true;
+    };
+    updateActiveFile(vscode.window.activeTextEditor);
     const agent = new ConfiguredAgentRunner({
       root: root ?? "",
       getBackendId,
@@ -143,6 +189,10 @@ export class LanternPanel {
       },
       getModel,
       getBackend: getBackendId,
+      getActiveFile: () => activeFile,
+    });
+    const editorListener = vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (updateActiveFile(editor)) this.session.refreshActiveFile();
     });
     const configListener = vscode.workspace.onDidChangeConfiguration((event) => {
       if (
@@ -155,6 +205,7 @@ export class LanternPanel {
     });
     this.panel.onDidDispose(() => {
       configListener.dispose();
+      editorListener.dispose();
       LanternPanel.panels.delete(this.key);
     });
     this.panel.webview.onDidReceiveMessage((message: unknown) => {
@@ -182,6 +233,14 @@ export class LanternPanel {
     if (message.type === "ready") {
       if (this.debug) {
         this.postState(this.debug);
+        return;
+      }
+      const pendingFile = this.pendingFileTour;
+      if (pendingFile) {
+        this.pendingFileTour = null;
+        this.started = true;
+        this.output.appendLine(`[panel] ready; root=${this.key}; file=${pendingFile}`);
+        await this.session.startFileTour(pendingFile);
         return;
       }
       if (!this.started) {
@@ -220,6 +279,11 @@ export class LanternPanel {
     if (message.type === "generate-goal") {
       this.output.appendLine(`[generate-goal] ${message.goal.slice(0, 120)}`);
       await this.session.generateFromGoal(message.goal);
+      return;
+    }
+    if (message.type === "tour-file") {
+      this.output.appendLine(`[tour-file] ${message.filePath}`);
+      await this.session.startFileTour(message.filePath);
       return;
     }
     if (message.type === "regenerate") {
