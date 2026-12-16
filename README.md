@@ -12,12 +12,12 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live) and the lean file tour (`Lantern: Tour this file`, M11 verified live). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live) and its prompt-only explanation enrichment (M12 verified live). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
 - **Guided path proposals** — reads the repository's Trail graph and asks the local agent for 3–5 real flows (for example *Save a new expense through the store*). You can also describe a goal in your own words.
-- **Tour the file you're reading** — lean file tour of the active workspace file, either from the `Tour the file you're reading` row in `choosing` (shown when the file has at least 3 symbol nodes in the graph) or from the `Lantern: Tour this file` command/palette/editor and explorer context menus. The guide plans a reading tour of that single file across its different parts, and every stop is validated to belong to the file (V13). Files with fewer than 3 symbol nodes show a clear error instead of calling the agent.
+- **Tour the file you're reading** — lean file tour of the active workspace file, either from the `Tour the file you're reading` row in `choosing` (shown when the file has at least 3 symbol nodes in the graph) or from the `Lantern: Tour this file` command/palette/editor and explorer context menus. The guide plans a reading tour of that single file across its different parts, and every stop is validated to belong to the file (V13). Within the existing `why`, it also explains the part's role/layer, the data contract entering/leaving that boundary, and why the part is separate when an intermediate step could look redundant. Files with fewer than 3 symbol nodes show a clear error instead of calling the agent.
 - **Validated tours** — the agent plans 3–10 stops; every stop is resolved to a real node, file and line span. Relations are checked against the graph (`calls`, `called_by`, `references`, `referenced_by`, or an explicit `conceptual jump` with a note). Invalid drafts get one repair retry.
 - **A dedicated editor tab** — read-only code pane with Shiki highlighting and the exact span highlighted, and a guide pane with *Why we are here*, *Where we came from*, *Who calls it* / *What it calls*.
 - **Questions before the reveal** — before moving to the next stop you answer *Where do we go next?*, get immediate feedback and the explanation, or skip. Answers and visited stops are persisted.
@@ -112,7 +112,7 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 .
 ├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
 ├── docs/                   sources of truth (flow, model, editor tab, agent, build plan)
-├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M11 verified; M6b pending)
+├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M12 verified; M6b pending)
 ├── src/
 │   ├── extension.ts        activation, command, workspace folder picker
 │   ├── panel/              webview panel, GuideSession state machine, error/copy mapping, model picker
@@ -134,7 +134,7 @@ Design documents:
 - [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back and file tour), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M11 work log (M7/M8 dropped).
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M12 work log (M7/M8 dropped).
 
 ## Testing
 
@@ -157,7 +157,7 @@ The vitest suites cover the validator (V1–V13, one failing test per rule), gra
 - Local models can occasionally produce an invalid draft even after the one repair retry (for example a missing node or a question on the last stop); the validator rejects it and `Retry` or `Choose another flow` starts a fresh attempt. This was observed with Codex on one Trackly flow while another flow succeeded.
 - The OpenCode model picker lists exactly the models `opencode models` reports; Codex models are entered manually.
 - Ask conversations stay in memory for the tab session and are not persisted.
-- A file tour is the lean version: it plans 3–10 stops across the file's symbol nodes (at least 3 required) and shows the same tour surfaces as a flow tour. Role/layer tags, data-contract lines and boundary explanations are deferred to a follow-up increment; large files have their numbered source clipped to the 32k context budget.
+- A file tour plans 3–10 stops across the file's symbol nodes (at least 3 required) and shows the same tour surfaces as a flow tour. Its role/layer, data-contract and why-separate explanations live inside the stop `why` text (prompt-only since M12; structured role/contract fields are deferred until the UI redesign). Large files have their numbered source clipped to the 32k context budget.
 - Learning paths are ordered deterministically by graph reachability of the proposed flows (not agent-authored); each step's tour is generated lazily, so starting a step costs one tour-generation call.
 - Explain-it-back feedback keeps only the latest successful attempt per tour and cannot be cancelled while evaluating (120 s timeout).
 - No `.vsix` packaging script yet; run from source via the Extension Development Host.
@@ -173,6 +173,7 @@ The vitest suites cover the validator (V1–V13, one failing test per rule), gra
 - **M9 — Learning paths** (done): 2–4 flows ordered by graph reachability, step progress across tours, lazy tour generation.
 - **M10 — Teach it back** (done): end-of-tour written explanation with rubric feedback, real `path:line` citations, retry and persistence.
 - **M11 — Tour this file** (done, live-verified on Trackly): lean guided tour of the active file via `Tour the file you're reading` or `Lantern: Tour this file`; 3–10 stops validated to stay inside the file (`scope`, `goalSource: "file"`, V13); `file-not-tourable` for files with fewer than 3 symbol nodes.
+- **M12 — File tour explanations enriched** (done, prompt-only): the existing `why` on each file-tour stop also makes role/layer, in/out data contract and why-separate reasoning explicit when supported by the code; no schema or UI change.
 - **Deferred backlog** (not scheduled): cross-language/framework idiom translator, syntax side-note presets, deterministic entry-point discovery, role/layer tagging, dependency & blast-radius preview, data-contract tracker, boundary explainer, concept glossary, module/folder read order; plus a Copilot-style side panel and a visual design pass for the webview (see [docs/05-build.md](docs/05-build.md)).
 
 ## License

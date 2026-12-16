@@ -319,11 +319,17 @@ describe("buildFileTourContext", () => {
     expect(modelText).not.toContain("src/model.ts |"); // the file-kind node is not offered as a stop
   });
 
-  it("builds the file tour prompt with the path and instructions", () => {
+  it("builds the file tour prompt with the path, stop rules and prompt-only role/contract/boundary guidance", () => {
     const prompt = buildFileTourPrompt({ filePath: "src/store.ts", context: "NODE_CONTEXT" });
     expect(prompt).toContain("File: src/store.ts");
     expect(prompt).toContain("3 to 10 stops");
     expect(prompt).toContain("File context:\nNODE_CONTEXT");
+    expect(prompt).toContain("at most 400 characters");
+    expect(prompt).toContain("its role or layer when relevant");
+    expect(prompt).toContain("product behavior from framework wiring");
+    expect(prompt).toContain("what goes in and what comes out");
+    expect(prompt).toContain("why the part is separate from its caller or callee");
+    expect(prompt).toContain("do not invent types, behavior or invariants");
     expect(prompt).not.toContain("{{");
   });
 });

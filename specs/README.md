@@ -30,6 +30,7 @@
 | [0010-remove-timeline.md](0010-remove-timeline.md) | verified | UI simplification | `01-flow.md` tab states/F3; `03-editor.md` anatomy/accessibility; `README.md` |
 | [0011-m9-m10-path-teachback.md](0011-m9-m10-path-teachback.md) | verified | M9 + M10 | `01-flow.md` F8/F9; `02-model.md` learning path + teach back; `03-editor.md` path overview + TourComplete; `04-agent.md` teach-back prompt/context; `05-build.md` M9/M10 |
 | [0012-file-tour.md](0012-file-tour.md) | verified | M11 | `01-flow.md` F10, Errors `file-not-tourable`; `02-model.md` Tour.scope/goalSource `file`, V13; `03-editor.md` choosing file row, command copy; `04-agent.md` file tour context/prompt; `05-build.md` M11 + deferred backlog |
+| [0013-file-tour-enrichment.md](0013-file-tour-enrichment.md) | verified | M12 | `04-agent.md` filetour prompt guidance; `01-flow.md` F10 explanation content; `05-build.md` M12 + deferred backlog wording |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -72,6 +73,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M6 | 0007, 0008 |
 | `05-build.md` M7/M8 dropped, M9/M10 implemented | 0011 |
 | `05-build.md` M11 file tour, deferred backlog | 0012 |
+| `05-build.md` M12 prompt-only file tour enrichment | 0013 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

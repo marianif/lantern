@@ -277,7 +277,7 @@ exports.run = async function () {
         title: fileState.tour.title,
         path: fileState.tour.scope.path,
         stopCount: fileState.tour.stops.length,
-        stops: fileState.tour.stops.map((stop) => ({ order: stop.order, nodeId: stop.nodeId, title: stop.title, relation: stop.relationFromPrevious })),
+        stops: fileState.tour.stops.map((stop) => ({ order: stop.order, nodeId: stop.nodeId, title: stop.title, relation: stop.relationFromPrevious, why: stop.why })),
       }));
     }
   } else {
