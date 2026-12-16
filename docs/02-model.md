@@ -76,11 +76,6 @@ interface TourProgress {
   visited: number[];           // stop orders, ascending, unique
   answers: Record<number, { chosenIndex: number; correct: boolean; skipped?: boolean }>;
   // key = stop order of the question (the stop before the transition)
-  practice?: Record<number, {
-    completed: boolean;
-    verifiedBy: "editor" | "self"; // native editor selection overlap, or the I found it fallback
-  }>;
-  // key = stop order; omitted until the first practice completion
 }
 ```
 
@@ -175,7 +170,7 @@ lantern/
 
 - `repoKey` = first 16 hex chars of sha256 of the realpath of the repo root.
 - A tour is saved once, right after validation, then updated only for `agentSession` (generation or ask) — stops and prose never change after save. Loading a legacy tour with `openCodeSessionId` migrates it in memory to `agentSession: { backend: "opencode", sessionId }`; the next save writes only the generic field.
-- `progress.json` is written after every stop/question/answer/practice change; malformed practice entries are skipped on load.
+- `progress.json` is written after every stop/question/answer change.
 - Deleting `repos/<repoKey>/` resets the repo's Lantern state; no UI for it in the MVP.
 - `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Regenerate` bypasses the cache.
 - Current tour per repo lives in `current.json`; cleared or replaced when a new tour is generated, set to null only if the tour no longer exists.

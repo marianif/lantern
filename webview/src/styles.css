@@ -676,20 +676,6 @@ body {
   font-size: 12px;
 }
 
-.practice-prompt {
-  margin: 0 0 8px;
-}
-
-.practice-status {
-  margin: 0 0 6px;
-  font-size: 12px;
-}
-
-.practice-done {
-  color: var(--vscode-testing-iconPassed, var(--vscode-focusBorder));
-  font-weight: 600;
-}
-
 .question-prompt {
   margin: 0 0 8px;
   font-size: 13px;

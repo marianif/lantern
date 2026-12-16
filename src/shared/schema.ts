@@ -87,24 +87,15 @@ export const questionAnswerSchema = z.object({
 });
 export type QuestionAnswer = z.infer<typeof questionAnswerSchema>;
 
-export const practiceProgressSchema = z.object({
-  completed: z.boolean(),
-  verifiedBy: z.enum(["editor", "self"]),
-});
-export type PracticeProgress = z.infer<typeof practiceProgressSchema>;
-
 export const tourProgressSchema = z.object({
   currentStop: z.number().int(),
   visited: z.array(z.number().int()),
   answers: z.record(z.string(), questionAnswerSchema),
-  practice: z.record(z.string(), practiceProgressSchema).optional(),
 });
-
 export type TourProgress = {
   currentStop: number;
   visited: number[];
   answers: Record<number, QuestionAnswer>;
-  practice?: Record<number, PracticeProgress>;
 };
 
 // Untrusted agent drafts: shape only; copy limits and rules V1–V12 live in the validator.

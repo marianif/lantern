@@ -8,7 +8,6 @@ import type {
   ErrorClass,
   ErrorState,
   NeighborRef,
-  PracticeBlock,
   QuestionBlock,
   RecentTourSummary,
   SettingId,
@@ -29,7 +28,6 @@ import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
 import type { LanternStore } from "../storage/store";
 import { GenerationError, generateProposals, generateTour } from "../tours/generate";
 import { errorState, summarizeDetail } from "./states";
-import { buildPracticeTask } from "./practice";
 
 export interface TrailPort {
   status(): Promise<TrailStatus>;
@@ -170,27 +168,7 @@ export class GuideSession {
         if (Number.isInteger(order) && order >= 0 && order < tour.stops.length) answers[order] = value;
       }
     }
-    const practice: NonNullable<TourProgress["practice"]> = {};
-    if (raw.practice && typeof raw.practice === "object") {
-      for (const [key, value] of Object.entries(raw.practice)) {
-        const order = Number(key);
-        if (!Number.isInteger(order) || order < 0 || order >= tour.stops.length) continue;
-        if (
-          value &&
-          typeof value === "object" &&
-          typeof value.completed === "boolean" &&
-          (value.verifiedBy === "editor" || value.verifiedBy === "self")
-        ) {
-          practice[order] = { completed: value.completed, verifiedBy: value.verifiedBy };
-        }
-      }
-    }
-    return {
-      currentStop,
-      visited,
-      answers,
-      ...(Object.keys(practice).length > 0 ? { practice } : {}),
-    };
+    return { currentStop, visited, answers };
   }
 
   private async check(): Promise<void> {
@@ -486,23 +464,6 @@ export class GuideSession {
     return block;
   }
 
-  private buildPractice(tour: Tour, stopIndex: number): PracticeBlock | null {
-    let snapshot: GraphSnapshot | null = null;
-    try {
-      snapshot = this.options.trail.snapshot();
-    } catch {
-      snapshot = null;
-    }
-    const task = buildPracticeTask(tour, stopIndex, snapshot);
-    if (!task) return null;
-    const record = this.progress?.practice?.[stopIndex];
-    return {
-      task,
-      completed: Boolean(record?.completed),
-      ...(record ? { verifiedBy: record.verifiedBy } : {}),
-    };
-  }
-
   private makeTouringState(): TouringState {
     const tour = this.tour as Tour;
     const stop = tour.stops[this.currentStop];
@@ -514,7 +475,6 @@ export class GuideSession {
       visited: progress.visited,
       code: this.loadCode(stop.path),
       neighbors: this.buildNeighbors(tour, stop.nodeId),
-      practice: this.buildPractice(tour, this.currentStop),
       question: this.buildQuestion(tour, this.currentStop),
       messages: this.askMessages.map((message) => ({ ...message })),
       asking: this.asking ? { ...this.asking } : null,
@@ -532,11 +492,7 @@ export class GuideSession {
 
   private saveProgress(): void {
     if (this.tour && this.progress) {
-      this.options.store?.saveTourProgress(this.tour.id, {
-        ...this.progress,
-        answers: { ...this.progress.answers },
-        ...(this.progress.practice ? { practice: { ...this.progress.practice } } : {}),
-      });
+      this.options.store?.saveTourProgress(this.tour.id, { ...this.progress, answers: { ...this.progress.answers } });
     }
   }
 
@@ -632,53 +588,6 @@ export class GuideSession {
     const answer = this.progress.answers[this.currentStop];
     if (!answer || answer.skipped) return;
     this.advanceAfterStop();
-  }
-
-  async confirmPractice(): Promise<void> {
-    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
-    const stopIndex = this.currentStop;
-    if (this.progress.practice?.[stopIndex]?.completed) return;
-    const practice = this.buildPractice(this.tour, stopIndex);
-    if (!practice) return;
-    this.progress = {
-      ...this.progress,
-      practice: { ...(this.progress.practice ?? {}), [stopIndex]: { completed: true, verifiedBy: "self" } },
-    };
-    this.saveProgress();
-    this.postTouring();
-  }
-
-  checkPracticeInEditor(absolutePath: string, startLine: number, endLine: number): void {
-    if (this.state.kind !== "touring" || !this.tour || !this.progress || this.finished) return;
-    const root = this.options.root;
-    if (!root) return;
-    if (!Number.isInteger(startLine) || !Number.isInteger(endLine)) return;
-    const stopIndex = this.currentStop;
-    if (this.progress.practice?.[stopIndex]?.completed) return;
-    const practice = this.buildPractice(this.tour, stopIndex);
-    if (!practice) return;
-    const actual = path.resolve(absolutePath);
-    const first = Math.min(startLine, endLine);
-    const last = Math.max(startLine, endLine);
-    let matched = false;
-    for (const target of practice.task.accepted) {
-      if (path.resolve(root, target.path) !== actual) continue;
-      const span = parseSpan(target.span);
-      if (!span) continue;
-      const spanStart = span.start - 1;
-      const spanEnd = span.end - 1;
-      if (first <= spanEnd && last >= spanStart) {
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) return;
-    this.progress = {
-      ...this.progress,
-      practice: { ...(this.progress.practice ?? {}), [stopIndex]: { completed: true, verifiedBy: "editor" } },
-    };
-    this.saveProgress();
-    this.postTouring();
   }
 
   async startOver(): Promise<void> {

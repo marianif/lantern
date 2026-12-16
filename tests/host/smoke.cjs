@@ -169,24 +169,6 @@ exports.run = async function () {
     const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
     assert.ok(tabs.includes("Lantern"), "expected the Lantern tab to stay open; got " + JSON.stringify(tabs));
 
-    // Practice in the editor: selecting an accepted practice target verifies it automatically (M8)
-    let practiceState = api.getStates()[key];
-    assert.ok(practiceState.practice && practiceState.practice.task && practiceState.practice.task.accepted.length > 0, "expected a practice task on the current stop");
-    console.log("LANTERN_PRACTICE_TASK=" + JSON.stringify({
-      kind: practiceState.practice.task.kind,
-      prompt: practiceState.practice.task.prompt,
-      accepted: practiceState.practice.task.accepted.length,
-    }));
-    if (!practiceState.practice.completed) {
-      const target = practiceState.practice.task.accepted[0];
-      await api.dispatchMessage(key, { type: "open-in-file", path: target.path, span: target.span });
-      const afterPractice = await waitForState(api, (s) => s.kind === "touring" && s.practice && s.practice.completed === true, 5000);
-      practiceState = afterPractice[key];
-    }
-    assert.ok(practiceState.practice && practiceState.practice.completed, "expected the practice task to complete from the native editor selection");
-    assert.strictEqual(practiceState.practice.verifiedBy, "editor", "expected editor verification, got " + JSON.stringify(practiceState.practice));
-    console.log("LANTERN_PRACTICE_EDITOR_OK=" + JSON.stringify({ verifiedBy: practiceState.practice.verifiedBy, kind: practiceState.practice.task.kind }));
-
     // Ask OpenCode at the current stop (real agent; skipped when LANTERN_SMOKE_ASK=0)
     if (process.env.LANTERN_SMOKE_ASK !== "0") {
       const askStart = Date.now();

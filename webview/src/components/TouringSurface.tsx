@@ -4,7 +4,6 @@ import type {
   AskingState,
   ErrorAction,
   NeighborRef,
-  PracticeBlock,
   QuestionBlock,
   TouringState,
 } from "../../../src/shared/messages";
@@ -18,7 +17,6 @@ export interface TouringHandlers {
   onBack: () => void;
   onNext: () => void;
   onAnswerQuestion: (optionIndex: number) => void;
-  onConfirmPractice: () => void;
   onSkipQuestion: () => void;
   onContinueQuestion: () => void;
   onStartOver: () => void;
@@ -83,34 +81,6 @@ function NeighborList({
           and {hidden} more
         </button>
       ) : null}
-    </section>
-  );
-}
-
-function PracticeBlockView({
-  practice,
-  onConfirm,
-}: {
-  practice: PracticeBlock;
-  onConfirm: () => void;
-}) {
-  return (
-    <section className="guide-section practice-block" aria-label="Practice in the editor">
-      <h2 className="guide-heading">Practice in the editor</h2>
-      <p className="practice-prompt">{practice.task.prompt}</p>
-      {practice.completed ? (
-        <p className="practice-status practice-done" role="status">
-          <span aria-hidden="true">✓</span>{" "}
-          {practice.verifiedBy === "editor" ? "Verified in the editor" : "Marked as done"}
-        </p>
-      ) : (
-        <>
-          <p className="practice-status muted">Select the symbol in the editor to check it.</p>
-          <button type="button" className="ghost-button" onClick={onConfirm}>
-            I found it
-          </button>
-        </>
-      )}
     </section>
   );
 }
@@ -366,7 +336,7 @@ function TourComplete({
 }
 
 export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
-  const { tour, currentStop, code, neighbors, practice, question, messages, asking, finished, stale, guideModel, guideBackend } =
+  const { tour, currentStop, code, neighbors, question, messages, asking, finished, stale, guideModel, guideBackend } =
     state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
@@ -508,7 +478,6 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
                   onSelectStop={handlers.onSelectStop}
                   onOpenInFile={handlers.onOpenInFile}
                 />
-                {practice ? <PracticeBlockView practice={practice} onConfirm={handlers.onConfirmPractice} /> : null}
                 {question ? (
                   <QuestionBlockView
                     question={question}

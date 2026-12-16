@@ -21,7 +21,6 @@ A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one
 │  44  ██ await repo.insert(expense) ██        │ [calls] · calculateTotal     │
 │  45    return expense                        │ Who calls it (2)             │
 │                                              │ What it calls (1)            │
-│                                              │ Practice in the editor       │
 │                                              │                              │
 │                                              │ Where do we go next?         │
 │                                              │ ( ) ... ( ) ... ( ) ...      │
@@ -55,9 +54,8 @@ There is no timeline strip between header and panes: the header's `Stop {i} of {
    - `referenced_by` → `is referenced by`
    - `conceptual` → `conceptual jump`, followed by the `jumpNote`.
 3. **`Who calls it`** and **`What it calls`** — incoming and outgoing flow neighbors from the graph (calls + references; `contains` excluded). Each item: symbol name and `path:span` in muted text. A neighbor that is a stop in this tour jumps to that stop; any other opens in the native editor at its span. Up to 6 items per list, then `and {n} more` expands the rest. Empty lists show `None` in muted text.
-4. **Practice in the editor** (`Practice in the editor`) — one deterministic task for the stop (F8): the prompt (e.g. `Find a symbol that saveExpense calls and place your cursor on it in the editor.`), then while pending the hint `Select the symbol in the editor to check it.` and the `I found it` ghost button; after completion a `role="status"` line `✓ Verified in the editor` or `✓ Marked as done`. It sits below the neighbor lists and above the question block.
-5. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
-6. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
+4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
+5. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
 
 ### Footer (fixed)
 
@@ -96,7 +94,6 @@ There is no timeline strip between header and panes: the header's `Stop {i} of {
 - There is no timeline navigation landmark; stop position is announced through the header and live region.
 - Live region (`aria-live="polite"`) announces state transitions (`Tour ready`, `Stop i of n: title`), answer feedback, and ask completion.
 - Question options behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
-- Practice completion is announced through `role="status"`; `I found it` is a real button; practicing uses the native editor selection (no custom keyboard trap in the webview).
 - Shortcuts while the webview has focus: Alt+Left `Back`, Alt+Right `Next`, Cmd/Ctrl+Enter send ask. Keys inside the ask textarea do not trigger tour navigation.
 - Color is never the only signal: feedback has icon + `Correct` / `Not quite`; badges are text.
 - Code pane is a `<pre>` with `aria-label="Code of {name}, {path}, lines {start}–{end}"`; line numbers are `aria-hidden`.
@@ -124,7 +121,6 @@ These strings are the source of truth until implemented; code identifiers and me
 | Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
 | Footer | `Back`, `Next`, `Finish tour` |
 | Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
-| Practice | `Practice in the editor`, task prompts (see F8), `Select the symbol in the editor to check it.`, `I found it`, `Verified in the editor`, `Marked as done` |
 | Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide is not installed or not on PATH.`, `The guide returned an empty answer.`, `Retry` |
 | Finish | `Tour complete`, `{n} stops`, `Start over`, `Choose another flow`, `Open last file` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

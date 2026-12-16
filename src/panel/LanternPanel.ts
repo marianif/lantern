@@ -153,20 +153,8 @@ export class LanternPanel {
         this.session.refreshModel();
       }
     });
-    const handleEditor = (editor: vscode.TextEditor | undefined) => {
-      if (!editor) return;
-      const selection = editor.selection;
-      if (!selection) return;
-      this.session.checkPracticeInEditor(editor.document.uri.fsPath, selection.start.line, selection.end.line);
-    };
-    const selectionListener = vscode.window.onDidChangeTextEditorSelection((event) => handleEditor(event.textEditor));
-    const activeEditorListener = vscode.window.onDidChangeActiveTextEditor((editor) => {
-      if (editor) handleEditor(editor);
-    });
     this.panel.onDidDispose(() => {
       configListener.dispose();
-      selectionListener.dispose();
-      activeEditorListener.dispose();
       LanternPanel.panels.delete(this.key);
     });
     this.panel.webview.onDidReceiveMessage((message: unknown) => {
@@ -266,10 +254,6 @@ export class LanternPanel {
     }
     if (message.type === "continue-question") {
       await this.session.continueAfterQuestion();
-      return;
-    }
-    if (message.type === "confirm-practice") {
-      await this.session.confirmPractice();
       return;
     }
     if (message.type === "start-over") {

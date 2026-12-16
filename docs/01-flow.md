@@ -74,7 +74,6 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
    - `Why we are here`: stop title + `why`;
    - `Where we came from`: relation badge + previous stop title (a link to that stop), or `Start of the route` on stop 1; when the relation is `conceptual`, the `jumpNote`;
    - `Who calls it` and `What it calls`: neighbor lists derived from the graph. A neighbor that is a stop of this tour jumps to it; any other neighbor opens in the native editor at its span. Lists show up to 6 items, the rest behind `and {n} more`.
-   - `Practice in the editor`: one deterministic task for the current stop (F8).
 5. Moving forward from stop `i` to stop `i+1` with `Next`:
    - If stop `i` has an unanswered `question`: show the question block in the guide pane (`Where do we go next?`, one button per option, `Skip question`).
      - Clicking an option records the answer and reveals `Correct` or `Not quite`, marks the correct option, shows the explanation and a `Continue` button. `Continue` advances to stop `i+1`.
@@ -125,13 +124,6 @@ One tab per workspace folder. Running `Lantern: Open guide` again reveals the ex
 4. For a backend without a model catalog (Codex), an input box asks for a model id (`Enter a model id for Codex, or leave empty for its default.`); empty uses the backend's configured default.
 5. The selection writes the backend's model setting (`lantern.opencodeModel` or `lantern.codexModel`) in the user (Global) settings; a workspace override triggers the same warning pattern. The header always shows the effective backend and model.
 6. Open panels refresh their indicator through the configuration change. The selected backend and model apply to subsequent agent runs (proposals, tours, ask); an already running request keeps its backend/model. Existing tours keep their stored `agentSession`; a session is resumed only on the same backend.
-
-## F8 — Practice in the editor
-
-1. Every touring stop shows a `Practice in the editor` block in the guide pane. The task is derived deterministically from the Trail graph (no agent call): incoming calls → `Find a caller of {name} and place your cursor on it in the editor.`; else incoming references → find a reference; else outgoing calls → `Find a symbol that {name} calls and place your cursor on it in the editor.`; else outgoing references → find a reference; otherwise `Place your cursor on the definition of {name} in the editor.`. Accepted targets are real graph nodes (path and span), deduped by node id and capped at 20; the fallback always accepts the current stop definition.
-2. The student works in the native editor (search, Call Hierarchy, `Open in file`, selection). While the block is pending it shows `Select the symbol in the editor to check it.`. When the active editor selection (cursor or selected lines, zero-based) overlaps an accepted node's span in the same resolved file, Lantern records `{ completed: true, verifiedBy: "editor" }`, persists it and the block shows `Verified in the editor`.
-3. `I found it` is the fallback when automatic verification is not reliable or the editor cannot be observed: it records `{ completed: true, verifiedBy: "self" }` and the block shows `Marked as done`. A completed task is not re-graded (further selections or confirms are no-ops).
-4. Completion is stored per stop in `TourProgress.practice` (`docs/02-model.md`); reopening the tour restores it and `Start over` clears it with the other progress.
 
 ## Errors
 
