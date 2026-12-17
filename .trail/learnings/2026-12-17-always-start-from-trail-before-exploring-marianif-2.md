@@ -6,6 +6,7 @@ branch: main
 id: l-10a971da
 scope: repo
 status: active
+kind: guardrail
 replaces: l-a83867a9
 src: agent
 touches:
