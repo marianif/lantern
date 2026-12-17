@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { TourCodeView } from "../../../src/shared/messages";
 import { computeCodeWindow } from "../codeWindow";
-import { detectVsCodeThemeKind, highlightLines, type ThemeKind, type TokenLine } from "../highlight";
+import { highlightLines, type TokenLine } from "../highlight";
+import { Icon } from "./Icon";
 
 export interface CodePaneProps {
   code: TourCodeView | null;
@@ -26,7 +27,6 @@ export function CodePane({
   onOpenInFile,
 }: CodePaneProps) {
   const [expanded, setExpanded] = useState(false);
-  const [themeKind, setThemeKind] = useState<ThemeKind>(() => detectVsCodeThemeKind());
   const [tokens, setTokens] = useState<TokenLine[] | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const spanStartRef = useRef<HTMLDivElement | null>(null);
@@ -34,12 +34,6 @@ export function CodePane({
   useEffect(() => {
     setExpanded(false);
   }, [stop.path, stop.span, stop.name]);
-
-  useEffect(() => {
-    const observer = new MutationObserver(() => setThemeKind(detectVsCodeThemeKind()));
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
 
   const windowInfo = useMemo(
     () => computeCodeWindow(code?.lines.length ?? 0, stop.span, expanded),
@@ -57,7 +51,7 @@ export function CodePane({
       return;
     }
     setTokens(null);
-    highlightLines(visibleLines, code.path, themeKind)
+    highlightLines(visibleLines, code.path, "dark")
       .then((result) => {
         if (!cancelled) setTokens(result);
       })
@@ -67,7 +61,7 @@ export function CodePane({
     return () => {
       cancelled = true;
     };
-  }, [code, visibleLines, themeKind]);
+  }, [code, visibleLines]);
 
   useEffect(() => {
     const pane = bodyRef.current;
@@ -95,7 +89,7 @@ export function CodePane({
           ))}
         </div>
         <span className="readonly-pill">
-          <span aria-hidden="true">🔒</span> Read-only
+          <Icon name="lock" size={12} /> Read-only
         </span>
       </div>
       <div className="code-header">

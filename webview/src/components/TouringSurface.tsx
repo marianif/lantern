@@ -13,6 +13,7 @@ import type {
 } from "../../../src/shared/messages";
 import { CodePane } from "./CodePane";
 import { GuideModelButton } from "./GuideModelButton";
+import { Icon } from "./Icon";
 import { renderAnswerMarkdown } from "../markdown";
 
 export interface TouringHandlers {
@@ -256,7 +257,6 @@ function AskConversation({
 
   return (
     <section className="guide-section ask-conversation-section" aria-label="Conversation">
-      <h2 className="guide-heading">Ask the guide…</h2>
       <div className="ask-conversation">
         {messages.map((message) => (
           <article key={message.id} className={`ask-message ${message.role}`}>
@@ -334,18 +334,7 @@ function AskComposer({
         <label className="composer-label" htmlFor="lantern-ask-input">
           Ask the guide…
         </label>
-        <div className="composer-row">
-          <button
-            type="button"
-            className="ghost-button ask-preset"
-            disabled={asking !== null}
-            onClick={() => {
-              if (asking) return;
-              onAsk(EXPLAIN_SYNTAX_QUESTION);
-            }}
-          >
-            Explain this syntax
-          </button>
+        <div className="composer-main">
           <textarea
             id="lantern-ask-input"
             className="ask-input"
@@ -361,6 +350,20 @@ function AskComposer({
               }
             }}
           />
+        </div>
+        <div className="composer-foot-row">
+          <button
+            type="button"
+            className="ghost-button ask-preset"
+            disabled={asking !== null}
+            onClick={() => {
+              if (asking) return;
+              onAsk(EXPLAIN_SYNTAX_QUESTION);
+            }}
+          >
+            Explain this syntax
+          </button>
+          <p className="composer-foot">Enter to send · Shift+Enter for a new line</p>
           {asking ? (
             <button type="button" className="action-button secondary" onClick={() => onStopAsk()}>
               Stop
@@ -371,7 +374,6 @@ function AskComposer({
             </button>
           )}
         </div>
-        <p className="composer-foot">Enter to send · Shift+Enter for a new line</p>
       </div>
     </form>
   );
@@ -532,7 +534,7 @@ function GlossarySection({
         </dl>
       ) : null}
       {!glossary?.loading && !glossary?.error && terms.length === 0 ? (
-        <button type="button" className="ghost-button" onClick={onBuildGlossary}>
+        <button type="button" className="action-button primary sm" onClick={onBuildGlossary}>
           Build glossary
         </button>
       ) : null}
@@ -762,7 +764,10 @@ export function TouringSurface({
 
   const staleBanner = stale ? (
     <div className="stale-banner" role="status">
-      <span>The code changed after this tour was generated.</span>
+      <span className="stale-icon" aria-hidden="true">
+        <Icon name="alert" size={14} />
+      </span>
+      <span className="stale-text">The code changed after this tour was generated.</span>
       <div className="stale-actions">
         <button
           type="button"
@@ -809,75 +814,77 @@ export function TouringSurface({
       {isSidebar ? staleBanner : null}
       {referenceBar}
       <header className="companion-header stop-plate">
-        <div className="stop-ordinal" aria-hidden="true">
-          <span className="stop-index">{stopNumber}</span>
-          <span className="stop-total">/ {totalNumber}</span>
-        </div>
-        <div className="stop-identity">
-          <div className="stop-eyebrow-row">
-            <span className="eyebrow">{isReview ? "Review due" : `Stop ${index + 1} of ${total}`}</span>
-            {isReview ? <span className="stop-position">Stop {index + 1} of {total}</span> : null}
-            <div className="guide-menu-wrap" ref={menuRef}>
+        <div className="stop-top">
+          <span className="eyebrow">{isReview ? "Review due" : `Stop ${index + 1} of ${total}`}</span>
+          {isReview ? <span className="stop-position">Stop {index + 1} of {total}</span> : null}
+          <div className="guide-menu-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className="icon-button menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen ? "true" : "false"}
+              aria-label="Guide actions"
+              onClick={() => setMenuOpen((value) => !value)}
+            >
+              <Icon name="menu" size={16} />
+            </button>
+            <div className="guide-menu" role="menu" hidden={!menuOpen}>
               <button
                 type="button"
-                className="icon-button menu-trigger"
-                aria-haspopup="menu"
-                aria-expanded={menuOpen ? "true" : "false"}
-                aria-label="Guide actions"
-                onClick={() => setMenuOpen((value) => !value)}
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  handlers.onAction({ id: "select-backend", label: "Change backend" });
+                }}
               >
-                ⋯
+                Change backend
               </button>
-              <div className="guide-menu" role="menu" hidden={!menuOpen}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    handlers.onAction({ id: "select-backend", label: "Change backend" });
-                  }}
-                >
-                  Change backend
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    handlers.onAction({ id: "select-model", label: "Change model" });
-                  }}
-                >
-                  Change model
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" });
-                  }}
-                >
-                  Choose another flow
-                </button>
-              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  handlers.onAction({ id: "select-model", label: "Change model" });
+                }}
+              >
+                Change model
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" });
+                }}
+              >
+                Choose another flow
+              </button>
             </div>
           </div>
-          <h1 className="companion-title">{stop.title}</h1>
-          {isReview ? null : <p className="stop-flow">{tour.title}</p>}
-          <div className="stop-meta">
-            <GuideModelButton
-              backend={guideBackend}
-              model={guideModel}
-              onClick={() => handlers.onAction({ id: "select-model", label: "Change model" })}
-            />
+        </div>
+        <div className="stop-body">
+          <div className="stop-ordinal" aria-hidden="true">
+            <span className="stop-index">{stopNumber}</span>
+            <span className="stop-total">/ {totalNumber}</span>
           </div>
-          <p className="stop-assurance">{stopAssurance(stop.span)}</p>
-          <div className="stop-rail" role="progressbar" aria-label={`Stop ${index + 1} of ${total}`} aria-valuemin={1} aria-valuemax={total} aria-valuenow={index + 1}>
-            {Array.from({ length: total }, (_, tick) => (
-              <i key={tick} className={tick <= index ? "is-done" : tick === index + 1 ? "is-next" : ""} />
-            ))}
+          <div className="stop-identity">
+            <h1 className="companion-title">{stop.title}</h1>
+            {isReview ? null : <p className="stop-flow">{tour.title}</p>}
+            <div className="stop-meta">
+              <GuideModelButton
+                backend={guideBackend}
+                model={guideModel}
+                onClick={() => handlers.onAction({ id: "select-model", label: "Change model" })}
+              />
+            </div>
           </div>
         </div>
+        <div className="stop-rail" role="progressbar" aria-label={`Stop ${index + 1} of ${total}`} aria-valuemin={1} aria-valuemax={total} aria-valuenow={index + 1}>
+          {Array.from({ length: total }, (_, tick) => (
+            <i key={tick} className={tick < index ? "is-done" : tick === index ? "is-next" : ""} />
+          ))}
+        </div>
+        <p className="stop-assurance">{stopAssurance(stop.span)}</p>
       </header>
 
       <div className="guide-tabs" role="tablist" aria-label="Guide sections" onKeyDown={handleTabKeyDown}>

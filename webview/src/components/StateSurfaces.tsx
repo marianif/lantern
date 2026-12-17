@@ -11,6 +11,7 @@ import type {
 } from "../../../src/shared/messages";
 import type { AgentBackendId } from "../../../src/shared/backend";
 import { GuideModelButton } from "./GuideModelButton";
+import { Icon } from "./Icon";
 import { TouringSurface, type ReferenceView, type TouringHandlers } from "./TouringSurface";
 
 export interface StateHandlers extends TouringHandlers {
@@ -103,6 +104,9 @@ function EntryPointsSection({
         <ul className="entry-list" aria-label="Entry points">
           {entryPoints.map((entry) => (
             <li key={entry.nodeId} className="entry-row">
+              <span className="entry-symbol" aria-hidden="true">
+                {entry.name.slice(0, 2).toUpperCase()}
+              </span>
               <div className="entry-main">
                 <div className="entry-name-line">
                   <span className="entry-name">{entry.name}</span>
@@ -203,17 +207,19 @@ function GoalForm({
       <label className="goal-label" htmlFor="lantern-goal">
         Or describe what you want to understand…
       </label>
-      <textarea
-        id="lantern-goal"
-        className="goal-input"
-        rows={2}
-        value={goal}
-        placeholder="e.g. How is an expense saved?"
-        onChange={(event) => setGoal(event.target.value)}
-      />
-      <button type="submit" className="action-button primary sm" disabled={!trimmed}>
-        Generate tour
-      </button>
+      <div className="goal-shell">
+        <textarea
+          id="lantern-goal"
+          className="goal-input"
+          rows={2}
+          value={goal}
+          placeholder="e.g. How is an expense saved?"
+          onChange={(event) => setGoal(event.target.value)}
+        />
+        <button type="submit" className="action-button primary sm" disabled={!trimmed}>
+          Generate tour
+        </button>
+      </div>
     </form>
   );
 }
@@ -451,7 +457,7 @@ export function ChoosingSurface({
             Active file
           </span>
           <span className="resume-glyph" aria-hidden="true">
-            ▤
+            <Icon name="file" size={18} />
           </span>
         </div>
         <div className="resume-row">
@@ -533,7 +539,7 @@ export function ChoosingSurface({
                       aria-label={`Start flow ${flow.title}`}
                       onClick={() => onChooseFlow(flow.id)}
                     >
-                      Start →
+                      Start
                     </button>
                   </div>
                 ) : null}
@@ -756,7 +762,7 @@ export function ErrorSurface({ state, onAction }: { state: ErrorState; onAction:
       <div className="error-card">
         <div className="error-card-top">
           <span className="error-icon" aria-hidden="true">
-            ⚠
+            <Icon name="alert" size={19} />
           </span>
           <p className="error-message">{state.message}</p>
         </div>
