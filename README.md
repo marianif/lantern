@@ -117,6 +117,7 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 .
 ├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
 ├── docs/                   sources of truth (flow, model, editor tab, agent, build plan)
+├── design/                 designer handoff: brief.md, gallery.html, gallery source
 ├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M15 verified; M6b pending)
 ├── src/
 │   ├── extension.ts        activation, command, workspace folder picker
@@ -142,6 +143,7 @@ Design documents:
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back, file tour and glossary), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
 - [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M15 work log (M7/M8 dropped).
+- [design/README.md](design/README.md) — designer handoff: self-contained brief (`design/brief.md`) and a navigable state gallery (`design/gallery.html`, rebuilt with `npm run design:gallery`).
 
 ## Testing
 

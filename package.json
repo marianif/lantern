@@ -121,7 +121,8 @@
     "build": "npm run build:webview && npm run build:host",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "design:gallery": "node scripts/build-design-gallery.mjs"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",

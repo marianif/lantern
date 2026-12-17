@@ -3,7 +3,11 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
@@ -12,5 +16,13 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "webview/src", "tests", "esbuild.mjs", "webview/vite.config.mts", "vitest.config.mts"]
+  "include": [
+    "src",
+    "webview/src",
+    "tests",
+    "esbuild.mjs",
+    "webview/vite.config.mts",
+    "vitest.config.mts",
+    "design/gallery"
+  ]
 }
