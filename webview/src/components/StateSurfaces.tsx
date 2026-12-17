@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import type {
   ActiveFileChoice,
   EntryPointView,
@@ -7,10 +7,11 @@ import type {
   LearningPathSummary,
   PathState,
   UiState,
+  ViewMode,
 } from "../../../src/shared/messages";
 import type { AgentBackendId } from "../../../src/shared/backend";
 import { GuideModelButton } from "./GuideModelButton";
-import { TouringSurface, type TouringHandlers } from "./TouringSurface";
+import { TouringSurface, type ReferenceView, type TouringHandlers } from "./TouringSurface";
 
 export interface StateHandlers extends TouringHandlers {
   onChooseFlow: (flowId: string) => void;
@@ -25,11 +26,20 @@ export interface StateHandlers extends TouringHandlers {
   onStartReview: () => void;
 }
 
+type ChooseTab = "entry" | "paths" | "goal" | "recent";
+
+const TAB_LABELS: Record<ChooseTab, string> = {
+  entry: "Entry points",
+  paths: "Learning paths",
+  goal: "Describe a goal",
+  recent: "Recent tours",
+};
+
 export function CheckingSurface() {
   return (
     <main className="lantern-state lantern-state-centered" role="status" aria-live="polite">
       <p className="state-title">Checking the code map…</p>
-      <div className="progress-bar" role="progressbar" aria-label="Checking the code map">
+      <div className="progress-bar is-indeterminate" role="progressbar" aria-label="Checking the code map">
         <div className="progress-indicator" />
       </div>
     </main>
@@ -41,7 +51,7 @@ export function IndexingSurface() {
     <main className="lantern-state lantern-state-centered" role="status" aria-live="polite">
       <p className="state-title">Building the code map…</p>
       <p className="state-note">Trail is indexing the repository.</p>
-      <div className="progress-bar" role="progressbar" aria-label="Building the code map">
+      <div className="progress-bar is-indeterminate" role="progressbar" aria-label="Building the code map">
         <div className="progress-indicator" />
       </div>
     </main>
@@ -68,6 +78,236 @@ export function ProposingSurface() {
   );
 }
 
+function EntryPointsSection({
+  entryPoints,
+  onChooseEntryPoint,
+  showHeading,
+}: {
+  entryPoints: EntryPointView[];
+  onChooseEntryPoint: (nodeId: string) => void;
+  showHeading: boolean;
+}) {
+  return (
+    <section className="choose-section entry-section" aria-labelledby={showHeading ? "lantern-entrypoints-heading" : undefined}>
+      {showHeading ? (
+        <div className="section-head">
+          <h2 id="lantern-entrypoints-heading" className="section-title">
+            Entry points
+          </h2>
+          <span className="helper">Chosen by Trail, not the agent</span>
+        </div>
+      ) : null}
+      {entryPoints.length === 0 ? (
+        <p className="empty-note">No entry points were found in this code map.</p>
+      ) : (
+        <ul className="entry-list" aria-label="Entry points">
+          {entryPoints.map((entry) => (
+            <li key={entry.nodeId} className="entry-row">
+              <div className="entry-main">
+                <div className="entry-name-line">
+                  <span className="entry-name">{entry.name}</span>
+                  <span className="badge is-neutral">{entry.reason}</span>
+                </div>
+                <span className="entry-path">
+                  {entry.path}:{entry.span}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="action-button secondary sm"
+                aria-label={`Start entry point ${entry.name}`}
+                onClick={() => onChooseEntryPoint(entry.nodeId)}
+              >
+                Start
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function LearningPathsSection({
+  paths,
+  onOpenPath,
+  showHeading,
+}: {
+  paths: LearningPathSummary[];
+  onOpenPath: (pathId: string) => void;
+  showHeading: boolean;
+}) {
+  return (
+    <section className="choose-section paths-section" aria-labelledby={showHeading ? "lantern-paths-heading" : undefined}>
+      {showHeading ? (
+        <div className="section-head">
+          <h2 id="lantern-paths-heading" className="section-title">
+            Learning paths
+          </h2>
+        </div>
+      ) : null}
+      {paths.length === 0 ? (
+        <p className="empty-note">No saved learning paths yet.</p>
+      ) : (
+        <ul className="path-card-list">
+          {paths.map((path) => (
+            <li key={path.id} className="path-card">
+              <div className="path-card-head">
+                <h3 className="path-name">{path.title}</h3>
+                <span className="badge is-neutral">
+                  {path.stepCount} {path.stepCount === 1 ? "step" : "steps"}
+                </span>
+              </div>
+              <div className="path-segs" aria-hidden="true">
+                {Array.from({ length: path.stepCount }, (_, index) => (
+                  <i
+                    key={index}
+                    className={
+                      index < path.completedSteps ? "is-done" : index === path.completedSteps ? "is-current" : ""
+                    }
+                  />
+                ))}
+              </div>
+              <p className="path-meta">
+                {path.completedSteps} of {path.stepCount} steps done · {path.goal}
+              </p>
+              <button type="button" className="action-button secondary sm" onClick={() => onOpenPath(path.id)}>
+                Open path
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function GoalForm({
+  goal,
+  setGoal,
+  onGenerateGoal,
+}: {
+  goal: string;
+  setGoal: (value: string) => void;
+  onGenerateGoal: (goal: string) => void;
+}) {
+  const trimmed = goal.trim();
+  return (
+    <form
+      className="goal-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (trimmed) onGenerateGoal(trimmed);
+      }}
+    >
+      <label className="goal-label" htmlFor="lantern-goal">
+        Or describe what you want to understand…
+      </label>
+      <textarea
+        id="lantern-goal"
+        className="goal-input"
+        rows={2}
+        value={goal}
+        placeholder="e.g. How is an expense saved?"
+        onChange={(event) => setGoal(event.target.value)}
+      />
+      <button type="submit" className="action-button primary sm" disabled={!trimmed}>
+        Generate tour
+      </button>
+    </form>
+  );
+}
+
+function RecentToursSection({
+  recentTours,
+  onResumeTour,
+  showHeading,
+}: {
+  recentTours: Array<{ id: string; title: string; currentStop: number; stopCount: number }>;
+  onResumeTour: (tourId: string) => void;
+  showHeading: boolean;
+}) {
+  return (
+    <section className="choose-section recent-section" aria-labelledby={showHeading ? "lantern-recent-heading" : undefined}>
+      {showHeading ? (
+        <div className="section-head">
+          <h2 id="lantern-recent-heading" className="section-title">
+            Recent tours
+          </h2>
+        </div>
+      ) : null}
+      {recentTours.length === 0 ? (
+        <p className="empty-note">No recent tours yet.</p>
+      ) : (
+        <ul className="recent-list" aria-label="Recent tours">
+          {recentTours.map((tour) => (
+            <li key={tour.id} className="recent-row">
+              <div className="recent-main">
+                <span className="recent-name">{tour.title}</span>
+                <span className="recent-sub">
+                  Stop {tour.currentStop + 1} of {tour.stopCount}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="action-button secondary sm"
+                aria-label={`Continue ${tour.title}`}
+                onClick={() => onResumeTour(tour.id)}
+              >
+                Continue
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ChooseTabs({
+  keys,
+  active,
+  onChange,
+}: {
+  keys: ChooseTab[];
+  active: ChooseTab;
+  onChange: (tab: ChooseTab) => void;
+}) {
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const current = keys.indexOf(active);
+    if (current < 0) return;
+    let next: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (current + 1) % keys.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (current - 1 + keys.length) % keys.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = keys.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    const nextKey = keys[next];
+    onChange(nextKey);
+    event.currentTarget.querySelector<HTMLButtonElement>(`[data-choose-tab="${nextKey}"]`)?.focus();
+  };
+  return (
+    <div className="tablist choose-tabs" role="tablist" aria-label="Other starting points" onKeyDown={handleKeyDown}>
+      {keys.map((key) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          id={`choose-tab-${key}`}
+          data-choose-tab={key}
+          aria-selected={active === key ? "true" : "false"}
+          aria-controls={`choose-panel-${key}`}
+          tabIndex={active === key ? 0 : -1}
+          onClick={() => onChange(key)}
+        >
+          {TAB_LABELS[key]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ChoosingSurface({
   flows,
   recentTours,
@@ -77,6 +317,7 @@ export function ChoosingSurface({
   entryPoints,
   guideModel,
   guideBackend,
+  viewMode = "panel",
   onChooseFlow,
   onChooseEntryPoint,
   onGenerateGoal,
@@ -97,6 +338,7 @@ export function ChoosingSurface({
   entryPoints?: EntryPointView[];
   guideModel: string;
   guideBackend: AgentBackendId;
+  viewMode?: ViewMode;
   onChooseFlow: (flowId: string) => void;
   onChooseEntryPoint: (nodeId: string) => void;
   onGenerateGoal: (goal: string) => void;
@@ -110,150 +352,307 @@ export function ChoosingSurface({
   onChangeBackend: () => void;
 }) {
   const [goal, setGoal] = useState("");
-  const trimmed = goal.trim();
-  return (
-    <main className="lantern-state choosing-state">
-      <div className="choosing-inner">
-        <div className="choosing-header">
-          <h1 className="surface-heading">Choose a path</h1>
-          <div className="choosing-header-actions">
-            <GuideModelButton backend={guideBackend} model={guideModel} onClick={onChangeModel} />
-            <button type="button" className="ghost-button" onClick={onChangeBackend}>
-              Change backend
-            </button>
-            <button type="button" className="ghost-button" onClick={onRegenerate}>
-              Regenerate
-            </button>
-          </div>
+  const isSidebar = viewMode === "sidebar";
+  const entries = entryPoints ?? [];
+  const due = reviewDue ?? 0;
+  const activeAvailable = Boolean(activeFile?.available);
+  const entryOnly = flows.length === 0 && entries.length > 0;
+  const minimal =
+    flows.length > 0 &&
+    !activeAvailable &&
+    due === 0 &&
+    entries.length === 0 &&
+    paths.length === 0 &&
+    recentTours.length === 0;
+  const initialTab: ChooseTab = entries.length > 0 ? "entry" : paths.length > 0 ? "paths" : recentTours.length > 0 ? "recent" : "goal";
+  const [activeTab, setActiveTab] = useState<ChooseTab>(entryOnly ? (paths.length > 0 ? "paths" : recentTours.length > 0 ? "recent" : "goal") : initialTab);
+
+  const secondaryKeys: ChooseTab[] = entryOnly ? ["paths", "goal", "recent"] : ["entry", "paths", "goal", "recent"];
+
+  const entrySection = (
+    <EntryPointsSection entryPoints={entries} onChooseEntryPoint={onChooseEntryPoint} showHeading={!isSidebar} />
+  );
+  const pathsSection = (
+    <LearningPathsSection paths={paths} onOpenPath={onOpenPath} showHeading={!isSidebar} />
+  );
+  const recentSection = (
+    <RecentToursSection recentTours={recentTours} onResumeTour={onResumeTour} showHeading={!isSidebar} />
+  );
+  const goalSection = (
+    <section className="choose-section goal-section" aria-label="Describe a goal">
+      {!isSidebar ? (
+        <div className="section-head">
+          <h2 className="section-title">Describe a goal</h2>
         </div>
-        {activeFile?.available ? (
-          <div className="file-tour-row">
-            <button type="button" className="action-button secondary" onClick={() => onTourFile(activeFile.path)}>
-              Tour the file you're reading
-            </button>
-            <span className="muted file-tour-path">{activeFile.path}</span>
+      ) : null}
+      <GoalForm goal={goal} setGoal={setGoal} onGenerateGoal={onGenerateGoal} />
+    </section>
+  );
+
+  const secondaryWide = (
+    <div className="choose-secondary-column">
+      {!entryOnly ? entrySection : null}
+      {pathsSection}
+      {goalSection}
+      {recentSection}
+    </div>
+  );
+
+  const secondaryTabs = (
+    <section className="choose-secondary" aria-label="Or start from">
+      <p className="section-kicker">Or start from</p>
+      <ChooseTabs keys={secondaryKeys} active={activeTab} onChange={setActiveTab} />
+      {!entryOnly ? (
+        <div
+          className="choose-panel"
+          id="choose-panel-entry"
+          role="tabpanel"
+          aria-labelledby="choose-tab-entry"
+          hidden={activeTab !== "entry"}
+        >
+          <EntryPointsSection entryPoints={entries} onChooseEntryPoint={onChooseEntryPoint} showHeading={false} />
+        </div>
+      ) : null}
+      <div
+        className="choose-panel"
+        id="choose-panel-paths"
+        role="tabpanel"
+        aria-labelledby="choose-tab-paths"
+        hidden={activeTab !== "paths"}
+      >
+        <LearningPathsSection paths={paths} onOpenPath={onOpenPath} showHeading={false} />
+      </div>
+      <div
+        className="choose-panel"
+        id="choose-panel-goal"
+        role="tabpanel"
+        aria-labelledby="choose-tab-goal"
+        hidden={activeTab !== "goal"}
+      >
+        <GoalForm goal={goal} setGoal={setGoal} onGenerateGoal={onGenerateGoal} />
+      </div>
+      <div
+        className="choose-panel"
+        id="choose-panel-recent"
+        role="tabpanel"
+        aria-labelledby="choose-tab-recent"
+        hidden={activeTab !== "recent"}
+      >
+        <RecentToursSection recentTours={recentTours} onResumeTour={onResumeTour} showHeading={false} />
+      </div>
+    </section>
+  );
+
+  const activeFileTicket =
+    activeAvailable && activeFile ? (
+      <section className="resume-ticket active-file-ticket" aria-labelledby="active-file-label">
+        <div className="resume-top">
+          <span className="eyebrow" id="active-file-label">
+            Active file
+          </span>
+          <span className="resume-glyph" aria-hidden="true">
+            ▤
+          </span>
+        </div>
+        <div className="resume-row">
+          <div className="resume-main">
+            <span className="ticket-path">{activeFile.path}</span>
+            <span className="helper">Start with the file you are reading.</span>
           </div>
-        ) : null}
-        {(reviewDue ?? 0) > 0 ? (
-          <div className="review-row">
-            <button type="button" className="action-button secondary" onClick={onStartReview}>
-              Review due
-            </button>
-            <span className="muted">
-              {reviewDue} missed question{reviewDue === 1 ? "" : "s"} from past tours
-            </span>
-          </div>
-        ) : null}
-        <div className="flow-list">
-          {flows.map((flow) => (
-            <button key={flow.id} type="button" className="flow-card" onClick={() => onChooseFlow(flow.id)}>
-              <span className="flow-title">{flow.title}</span>
-              <span className="flow-goal">{flow.goal}</span>
-              <span className="flow-start">Starts at {flow.startPath}</span>
-            </button>
+          <button
+            type="button"
+            className="action-button primary"
+            aria-label={`Start a tour of ${activeFile.path}`}
+            onClick={() => onTourFile(activeFile.path)}
+          >
+            Start
+          </button>
+        </div>
+      </section>
+    ) : null;
+
+  const reviewRow =
+    due > 0 ? (
+      <div className="review-line">
+        <span className="review-count" aria-hidden="true">
+          {due}
+        </span>
+        <div className="row-main">
+          <span className="row-title">Review due</span>
+          <span className="row-sub">
+            {due} missed question{due === 1 ? "" : "s"} from past tours
+          </span>
+        </div>
+        <button
+          type="button"
+          className="ghost-button sm"
+          aria-label={`Review due: ${due} missed question${due === 1 ? "" : "s"} from past tours`}
+          onClick={onStartReview}
+        >
+          Review due
+        </button>
+      </div>
+    ) : null;
+
+  const flowsLedger =
+    flows.length > 0 ? (
+      <section className="choose-block flows-block" aria-labelledby="flows-title">
+        <div className="section-head">
+          <h2 className="section-title" id="flows-title">
+            Flows
+          </h2>
+          <span className="helper">Proposed by {guideBackend === "codex" ? "Codex" : "OpenCode"}</span>
+        </div>
+        <div className="flow-ledger-group">
+          {flows.map((flow, index) => (
+            <article key={flow.id} className={`flow-ledger${index === 0 ? " is-featured" : ""}`}>
+              <span className="flow-index" aria-hidden="true">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <div className="flow-content">
+                <div className="flow-row-head">
+                  <h3 className="flow-name">{flow.title}</h3>
+                  {index > 0 ? (
+                    <button
+                      type="button"
+                      className="ghost-button sm"
+                      aria-label={`Start flow ${flow.title}`}
+                      onClick={() => onChooseFlow(flow.id)}
+                    >
+                      Start →
+                    </button>
+                  ) : null}
+                </div>
+                <p className="flow-desc">{flow.goal}</p>
+                <p className="flow-start">Starts at {flow.startPath}</p>
+                {index === 0 ? (
+                  <div className="flow-foot">
+                    <button
+                      type="button"
+                      className={`action-button ${minimal ? "primary" : "secondary"} sm`}
+                      aria-label={`Start flow ${flow.title}`}
+                      onClick={() => onChooseFlow(flow.id)}
+                    >
+                      Start →
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </article>
           ))}
         </div>
-        {(entryPoints ?? []).length > 0 ? (
-          <section className="entrypoint-section" aria-labelledby="lantern-entrypoints-heading">
-            <h2 id="lantern-entrypoints-heading" className="resume-heading">
-              Start from an entry point
-            </h2>
-            <div className="flow-list">
-              {(entryPoints ?? []).map((entry) => (
-                <button
-                  key={entry.nodeId}
-                  type="button"
-                  className="flow-card"
-                  onClick={() => onChooseEntryPoint(entry.nodeId)}
-                >
-                  <span className="flow-title">{entry.name}</span>
-                  <span className="flow-goal">{entry.reason}</span>
-                  <span className="flow-start">
-                    {entry.path}:{entry.span}
-                  </span>
-                </button>
-              ))}
+      </section>
+    ) : null;
+
+  const createPathRow =
+    flows.length >= 2 ? (
+      <div className="path-create-row">
+        <button type="button" className="action-button secondary sm" onClick={onCreatePath}>
+          Start a learning path
+        </button>
+        <span className="helper">
+          Walk {Math.min(4, flows.length)} flows in order, then explain them back.
+        </span>
+      </div>
+    ) : null;
+
+  const header = (
+    <header className="choose-head">
+      <h1 className="surface-heading focus-target" tabIndex={-1}>
+        Choose a path
+      </h1>
+      <div className="choose-head-actions">
+        <GuideModelButton backend={guideBackend} model={guideModel} onClick={onChangeModel} />
+        <button type="button" className="ghost-button" onClick={onChangeBackend}>
+          Change backend
+        </button>
+        <button type="button" className="ghost-button" onClick={onRegenerate}>
+          Regenerate
+        </button>
+      </div>
+    </header>
+  );
+
+  if (entryOnly) {
+    return (
+      <main className={`lantern-state choosing-state${isSidebar ? " is-sidebar" : " is-wide"}`}>
+        <div className="choosing-inner">
+          {header}
+          <div className="choose-layout">
+            <div className="choose-primary-column">
+              {activeFileTicket}
+              {reviewRow}
+              <p className="choose-note">No flows were proposed for this repository. Entry points come straight from the code map.</p>
+              {isSidebar ? (
+                <>
+                  <EntryPointsSection entryPoints={entries} onChooseEntryPoint={onChooseEntryPoint} showHeading />
+                  {secondaryTabs}
+                </>
+              ) : (
+                <EntryPointsSection entryPoints={entries} onChooseEntryPoint={onChooseEntryPoint} showHeading />
+              )}
             </div>
-          </section>
-        ) : null}
-        {flows.length >= 2 ? (
-          <div className="path-create-row">
-            <button type="button" className="action-button secondary" onClick={onCreatePath}>
-              Start a learning path
-            </button>
-            <span className="muted">
-              Walk {Math.min(4, flows.length)} flows in order, then explain them back.
-            </span>
+            {!isSidebar ? <div className="choose-secondary-column">{pathsSection}{goalSection}{recentSection}</div> : null}
           </div>
-        ) : null}
-        {paths.length > 0 ? (
-          <section className="paths-section" aria-labelledby="lantern-paths-heading">
-            <h2 id="lantern-paths-heading" className="resume-heading">
-              Learning paths
-            </h2>
-            <ul className="resume-list">
-              {paths.map((path) => (
-                <li key={path.id} className="resume-row">
-                  <div className="resume-text">
-                    <p className="resume-title">{path.title}</p>
-                    <p className="resume-meta">
-                      {path.completedSteps} of {path.stepCount} steps done · {path.goal}
-                    </p>
-                  </div>
-                  <button type="button" className="action-button secondary" onClick={() => onOpenPath(path.id)}>
-                    Open path
-                  </button>
-                </li>
-              ))}
+        </div>
+      </main>
+    );
+  }
+
+  if (minimal) {
+    return (
+      <main className={`lantern-state choosing-state${isSidebar ? " is-sidebar" : " is-wide"}`}>
+        <div className="choosing-inner">
+          {header}
+          {flowsLedger}
+          {createPathRow}
+          <section className="choose-block empty-list" aria-label="Other starting points">
+            <ul>
+              <li>
+                <span className="empty-name">Review due</span>
+                <span className="empty-sub">Nothing due right now.</span>
+              </li>
+              <li>
+                <span className="empty-name">Entry points</span>
+                <span className="empty-sub">No entry points were found in this code map.</span>
+              </li>
+              <li>
+                <span className="empty-name">Learning paths</span>
+                <span className="empty-sub">No saved learning paths yet.</span>
+              </li>
+              <li>
+                <span className="empty-name">Recent tours</span>
+                <span className="empty-sub">No recent tours yet.</span>
+              </li>
             </ul>
           </section>
-        ) : null}
-        <form
-          className="goal-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (trimmed) onGenerateGoal(trimmed);
-          }}
-        >
-          <label className="goal-label" htmlFor="lantern-goal">
-            Or describe what you want to understand…
-          </label>
-          <div className="goal-row">
-            <input
-              id="lantern-goal"
-              className="goal-input"
-              type="text"
-              value={goal}
-              placeholder="e.g. How is an expense saved?"
-              onChange={(event) => setGoal(event.target.value)}
-            />
-            <button type="submit" className="action-button primary" disabled={!trimmed}>
-              Generate tour
-            </button>
-          </div>
-        </form>
-        {recentTours.length > 0 ? (
-          <section className="resume-section" aria-labelledby="lantern-resume-heading">
-            <h2 id="lantern-resume-heading" className="resume-heading">
-              Resume
-            </h2>
-            <ul className="resume-list">
-              {recentTours.map((tour) => (
-                <li key={tour.id} className="resume-row">
-                  <div className="resume-text">
-                    <p className="resume-title">{tour.title}</p>
-                    <p className="resume-meta">
-                      Stop {tour.currentStop + 1} of {tour.stopCount}
-                    </p>
-                  </div>
-                  <button type="button" className="action-button secondary" onClick={() => onResumeTour(tour.id)}>
-                    Continue
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <section className="choose-block goal-min-block" aria-labelledby="goal-min-title">
+            <div className="section-head">
+              <h2 className="section-title" id="goal-min-title">
+                Describe a goal
+              </h2>
+            </div>
+            <GoalForm goal={goal} setGoal={setGoal} onGenerateGoal={onGenerateGoal} />
           </section>
-        ) : null}
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className={`lantern-state choosing-state${isSidebar ? " is-sidebar" : " is-wide"}`}>
+      <div className="choosing-inner">
+        {header}
+        <div className="choose-layout">
+          <div className="choose-primary-column">
+            {activeFileTicket}
+            {reviewRow}
+            {flowsLedger}
+            {createPathRow}
+            {isSidebar ? secondaryTabs : null}
+          </div>
+          {!isSidebar ? secondaryWide : null}
+        </div>
       </div>
     </main>
   );
@@ -271,19 +670,21 @@ export function PathSurface({
   return (
     <main className="lantern-state path-state">
       <div className="path-inner">
+        <button
+          type="button"
+          className="ghost-button back-link"
+          onClick={() => onAction({ id: "choose-another-flow", label: "Back to flows" })}
+        >
+          ← Back to flows
+        </button>
         <div className="path-header">
           <div>
-            <p className="path-kicker">Learning path</p>
-            <h1 className="surface-heading">{state.title}</h1>
+            <p className="path-kicker eyebrow">Learning path</p>
+            <h1 className="surface-heading focus-target" tabIndex={-1}>
+              {state.title}
+            </h1>
             <p className="surface-subtitle">{state.goal}</p>
           </div>
-          <button
-            type="button"
-            className="ghost-button"
-            onClick={() => onAction({ id: "choose-another-flow", label: "Back to flows" })}
-          >
-            Back to flows
-          </button>
         </div>
         {state.completed ? (
           <p className="path-complete" role="status">
@@ -306,7 +707,7 @@ export function PathSurface({
               {step.status === "completed" ? (
                 <button
                   type="button"
-                  className="action-button secondary"
+                  className="action-button secondary sm"
                   onClick={() => onStartPathStep(state.pathId, step.index)}
                 >
                   Review
@@ -314,7 +715,7 @@ export function PathSurface({
               ) : step.status === "active" ? (
                 <button
                   type="button"
-                  className="action-button primary"
+                  className="action-button primary sm"
                   onClick={() => onStartPathStep(state.pathId, step.index)}
                 >
                   {step.hasTour ? "Continue" : "Start"}
@@ -337,9 +738,9 @@ export function GeneratingSurface({
 }) {
   return (
     <main className="lantern-state lantern-state-centered" role="status" aria-live="polite">
-      <p className="generating-flow">{flowTitle}</p>
+      <p className="generating-flow chip-file">{flowTitle}</p>
       <p className="state-title">Building the route…</p>
-      <div className="progress-bar" role="progressbar" aria-label="Building the route">
+      <div className="progress-bar is-indeterminate" role="progressbar" aria-label="Building the route">
         <div className="progress-indicator" />
       </div>
       <button type="button" className="action-button secondary" onClick={() => onAction({ id: "cancel", label: "Cancel" })}>
@@ -353,7 +754,12 @@ export function ErrorSurface({ state, onAction }: { state: ErrorState; onAction:
   return (
     <main className="lantern-state lantern-state-centered" role="alert">
       <div className="error-card">
-        <p className="error-message">{state.message}</p>
+        <div className="error-card-top">
+          <span className="error-icon" aria-hidden="true">
+            ⚠
+          </span>
+          <p className="error-message">{state.message}</p>
+        </div>
         {state.detail ? <p className="error-detail">{state.detail}</p> : null}
         {state.actions.length > 0 ? (
           <div className="error-actions">
@@ -374,7 +780,18 @@ export function ErrorSurface({ state, onAction }: { state: ErrorState; onAction:
   );
 }
 
-export function StateView({ state, ...handlers }: { state: UiState } & StateHandlers) {
+export function StateView({
+  state,
+  viewMode = "panel",
+  reference = null,
+  onBackToStop,
+  ...handlers
+}: {
+  state: UiState;
+  viewMode?: ViewMode;
+  reference?: ReferenceView | null;
+  onBackToStop?: () => void;
+} & StateHandlers) {
   switch (state.kind) {
     case "checking":
       return <CheckingSurface />;
@@ -393,6 +810,7 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
           entryPoints={state.entryPoints ?? []}
           guideModel={state.guideModel}
           guideBackend={state.guideBackend}
+          viewMode={viewMode}
           onChooseFlow={handlers.onChooseFlow}
           onChooseEntryPoint={handlers.onChooseEntryPoint}
           onGenerateGoal={handlers.onGenerateGoal}
@@ -411,7 +829,15 @@ export function StateView({ state, ...handlers }: { state: UiState } & StateHand
     case "generating":
       return <GeneratingSurface flowTitle={state.flowTitle} onAction={handlers.onAction} />;
     case "touring":
-      return <TouringSurface state={state} handlers={handlers} />;
+      return (
+        <TouringSurface
+          state={state}
+          handlers={handlers}
+          viewMode={viewMode}
+          reference={reference}
+          onBackToStop={onBackToStop}
+        />
+      );
     case "error":
       return <ErrorSurface state={state} onAction={handlers.onAction} />;
   }

@@ -36,15 +36,21 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onCommand:lantern.open",
+    "onCommand:lantern.openInEditor",
     "onCommand:lantern.selectModel",
     "onCommand:lantern.selectBackend",
-    "onCommand:lantern.tourFile"
+    "onCommand:lantern.tourFile",
+    "onView:lantern.companion"
   ],
   "contributes": {
     "commands": [
       {
         "command": "lantern.open",
         "title": "Lantern: Open guide"
+      },
+      {
+        "command": "lantern.openInEditor",
+        "title": "Lantern: Open in editor tab"
       },
       {
         "command": "lantern.selectModel",
@@ -113,6 +119,24 @@
           "group": "navigation"
         }
       ]
+    },
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "lantern",
+          "title": "Lantern",
+          "icon": "media/lantern-companion.svg"
+        }
+      ]
+    },
+    "views": {
+      "lantern": [
+        {
+          "type": "webview",
+          "id": "lantern.companion",
+          "name": "Lantern"
+        }
+      ]
     }
   },
   "scripts": {
@@ -121,8 +145,7 @@
     "build": "npm run build:webview && npm run build:host",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "design:gallery": "node scripts/build-design-gallery.mjs"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",

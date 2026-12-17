@@ -205,7 +205,9 @@ export type UiState =
   | TouringState
   | ErrorState;
 
-export type HostToWebviewMessage = { type: "state"; state: UiState };
+export type ViewMode = "sidebar" | "panel";
+
+export type HostToWebviewMessage = { type: "state"; state: UiState; viewMode?: ViewMode };
 
 export type WebviewToHostMessage =
   | { type: "ready" }

@@ -22,7 +22,6 @@
     "tests",
     "esbuild.mjs",
     "webview/vite.config.mts",
-    "vitest.config.mts",
-    "design/gallery"
+    "vitest.config.mts"
   ]
 }

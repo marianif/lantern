@@ -34,7 +34,7 @@
 | [0014-spaced-review.md](0014-spaced-review.md) | verified | M13 | `01-flow.md` F11 Review due; `02-model.md` ReviewItem, reviews.json, goalSource `review`; `03-editor.md` review row and finish; `05-build.md` M13 |
 | [0015-entry-point-discovery.md](0015-entry-point-discovery.md) | verified | M14 | `01-flow.md` F12 entry-point discovery, choosing cards/fallback; `03-editor.md` entry-point cards/copy; `04-agent.md` proposal context/prompt anchors; `05-build.md` M14 |
 | [0016-glossary-syntax-side-note.md](0016-glossary-syntax-side-note.md) | verified | M15 | `01-flow.md` F13 glossary + F4 syntax preset; `02-model.md` GlossaryRecord + storage; `03-editor.md` guide glossary + ask preset; `04-agent.md` glossary context/prompt/timeout + ask syntax rule; `05-build.md` M15 |
-| 0017-interface-redesign | pending | Interface redesign | sidebar companion + native editor decorations, wide-tab variant; `03-editor.md` layout/accessibility/copy, `01-flow.md`; delete temporary `design/` handoff artifacts when verified |
+| [0017-interface-redesign.md](0017-interface-redesign.md) | verified | Interface redesign | sidebar companion + native editor decorations, wide-tab variant; `03-editor.md` layout/accessibility/copy, `01-flow.md`; temporary `design/` handoff artifacts removed |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -69,6 +69,8 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `03-editor.md` Review due row, review finish copy | 0014 |
 | `03-editor.md` entry-point chapter cards + copy | 0015 |
 | `03-editor.md` guide glossary section, syntax preset + copy | 0016 |
+| `03-editor.md` companion surfaces, native editor stage, wide-tab variant, copy | 0017 |
+| `01-flow.md` open/companion commands, choosing/touring/ask/glossary surfaces | 0017 |
 | `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
 | `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
 | `04-agent.md` Agent backends, CodexAdapter, ask session fallback | 0007, 0008 |
@@ -91,6 +93,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M13 spaced review | 0014 |
 | `05-build.md` M14 entry-point discovery | 0015 |
 | `05-build.md` M15 glossary + syntax side-note | 0016 |
+| `05-build.md` M16 interface redesign | 0017 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

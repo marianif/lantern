@@ -9,6 +9,7 @@ import type {
   QuestionBlock,
   TeachBackBlock,
   TouringState,
+  ViewMode,
 } from "../../../src/shared/messages";
 import { CodePane } from "./CodePane";
 import { GuideModelButton } from "./GuideModelButton";
@@ -31,6 +32,19 @@ export interface TouringHandlers {
   onOpenInFile: (path: string, span: string) => void;
 }
 
+export interface ReferenceView {
+  path: string;
+  span: string;
+}
+
+export interface TouringSurfaceProps {
+  state: TouringState;
+  handlers: TouringHandlers;
+  viewMode?: ViewMode;
+  reference?: ReferenceView | null;
+  onBackToStop?: () => void;
+}
+
 const EXPLAIN_SYNTAX_QUESTION = "Explain the syntax used in this stop, separately from the architecture.";
 
 const RELATION_LABEL: Record<string, string> = {
@@ -40,6 +54,20 @@ const RELATION_LABEL: Record<string, string> = {
   referenced_by: "is referenced by",
   conceptual: "conceptual jump",
 };
+
+const OPTION_KEYS = ["A", "B", "C", "D", "E", "F"];
+
+function parseStopSpan(span: string): { start: number; end: number } | null {
+  const match = /^L(\d+)-L?(\d+)$/.exec(span);
+  if (!match) return null;
+  return { start: Number(match[1]), end: Number(match[2]) };
+}
+
+function stopAssurance(span: string): string {
+  const parsed = parseStopSpan(span);
+  const range = parsed ? `lines ${parsed.start}–${parsed.end}` : span;
+  return `${range} · Read-only · Lantern never edits your files`;
+}
 
 function NeighborList({
   heading,
@@ -56,7 +84,7 @@ function NeighborList({
   const visible = expanded ? items : items.slice(0, 6);
   const hidden = items.length - visible.length;
   return (
-    <section className="guide-section">
+    <section className="guide-section neighbor-section">
       <h2 className="guide-heading">
         {heading}
         {items.length > 0 ? ` (${items.length})` : ""}
@@ -97,42 +125,44 @@ function QuestionBlockView({
   question,
   onAnswer,
   onSkip,
-  onContinue,
 }: {
   question: QuestionBlock;
   onAnswer: (optionIndex: number) => void;
   onSkip: () => void;
-  onContinue: () => void;
 }) {
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const continueRef = useRef<HTMLButtonElement | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
-    if (question.answered) continueRef.current?.focus();
-    else optionRefs.current[0]?.focus();
+    if (question.answered) return;
+    setActiveIndex(0);
+    optionRefs.current[0]?.focus();
   }, [question.stopIndex, question.answered]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (question.answered) return;
     const count = question.options.length;
     if (count === 0) return;
-    const active = optionRefs.current.findIndex((element) => element === document.activeElement);
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
-      event.preventDefault();
-      optionRefs.current[(active + 1) % count]?.focus();
-    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      optionRefs.current[(active - 1 + count) % count]?.focus();
-    }
+    let next: number | null = null;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (activeIndex + 1) % count;
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = (activeIndex - 1 + count) % count;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = count - 1;
+    if (next === null) return;
+    event.preventDefault();
+    setActiveIndex(next);
+    optionRefs.current[next]?.focus();
   };
 
   return (
     <section className="guide-section question-block" aria-label="Question">
-      <h2 className="question-prompt">{question.prompt}</h2>
+      <h2 className="question-prompt focus-target" tabIndex={-1}>
+        {question.prompt}
+      </h2>
       <div className="question-options" role="radiogroup" aria-label={question.prompt} onKeyDown={handleKeyDown}>
         {question.options.map((option, index) => {
           const isCorrect = question.answered && index === question.correctIndex;
-          const isChosen = question.answered && question.chosenIndex === index;
+          const isChosen = question.answered && index === question.chosenIndex;
           const classNames = ["question-option"];
           if (isCorrect) classNames.push("correct");
           if (isChosen && !isCorrect) classNames.push("incorrect");
@@ -145,37 +175,53 @@ function QuestionBlockView({
               type="button"
               role="radio"
               aria-checked={isChosen}
+              aria-disabled={question.answered ? "true" : undefined}
+              tabIndex={question.answered ? -1 : activeIndex === index ? 0 : -1}
               className={classNames.join(" ")}
               disabled={question.answered}
+              onFocus={() => {
+                if (!question.answered) setActiveIndex(index);
+              }}
               onClick={() => onAnswer(index)}
             >
-              <span className="question-option-marker" aria-hidden="true">
-                {isCorrect ? "✓" : isChosen ? "✕" : ""}
+              <span className="question-key" aria-hidden="true">
+                {isCorrect ? "✓" : isChosen && !isCorrect ? "✕" : OPTION_KEYS[index] ?? String(index + 1)}
               </span>
-              <span>{option}</span>
+              <span className="question-option-text">{option}</span>
+              {isCorrect ? (
+                <>
+                  <span className="question-mark" aria-hidden="true">
+                    ✓
+                  </span>
+                  <span className="sr-only">Correct answer</span>
+                </>
+              ) : isChosen ? (
+                <>
+                  <span className="question-mark" aria-hidden="true">
+                    ✕
+                  </span>
+                  <span className="sr-only">Your answer</span>
+                </>
+              ) : null}
             </button>
           );
         })}
       </div>
       {question.answered ? (
-        <div className="question-feedback" role="status">
-          <p className={question.correct ? "feedback feedback-correct" : "feedback feedback-incorrect"}>
-            <span aria-hidden="true">{question.correct ? "✓" : "✕"}</span> {question.correct ? "Correct" : "Not quite"}
-          </p>
+        <div
+          className={`question-feedback${question.skipped ? " is-skipped" : question.correct ? " is-correct" : " is-incorrect"}`}
+          role="status"
+        >
+          {question.skipped ? null : (
+            <p className={`feedback ${question.correct ? "feedback-correct" : "feedback-incorrect"}`}>
+              <span aria-hidden="true">{question.correct ? "✓" : "✕"}</span>{" "}
+              {question.correct ? "Correct" : "Not quite"}
+            </p>
+          )}
           <p className="question-explanation">{question.explanation}</p>
-          <div className="question-actions">
-            <button
-              ref={continueRef}
-              type="button"
-              className="action-button primary"
-              onClick={() => onContinue()}
-            >
-              Continue
-            </button>
-          </div>
         </div>
       ) : (
-        <button type="button" className="ghost-button" onClick={() => onSkip()}>
+        <button type="button" className="ghost-button skip-button" onClick={() => onSkip()}>
           Skip question
         </button>
       )}
@@ -247,6 +293,11 @@ function AskConversation({
         ))}
         {asking ? (
           <p className="asking-indicator" role="status">
+            <span className="thinking-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>{" "}
             The guide is thinking…
           </p>
         ) : null}
@@ -279,44 +330,49 @@ function AskComposer({
         submit();
       }}
     >
-      <button
-        type="button"
-        className="ghost-button ask-preset"
-        disabled={asking !== null}
-        onClick={() => {
-          if (asking) return;
-          onAsk(EXPLAIN_SYNTAX_QUESTION);
-        }}
-      >
-        Explain this syntax
-      </button>
-      <label className="sr-only" htmlFor="lantern-ask-input">
-        Ask the guide…
-      </label>
-      <textarea
-        id="lantern-ask-input"
-        className="ask-input"
-        placeholder="Ask something about this stop…"
-        value={question}
-        rows={2}
-        disabled={asking !== null}
-        onChange={(event) => setQuestion(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            submit();
-          }
-        }}
-      />
-      {asking ? (
-        <button type="button" className="action-button secondary" onClick={() => onStopAsk()}>
-          Stop
-        </button>
-      ) : (
-        <button type="submit" className="action-button primary" disabled={!question.trim()}>
-          Send
-        </button>
-      )}
+      <div className="composer-shell">
+        <label className="composer-label" htmlFor="lantern-ask-input">
+          Ask the guide…
+        </label>
+        <div className="composer-row">
+          <button
+            type="button"
+            className="ghost-button ask-preset"
+            disabled={asking !== null}
+            onClick={() => {
+              if (asking) return;
+              onAsk(EXPLAIN_SYNTAX_QUESTION);
+            }}
+          >
+            Explain this syntax
+          </button>
+          <textarea
+            id="lantern-ask-input"
+            className="ask-input"
+            placeholder="Ask something about this stop…"
+            value={question}
+            rows={2}
+            disabled={asking !== null}
+            onChange={(event) => setQuestion(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+          />
+          {asking ? (
+            <button type="button" className="action-button secondary" onClick={() => onStopAsk()}>
+              Stop
+            </button>
+          ) : (
+            <button type="submit" className="action-button primary" disabled={!question.trim()}>
+              Send
+            </button>
+          )}
+        </div>
+        <p className="composer-foot">Enter to send · Shift+Enter for a new line</p>
+      </div>
     </form>
   );
 }
@@ -523,7 +579,7 @@ function TourComplete({
       ) : null}
       <div className="tour-complete-actions">
         {review ? null : (
-          <button type="button" className="action-button primary" onClick={() => onStartOver()}>
+          <button type="button" className="action-button secondary" onClick={() => onStartOver()}>
             Start over
           </button>
         )}
@@ -554,7 +610,13 @@ function TourComplete({
   );
 }
 
-export function TouringSurface({ state, handlers }: { state: TouringState; handlers: TouringHandlers }) {
+export function TouringSurface({
+  state,
+  handlers,
+  viewMode = "panel",
+  reference = null,
+  onBackToStop,
+}: TouringSurfaceProps) {
   const {
     tour,
     currentStop,
@@ -578,6 +640,23 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
   const previousStop = index > 0 ? tour.stops[index - 1] : null;
   const lastStop = tour.stops[total - 1];
   const currentMessages = messages.filter((message) => message.stopIndex === index);
+  const isReview = review === true;
+  const isSidebar = viewMode === "sidebar";
+  const [activeTab, setActiveTab] = useState<"stop" | "glossary" | "ask">("stop");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const continueRef = useRef<HTMLButtonElement | null>(null);
+  const backToStopRef = useRef<HTMLButtonElement | null>(null);
+  const lastAnsweredFocus = useRef<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab("stop");
+    setMenuOpen(false);
+  }, [tour.id, currentStop, finished, review]);
+
+  useEffect(() => {
+    if (question) setActiveTab("stop");
+  }, [question?.stopIndex, question?.answered]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -596,97 +675,256 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [finished, handlers]);
 
-  const announcement = finished
-    ? `Tour complete: ${tour.title}`
-    : `Stop ${index + 1} of ${total}: ${stop.title}${question && question.answered ? (question.correct ? " Correct" : " Not quite") : ""}${asking ? " The guide is thinking…" : ""}`;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (event: globalThis.MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
 
-  return (
-    <main className="lantern-touring">
-      <header className="tour-header">
-        <div className="tour-heading">
-          <h1 className="tour-title">{tour.title}</h1>
-          <span className="tour-progress">
-            Stop {index + 1} of {total}
-          </span>
-        </div>
-        <div className="tour-header-actions">
-          <GuideModelButton
-            backend={guideBackend}
-            model={guideModel}
-            onClick={() => handlers.onAction({ id: "select-model", label: "Change model" })}
-          />
-          <button
-            type="button"
-            className="ghost-button"
-            onClick={() => handlers.onAction({ id: "select-backend", label: "Change backend" })}
-          >
-            Change backend
-          </button>
-          <button
-            type="button"
-            className="ghost-button"
-            onClick={() => handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })}
-          >
-            Choose another flow
-          </button>
-        </div>
-      </header>
-      {stale ? (
-        <div className="stale-banner" role="status">
-          <span>The code changed after this tour was generated.</span>
-          <div className="stale-actions">
-            <button
-              type="button"
-              className="action-button secondary"
-              onClick={() => handlers.onAction({ id: "regenerate-tour", label: "Regenerate tour" })}
-            >
-              Regenerate tour
-            </button>
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => handlers.onAction({ id: "ignore", label: "Ignore" })}
-            >
-              Ignore
-            </button>
-          </div>
-        </div>
-      ) : null}
-      <div className="sr-only" role="status" aria-live="polite">
-        {announcement}
-      </div>
-      {finished ? (
+  useEffect(() => {
+    if (reference && backToStopRef.current) backToStopRef.current.focus();
+  }, [reference]);
+
+  useEffect(() => {
+    if (finished) return;
+    if (question?.answered) {
+      const key = `${tour.id}:${currentStop}`;
+      if (lastAnsweredFocus.current !== key) {
+        lastAnsweredFocus.current = key;
+        continueRef.current?.focus();
+      }
+    } else {
+      lastAnsweredFocus.current = null;
+    }
+  }, [question?.answered, question?.stopIndex, currentStop, tour.id, finished]);
+
+  if (finished) {
+    return (
+      <main className={`lantern-touring view-${viewMode} is-finished`}>
         <TourComplete
           tourTitle={tour.title}
           stopCount={total}
           learningPath={learningPath}
           teachBack={teachBack}
-          review={review === true}
+          review={isReview}
           onStartOver={() => handlers.onStartOver()}
-          onChooseAnotherFlow={() =>
-            handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })
-          }
+          onChooseAnotherFlow={() => handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" })}
           onOpenLastFile={() => handlers.onOpenInFile(lastStop.path, lastStop.span)}
           onContinuePath={handlers.onOpenPath}
           onSubmitTeachBack={handlers.onTeachBack}
           onOpenInFile={handlers.onOpenInFile}
         />
-      ) : (
-        <>
-          <div className="tour-main">
-            <CodePane code={code} stop={stop} onOpenInFile={handlers.onOpenInFile} />
-            <aside className="guide-pane" aria-label="Guide">
-              <div className="guide-scroll">
-                <section className="guide-section">
-                  <h2 className="guide-heading">Why we are here</h2>
-                  <p className="guide-stop-title">{stop.title}</p>
-                  <p className="guide-why">{stop.why}</p>
-                </section>
-                <section className="guide-section">
-                  <h2 className="guide-heading">Where we came from</h2>
-                  {index === 0 || !previousStop ? (
-                    <p className="muted">Start of the route</p>
-                  ) : (
+      </main>
+    );
+  }
+
+  const stopNumber = String(index + 1).padStart(2, "0");
+  const totalNumber = String(total).padStart(2, "0");
+  const tabs: Array<{ key: "stop" | "glossary" | "ask"; label: string }> = isReview
+    ? [
+        { key: "stop", label: "Stop" },
+        { key: "ask", label: "Ask" },
+      ]
+    : [
+        { key: "stop", label: "Stop" },
+        { key: "glossary", label: "Glossary" },
+        { key: "ask", label: "Ask" },
+      ];
+  const showContinue = Boolean(question?.answered);
+  const forwardDisabled = Boolean(question && !question.answered);
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const keys = tabs.map((tab) => tab.key);
+    const current = keys.indexOf(activeTab);
+    if (current < 0) return;
+    let next: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (current + 1) % keys.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (current - 1 + keys.length) % keys.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = keys.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    const nextKey = keys[next];
+    setActiveTab(nextKey);
+    const tabElement = event.currentTarget.querySelector<HTMLButtonElement>(`[data-tab="${nextKey}"]`);
+    tabElement?.focus();
+  };
+
+  const staleBanner = stale ? (
+    <div className="stale-banner" role="status">
+      <span>The code changed after this tour was generated.</span>
+      <div className="stale-actions">
+        <button
+          type="button"
+          className="action-button secondary"
+          onClick={() => handlers.onAction({ id: "regenerate-tour", label: "Regenerate tour" })}
+        >
+          Regenerate tour
+        </button>
+        <button
+          type="button"
+          className="ghost-button"
+          onClick={() => handlers.onAction({ id: "ignore", label: "Ignore" })}
+        >
+          Ignore
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const referenceBar =
+    isSidebar && reference ? (
+      <div className="reference-bar" role="status">
+        <span className="reference-text">
+          <strong>Reference</strong> · {reference.path}:{reference.span}
+        </span>
+        <button
+          ref={backToStopRef}
+          type="button"
+          className="ghost-button sm"
+          onClick={() => onBackToStop?.()}
+        >
+          Back to stop
+        </button>
+      </div>
+    ) : null;
+
+  const announcement = `Stop ${index + 1} of ${total}: ${stop.title}${question?.answered ? (question.correct ? " Correct" : " Not quite") : ""}${asking ? " The guide is thinking…" : ""}`;
+
+  const companion = (
+    <aside className="guide-pane companion" aria-label="Guide">
+      <div className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </div>
+      {isSidebar ? staleBanner : null}
+      {referenceBar}
+      <header className="companion-header stop-plate">
+        <div className="stop-ordinal" aria-hidden="true">
+          <span className="stop-index">{stopNumber}</span>
+          <span className="stop-total">/ {totalNumber}</span>
+        </div>
+        <div className="stop-identity">
+          <div className="stop-eyebrow-row">
+            <span className="eyebrow">{isReview ? "Review due" : `Stop ${index + 1} of ${total}`}</span>
+            {isReview ? <span className="stop-position">Stop {index + 1} of {total}</span> : null}
+            <div className="guide-menu-wrap" ref={menuRef}>
+              <button
+                type="button"
+                className="icon-button menu-trigger"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen ? "true" : "false"}
+                aria-label="Guide actions"
+                onClick={() => setMenuOpen((value) => !value)}
+              >
+                ⋯
+              </button>
+              <div className="guide-menu" role="menu" hidden={!menuOpen}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handlers.onAction({ id: "select-backend", label: "Change backend" });
+                  }}
+                >
+                  Change backend
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handlers.onAction({ id: "select-model", label: "Change model" });
+                  }}
+                >
+                  Change model
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handlers.onAction({ id: "choose-another-flow", label: "Choose another flow" });
+                  }}
+                >
+                  Choose another flow
+                </button>
+              </div>
+            </div>
+          </div>
+          <h1 className="companion-title">{stop.title}</h1>
+          {isReview ? null : <p className="stop-flow">{tour.title}</p>}
+          <div className="stop-meta">
+            <GuideModelButton
+              backend={guideBackend}
+              model={guideModel}
+              onClick={() => handlers.onAction({ id: "select-model", label: "Change model" })}
+            />
+          </div>
+          <p className="stop-assurance">{stopAssurance(stop.span)}</p>
+          <div className="stop-rail" role="progressbar" aria-label={`Stop ${index + 1} of ${total}`} aria-valuemin={1} aria-valuemax={total} aria-valuenow={index + 1}>
+            {Array.from({ length: total }, (_, tick) => (
+              <i key={tick} className={tick <= index ? "is-done" : tick === index + 1 ? "is-next" : ""} />
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <div className="guide-tabs" role="tablist" aria-label="Guide sections" onKeyDown={handleTabKeyDown}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            id={`guide-tab-${tab.key}`}
+            data-tab={tab.key}
+            aria-selected={activeTab === tab.key ? "true" : "false"}
+            aria-controls={`guide-panel-${tab.key}`}
+            tabIndex={activeTab === tab.key ? 0 : -1}
+            onClick={() => setActiveTab(tab.key)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="companion-body">
+        <div
+          className="tab-panel tab-panel-stop"
+          id="guide-panel-stop"
+          role="tabpanel"
+          aria-labelledby="guide-tab-stop"
+          hidden={activeTab !== "stop"}
+        >
+          {question ? (
+            <QuestionBlockView
+              question={question}
+              onAnswer={handlers.onAnswerQuestion}
+              onSkip={handlers.onSkipQuestion}
+            />
+          ) : (
+            <>
+              <section className="guide-section why-section">
+                <h2 className="guide-heading">Why we are here</h2>
+                <p className="guide-stop-title">{stop.title}</p>
+                <p className="guide-why">{stop.why}</p>
+              </section>
+              <section className="guide-section origin-section">
+                <h2 className="guide-heading">Where we came from</h2>
+                {index === 0 || !previousStop ? (
+                  <p className="muted">Start of the route</p>
+                ) : (
+                  <>
                     <p className="relation-row">
                       <span className="relation-badge">
                         {RELATION_LABEL[stop.relationFromPrevious ?? ""] ?? stop.relationFromPrevious}
@@ -699,63 +937,113 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
                         {previousStop.title}
                       </button>
                     </p>
-                  )}
-                  {stop.relationFromPrevious === "conceptual" && stop.jumpNote ? (
-                    <p className="jump-note">{stop.jumpNote}</p>
-                  ) : null}
-                </section>
-                <NeighborList
-                  key={`incoming-${index}`}
-                  heading="Who calls it"
-                  items={neighbors.incoming}
-                  onSelectStop={handlers.onSelectStop}
-                  onOpenInFile={handlers.onOpenInFile}
-                />
-                <NeighborList
-                  key={`outgoing-${index}`}
-                  heading="What it calls"
-                  items={neighbors.outgoing}
-                  onSelectStop={handlers.onSelectStop}
-                  onOpenInFile={handlers.onOpenInFile}
-                />
-                <GlossarySection
-                  glossary={glossary ?? null}
-                  onBuildGlossary={handlers.onBuildGlossary}
-                  onOpenInFile={handlers.onOpenInFile}
-                />
-                {question ? (
-                  <QuestionBlockView
-                    question={question}
-                    onAnswer={handlers.onAnswerQuestion}
-                    onSkip={handlers.onSkipQuestion}
-                    onContinue={handlers.onContinueQuestion}
-                  />
-                ) : null}
-                <AskConversation
-                  messages={currentMessages}
-                  asking={asking}
-                  onAsk={handlers.onAsk}
-                  onOpenInFile={handlers.onOpenInFile}
-                />
-              </div>
-              <AskComposer asking={asking} onAsk={handlers.onAsk} onStopAsk={handlers.onStopAsk} />
-            </aside>
+                    {stop.relationFromPrevious === "conceptual" && stop.jumpNote ? (
+                      <p className="jump-note">{stop.jumpNote}</p>
+                    ) : null}
+                  </>
+                )}
+              </section>
+              <NeighborList
+                key={`incoming-${index}`}
+                heading="Who calls it"
+                items={neighbors.incoming}
+                onSelectStop={handlers.onSelectStop}
+                onOpenInFile={handlers.onOpenInFile}
+              />
+              <NeighborList
+                key={`outgoing-${index}`}
+                heading="What it calls"
+                items={neighbors.outgoing}
+                onSelectStop={handlers.onSelectStop}
+                onOpenInFile={handlers.onOpenInFile}
+              />
+            </>
+          )}
+        </div>
+
+        {!isReview ? (
+          <div
+            className="tab-panel tab-panel-glossary"
+            id="guide-panel-glossary"
+            role="tabpanel"
+            aria-labelledby="guide-tab-glossary"
+            hidden={activeTab !== "glossary"}
+          >
+            <GlossarySection
+              glossary={glossary ?? null}
+              onBuildGlossary={handlers.onBuildGlossary}
+              onOpenInFile={handlers.onOpenInFile}
+            />
           </div>
-          <footer className="tour-footer">
-            <button
-              type="button"
-              className="action-button secondary"
-              disabled={index === 0}
-              onClick={() => handlers.onBack()}
-            >
-              Back
-            </button>
-            <button type="button" className="action-button primary" onClick={() => handlers.onNext()}>
-              {index === total - 1 ? "Finish tour" : "Next"}
-            </button>
-          </footer>
-        </>
-      )}
+        ) : null}
+
+        <div
+          className="tab-panel tab-panel-ask"
+          id="guide-panel-ask"
+          role="tabpanel"
+          aria-labelledby="guide-tab-ask"
+          hidden={activeTab !== "ask"}
+        >
+          <div className="ask-thread-scroll">
+            <AskConversation
+              messages={currentMessages}
+              asking={asking}
+              onAsk={handlers.onAsk}
+              onOpenInFile={handlers.onOpenInFile}
+            />
+          </div>
+          <AskComposer asking={asking} onAsk={handlers.onAsk} onStopAsk={handlers.onStopAsk} />
+        </div>
+      </div>
+
+      <footer className="companion-footer">
+        <button
+          type="button"
+          className="action-button secondary"
+          disabled={index === 0}
+          aria-keyshortcuts="Alt+ArrowLeft"
+          onClick={() => handlers.onBack()}
+        >
+          Back
+        </button>
+        <button
+          ref={continueRef}
+          type="button"
+          className="action-button primary"
+          disabled={forwardDisabled}
+          aria-keyshortcuts="Alt+ArrowRight"
+          aria-describedby={forwardDisabled ? "next-hint" : undefined}
+          onClick={() => (showContinue ? handlers.onContinueQuestion() : handlers.onNext())}
+        >
+          {showContinue ? "Continue" : index === total - 1 ? "Finish tour" : "Next"}
+        </button>
+        {forwardDisabled ? (
+          <span id="next-hint" className="sr-only">
+            Answer or skip the question to continue.
+          </span>
+        ) : null}
+      </footer>
+    </aside>
+  );
+
+  if (isSidebar) {
+    return <main className="lantern-touring view-sidebar">{companion}</main>;
+  }
+
+  return (
+    <main className="lantern-touring view-panel">
+      {staleBanner}
+      <div className="tour-main">
+        <CodePane
+          code={code}
+          stop={stop}
+          stopIndex={index + 1}
+          totalStops={total}
+          isReview={isReview}
+          onOpenInFile={handlers.onOpenInFile}
+        />
+        {companion}
+      </div>
     </main>
   );
 }

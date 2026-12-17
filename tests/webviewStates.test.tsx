@@ -31,8 +31,8 @@ const handlers = {
   onOpenInFile: () => {},
 };
 
-function render(state: UiState): string {
-  return renderToStaticMarkup(<StateView state={state} {...handlers} />);
+function render(state: UiState, viewMode: "sidebar" | "panel" = "panel"): string {
+  return renderToStaticMarkup(<StateView state={state} viewMode={viewMode} {...handlers} />);
 }
 
 function makeStop(order: number, title: string, why: string, extra: Partial<Stop> = {}): Stop {
@@ -192,18 +192,88 @@ describe("StateView surfaces (from host messages)", () => {
     expect(html).toContain("Or describe what you want to understand…");
     expect(html).toContain('placeholder="e.g. How is an expense saved?"');
     expect(html).toContain(">Generate tour</button>");
-    expect(html).toContain(">Resume</h2>");
+    expect(html).toContain(">Recent tours</h2>");
     expect(html).toContain("How an expense is saved");
     expect(html).toContain("Stop 2 of 4");
     expect(html).toContain(">Continue</button>");
-    expect((html.match(/class="flow-card"/g) ?? []).length).toBe(2);
+    expect((html.match(/class="flow-ledger(?: is-featured)?"/g) ?? []).length).toBe(2);
+    expect(html).toContain("Starts at src/ui.ts");
+    expect(html).not.toContain("Start here");
   });
 
-  it("omits Resume when there are no recent tours and shows the default model label", () => {
+  it("shows the calm recent-tours empty state and the default model label when there are no recent tours", () => {
     const html = render({ kind: "choosing", flows: [], recentTours: [], paths: [], guideModel: "", guideBackend: "opencode" });
     expect(html).toContain("Choose a path");
     expect(html).toContain("Guide: OpenCode · default model");
-    expect(html).not.toContain(">Resume</h2>");
+    expect(html).toContain("No recent tours yet.");
+    expect(html).not.toContain(">Continue</button>");
+  });
+
+  it("renders the sidebar companion choosing with tabs for the secondary starting points", () => {
+    const html = render(
+      {
+        kind: "choosing",
+        flows: [
+          { id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
+          { id: "f2", title: "Report an expense", goal: "Format a row.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
+        ],
+        recentTours: [],
+        paths: [],
+        activeFile: { path: "src/ui.ts", available: true },
+        guideModel: "",
+        guideBackend: "opencode",
+      },
+      "sidebar",
+    );
+    expect(html).toContain('class="lantern-state choosing-state is-sidebar"');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain("Or start from");
+    expect(html).toContain('role="tab" id="choose-tab-entry"');
+    expect(html).toContain("Active file");
+    expect(html).toContain("Start with the file you are reading.");
+    expect(html).not.toContain("choose-secondary-column");
+  });
+
+  it("renders the minimal choosing state with quiet empty rows and one Describe a goal heading", () => {
+    const html = render(
+      {
+        kind: "choosing",
+        flows: [{ id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" }],
+        recentTours: [],
+        paths: [],
+        guideModel: "",
+        guideBackend: "opencode",
+      },
+      "sidebar",
+    );
+    expect(html).toContain("Nothing due right now.");
+    expect(html).toContain("No entry points were found in this code map.");
+    expect(html).toContain("No saved learning paths yet.");
+    expect(html).toContain("No recent tours yet.");
+    expect((html.match(/>Describe a goal<\/h2>/g) ?? []).length).toBe(1);
+    expect(html).not.toContain("Start a learning path");
+  });
+
+  it("renders the entry-point fallback without flow cards and with the calm note", () => {
+    const html = render(
+      {
+        kind: "choosing",
+        flows: [],
+        recentTours: [],
+        paths: [],
+        entryPoints: [
+          { nodeId: "src/orders.controller.ts#OrdersController", name: "OrdersController", path: "src/orders.controller.ts", span: "L1-L7", reason: "HTTP route" },
+        ],
+        guideModel: "",
+        guideBackend: "opencode",
+      },
+      "sidebar",
+    );
+    expect(html).toContain("No flows were proposed for this repository. Entry points come straight from the code map.");
+    expect(html).toContain("OrdersController");
+    expect(html).toContain("src/orders.controller.ts:L1-L7");
+    expect(html).not.toContain("flow-ledger");
+    expect(html).not.toContain("Start a learning path");
   });
 
   it("shows the Codex backend label with its default model", () => {
@@ -466,7 +536,7 @@ describe("StateView M9/M10 — learning paths and teach back", () => {
     const html = render(state);
     expect(html).toContain("Learning path");
     expect(html).toContain("Main flows of this repository");
-    expect(html).toContain(">Back to flows</button>");
+    expect(html).toContain("Back to flows");
     expect(html).toContain("Completed");
     expect(html).toContain("Next up");
     expect(html).toContain("Upcoming");
@@ -570,19 +640,21 @@ describe("StateView — file tour affordance", () => {
     guideBackend: "opencode" as const,
   };
 
-  it("offers Tour the file you're reading when the active file has enough symbols", () => {
+  it("offers the active-file ticket when the active file has enough symbols", () => {
     const html = render({ ...base, activeFile: { path: "src/store.ts", available: true } });
-    expect(html).toContain("Tour the file you&#x27;re reading");
+    expect(html).toContain("Active file");
     expect(html).toContain("src/store.ts");
+    expect(html).toContain("Start with the file you are reading.");
+    expect(html).toContain('aria-label="Start a tour of src/store.ts"');
   });
 
-  it("hides the file tour affordance when the active file is unavailable or absent", () => {
+  it("hides the active-file ticket when the active file is unavailable or absent", () => {
     const unavailable = render({ ...base, activeFile: { path: "package.json", available: false } });
-    expect(unavailable).not.toContain("Tour the file");
+    expect(unavailable).not.toContain("Start with the file you are reading.");
     const none = render({ ...base, activeFile: null });
-    expect(none).not.toContain("Tour the file");
+    expect(none).not.toContain("Start with the file you are reading.");
     const omitted = render(base);
-    expect(omitted).not.toContain("Tour the file");
+    expect(omitted).not.toContain("Start with the file you are reading.");
   });
 });
 
@@ -606,8 +678,9 @@ describe("StateView — spaced review", () => {
     const one = render({ ...baseChoosing, reviewDue: 1 });
     expect(one).toContain("1 missed question from past tours");
     expect(one).not.toContain("1 missed questions");
-    expect(render({ ...baseChoosing, reviewDue: 0 })).not.toContain("Review due");
-    expect(render(baseChoosing)).not.toContain("Review due");
+    expect(render({ ...baseChoosing, reviewDue: 0 })).not.toContain(">Review due</button>");
+    expect(render(baseChoosing)).not.toContain(">Review due</button>");
+    expect(render(baseChoosing)).not.toContain("missed question");
   });
 
   it("hides Start over and Explain it back on a review finish and pluralizes one stop", () => {
@@ -646,7 +719,7 @@ describe("StateView — deterministic entry points", () => {
     guideBackend: "opencode" as const,
   };
 
-  it("renders entry-point chapter cards with name, reason and path span", () => {
+  it("renders entry-point rows with name, reason and path span", () => {
     const html = render({
       ...base,
       entryPoints: [
@@ -654,7 +727,8 @@ describe("StateView — deterministic entry points", () => {
         { nodeId: "src/lambda/handler.ts#handler", name: "handler", path: "src/lambda/handler.ts", span: "L1-L3", reason: "Request handler" },
       ],
     });
-    expect(html).toContain("Start from an entry point");
+    expect(html).toContain("Entry points");
+    expect(html).toContain("Chosen by Trail, not the agent");
     expect(html).toContain("OrdersController");
     expect(html).toContain("HTTP route");
     expect(html).toContain("src/orders.controller.ts:L1-L7");
@@ -663,9 +737,16 @@ describe("StateView — deterministic entry points", () => {
     expect(html).toContain("src/lambda/handler.ts:L1-L3");
   });
 
-  it("hides the entry-point section when no chapter is discovered", () => {
-    expect(render({ ...base, entryPoints: [] })).not.toContain("Start from an entry point");
-    expect(render(base)).not.toContain("Start from an entry point");
+  it("shows the calm entry-point empty state when no chapter is discovered", () => {
+    const html = render({
+      ...base,
+      flows: [{ id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" }],
+      activeFile: { path: "src/ui.ts", available: true },
+      entryPoints: [],
+    });
+    expect(html).toContain("No entry points were found in this code map.");
+    expect(html).not.toContain("OrdersController");
+    expect(html).not.toContain("entry-row");
   });
 });
 
@@ -718,5 +799,68 @@ describe("StateView M15 — glossary and syntax side-note", () => {
     const asking = render(makeTouring({ asking: { stopIndex: 0 } }));
     const askingButton = asking.match(/<button[^>]*>Explain this syntax<\/button>/)?.[0] ?? "";
     expect(askingButton).toContain("disabled");
+  });
+});
+
+
+describe("StateView — companion and wide-tab surfaces", () => {
+  it("renders the sidebar touring companion without the webview code stage", () => {
+    const html = render(makeTouring({ currentStop: 1, visited: [0, 1] }), "sidebar");
+    expect(html).toContain('class="lantern-touring view-sidebar"');
+    expect(html).not.toContain("Show more context");
+    expect(html).not.toContain("Open in file");
+    expect(html).not.toContain("code-pane");
+    expect(html).toContain("lines 3–4 · Read-only · Lantern never edits your files");
+    expect(html).toContain('class="stop-index">02</span>');
+    expect(html).toContain("Stop 2 of 3");
+    expect(html).toContain(">Stop</button>");
+    expect(html).toContain(">Glossary</button>");
+    expect(html).toContain(">Ask</button>");
+    expect(html).toContain('aria-label="Guide actions"');
+  });
+
+  it("renders the wide-tab webview code stage with stop strip and read-only footer", () => {
+    const html = render(makeTouring(), "panel");
+    expect(html).toContain('class="code-pane code-stage"');
+    expect(html).toContain("Read-only");
+    expect(html).toContain("Lantern never edits your files");
+    expect(html).toContain('class="stop-pill">01 / 03</span>');
+    expect(html).toContain("lines 20–21 · Read-only · Lantern never edits your files");
+    expect(html).toContain('class="code-line highlighted"');
+  });
+
+  it("renders the reference bar in the sidebar when a reference is open", () => {
+    const html = renderToStaticMarkup(
+      <StateView
+        state={makeTouring()}
+        viewMode="sidebar"
+        reference={{ path: "src/store.ts", span: "L3-L4" }}
+        onBackToStop={() => {}}
+        {...handlers}
+      />,
+    );
+    expect(html).toContain("Reference");
+    expect(html).toContain("src/store.ts:L3-L4");
+    expect(html).toContain(">Back to stop</button>");
+  });
+
+  it("hides the Glossary tab on a review mini-tour and shows the review stop position", () => {
+    const tour = makeTour();
+    tour.stops[2] = { ...tour.stops[2]!, jumpNote: 'Review from "How an expense is saved"' };
+    const html = render(makeTouring({ review: true, currentStop: 2, tour }), "sidebar");
+    expect(html).toContain("Review due");
+    expect(html).toContain("Stop 3 of 3");
+    expect(html).not.toContain('data-tab="glossary"');
+    expect(html).not.toContain("Build glossary");
+    expect(html).toContain("Review from");
+  });
+
+  it("keeps the Ask composer as a pinned area inside the Ask tab", () => {
+    const html = render(makeTouring(), "sidebar");
+    expect(html).toContain('class="tab-panel tab-panel-ask"');
+    expect(html).toContain('class="ask-thread-scroll"');
+    expect(html).toContain('class="ask-composer"');
+    expect(html).toContain("Explain this syntax");
+    expect(html).toContain("Enter to send · Shift+Enter for a new line");
   });
 });

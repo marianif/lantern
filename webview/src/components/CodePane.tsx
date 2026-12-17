@@ -6,10 +6,25 @@ import { detectVsCodeThemeKind, highlightLines, type ThemeKind, type TokenLine }
 export interface CodePaneProps {
   code: TourCodeView | null;
   stop: { name: string; path: string; span: string };
+  stopIndex?: number;
+  totalStops?: number;
+  isReview?: boolean;
   onOpenInFile: (path: string, span: string) => void;
 }
 
-export function CodePane({ code, stop, onOpenInFile }: CodePaneProps) {
+function parseSpanLines(span: string): { start: number; end: number } | null {
+  const match = /^L(\d+)-L?(\d+)$/.exec(span);
+  if (!match) return null;
+  return { start: Number(match[1]), end: Number(match[2]) };
+}
+
+export function CodePane({
+  code,
+  stop,
+  stopIndex = 1,
+  totalStops = 1,
+  onOpenInFile,
+}: CodePaneProps) {
   const [expanded, setExpanded] = useState(false);
   const [themeKind, setThemeKind] = useState<ThemeKind>(() => detectVsCodeThemeKind());
   const [tokens, setTokens] = useState<TokenLine[] | null>(null);
@@ -63,19 +78,41 @@ export function CodePane({ code, stop, onOpenInFile }: CodePaneProps) {
   }, [stop.path, stop.span, expanded]);
 
   const displayedEnd = code ? Math.min(code.lines.length, windowInfo.highlightEnd) : windowInfo.highlightEnd;
+  const spanLines = parseSpanLines(stop.span);
+  const rangeLabel = spanLines ? `lines ${spanLines.start}–${spanLines.end}` : stop.span;
+  const crumbs = stop.path.split("/").filter(Boolean);
+  const indexLabel = `${String(stopIndex).padStart(2, "0")} / ${String(totalStops).padStart(2, "0")}`;
 
   return (
-    <section className="code-pane" aria-label="Code">
+    <section className="code-pane code-stage" aria-label="Code stage">
+      <div className="code-breadcrumb-row">
+        <div className="crumbs" aria-label={stop.path}>
+          {crumbs.map((part, index) => (
+            <span key={`${part}-${index}`} className="crumb">
+              {index > 0 ? <span className="crumb-sep" aria-hidden="true">›</span> : null}
+              {part}
+            </span>
+          ))}
+        </div>
+        <span className="readonly-pill">
+          <span aria-hidden="true">🔒</span> Read-only
+        </span>
+      </div>
       <div className="code-header">
         <span className="code-path">{stop.path}</span>
         <div className="code-actions">
-          <button type="button" className="ghost-button" onClick={() => setExpanded((value) => !value)}>
+          <button type="button" className="ghost-button sm" onClick={() => setExpanded((value) => !value)}>
             {expanded ? "Show less context" : "Show more context"}
           </button>
-          <button type="button" className="action-button secondary" onClick={() => onOpenInFile(stop.path, stop.span)}>
+          <button type="button" className="action-button secondary sm" onClick={() => onOpenInFile(stop.path, stop.span)}>
             Open in file
           </button>
         </div>
+      </div>
+      <div className="stop-strip">
+        <span className="stop-pill">{indexLabel}</span>
+        <span className="stop-label">{stop.name}</span>
+        <span className="stop-lines">{rangeLabel}</span>
       </div>
       <div className="code-body" ref={bodyRef}>
         {code ? (
@@ -135,6 +172,10 @@ export function CodePane({ code, stop, onOpenInFile }: CodePaneProps) {
         ) : (
           <p className="code-unavailable">Code unavailable.</p>
         )}
+      </div>
+      <div className="editor-foot">
+        <span className="status-dot" aria-hidden="true" />
+        <span>Lantern never edits your files</span>
       </div>
     </section>
   );

@@ -12,7 +12,7 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live), its prompt-only explanation enrichment (M12 verified live), spaced review (`Review due`, M13 verified by tests), deterministic entry-point discovery (M14 verified live on Trackly) and a concept glossary + syntax side-note preset (M15 verified live). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live), its prompt-only explanation enrichment (M12 verified live), spaced review (`Review due`, M13 verified by tests), deterministic entry-point discovery (M14 verified live on Trackly), a concept glossary + syntax side-note preset (M15 verified live) and the interface redesign with a secondary-sidebar companion plus native editor code stage (M16 verified by tests, build and Extension Development Host smoke). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
@@ -116,12 +116,11 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 ```
 .
 ├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
-├── docs/                   sources of truth (flow, model, editor tab, agent, build plan)
-├── design/                 designer handoff: brief.md, gallery.html, gallery source
-├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M15 verified; M6b pending)
+├── docs/                   sources of truth (flow, model, editor surfaces, agent, build plan)
+├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M16 verified; M6b pending)
 ├── src/
-│   ├── extension.ts        activation, command, workspace folder picker
-│   ├── panel/              webview panel, GuideSession state machine, error/copy mapping, model picker
+│   ├── extension.ts        activation, commands (companion, editor tab, model/backend, file tour), workspace folder picker
+│   ├── panel/              shared controller, sidebar companion provider, editor-tab panel, GuideSession state machine, error/copy mapping, model picker
 │   ├── trail/              Trail CLI adapter, graph snapshot/stamp/neighbors, entry-point discovery, shell PATH
 │   ├── agent/              agent contract, backend registry (OpenCode, Codex adapters), model catalog, JSON extraction, context builders, prompt files
 │   ├── tours/              generator with one repair retry, validator V1–V13
@@ -129,7 +128,7 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 │   ├── glossary/           glossary anchor validation + on-demand generation with repair
 │   ├── storage/            repo key + JSON store in VS Code global storage
 │   └── shared/             message and zod schema contracts
-├── webview/                Vite + React webview: state surfaces, code pane (Shiki), tour surface
+├── webview/                Vite + React webview: companion/wide surfaces, tabs, code stage (Shiki), stop plate
 ├── tests/                  vitest unit/SSR suites + Extension Development Host smoke runner
 └── spikes/m0/              M0 feasibility probe scripts and small evidence samples
 ```
@@ -137,13 +136,12 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 Design documents:
 
 - [PRODUCT.md](PRODUCT.md) — why Lantern exists, who it is for, what v1 does and does not do.
-- [docs/01-flow.md](docs/01-flow.md) — flows F0–F13, tab states, error copy.
+- [docs/01-flow.md](docs/01-flow.md) — flows F0–F13, surface states, error copy.
 - [docs/02-model.md](docs/02-model.md) — Tour/Stop, file `scope`, LearningPath, TeachBackRecord, ReviewItem, GlossaryRecord, `agentSession`, validation V1–V13, storage.
-- [docs/03-editor.md](docs/03-editor.md) — editor tab anatomy, behavior, accessibility, UI copy.
+- [docs/03-editor.md](docs/03-editor.md) — companion and wide-tab anatomy, native editor stage, behavior, accessibility, UI copy.
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back, file tour and glossary), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M15 work log (M7/M8 dropped).
-- [design/README.md](design/README.md) — designer handoff: self-contained brief (`design/brief.md`), round-2 integration brief (`design/integration-brief.md`), navigable state gallery (`design/gallery.html`, rebuilt with `npm run design:gallery`) and the cleanup checklist for when the redesign ships.
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M16 work log (M7/M8 dropped).
 
 ## Testing
 
@@ -153,9 +151,9 @@ npm test
 npm run build
 ```
 
-The vitest suites cover the validator (V1–V13, one failing test per rule), graph snapshot/stamp/callers, storage (including learning paths, teach-back records and legacy session migration), OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (ask history, teach-back, file tour and glossary context), learning path ordering/builder, generation repair loops, glossary validation/generation/storage, GuideSession state (path creation/steps/completion, teach-back evaluation/retry, glossary build/restore/retry, file tour, spaced review and entry-point chapters/fallback), spaced-review schedule/storage, deterministic entry-point discovery (synthetic Nest/Next/Lambda/CLI/UI cases + tiny fixture), SSR rendering of every surface (choosing paths, entry-point cards, file tour row, review row, path overview, finish teach-back form/feedback/errors, glossary states and syntax preset), Markdown sanitization and Shiki highlighting.
+The vitest suites cover the validator (V1–V13, one failing test per rule), graph snapshot/stamp/callers, storage (including learning paths, teach-back records and legacy session migration), OpenCode and Codex adapters with fake CLI streams, backend registry and configured runner, model catalog parsing/caching and pick items, context builders (ask history, teach-back, file tour and glossary context), learning path ordering/builder, generation repair loops, glossary validation/generation/storage, GuideSession state (path creation/steps/completion, teach-back evaluation/retry, glossary build/restore/retry, file tour, spaced review and entry-point chapters/fallback), spaced-review schedule/storage, deterministic entry-point discovery (synthetic Nest/Next/Lambda/CLI/UI cases + tiny fixture), SSR rendering of every surface in sidebar and wide modes (choosing ledger/tabs/minimal/fallback, active-file ticket, review row, entry-point rows, path overview, finish teach-back form/feedback/errors, glossary states, question radiogroup, tabs, pinned Ask composer, syntax preset, native-only sidebar touring vs wide code stage, reference bar), Markdown sanitization and Shiki highlighting.
 
-`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0016` Findings for the commands and observed results). Set `LANTERN_SMOKE_FILE_TOUR=1` to also run a real tour of the active file through the `lantern.tourFile` command; `LANTERN_SMOKE_GLOSSARY=1` builds a real glossary on the tour and checks that every `path:line` anchor falls inside a stop span.
+`tests/host/smoke.cjs` is an Extension Development Host smoke runner used against a real Trail-indexed repository (see `specs/0002`–`0017` Findings for the commands and observed results). It opens the sidebar companion via `lantern.open`, verifies the wide tab variant via `lantern.openInEditor`, and keeps the `lantern.tourFile` / glossary checks below. Set `LANTERN_SMOKE_FILE_TOUR=1` to also run a real tour of the active file through the `lantern.tourFile` command; `LANTERN_SMOKE_GLOSSARY=1` builds a real glossary on the tour and checks that every `path:line` anchor falls inside a stop span.
 
 ## Known limitations (MVP)
 
@@ -165,8 +163,8 @@ The vitest suites cover the validator (V1–V13, one failing test per rule), gra
 - OpenCode is the default backend and Codex CLI is the native alternative (verified live on Trackly: fresh tour and follow-up ask); Codex needs `codex login`. Claude Code and Gemini CLI adapters are pending M6b (those CLIs were not available on the development machine); their models remain reachable through OpenCode when configured there.
 - Local models can occasionally produce an invalid draft even after the one repair retry (for example a missing node or a question on the last stop); the validator rejects it and `Retry` or `Choose another flow` starts a fresh attempt. This was observed with Codex on one Trackly flow while another flow succeeded.
 - The OpenCode model picker lists exactly the models `opencode models` reports; Codex models are entered manually.
-- Ask conversations stay in memory for the tab session and are not persisted.
-- A file tour plans 3–10 stops across the file's symbol nodes (at least 3 required) and shows the same tour surfaces as a flow tour. Its role/layer, data-contract and why-separate explanations live inside the stop `why` text (prompt-only since M12; structured role/contract fields are deferred until the UI redesign). Large files have their numbered source clipped to the 32k context budget.
+- Ask conversations stay in memory for the session and are not persisted.
+- A file tour plans 3–10 stops across the file's symbol nodes (at least 3 required) and shows the same tour surfaces as a flow tour. Its role/layer, data-contract and why-separate explanations live inside the stop `why` text (prompt-only since M12; structured role/contract fields remain deferred). Large files have their numbered source clipped to the 32k context budget.
 - Learning paths are ordered deterministically by graph reachability of the proposed flows (not agent-authored); each step's tour is generated lazily, so starting a step costs one tour-generation call.
 - Explain-it-back feedback keeps only the latest successful attempt per tour and cannot be cancelled while evaluating (120 s timeout).
 - Entry-point chapters are deterministic heuristics over the graph and bounded source windows (top 120 candidates, 80 lines each), not full AST/framework analysis: uncommon frameworks can be missed and generic exported symbols can appear lower in the list. Up to 4 cards are shown in choosing; proposal fallback applies only to `no-proposals`/`agent-nonjson` failures while at least one chapter exists.
@@ -189,7 +187,8 @@ The vitest suites cover the validator (V1–V13, one failing test per rule), gra
 - **M13 — Spaced review** (done, verified by tests): missed/skipped questions queue `Review due` mini-tours with 1/3/7/16/35-day intervals; up to 3 due stops per session; host-first with a small choosing row and review finish.
 - **M14 — Entry-point discovery** (done, verified live on Trackly): deterministic chapters from graph + source windows (`HTTP route`, `UI route`, `Request handler`, `CLI entry point`, `UI root`, `App entry`, ...); top 4 cards in `choosing`, top 20 anchors in proposal context/prompt, fallback on proposal failures.
 - **M15 — Concept glossary + syntax side-note** (done, glossary verified live on Trackly): on-demand tour glossary with validated `path:line` anchors and persistence; `Explain this syntax` preset with a focused syntax rule in the ask prompt.
-- **Deferred backlog** (not scheduled): cross-language/framework idiom translator, structured role/layer tagging, dependency & blast-radius preview, data-contract tracker, boundary explainer, module/folder read order, Socratic hint ladder, per-stop notes, exportable summary; plus a Copilot-style side panel and a visual design pass for the webview (see [docs/05-build.md](docs/05-build.md)).
+- **M16 — Interface redesign** (done, verified by tests, build and host smoke): secondary-sidebar companion as the primary surface with the native editor as the code stage; wide editor tab kept as the secondary variant; redesigned companion surfaces with stop plate, `Stop` / `Glossary` / `Ask` tabs, pinned Ask composer, choosing ledger and question radiogroup (see [docs/03-editor.md](docs/03-editor.md) and [specs/0017-interface-redesign.md](specs/0017-interface-redesign.md)).
+- **Deferred backlog** (not scheduled): cross-language/framework idiom translator, structured role/layer tagging, dependency & blast-radius preview, data-contract tracker, boundary explainer, module/folder read order, Socratic hint ladder, per-stop notes, exportable summary (see [docs/05-build.md](docs/05-build.md)).
 
 ## License
 

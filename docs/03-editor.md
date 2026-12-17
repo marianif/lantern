@@ -1,107 +1,127 @@
-# 03 — Editor tab
+# 03 — Editor surfaces
 
-> **Answers:** the dedicated editor tab — where it lives, its regions, interactions, states, visual rules, accessibility, UI copy.
+> **Answers:** where Lantern lives, how the companion, native editor and wide tab are arranged, their states, visual rules, accessibility and UI copy.
 > **Does not answer:** flows and the state machine (`docs/01-flow.md`), data shapes (`docs/02-model.md`), rendering stack (`docs/05-build.md`).
-> **Backed by:** labels below are the copy source of truth; implemented in `webview/src` (surfaces) and `src/panel/states.ts` (errors). Error copy lives in `docs/01-flow.md`.
+> **Backed by:** labels below are the copy source of truth; implemented in `webview/src` and `src/panel` (controller, companion provider, editor-tab panel, errors).
 
 ## Kind
 
-A VS Code **webview panel opened in the editor area** (`ViewColumn.Active`), one per workspace folder, with `retainContextWhenHidden: true`. It is not a `CustomTextEditor` and not a sidebar view: for the MVP the tab is opened by command, not by a file on disk; tours live in the extension's global storage. Tab title: `Lantern`.
+Lantern has two surfaces over one shared `GuideSession` per workspace folder:
 
-## Anatomy (touring)
+- **Primary — companion in the secondary sidebar** (`WebviewViewProvider` id `lantern.companion`, view container `lantern`). A narrow, resizable (~320–520px) companion; the **native VS Code editor is the code stage**. `Lantern: Open guide` opens and focuses this companion. In a tour, the extension opens the current stop's file in the native editor and highlights the span with a decoration (selection background, 3px left gutter bar, overview-ruler tick) and reveals it without stealing focus from the companion. Clicking a `path:line` reference opens that file/line in the native editor and shows a reference bar with `Back to stop` in the companion.
+- **Secondary — wide editor tab** (`WebviewPanel` titled `Lantern`). `Lantern: Open in editor tab` opens the same session in the editor area with the webview code stage (syntax-highlighted read-only code) beside the companion. The state machine, copy and components are identical; only arrangement and the code stage differ.
+
+Tours live in extension global storage; one shared host/controller serves all attached surfaces for a workspace folder.
+
+## Companion anatomy (touring)
 
 ```
-┌ Lantern ────────────────────────────────────────────────────────────────────┐
-│ How an expense is saved    Stop 3 of 7   [Guide: provider · model] [Choose another flow] │
-├──────────────────────────────────────────────┬──────────────────────────────┤
-│ src/features/expense/save.ts   [Open in file]│ Why we are here              │
-│ [Show more context]                          │ Where the expense is born    │
-│  42  export async function saveExpense(...)  │ ...                          │
-│  43    const total = ...                     │ Where we came from           │
-│  44  ██ await repo.insert(expense) ██        │ [calls] · calculateTotal     │
-│  45    return expense                        │ Who calls it (2)             │
-│                                              │ What it calls (1)            │
-│                                              │                              │
-│                                              │ Where do we go next?         │
-│                                              │ ( ) ... ( ) ... ( ) ...      │
-│                                              │                              │
-│                                              │ Ask the guide…               │
-├──────────────────────────────────────────────┴──────────────────────────────┤
-│ [Back]                                                           [Next]      │
-└─────────────────────────────────────────────────────────────────────────────┘
+┌ Stop plate ────────────────────────────────────┐
+│ 02 / 04   Stop 2 of 4                    ⋯    │
+│           SmartCaptureBar                      │
+│           Capture and save an expense          │
+│           Guide: OpenCode · model              │
+│           lines 36–41 · Read-only · Lantern…   │
+│           ▬▬▬▬ ▬▬▬▬ ▬▬▬▬ ▬▬▬▬                 │
+├ Stop | Glossary | Ask ─────────────────────────┤
+│ Stop tab: Why we are here · Where we came from │
+│           Who calls it / What it calls         │
+│           or the question block when pending   │
+│ Glossary tab: Build glossary / terms / error   │
+│ Ask tab: thread (scrolls) + pinned composer    │
+├ Back                                   Next ────┤
+└────────────────────────────────────────────────┘
 ```
 
-### Header (fixed)
+### Stop plate (fixed header)
 
-Tour title (single line, ellipsis), `Stop {i} of {n}`, the guide indicator button `Guide: {Backend} · {model}` (tooltip/aria-label `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), `Change backend`, `Choose another flow`. In `choosing` / `generating` / `indexing` it shows the state surface instead (see below).
+- 34px tabular ordinal (`02 / 04`), eyebrow `Stop {i} of {n}`, stop title, tour/flow title, guide indicator button `Guide: {Backend} · {model}` (tooltip/aria `Change guide model`; `{Backend}` is `OpenCode` or `Codex`; `{model}` is `default model` or `provider · model#variant`), assurance line `lines {a}–{b} · Read-only · Lantern never edits your files`, a segmented progress rail, and an actions menu button `Guide actions` (`⋯`) with `Change backend`, `Change model`, `Choose another flow`. Menu uses `role="menu"`/`menuitem`, closes on Escape/outside click.
+- Review due mini-tour: eyebrow `Review due`, plus position `Stop {i} of {n}`; no flow title; `03 / 03` and three ticks; Glossary tab is absent.
+- In the sidebar target the native editor contains **no** Lantern-drawn strip, read-only pill, footer or Back-to-stop control. In the wide tab the code stage carries its own equivalents.
 
-There is no timeline strip between header and panes: the header's `Stop {i} of {n}` is the only global position indicator.
+### Tabs (fixed under the plate)
 
-### Code pane (left, ~62% width)
+`Stop`, `Glossary`, `Ask` (review mini-tour: `Stop`, `Ask`). Real `role="tablist"`/`tab`/`tabpanel`; roving `tabindex`; Arrow Left/Right/Up/Down, Home/End move and activate; `aria-selected`. The active panel owns the scrollable body; the footer stays pinned. Changing stop or tour resets to `Stop`; when a question is present the companion switches to `Stop`.
 
-- Header line: repo-relative `path`, then buttons `Show more context` / `Show less context` and `Open in file`.
-- Body: the file's lines with the real 1-based line numbers, read-only, syntax highlighted (Shiki, static). Default window: 8 lines before and after the stop's symbol span, clamped to the file; omitted regions render as a thin `⋯` row (e.g. `⋯ 12 lines`). The symbol span is always fully included; if it is longer than the viewport the pane scrolls and auto-scrolls to the start of the span on stop change. Expanded mode shows the whole file.
-- Highlight: the span lines get a subtle background derived from the editor selection color plus a 2px left accent border. The line-number gutter for the span uses the same accent.
-- No cursor, no edits, no hover docs, no minimap. `Open in file` is the door to opening the native editor with the range selected.
+### Stop tab
 
-### Guide pane (right, ~38%, min 320px, scrollable)
+- **No pending/answered question:** `Why we are here` (heading, stop title, `why`); `Where we came from` (relation badge + previous stop link, or `Start of the route` on stop 1; conceptual `jumpNote` when present); `Who calls it` and `What it calls` neighbor ledgers (name + `path:span`, up to 6 then `and {n} more`; `None` when empty; a neighbor that is a tour stop jumps, any other opens the native editor at its span).
+- **Question block** (when `question` is present): prompt `Where do we go next?` and option rows with keycaps `A`, `B`, `C`…; options are `role="radio"` buttons inside `role="radiogroup"` (only the active option in the tab order; arrow keys/Home/End move focus, Enter/Space selects). Pending shows `Skip question`; footer forward button is disabled with screen-reader hint `Answer or skip the question to continue.`. After answering, the chosen/correct option carries icon + screen-reader text (`Correct answer` / `Your answer`), a feedback callout shows `Correct` or `Not quite` and the explanation (skipped feedback has no verdict title), and the footer forward button becomes `Continue`. Answering moves focus to that `Continue`. `Skip question` advances immediately per F3.5.
+- The guide sections are not repeated in the Stop tab while a question is active; after `Continue` the next stop is shown.
 
-1. **`Why we are here`** — stop title (strong) and `why`.
-2. **`Where we came from`** — relation badge + previous stop title as a link; on stop 1 `Start of the route`. Badges:
-   - `calls` → `calls`
-   - `called_by` → `is called by`
-   - `references` → `references`
-   - `referenced_by` → `is referenced by`
-   - `conceptual` → `conceptual jump`, followed by the `jumpNote`.
-3. **`Who calls it`** and **`What it calls`** — incoming and outgoing flow neighbors from the graph (calls + references; `contains` excluded). Each item: symbol name and `path:span` in muted text. A neighbor that is a stop in this tour jumps to that stop; any other opens in the native editor at its span. Up to 6 items per list, then `and {n} more` expands the rest. Empty lists show `None` in muted text.
-4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
-5. **Glossary** — after the neighbor lists, a `Glossary` section: `Build glossary` ghost button when nothing is stored for this tour; while building, muted `Building the glossary…`; when ready, a definition list with each term in strong text, its definition in muted copy and a clickable `path:line` reference that opens the native editor at that line; on error an inline `role="alert"` block with message, optional muted detail and `Retry`. On a Review due mini-tour the section shows only the heading/empty state (no build button); it is not shown on finish.
-6. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: a ghost preset button `Explain this syntax` at the left (disabled while waiting; sends the built-in question about the current stop's syntax), text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
+### Glossary tab
+
+`Glossary` heading; `Build glossary` when nothing is stored; `Building the glossary…` while building; ready `<dl>` list of terms, definitions and clickable `path:line` references; inline `role="alert"` error with optional detail and `Retry`. Not rendered in the review mini-tour; not shown on finish. Copy and behavior stay as F13.
+
+### Ask tab
+
+- Scrollable thread of `You` / `Guide` messages; Guide answers are sanitized Markdown with clickable `path:line` references; errors show inline with `Retry`. Waiting shows the thinking indicator `The guide is thinking…`.
+- **Pinned composer** at the bottom of the Ask tab (above the footer): bordered shell with label `Ask the guide…`, ghost preset `Explain this syntax` (disabled while waiting; sends the built-in syntax question), textarea placeholder `Ask something about this stop…`, submit `Send` (becomes `Stop` while waiting), helper `Enter to send · Shift+Enter for a new line`. Enter sends; Shift+Enter newline; Cmd/Ctrl+Enter also sends. The thread scrolls independently; the composer never scrolls out of view.
 
 ### Footer (fixed)
 
-`Back` (disabled on stop 1) and `Next` (`Finish tour` on the last stop). Buttons align left/right. The question block does not replace the footer buttons; `Next` with a pending question opens the question block and focuses its first option.
+`Back` (disabled on stop 1) and the single forward action: `Next`, `Finish tour` on the last stop, or `Continue` after an answered question. `aria-keyshortcuts` for Alt+Left/Right; Alt+Left/Alt+Right work outside text fields.
 
-## Other states (same tab)
+## Wide-tab code stage
 
-- **`indexing`** — centered: `Building the code map…`, muted note `Trail is indexing the repository.`, indeterminate progress bar; no other controls.
+In the editor-tab variant the left pane is a webview code stage (Shiki highlighting, read-only):
+
+- breadcrumb row with repo-relative path and `Read-only` pill;
+- path line with `Show more context` / `Show less context` and `Open in file` (opens the native editor with the span selected and focused);
+- stop strip with `{i} / {n}`, stop name and `lines {a}–{b}` (review `03 / 03`); counts always match the companion plate;
+- code body: default window 8 lines before/after the span, clamped; omitted regions show `⋯ {n} lines`; span lines get the selection background, 3px left accent and bold active line numbers; `Code unavailable.` when no code; footer status dot `Lantern never edits your files`.
+- Reference clicks from the guide in the wide tab open the native editor at the referenced span (same as the sidebar target).
+
+Below 820px panel width the wide layout stacks code above companion.
+
+## Other states (same surfaces)
+
+- **`checking`** — centered `Checking the code map…` + indeterminate progress; no other controls.
+- **`indexing`** — `Building the code map…`, note `Trail is indexing the repository.`, indeterminate progress; no other controls.
 - **`proposing`** — heading `Choose a path`, subtitle `Reading the code map…`, 3 skeleton cards (no spinner-only screen).
-- **`choosing`** — heading `Choose a path`, model indicator button, `Change backend` and `Regenerate` ghost buttons on the right; when the active workspace file has at least 3 symbol nodes in the graph, a `Tour the file you're reading` row with the file path; when at least one review question is due, a row with button `Review due` and muted `{n} missed question(s) from past tours`; list of flow cards (single column, max width ~720px): title, goal, `Starts at {file}` in muted mono; when deterministic entry-point discovery finds chapters (or when proposals fail and it falls back), a `Start from an entry point` section below the flow cards with up to 4 flow-style cards showing the symbol name, its reason (e.g. `HTTP route`, `CLI entry point`, `UI root`) and `path:span` in muted mono; clicking a card starts the tour from that node; when ≥2 flows exist, a `Start a learning path` button with `Walk {n} flows in order, then explain them back.`; `Learning paths` section below when paths exist: rows with title, `{completed} of {n} steps done · {goal}`, `Open path`; the free-text row (`Or describe what you want to understand…`, input, `Generate tour`); `Resume` section below when recent tours exist: rows with tour title, `Stop {i} of {n}`, `Continue`.
-- **`path`** — `Learning path` kicker, heading (path title), goal subtitle, `Back to flows` ghost button; `Learning path complete` status line when all steps are completed; ordered step list (single column, max ~760px): number/check badge, step title and goal, meta label (`Completed`, `Next up`, `Upcoming`), and action `Review` (completed), `Start` or `Continue` (active step, `Continue` when a tour was already generated). Upcoming steps have no action.
-- **`generating`** — centered: chosen flow title, `Building the route…`, indeterminate progress bar, `Cancel`.
-- **`error`** — centered card: message, muted detail (stderr summary if any), primary button (and optional secondary). Copy and actions: `docs/01-flow.md` Errors.
-- **`touring` edge** — no separate empty state: a tour always has 3–10 stops.
-- **Finish (F5)** — over the last stop: `Tour complete`, tour title, `{n} stops` (`{n} stop` when 1), optional line `Learning path · Step {i} of {n}: {title}`, buttons `Start over`, optional `Continue path`, `Choose another flow`, `Open last file`; below them the **Explain it back** section (F9): heading + `In 2–3 sentences: what does this flow do, in what order, and why does each step matter?`; form with textarea placeholder `Write how this flow works in your own words…` and `Submit explanation`; while evaluating shows the response and `The guide is reading your explanation…`; after feedback shows `Your explanation`, sanitized Markdown with clickable `path:line` references and `Try again`; on error shows the response, detail/message and `Retry`.
-- **Stale banner** — full-width strip between header and panes, warning colors from the theme, text + two inline buttons; dismissible with `Ignore`.
+- **`choosing`** — heading `Choose a path`; header controls `Guide: {Backend} · {model}`, `Change backend`, `Regenerate` (in the sidebar they wrap under the heading). Content is ordered:
+  1. Active-file ticket when the active workspace file has ≥3 symbol nodes: `Active file`, path, helper `Start with the file you are reading.`, primary `Start` (aria `Start a tour of {path}`) → F10. The ticket refreshes when the active editor changes.
+  2. Review due row when items are due: count tile, `Review due`, `{n} missed question(s) from past tours`, button `Review due` (aria `Review due: {n} missed question(s) from past tours`) → F11. Not an action when nothing is due.
+  3. `Flows` section with `Proposed by {backend}`: indexed ledger `01–03`; first flow featured, each shows title, goal, `Starts at {file}` and `Start`; no stop chain or recommendation badge. 3–5 flows.
+  4. `Start a learning path` with helper `Walk {n} flows in order, then explain them back.` when ≥2 flows exist (`n = min(4, flows.length)`) → F8.
+  5. Secondary starting points: in the sidebar an `Or start from` 2×2 tab set (`Entry points`, `Learning paths`, `Describe a goal`, `Recent tours`); in the wide tab all four are open in a second column.
+     - **Entry points**: helper `Chosen by Trail, not the agent`; up to 4 rows with symbol name, reason badge, `{path}:{span}` and `Start` (aria `Start entry point {name}`); empty note `No entry points were found in this code map.` → F12.
+     - **Learning paths**: cards with title, `{n} steps` badge, segmented progress, `{completed} of {n} steps done · {goal}`, button `Open path`; empty note `No saved learning paths yet.`.
+     - **Describe a goal**: section heading `Describe a goal` (wide/minimal); label `Or describe what you want to understand…`, textarea placeholder `e.g. How is an expense saved?`, button `Generate tour`.
+     - **Recent tours**: rows with title, `Stop {i} of {n}`, button `Continue`; empty note `No recent tours yet.`.
+  - **Entry-point fallback** (`flows: []` with entry points): active file/review when present, calm note `No flows were proposed for this repository. Entry points come straight from the code map.`, the entry-point rows directly, and the remaining secondary tabs/columns; no flow cards or learning-path CTA.
+  - **Minimal** (flows present, no active file, nothing due, no entry points/paths/recent tours): one flow ledger with primary `Start`, four quiet empty rows (`Review due` / `Nothing due right now.`, `Entry points` / `No entry points were found in this code map.`, `Learning paths` / `No saved learning paths yet.`, `Recent tours` / `No recent tours yet.`), and the `Describe a goal` section.
+- **`path`** — `Learning path` kicker, heading (path title), goal subtitle, `Back to flows` ghost button; `Learning path complete` status when all steps are done; ordered step spine: number/check badge, title, goal, status `Completed` / `Next up` / `Upcoming`, actions `Review` (completed), `Start` or `Continue` (active step, `Continue` when a tour exists); upcoming steps have no action.
+- **`generating`** — centered flow/goal/file chip, `Building the route…`, indeterminate progress bar, `Cancel`.
+- **`error`** — shared centered card: error icon, message, muted detail (when any), primary action + optional secondary in `docs/01-flow.md` Errors order; `no-workspace` has no action.
+- **Finish (F5)** — `Tour complete` eyebrow, tour title, `{n} stops` (`{n} stop` when 1), optional `Learning path · Step {i} of {n}: {title}`, actions `Start over`, optional `Continue path`, `Choose another flow`, `Open last file`; below, **Explain it back** (F9): heading + note `In 2–3 sentences: what does this flow do, in what order, and why does each step matter?`; labelled textarea placeholder `Write how this flow works in your own words…`; `Submit explanation`; evaluating shows the response and `The guide is reading your explanation…`; feedback shows `Your explanation`, sanitized Markdown with clickable `path:line` refs and `Try again`; error shows the response, message/detail and `Retry`. On a review finish `Start over` and `Explain it back` are hidden and `Choose another flow` is primary.
+- **Stale banner** — warning surface between header and panes (sidebar: inside the companion above the plate; wide: full width below the tab strip): `The code changed after this tour was generated.` with `Regenerate tour` and `Ignore`; non-blocking.
+- **Reference bar (sidebar)** — when a reference is open: `Reference · {path}:{line}` with `Back to stop` (focus moves there; returning reveals the current stop span and restores focus to the code region).
 
 ## Responsive and layout rules
 
-- The tab fills the editor area. The two panes sit side by side at ≥ 820px of panel width; below 820px they stack (code pane on top, guide pane below, footer stays fixed). Header and footer never scroll with the content; code pane and guide pane scroll independently.
-- Header and footer are single rows, 40–44px tall.
-- Minimum comfortable font: 13px UI, 13px code at default; respect the VS Code editor font size setting for code where practical (CSS variable).
-- No layout shift when the ask answer arrives or a question reveals: answer area has natural overflow anchoring; the question block reserves its space once opened.
+- Companion width is fluid 320–520px (sidebar target); at ≤380px the stop plate tightens, the composer preset moves to its own row, review actions wrap and long paths/titles wrap with `overflow-wrap: anywhere` (no ellipsis on titles/paths). No horizontal scrolling at 320px.
+- Wide tab fills the editor area; two panes side by side at ≥820px (`minmax(0,1fr) / 440px`), stacked below 820px. Header/footer/plate never scroll; bodies scroll independently.
+- Minimum comfortable font 13px UI/code; headings 16–20px; micro labels 10–12px; paths/refs use `--vscode-editor-font-family`.
+- No layout shift when an answer or question arrives; the Ask composer stays pinned.
 
 ## Visual rules
 
-- **Speak VS Code.** All colors come from theme variables (`--vscode-editor-background`, `--vscode-sideBar-background`, `--vscode-foreground`, `--vscode-descriptionForeground`, `--vscode-textLink-foreground`, `--vscode-button-*`, `--vscode-editorWarning-*`, `--vscode-focusBorder`, `--vscode-editor-selectionBackground`, etc.). Typography: `--vscode-font-family` for UI, `--vscode-editor-font-family` for code and paths. Radii 4–6px. No gradients, no decorative shadows, no brand color overriding the theme.
-- Accent is used only for: highlighted span border and primary buttons (theme button color). Everything else is neutral.
-- Syntax highlighting: two bundled Shiki themes picked from the VS Code theme kind (Light → light, Dark and High Contrast → dark); background transparent so the pane uses the editor background; span highlight drawn by our CSS, not by the theme.
-- Density is a study surface: no hero, no illustration, no marketing copy. Whitespace separates regions; borders are subtle 1px theme separators.
-- Motion: only functional (150ms hover/selection transitions, waiting indicator); respect `prefers-reduced-motion`.
-- Icons: VS Code codicons where available; text labels for all primary actions.
+- All product colours come from VS Code theme variables (`--vscode-editor-background`, `--vscode-sideBar-*`, `--vscode-panel-border`, `--vscode-descriptionForeground`, `--vscode-button-*`, `--vscode-input-*`, `--vscode-focusBorder`, `--vscode-textLink-foreground`, `--vscode-editor-selectionBackground`, `--vscode-inputValidation-*`, `--vscode-testing-iconPassed/Failed`, `--vscode-progressBar-background`, `--vscode-menu-*`, `--vscode-widget-shadow`). No fixed brand hex, logo or custom typeface in product UI; the optional Bracketflame proposal was not shipped.
+- UI font `--vscode-font-family`; code/path/ref font `--vscode-editor-font-family`; code size respects `--vscode-editor-font-size`.
+- Radii 2–4px (cards/options/callouts/glossary 4px, controls/badges/refs 2px). No gradients, illustration or decorative shadows beyond the theme menu shadow.
+- Accent blue (`button-background` / `progressBar-background` / `textLink-foreground`) is reserved for primary actions, active tab indicator, focus and links. Status is paired with icon + text (`Correct`, `Not quite`, `Completed`, `Next up`, `Upcoming`, `Read-only`, badges).
+- Motion: only functional transitions (120–180ms hover/press, indeterminate progress sweep, skeleton/thinking pulse). `prefers-reduced-motion` removes motion and shows a static progress fill.
 
 ## Accessibility and keyboard
 
-- Real `<button>`, `<a>`, `<input>`, `<textarea>` elements; visible focus using `--vscode-focusBorder`; no click handlers on bare `<div>`.
-- There is no timeline navigation landmark; stop position is announced through the header and live region.
-- Live region (`aria-live="polite"`) announces state transitions (`Tour ready`, `Stop i of n: title`), answer feedback, and ask completion.
-- Question options behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
-- Learning path steps are real buttons (`Review`, `Start`, `Continue`); status text is visible (not color-only), and the complete state uses a `role="status"` message.
-- Explain it back uses a labelled textarea, submit button and inline `role="alert"` errors; feedback Markdown links open the native editor like ask.
-- The glossary uses a definition list (`<dl>`), real buttons for `Build glossary`/`Retry` and clickable `path:line` references; its error block uses `role="alert"`; the `Explain this syntax` preset is a real button disabled while an ask is pending.
-- Shortcuts while the webview has focus: Alt+Left `Back`, Alt+Right `Next`, Cmd/Ctrl+Enter send ask. Keys inside the ask textarea do not trigger tour navigation.
-- Color is never the only signal: feedback has icon + `Correct` / `Not quite`; badges are text.
-- Code pane is a `<pre>` with `aria-label="Code of {name}, {path}, lines {start}–{end}"`; line numbers are `aria-hidden`.
+- Real `<button>`, `<input>`, `<textarea>`, `role="tab"`, `role="tabpanel"`, `role="radio"`, `role="menu"`, `role="progressbar"`, `role="status"`/`role="alert"`; visible focus uses `--vscode-focusBorder` 2px. Programmatically focused `tabindex="-1"` headings/feedback titles draw **no** visible outline.
+- Live region (`aria-live="polite"`) announces screen changes, stop position, answer outcomes, skips, references, native actions. Thinking/evaluating use `role="status"`; inline errors use `role="alert"`.
+- Question options are a single-choice radiogroup: one option in the tab order, arrow keys/Home/End move, Enter/Space select, answered options are static `role="radio"` rows with `aria-disabled="true"`; focus moves to the footer `Continue` after answering.
+- Tabs use roving `tabindex`, arrow keys/Home/End, `aria-selected`; the guide menu closes on Escape and returns focus to its trigger.
+- Ask textarea keeps Enter/Shift+Enter/Cmd+Enter behavior; shortcuts are ignored while typing in inputs/textareas/selects.
+- Status is never colour-only; icons have `aria-hidden` and paired screen-reader text or visible labels. Code regions carry an aria-label with file path and lines; line numbers are hidden.
+- `prefers-reduced-motion` is respected; no focus traps exist in product surfaces.
 
 ## UI copy (English)
 
@@ -109,30 +129,32 @@ These strings are the source of truth until implemented; code identifiers and me
 
 | Where | Copy |
 |---|---|
-| Command palette | `Lantern: Open guide`, `Lantern: Select guide model`, `Lantern: Select guide backend`, `Lantern: Tour this file` (also editor/explorer file context menu) |
-| Guide backend | Header/choosing button `Change backend`; backend picker placeholder `Select the guide backend`, items `OpenCode`, `Codex`, current item description `Current`; error action `Change backend`; workspace override warning `This workspace overrides lantern.backend in its settings.` |
-| Guide model | Header/choosing indicator `Guide: {Backend} · {model}` with `{Backend}` = `OpenCode` or `Codex` and `{model}` = `default model` or `provider · model#variant`; tooltip/aria `Change guide model`; error action `Change model`; picker first item `Use the default model` (description `OpenCode's configured default` / `Current · OpenCode's configured default`), current item description `Current`, placeholder `Select the guide model`, progress `Loading OpenCode models…`; manual fallback prompt `Could not list OpenCode models. Enter a model id (provider/model), or leave empty for the default.`; Codex manual prompt `Enter a model id for Codex, or leave empty for its default.`; workspace override warning `This workspace overrides lantern.opencodeModel in its settings.` (or `lantern.codexModel`) |
+| Command palette | `Lantern: Open guide` (secondary-sidebar companion), `Lantern: Open in editor tab`, `Lantern: Select guide model`, `Lantern: Select guide backend`, `Lantern: Tour this file` (also editor/explorer file context menu) |
+| Guide backend | Choosing/guide-menu `Change backend`; backend picker placeholder `Select the guide backend`, items `OpenCode`, `Codex`, current item description `Current`; error action `Change backend`; workspace override warning `This workspace overrides lantern.backend in its settings.` |
+| Guide model | Indicator `Guide: {Backend} · {model}` with `{Backend}` = `OpenCode` or `Codex` and `{model}` = `default model` or `provider · model#variant`; tooltip/aria `Change guide model`; guide-menu `Change model`; error action `Change model`; picker first item `Use the default model` (description `OpenCode's configured default` / `Current · OpenCode's configured default`), current item description `Current`, placeholder `Select the guide model`, progress `Loading OpenCode models…`; manual fallback prompt `Could not list OpenCode models. Enter a model id (provider/model), or leave empty for the default.`; Codex manual prompt `Enter a model id for Codex, or leave empty for its default.`; workspace override warning `This workspace overrides lantern.opencodeModel in its settings.` (or `lantern.codexModel`) |
 | Choosing heading | `Choose a path` |
-| Choosing actions | `Change backend`, `Regenerate`, `Resume`, `Continue`, `Generate tour`, `Start a learning path`, `Open path` |
-| Entry points | Section heading `Start from an entry point`; up to 4 cards with symbol name, deterministic reason (e.g. `HTTP route`, `Request handler`, `UI root`, `App entry`, `UI route`, `Main entry point`, `CLI entry point`, `Scheduled or event handler`, `Route or controller`, `Handler`, `Background job`, `CLI or command`, `UI entry`, `Startup entry`, `Exported symbol with no internal callers`, `Exported symbol`, `Symbol entry candidate`) and `{path}:{span}` |
-| File tour row | `Tour the file you're reading` + active workspace file path (shown when the file has at least 3 symbol nodes in the graph) |
-| Learning path | Choosing list `Learning paths`, `{n} of {m} steps done`, `Start a learning path`, `Walk {n} flows in order, then explain them back.`; overview kicker `Learning path`, `Back to flows`, `Completed`, `Next up`, `Upcoming`, `Review`, `Start`, `Continue`, `Learning path complete`; finish line `Learning path · Step {i} of {n}: {title}`, `Continue path` |
-| Explain it back | `Explain it back`, `In 2–3 sentences: what does this flow do, in what order, and why does each step matter?`, placeholder `Write how this flow works in your own words…`, `Submit explanation`, `The guide is reading your explanation…`, `Your explanation`, `Try again`, `Retry`, `The guide is not installed or not on PATH.`, `The guide is not responding.`, `The guide could not review the explanation.` |
-| Choosing free text | `Or describe what you want to understand…` · placeholder `e.g. How is an expense saved?` |
-| Flow card meta | `Starts at {file}` |
-| Checking | `Checking the code map…` |
-| Proposing | `Reading the code map…` |
-| Generating | `Building the route…`, `Cancel` |
-| Indexing | `Building the code map…`, `Trail is indexing the repository.` |
-| Header | `Stop {i} of {n}`, `Change backend`, `Choose another flow` |
-| Guide sections | `Why we are here`, `Where we came from`, `Start of the route`, `Who calls it`, `What it calls`, `None`, `and {n} more` |
-| Relation badges | `calls`, `is called by`, `references`, `is referenced by`, `conceptual jump` |
-| Code pane | `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.` |
-| Footer | `Back`, `Next`, `Finish tour` |
-| Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
-| Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide is not installed or not on PATH.`, `The guide returned an empty answer.`, `Retry` |
+| Choosing actions | `Guide: {Backend} · {model}`, `Change backend`, `Regenerate`, `Start`, `Review due`, `Start a learning path`, `Open path`, `Continue`, `Generate tour`, `Back to flows` |
+| Active file | `Active file`, `Start with the file you are reading.`, button `Start` (aria `Start a tour of {path}`) |
+| Review due row | `Review due`, `{n} missed question(s) from past tours`, button `Review due` (aria `Review due: {n} missed question(s) from past tours`) |
+| Flows | `Flows`, `Proposed by {backend}`, `Starts at {file}`, `Start`; no `Start here` badge and no stop chain |
+| Entry points | `Entry points`, helper `Chosen by Trail, not the agent`, rows with symbol name, deterministic reason (e.g. `HTTP route`, `Request handler`, `UI root`, `App entry`, `UI route`, `Main entry point`, `CLI entry point`, `Scheduled or event handler`, `Route or controller`, `Handler`, `Background job`, `CLI or command`, `UI entry`, `Startup entry`, `Exported symbol with no internal callers`, `Exported symbol`, `Symbol entry candidate`) and `{path}:{span}`, `Start`; empty `No entry points were found in this code map.` |
+| Learning paths | Section `Learning paths`; card badge `{n} steps`, `{completed} of {n} steps done · {goal}`, `Open path`; empty `No saved learning paths yet.`; CTA `Start a learning path`, helper `Walk {n} flows in order, then explain them back.` |
+| Goal form | Section heading `Describe a goal`; label `Or describe what you want to understand…`, placeholder `e.g. How is an expense saved?`, button `Generate tour` |
+| Recent tours | Section `Recent tours`; rows title, `Stop {i} of {n}`, button `Continue` (aria `Continue {title}`); empty `No recent tours yet.` |
+| Choosing tabs / empty rows | `Or start from`; tabs `Entry points`, `Learning paths`, `Describe a goal`, `Recent tours`; minimal rows `Nothing due right now.`, `No entry points were found in this code map.`, `No saved learning paths yet.`, `No recent tours yet.`; entry fallback note `No flows were proposed for this repository. Entry points come straight from the code map.` |
+| Path overview | Kicker `Learning path`, title, goal, `Back to flows`, `Completed`, `Next up`, `Upcoming`, `Review`, `Start`, `Continue`, `Learning path complete` |
+| Stop plate | `Stop {i} of {n}`, review eyebrow `Review due` + position `Stop {i} of {n}`, stop title, flow title, `Guide: {Backend} · {model}`, `lines {a}–{b} · Read-only · Lantern never edits your files`, `Guide actions` menu (`Change backend`, `Change model`, `Choose another flow`) |
+| Guide tabs | `Stop`, `Glossary`, `Ask` (review: `Stop`, `Ask`) |
+| Guide sections | `Why we are here`, `Where we came from`, `Start of the route`, `Who calls it`, `What it calls`, `None`, `and {n} more`, relation badges `calls`, `is called by`, `references`, `is referenced by`, `conceptual jump` |
+| Reference bar | `Reference · {path}:{line}`, `Back to stop` |
+| Wide code stage | `Read-only`, `Show more context`, `Show less context`, `Open in file`, `⋯ {n} lines`, `Code unavailable.`, stop strip `{i} / {n}` + stop name + `lines {a}–{b}`, footer `Lantern never edits your files` |
+| Footer | `Back`, `Next`, `Finish tour`, `Continue` |
+| Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue`; screen-reader option marks `Correct answer`, `Your answer`; hint `Answer or skip the question to continue.` |
+| Ask | Label/heading `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `Explain this syntax`, helper `Enter to send · Shift+Enter for a new line`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide is not installed or not on PATH.`, `The guide returned an empty answer.`, `Retry` |
 | Syntax side-note | Quick ask button `Explain this syntax`; sent question `Explain the syntax used in this stop, separately from the architecture.` |
 | Glossary | `Glossary`, `Build glossary`, `Building the glossary…`, `Retry`, `The guide could not build the glossary.`, `The guide is not installed or not on PATH.`, `The guide is not responding.` |
-| Finish | `Tour complete`, `{n} stops` (`{n} stop` when 1), `Start over`, `Choose another flow`, `Open last file`; on a review finish `Start over` and `Explain it back` are hidden and `Choose another flow` is primary |
-| Spaced review | Choosing row `Review due` with muted `{n} missed question(s) from past tours` (shown only when due items exist); review finish as above; no other copy |
+| Question/Review/Finish | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue`; `Tour complete`, `{n} stops` (`{n} stop` when 1), `Start over`, `Continue path`, `Choose another flow`, `Open last file`; review finish hides `Start over` and `Explain it back` and makes `Choose another flow` primary |
+| Explain it back | `Explain it back`, `In 2–3 sentences: what does this flow do, in what order, and why does each step matter?`, placeholder `Write how this flow works in your own words…`, `Submit explanation`, `The guide is reading your explanation…`, `Your explanation`, `Try again`, `Retry`, `The guide is not installed or not on PATH.`, `The guide is not responding.`, `The guide could not review the explanation.` |
+| Spaced review | Choosing row `Review due` with `{n} missed question(s) from past tours` (shown only when due items exist); review mini-tour stop plate `Review due`, `Stop {i} of {n}`, later stops show `Review from "{title}"`; no Glossary tab; finish as above; no other copy |
+| Checking / Proposing / Generating / Indexing | `Checking the code map…`; `Choose a path` / `Reading the code map…`; `Building the route…`, `Cancel`; `Building the code map…`, `Trail is indexing the repository.` |
 | Stale banner | from `docs/01-flow.md` (Errors) |

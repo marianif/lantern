@@ -46,6 +46,7 @@ exports.run = async function () {
   assert.ok(api && typeof api.getStates === "function", "activate returns LanternApi");
   const registered = await vscode.commands.getCommands(true);
   assert.ok(registered.includes("lantern.open"), "expected lantern.open command");
+  assert.ok(registered.includes("lantern.openInEditor"), "expected lantern.openInEditor command");
   assert.ok(registered.includes("lantern.selectModel"), "expected lantern.selectModel command");
   assert.ok(registered.includes("lantern.selectBackend"), "expected lantern.selectBackend command");
   console.log("LANTERN_MODEL_COMMAND_OK");
@@ -173,8 +174,7 @@ exports.run = async function () {
     assert.ok(span, "expected a parseable span");
     assert.strictEqual(editor.selection.start.line, span.start - 1, "expected span start line selected");
     console.log("LANTERN_OPEN_IN_FILE_OK=" + JSON.stringify({ path: currentStop.path, selectionStart: editor.selection.start.line, selectionEnd: editor.selection.end.line }));
-    const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
-    assert.ok(tabs.includes("Lantern"), "expected the Lantern tab to stay open; got " + JSON.stringify(tabs));
+    assert.strictEqual(api.getStates()[key].kind, "touring", "expected the companion state to stay touring after open-in-file");
 
     // Concept glossary with the real agent (M15; skipped unless LANTERN_SMOKE_GLOSSARY=1)
     if (process.env.LANTERN_SMOKE_GLOSSARY === "1") {
@@ -338,7 +338,15 @@ exports.run = async function () {
       assert.strictEqual(state.errorClass, expected, "expected " + expected + ", got " + JSON.stringify(state));
     }
   }
-  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
-  assert.ok(tabs.includes("Lantern"), "expected a Lantern tab; got " + JSON.stringify(tabs));
+  await vscode.commands.executeCommand("lantern.openInEditor");
+  let tabs = [];
+  const tabDeadline = Date.now() + 8000;
+  while (Date.now() < tabDeadline) {
+    tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
+    if (tabs.includes("Lantern")) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.ok(tabs.includes("Lantern"), "expected the wide editor-tab variant to open a Lantern tab; got " + JSON.stringify(tabs));
+  console.log("LANTERN_WIDE_TAB_OK");
   console.log("LANTERN_SMOKE_OK " + expected);
 };
