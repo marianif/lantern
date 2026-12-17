@@ -34,6 +34,7 @@
 | [0014-spaced-review.md](0014-spaced-review.md) | verified | M13 | `01-flow.md` F11 Review due; `02-model.md` ReviewItem, reviews.json, goalSource `review`; `03-editor.md` review row and finish; `05-build.md` M13 |
 | [0015-entry-point-discovery.md](0015-entry-point-discovery.md) | verified | M14 | `01-flow.md` F12 entry-point discovery, choosing cards/fallback; `03-editor.md` entry-point cards/copy; `04-agent.md` proposal context/prompt anchors; `05-build.md` M14 |
 | [0016-glossary-syntax-side-note.md](0016-glossary-syntax-side-note.md) | verified | M15 | `01-flow.md` F13 glossary + F4 syntax preset; `02-model.md` GlossaryRecord + storage; `03-editor.md` guide glossary + ask preset; `04-agent.md` glossary context/prompt/timeout + ask syntax rule; `05-build.md` M15 |
+| 0017-interface-redesign | pending | Interface redesign | sidebar companion + native editor decorations, wide-tab variant; `03-editor.md` layout/accessibility/copy, `01-flow.md`; delete temporary `design/` handoff artifacts when verified |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 

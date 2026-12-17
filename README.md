@@ -143,7 +143,7 @@ Design documents:
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back, file tour and glossary), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
 - [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M15 work log (M7/M8 dropped).
-- [design/README.md](design/README.md) — designer handoff: self-contained brief (`design/brief.md`) and a navigable state gallery (`design/gallery.html`, rebuilt with `npm run design:gallery`).
+- [design/README.md](design/README.md) — designer handoff: self-contained brief (`design/brief.md`), round-2 integration brief (`design/integration-brief.md`), navigable state gallery (`design/gallery.html`, rebuilt with `npm run design:gallery`) and the cleanup checklist for when the redesign ships.
 
 ## Testing
 
