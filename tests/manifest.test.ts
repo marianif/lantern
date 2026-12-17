@@ -23,14 +23,14 @@ describe("extension manifest — right-side entry points", () => {
     expect(manifest.activationEvents).toContain("onView:lantern.companion");
   });
 
-  it("contributes the Open guide icon to the editor title bar and activates at startup for the status bar item", () => {
+  it("contributes the Open guide icon to the right side of the title bar and activates at startup for the status bar item", () => {
     const open = manifest.contributes.commands.find((command) => command.command === "lantern.open");
     expect(open?.icon).toBe("$(book)");
-    expect(manifest.contributes.menus["editor/title"]).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ command: "lantern.open", group: "navigation", when: "resourceScheme == file" }),
-      ]),
+    expect(manifest.contributes.menus.titleBar).toEqual(
+      expect.arrayContaining([expect.objectContaining({ command: "lantern.open", group: "navigation" })]),
     );
+    expect(manifest.contributes.menus["editor/title"]).toBeUndefined();
+    expect((manifest as unknown as { enabledApiProposals?: string[] }).enabledApiProposals).toContain("contribTitleBar");
     expect(manifest.activationEvents).toContain("onStartupFinished");
   });
 });

@@ -121,11 +121,11 @@
           "group": "navigation"
         }
       ],
-      "editor/title": [
+      "titleBar": [
         {
           "command": "lantern.open",
-          "when": "resourceScheme == file",
-          "group": "navigation"
+          "group": "navigation",
+          "order": 20000
         }
       ]
     },
@@ -174,5 +174,8 @@
   },
   "dependencies": {
     "zod": "^4.6.7"
-  }
+  },
+  "enabledApiProposals": [
+    "contribTitleBar"
+  ]
 }

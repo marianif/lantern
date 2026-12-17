@@ -12,7 +12,7 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live), its prompt-only explanation enrichment (M12 verified live), spaced review (`Review due`, M13 verified by tests), deterministic entry-point discovery (M14 verified live on Trackly), a concept glossary + syntax side-note preset (M15 verified live) and the interface redesign with a secondary-sidebar companion plus native editor code stage (M16 verified by tests, build and Extension Development Host smoke), now reachable from a right-side editor title bar icon and status bar item (M17). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live), its prompt-only explanation enrichment (M12 verified live), spaced review (`Review due`, M13 verified by tests), deterministic entry-point discovery (M14 verified live on Trackly), a concept glossary + syntax side-note preset (M15 verified live) and the interface redesign with a secondary-sidebar companion plus native editor code stage (M16 verified by tests, build and Extension Development Host smoke), now reachable from a right-side title bar book icon and status bar item (M17). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
@@ -71,31 +71,32 @@ npm run build
 
 Then either:
 
-1. **VS Code Extension Development Host (recommended):** open the `lantern` folder in VS Code, press **F5** (*Run Extension*), and in the new window open the repository you want to read. Run **`Lantern: Open guide`** from the Command Palette.
+1. **VS Code Extension Development Host (recommended):** open the `lantern` folder in VS Code, press **F5** (*Run Extension*), and in the new window open the repository you want to read. The companion is on the right (secondary sidebar); open it from the book icon on the right side of the title bar, the right status bar item `Lantern`, or **`Lantern: Open guide`** from the Command Palette. The title bar icon uses VS Code's proposed `contribTitleBar` menu id, so the launch configuration passes `--enable-proposed-api=local.lantern`.
 2. **From a terminal on macOS:**
    ```bash
    "/Applications/Visual Studio Code.app/Contents/MacOS/Code" \
      --extensionDevelopmentPath="$PWD" \
+     --enable-proposed-api=local.lantern \
      --disable-extensions \
      "/path/to/your/repository"
    ```
-   Then run **`Lantern: Open guide`** from the Command Palette.
+   Then open Lantern from the title bar icon, the right status bar item `Lantern`, or **`Lantern: Open guide`** from the Command Palette.
 
-The F5 launch task runs `npm run build` first.
+The F5 launch task runs `npm run build` first. Without `--enable-proposed-api=local.lantern` the title bar icon is not shown, but the right status bar item and command palette still work.
 
 ## Usage
 
-1. Open a repository that has a Trail code map and run **`Lantern: Open guide`**.
-2. Lantern checks the map, then asks the guide for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop.
-3. Before generating, check the backend and model shown in the header (next to `Regenerate`). Click `Change backend` or run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`. The same `Guide:` and `Change backend` controls stay in the tour header, so they are available even when an existing tour reopens directly at its saved stop.
-4. Pick a flow card, click an entry point under `Start from an entry point`, or type a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works. Or click `Start a learning path` to walk 2–4 flows in dependency order; open saved paths from `Learning paths` and use `Start`/`Continue`/`Review` per step. To walk the file you are reading instead, click `Tour the file you're reading` (or right-click a file / run `Lantern: Tour this file`).
-5. Walk the tour:
-   - **Code pane:** `Show more context` / `Show less context`, `Open in file`.
-   - **Guide pane:** why this stop matters, how you got here, graph neighbors, the prediction question, and the ask composer.
-   - **Glossary:** click `Build glossary` to generate the tour's concept glossary on demand; terms list their definition and a clickable `path:line` reference; errors keep the tour usable and offer `Retry`.
-   - **Ask the guide:** press Enter or `Cmd/Ctrl+Enter` to send, `Shift+Enter` for a newline, `Stop` to cancel a pending request. The waiting indicator reads `The guide is thinking…`. Click `Explain this syntax` for a focused syntax side-note on the current stop.
-   - **Footer:** `Back` / `Next` (`Finish tour` on the last stop); `Alt+Left` / `Alt+Right` also move between stops when focus is outside an input.
-6. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file` (plus `Continue path` when the tour is a path step). Under those actions, `Explain it back` asks for a 2–4 sentence explanation of the flow and replies with rubric feedback citing `path:line` references; use `Try again` to rewrite it.
+1. Open a repository that has a Trail code map and open Lantern from the right-side title bar book icon, the right status bar item `Lantern`, or **`Lantern: Open guide`** (the companion opens in the secondary sidebar on the right; **`Lantern: Open in editor tab`** opens the wide editor-tab variant with the webview code stage).
+2. Lantern checks the map, then asks the guide for the main flows (or proposes from your goal). If there is a current tour for the repo, it reopens at the saved stop. The companion uses the native editor as its code stage: the current stop's file opens and its span is highlighted and revealed without stealing focus.
+3. Before generating, check the backend and model shown in the `Choose a path` header. Click `Change backend` or run **`Lantern: Select guide backend`** to switch between OpenCode and Codex, and **`Lantern: Select guide model`** (or click the `Guide:` button) to pick another model. In a tour the same controls are in the stop plate's `Guide actions` menu. The active choice is shown as `Guide: OpenCode · provider · model`, `Guide: OpenCode · default model` or `Guide: Codex · default model`.
+4. Pick where to start: the `Active file` ticket (`Start`), a flow in the `Flows` ledger, an entry point under `Entry points` (or `Or start from` tabs), or `Describe a goal` with a goal such as *How is an expense saved?*. The agent builds the tour; `Cancel` is available while it works. Or click `Start a learning path` to walk 2–4 flows in dependency order; open saved paths from `Learning paths` and use `Start`/`Continue`/`Review` per step. To walk the file you are reading instead, click the `Active file` ticket's `Start` (or right-click a file / run `Lantern: Tour this file`).
+5. Walk the tour in the companion:
+   - **Stop plate:** `02 / 04`, `Stop i of n`, stop title, flow, `Guide:` model, `lines a–b · Read-only · Lantern never edits your files`, progress rail and `Guide actions` menu (`Change backend`, `Change model`, `Choose another flow`).
+   - **Stop tab:** why this stop matters, where it came from, and `Who calls it` / `What it calls` neighbors; the prediction question appears here when pending (`Correct` / `Not quite`, `Continue`, `Skip question`).
+   - **Glossary tab:** click `Build glossary` to generate the tour's concept glossary on demand; terms list their definition and a clickable `path:line` reference; errors keep the tour usable and offer `Retry`.
+   - **Ask tab:** press Enter or `Cmd/Ctrl+Enter` to send, `Shift+Enter` for a newline, `Stop` to cancel a pending request; the composer stays pinned above the footer and the waiting indicator reads `The guide is thinking…`. Click `Explain this syntax` for a focused syntax side-note on the current stop. Clicking a `path:line` opens that file/line in the native editor and shows `Reference · path:line` with `Back to stop` in the companion.
+   - **Footer:** `Back` / `Next` (`Finish tour` on the last stop; `Continue` after an answered question); `Alt+Left` / `Alt+Right` also move between stops when focus is outside an input.
+6. On the last stop, `Finish tour` shows `Tour complete` with `Start over`, `Choose another flow`, and `Open last file` (plus `Continue path` when the tour is a path step). Under those actions, `Explain it back` asks for a 2–3 sentence explanation of the flow and replies with Markdown coaching feedback citing `path:line` references; use `Try again` to rewrite it.
 7. Questions you answer wrong or skip are scheduled for spaced review. From the next day, `choosing` shows `Review due` with the due count: open it to walk up to 3 due stops from earlier tours. Correct review answers widen the interval (1 → 3 → 7 → 16 → 35 days); wrong or skipped answers reset it to 1 day. Leaving review with `Choose another flow` returns to `choosing` with the due count refreshed.
 
 ### Settings
@@ -188,7 +189,7 @@ The vitest suites cover the validator (V1–V13, one failing test per rule), gra
 - **M14 — Entry-point discovery** (done, verified live on Trackly): deterministic chapters from graph + source windows (`HTTP route`, `UI route`, `Request handler`, `CLI entry point`, `UI root`, `App entry`, ...); top 4 cards in `choosing`, top 20 anchors in proposal context/prompt, fallback on proposal failures.
 - **M15 — Concept glossary + syntax side-note** (done, glossary verified live on Trackly): on-demand tour glossary with validated `path:line` anchors and persistence; `Explain this syntax` preset with a focused syntax rule in the ask prompt.
 - **M16 — Interface redesign** (done, verified by tests, build and host smoke): secondary-sidebar companion as the primary surface with the native editor as the code stage; wide editor tab kept as the secondary variant; redesigned companion surfaces with stop plate, `Stop` / `Glossary` / `Ask` tabs, pinned Ask composer, choosing ledger and question radiogroup (see [docs/03-editor.md](docs/03-editor.md) and [specs/0017-interface-redesign.md](specs/0017-interface-redesign.md)).
-- **M17 — Right-side entry points** (done): companion stays in the secondary sidebar on the right; `Lantern: Open guide` is clickable from an editor title bar book icon and a right status bar item (`Lantern`) without the command palette.
+- **M17 — Right-side entry points** (done): companion stays in the secondary sidebar on the right; `Lantern: Open guide` is clickable from a right-side title bar book icon (proposed `contribTitleBar` menu id; launch config passes `--enable-proposed-api=local.lantern`) and a right status bar item (`Lantern`) without the command palette.
 - **Deferred backlog** (not scheduled): cross-language/framework idiom translator, structured role/layer tagging, dependency & blast-radius preview, data-contract tracker, boundary explainer, module/folder read order, Socratic hint ladder, per-stop notes, exportable summary (see [docs/05-build.md](docs/05-build.md)).
 
 ## License
