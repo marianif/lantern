@@ -37,6 +37,6 @@ M0 through M6 plus M9–M15 are complete and verified (`specs/0001-m0-spike.md` 
 ## Conventions
 
 - Repo at `~/Developer/lantern`, git. Real repos live in `~/Developer`.
-- Trail is the default before grepping once code exists (`trail ask`, `trail map`, `trail skeleton`, `trail callers`). Trail is not initialized in this repo yet because it is docs-only: run `trail init` when implementation starts.
+- **Trail first, always, without exceptions** — even for a single read or a quick question. Start every task with `trail map` + `trail ask "<task>"`; if the graph is missing (`no graph`), run `trail build` once (the graph lives in git-ignored `graft/`), then repeat. Before opening files, use `trail grep "<literal>"` for exhaustive matches, `trail skeleton <file>` for a file's API and `trail callers <symbol>` for blast radius. Run `trail check` before commit/push. Running `trail build` may touch `.gitignore` and create `.ignore`: revert those if the task does not commit Trail tooling changes.
 - Node 24 / npm; extension host bundled with esbuild; webview Vite + React + TypeScript; tests vitest.
 - Tested external versions: VS Code 1.150.0, Trail 0.30.5, OpenCode 2.4.3 (macOS).
