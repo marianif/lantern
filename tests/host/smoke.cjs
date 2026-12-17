@@ -176,6 +176,38 @@ exports.run = async function () {
     const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
     assert.ok(tabs.includes("Lantern"), "expected the Lantern tab to stay open; got " + JSON.stringify(tabs));
 
+    // Concept glossary with the real agent (M15; skipped unless LANTERN_SMOKE_GLOSSARY=1)
+    if (process.env.LANTERN_SMOKE_GLOSSARY === "1") {
+      const glossaryStart = Date.now();
+      await api.dispatchMessage(key, { type: "build-glossary" });
+      const withGlossary = api.getStates()[key];
+      const block = withGlossary.glossary;
+      console.log("LANTERN_GLOSSARY_RESULT=" + JSON.stringify({
+        elapsedMs: Date.now() - glossaryStart,
+        loading: block && block.loading,
+        error: block && block.error,
+        errorDetail: block && block.errorDetail,
+        terms: block && block.terms,
+      }));
+      assert.strictEqual(withGlossary.kind, "touring");
+      assert.ok(block && block.loading === false, "expected glossary loading to clear");
+      assert.ok(Array.isArray(block.terms) && block.terms.length >= 1, "expected glossary terms; got " + JSON.stringify(block));
+      const fs = require("node:fs");
+      const path = require("node:path");
+      for (const term of block.terms) {
+        assert.ok(term.term && term.definition && term.path && Number.isInteger(term.line) && term.line > 0, "expected full glossary term fields");
+        const fileLines = fs.readFileSync(path.join(key, term.path), "utf8").split("\n");
+        assert.ok(term.line <= fileLines.length, "expected glossary line inside " + term.path);
+        const inStop = withGlossary.tour.stops.some((stop) => {
+          if (stop.path !== term.path) return false;
+          const span = parseSpan(stop.span);
+          return Boolean(span && term.line >= span.start && term.line <= span.end);
+        });
+        assert.ok(inStop, "expected glossary line inside a tour stop span for " + term.path + ":" + term.line);
+      }
+      console.log("LANTERN_GLOSSARY_OK");
+    }
+
     // Ask OpenCode at the current stop (real agent; skipped when LANTERN_SMOKE_ASK=0)
     if (process.env.LANTERN_SMOKE_ASK !== "0") {
       const askStart = Date.now();

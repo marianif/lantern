@@ -152,6 +152,25 @@ export const reviewItemSchema = z.object({
 });
 export type ReviewItem = z.infer<typeof reviewItemSchema>;
 
+export const glossaryTermSchema = z.object({
+  term: z.string(),
+  definition: z.string(),
+  path: z.string(),
+  line: z.number().int(),
+});
+export type GlossaryTerm = z.infer<typeof glossaryTermSchema>;
+
+export const glossaryRecordSchema = z.object({
+  terms: z.array(glossaryTermSchema),
+  generatedAt: z.string(),
+});
+export type GlossaryRecord = z.infer<typeof glossaryRecordSchema>;
+
+export const glossaryDraftSchema = z.object({
+  terms: z.array(glossaryTermSchema),
+});
+export type GlossaryDraft = z.infer<typeof glossaryDraftSchema>;
+
 // Untrusted agent drafts: shape only; copy limits and rules V1–V12 live in the validator.
 export const flowProposalDraftSchema = z.object({
   title: z.string(),

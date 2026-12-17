@@ -3,6 +3,7 @@ import tourTemplate from "./prompts/tour.md";
 import fileTourTemplate from "./prompts/filetour.md";
 import askTemplate from "./prompts/ask.md";
 import teachBackTemplate from "./prompts/teachback.md";
+import glossaryTemplate from "./prompts/glossary.md";
 import repairTemplate from "./prompts/repair.md";
 
 function fill(template: string, values: Record<string, string>): string {
@@ -52,6 +53,10 @@ export function buildAskPrompt(context: string): string {
 
 export function buildTeachBackPrompt(context: string): string {
   return fill(teachBackTemplate, { context });
+}
+
+export function buildGlossaryPrompt(context: string): string {
+  return fill(glossaryTemplate, { context });
 }
 
 export interface RepairIssue {

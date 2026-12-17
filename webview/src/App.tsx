@@ -49,6 +49,7 @@ export function App() {
           onSkipQuestion={() => post({ type: "skip-question" })}
           onContinueQuestion={() => post({ type: "continue-question" })}
           onTeachBack={(response) => post({ type: "teach-back", response })}
+          onBuildGlossary={() => post({ type: "build-glossary" })}
           onStartOver={() => post({ type: "start-over" })}
           onAsk={(question) => post({ type: "ask", question })}
           onStopAsk={() => post({ type: "stop-ask" })}

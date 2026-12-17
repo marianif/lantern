@@ -345,6 +345,11 @@ export class LanternPanel {
       await this.session.continueAfterQuestion();
       return;
     }
+    if (message.type === "build-glossary") {
+      this.output.appendLine("[build-glossary]");
+      await this.session.buildGlossary();
+      return;
+    }
     if (message.type === "teach-back") {
       this.output.appendLine(`[teach-back] ${message.response.slice(0, 100)}`);
       await this.session.submitTeachBack(message.response);

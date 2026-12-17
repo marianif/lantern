@@ -25,6 +25,7 @@ const handlers = {
   onContinueQuestion: () => {},
   onStartOver: () => {},
   onTeachBack: () => {},
+  onBuildGlossary: () => {},
   onAsk: () => {},
   onStopAsk: () => {},
   onOpenInFile: () => {},
@@ -665,5 +666,57 @@ describe("StateView — deterministic entry points", () => {
   it("hides the entry-point section when no chapter is discovered", () => {
     expect(render({ ...base, entryPoints: [] })).not.toContain("Start from an entry point");
     expect(render(base)).not.toContain("Start from an entry point");
+  });
+});
+
+describe("StateView M15 — glossary and syntax side-note", () => {
+  it("renders glossary idle, loading, error retry and ready terms with references", () => {
+    const idle = render(makeTouring({ glossary: null }));
+    expect(idle).toContain("Glossary");
+    expect(idle).toContain(">Build glossary</button>");
+
+    const loading = render(makeTouring({ glossary: { loading: true } }));
+    expect(loading).toContain("Building the glossary…");
+    expect(loading).not.toContain(">Build glossary</button>");
+
+    const errored = render(
+      makeTouring({
+        glossary: { loading: false, error: "The guide is not responding.", errorDetail: "timeout" },
+      }),
+    );
+    expect(errored).toContain("The guide is not responding.");
+    expect(errored).toContain("timeout");
+    expect(errored).toContain(">Retry</button>");
+
+    const ready = render(
+      makeTouring({
+        glossary: {
+          loading: false,
+          terms: [
+            {
+              term: "Hydration",
+              definition: "Rebuilds the store from the saved rows.",
+              path: "src/db/sqlite.ts",
+              line: 32,
+            },
+          ],
+        },
+      }),
+    );
+    expect(ready).toContain("Hydration");
+    expect(ready).toContain("Rebuilds the store from the saved rows.");
+    expect(ready).toContain("src/db/sqlite.ts:32");
+    expect(ready).not.toContain(">Build glossary</button>");
+  });
+
+  it("renders the Explain this syntax ask preset and disables it while asking", () => {
+    const idle = render(makeTouring());
+    expect(idle).toContain("Explain this syntax");
+    const idleButton = idle.match(/<button[^>]*>Explain this syntax<\/button>/)?.[0] ?? "";
+    expect(idleButton).not.toContain("disabled");
+
+    const asking = render(makeTouring({ asking: { stopIndex: 0 } }));
+    const askingButton = asking.match(/<button[^>]*>Explain this syntax<\/button>/)?.[0] ?? "";
+    expect(askingButton).toContain("disabled");
   });
 });

@@ -32,13 +32,14 @@ lantern/
     trail/graph.ts               wiring.json types, span parsing, neighbors
     trail/entryPoints.ts         deterministic entry-point discovery (graph + source windows)
     agent/OpenCodeAdapter.ts     spawn, event parsing, sessions, abort
-    agent/context.ts             proposal context, tour slice, ask context
-    agent/prompts/               proposals.md, tour.md, filetour.md, ask.md, teachback.md, repair.md
+    agent/context.ts             proposal context, tour slice, ask, teach-back and glossary contexts
+    agent/prompts/               proposals.md, tour.md, filetour.md, ask.md, teachback.md, glossary.md, repair.md
     agent/json.ts                JSON extraction + repair loop
     tours/validate.ts            V1–V13
     tours/generate.ts            proposals + tour generation orchestration
     review/schedule.ts           spaced repetition intervals, review items and due selection
-    storage/store.ts             proposals, tours, progress, reviews (globalStorageUri)
+    glossary/validate.ts, generate.ts  glossary anchor validation + on-demand generation with repair
+    storage/store.ts             proposals, tours, progress, reviews, glossaries (globalStorageUri)
     shared/schema.ts             zod schemas + TS types (host and webview contract)
     shared/messages.ts           host <-> webview message union
   webview/
@@ -111,6 +112,8 @@ Exit: evidence that both adapters are feasible.
 
 **M14 — Entry-point discovery (deterministic).** Implemented in `src/trail/entryPoints.ts` (`discoverEntryPoints`): deterministic candidates by kind/path exclusions, bounded source-window signals (App entry, UI root, CLI/command, scheduled/event, HTTP/Next routes, request handler, main — generic timers excluded after a Trackly false positive), route-directory hints (`app/pages/routes/screens` → `UI route`), basename/token hints, no-incoming-calls/exported/outgoing-reach graph terms and stable sorting; proposal context lists `Entry-point chapters` (top 20) and the proposals prompt anchors flows at them; `choosing` shows up to 4 chapter cards (`Start from an entry point`) and `choose-entry-point` starts a tour from the chosen node; proposal failures `no-proposals`/`agent-nonjson` fall back to choosing with chapter cards when discovery finds at least one. Exit achieved: tests green + live probe/trackly smoke (`specs/0015-entry-point-discovery.md`).
 
+**M15 — Concept glossary + syntax side-note.** Implemented on-demand tour glossary: `GlossaryRecord`/`GlossaryTerm` in `src/shared/schema.ts`, `buildGlossaryContext` (stops + numbered excerpts, 16k) and `prompts/glossary.md`, `validateGlossaryDraft` (terms/definitions limits, no HTML, unique, anchors inside tour stop spans and real files), `generateGlossary` (JSON extraction, one repair retry in the same session, 120 s timeout, session reuse), `glossaries/<tourId>.json` storage, `TouringState.glossary` + `build-glossary` message; guide-pane `Glossary` section with `Build glossary` / `Building the glossary…` / definition list + clickable `path:line` / error `Retry`, restored on reopen, disabled in review/finish. Ask composer gets the `Explain this syntax` preset and `ask.md` a focused syntax side-note rule. Exit achieved: tests green + live Trackly glossary smoke (`specs/0016-glossary-syntax-side-note.md`).
+
 ## Acceptance checklist (MVP done when all true on Trackly)
 
 - [ ] `Lantern: Open guide` on a repo without `.trail` offers `Build with Trail` and proceeds after the build.
@@ -130,9 +133,9 @@ Exit: evidence that both adapters are feasible.
 
 Sidebar/Activity Bar view and status bar entry; a custom editor format for a shareable tour file; teacher-authored or curated tours; classroom mode and accounts; sharing/export of tours; learning diary or voice export; optional Trail `--deep` summaries; token-level answer streaming via the OpenCode server API/websocket (the MVP delivers complete text parts); a no-tools or read-only OpenCode agent profile; VS Code Language Model API (Copilot) as an agent backend; Windows/Linux testing; VS Code for the web; additional languages.
 
-Parked for after the core e-learning features (not in M5–M14): per-stop notes, Socratic ask mode with a hint ladder, a concept glossary, and an exportable end-of-tour summary card.
+Parked for after the core e-learning features (not in M5–M15): per-stop notes, Socratic ask mode with a hint ladder, and an exportable end-of-tour summary card.
 
-Deferred from the onboarding brainstorm (not in M11–M14, not deleted): **cross-language / framework idiom translator** (translate language/framework mechanisms into the student's existing mental model); syntax and language side-note presets on demand anchored to the current stop; structured role/layer tags per stop (M12 ships prose role/layer guidance inside `why` for file tours; fields deferred until the UI redesign); dependency and blast-radius preview; structured data contract and payload tracker across nodes (M12 explains the contract at each file-tour boundary in `why`; tracking is deferred); structured boundary explainer (M12 includes the why-separate explanation in file-tour `why`; general flow/module surface deferred); concept glossary anchored to the node; guided read order for a module or folder (generalizing the file tour). On the interface side: a Copilot-style side panel (secondary sidebar) with the native editor as the code stage, and a dedicated visual design pass for the webview.
+Deferred from the onboarding brainstorm (not in M11–M15, not deleted): **cross-language / framework idiom translator** (translate language/framework mechanisms into the student's existing mental model); structured role/layer tags per stop (M12 ships prose role/layer guidance inside `why` for file tours; fields deferred until the UI redesign); dependency and blast-radius preview; structured data contract and payload tracker across nodes (M12 explains the contract at each file-tour boundary in `why`; tracking is deferred); structured boundary explainer (M12 includes the why-separate explanation in file-tour `why`; general flow/module surface deferred); guided read order for a module or folder (generalizing the file tour). On the interface side: a Copilot-style side panel (secondary sidebar) with the native editor as the code stage, and a dedicated visual design pass for the webview.
 
 Note: the file tour in M11 is the lean version (context, prompt, V13, command, choosing row). M12 enriches its explanations prompt-only inside `why`; structured role/layer/contract fields are intentionally deferred until the UI redesign so the designer does not have to undo them.
 

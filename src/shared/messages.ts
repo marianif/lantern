@@ -1,5 +1,5 @@
 import type { AgentBackendId } from "./backend";
-import type { FlowProposal, Tour } from "./schema";
+import type { FlowProposal, GlossaryTerm, Tour } from "./schema";
 
 export type ErrorClass =
   | "no-workspace"
@@ -118,6 +118,13 @@ export interface TeachBackBlock {
   errorDetail?: string;
 }
 
+export interface GlossaryBlock {
+  terms?: GlossaryTerm[];
+  loading: boolean;
+  error?: string;
+  errorDetail?: string;
+}
+
 export interface GeneratingState {
   kind: "generating";
   flowTitle: string;
@@ -185,6 +192,7 @@ export interface TouringState {
   learningPath: LearningPathContext | null;
   teachBack: TeachBackBlock | null;
   review?: boolean;
+  glossary?: GlossaryBlock | null;
 }
 
 export type UiState =
@@ -219,6 +227,7 @@ export type WebviewToHostMessage =
   | { type: "skip-question" }
   | { type: "continue-question" }
   | { type: "teach-back"; response: string }
+  | { type: "build-glossary" }
   | { type: "start-over" }
   | { type: "ask"; question: string }
   | { type: "stop-ask" }

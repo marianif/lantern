@@ -33,6 +33,7 @@
 | [0013-file-tour-enrichment.md](0013-file-tour-enrichment.md) | verified | M12 | `04-agent.md` filetour prompt guidance; `01-flow.md` F10 explanation content; `05-build.md` M12 + deferred backlog wording |
 | [0014-spaced-review.md](0014-spaced-review.md) | verified | M13 | `01-flow.md` F11 Review due; `02-model.md` ReviewItem, reviews.json, goalSource `review`; `03-editor.md` review row and finish; `05-build.md` M13 |
 | [0015-entry-point-discovery.md](0015-entry-point-discovery.md) | verified | M14 | `01-flow.md` F12 entry-point discovery, choosing cards/fallback; `03-editor.md` entry-point cards/copy; `04-agent.md` proposal context/prompt anchors; `05-build.md` M14 |
+| [0016-glossary-syntax-side-note.md](0016-glossary-syntax-side-note.md) | verified | M15 | `01-flow.md` F13 glossary + F4 syntax preset; `02-model.md` GlossaryRecord + storage; `03-editor.md` guide glossary + ask preset; `04-agent.md` glossary context/prompt/timeout + ask syntax rule; `05-build.md` M15 |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -50,12 +51,14 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `01-flow.md` F10 file tour, `file-not-tourable` error | 0012 |
 | `01-flow.md` F11 Review due (spaced review) | 0014 |
 | `01-flow.md` F12 deterministic entry-point discovery, proposal fallback | 0015 |
+| `01-flow.md` F13 concept glossary, F4 syntax side-note preset | 0016 |
 | `01-flow.md` Errors | 0002, 0004, 0005, 0006, 0007 |
 | `02-model.md` entities and rules V1–V12 | 0003 |
 | `02-model.md` Tour.agentSession migration, Storage | 0003, 0004, 0005, 0007 |
 | `02-model.md` LearningPath, TeachBackRecord, TourProgress.completed | 0011 |
 | `02-model.md` Tour.scope, goalSource `file`, V13 | 0012 |
 | `02-model.md` ReviewItem, reviews.json storage, goalSource `review` | 0014 |
+| `02-model.md` GlossaryTerm/GlossaryRecord, glossaries storage | 0016 |
 | `02-model.md` Graph facts | 0001, 0003 |
 | `03-editor.md` shell, choosing, generating, errors | 0002, 0004, 0006, 0007, 0011 |
 | `03-editor.md` touring panes, question, ask, finish | 0005, 0006, 0007, 0010, 0011 |
@@ -64,6 +67,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `03-editor.md` file tour row, `Lantern: Tour this file` copy | 0012 |
 | `03-editor.md` Review due row, review finish copy | 0014 |
 | `03-editor.md` entry-point chapter cards + copy | 0015 |
+| `03-editor.md` guide glossary section, syntax preset + copy | 0016 |
 | `04-agent.md` TrailAdapter, OpenCodeAdapter | 0001, 0004, 0007 |
 | `04-agent.md` model catalog, neutral guide copy | 0006, 0007 |
 | `04-agent.md` Agent backends, CodexAdapter, ask session fallback | 0007, 0008 |
@@ -72,6 +76,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `04-agent.md` teach-back context, prompt, timeout | 0011 |
 | `04-agent.md` file tour context, prompt, `file-not-tourable`, V13 pipeline | 0012 |
 | `04-agent.md` proposal context entry-point chapters + prompt anchors | 0015 |
+| `04-agent.md` glossary context/prompt/timeout, ask syntax rule | 0016 |
 | `05-build.md` M0 | 0001 |
 | `05-build.md` M1 | 0002 |
 | `05-build.md` M2 | 0003 |
@@ -84,6 +89,7 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M12 prompt-only file tour enrichment | 0013 |
 | `05-build.md` M13 spaced review | 0014 |
 | `05-build.md` M14 entry-point discovery | 0015 |
+| `05-build.md` M15 glossary + syntax side-note | 0016 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

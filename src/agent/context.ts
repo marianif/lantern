@@ -11,6 +11,7 @@ export const TOUR_SLICE_BUDGET = 32_000;
 export const ASK_CONTEXT_BUDGET = 16_000;
 export const TEACH_BACK_CONTEXT_BUDGET = 14_000;
 export const FILE_TOUR_CONTEXT_BUDGET = 32_000;
+export const GLOSSARY_CONTEXT_BUDGET = 16_000;
 
 export function compactNodeLine(node: GraphNode): string {
   const signature = (node.signature ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
@@ -417,4 +418,54 @@ export function buildTeachBackContext(input: TeachBackContextInput): string {
     }
   }
   return clampContext(`${head}${excerpts ? `${excerptHeader}${excerpts}` : ""}\n\n${responseBlock}`, TEACH_BACK_CONTEXT_BUDGET);
+}
+
+function numberedExcerptBySpan(root: string, relativePath: string, span: string, maxLines: number): string {
+  const parsed = parseSpan(span);
+  if (!parsed) return "";
+  let lines: string[];
+  try {
+    lines = fs.readFileSync(path.join(root, relativePath), "utf8").replace(/\r/g, "").split("\n");
+  } catch {
+    return "";
+  }
+  const start = Math.max(1, parsed.start);
+  const end = Math.min(parsed.end, lines.length, start + maxLines - 1);
+  if (start > end) return "";
+  const numbered: string[] = [];
+  for (let lineNumber = start; lineNumber <= end; lineNumber++) {
+    numbered.push(`${lineNumber}: ${lines[lineNumber - 1] ?? ""}`);
+  }
+  if (parsed.end > end) numbered.push("…");
+  return numbered.join("\n");
+}
+
+export interface GlossaryContextInput {
+  root: string;
+  tour: Tour;
+}
+
+export function buildGlossaryContext(input: GlossaryContextInput): string {
+  const { root, tour } = input;
+  const stopLines = tour.stops
+    .map((item) => {
+      const relation = item.relationFromPrevious ?? "start";
+      const jump = item.jumpNote ? ` | jump: ${item.jumpNote}` : "";
+      return `${item.order} | ${item.title} | ${item.name} (${item.kind}) | ${item.path}:${item.span} | relation: ${relation}${jump} | why: ${item.why}`;
+    })
+    .join("\n");
+  const head = [`Tour: ${tour.title}`, `Goal: ${tour.goal}`, `Stops:\n${stopLines}`].join("\n\n");
+  const excerptsHeader = "\n\nNumbered source excerpts (path:line anchors must point inside these):";
+  const budget = GLOSSARY_CONTEXT_BUDGET - head.length - excerptsHeader.length - 30;
+  let excerpts = "";
+  if (budget > 200) {
+    for (const stop of tour.stops) {
+      const code = numberedExcerptBySpan(root, stop.path, stop.span, 25);
+      if (!code) continue;
+      const block = `\n### Stop ${stop.order + 1}: ${stop.name} (${stop.path}:${stop.span})\n\`\`\`\n${code}\n\`\`\``;
+      if (excerpts.length + block.length > budget) break;
+      excerpts += block;
+    }
+  }
+  return clampContext(`${head}${excerpts ? `${excerptsHeader}${excerpts}` : ""}`, GLOSSARY_CONTEXT_BUDGET);
 }

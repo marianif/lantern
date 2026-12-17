@@ -278,6 +278,7 @@ describe("GuideSession — spaced review", () => {
     expect(state.tour.stops[1]!.relationFromPrevious).toBe("conceptual");
     expect(state.tour.stops[1]!.jumpNote).toBe('Review from "How an expense is saved"');
     expect(state.currentStop).toBe(0);
+    expect(state.glossary).toBeNull();
     expect(agent.calls).toHaveLength(2); // no agent call for review
     expect(store.listTours().length).toBe(toursBefore); // review tour is not saved
     expect(store.getCurrentTourId()).toBe(originalTourId);

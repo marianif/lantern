@@ -5,11 +5,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ASK_CONTEXT_BUDGET,
   FILE_TOUR_CONTEXT_BUDGET,
+  GLOSSARY_CONTEXT_BUDGET,
   PROPOSAL_CONTEXT_BUDGET,
   TEACH_BACK_CONTEXT_BUDGET,
   TOUR_SLICE_BUDGET,
   buildAskContext,
   buildFileTourContext,
+  buildGlossaryContext,
   buildProposalContext,
   buildTeachBackContext,
   buildTourSlice,
@@ -22,6 +24,7 @@ import {
 import {
   buildAskPrompt,
   buildFileTourPrompt,
+  buildGlossaryPrompt,
   buildProposalsPrompt,
   buildRepairPrompt,
   buildTeachBackPrompt,
@@ -267,6 +270,8 @@ describe("prompt builders", () => {
 
     const ask = buildAskPrompt("ASK_CONTEXT");
     expect(ask).toContain("Answer the student's question in English");
+    expect(ask).toContain("When the student asks about syntax or a language feature");
+    expect(ask).toContain("keep it separate from the architectural explanation");
     expect(ask).toContain("Context:\nASK_CONTEXT");
 
     const repair = buildRepairPrompt({
@@ -331,6 +336,25 @@ describe("buildFileTourContext", () => {
     expect(prompt).toContain("what goes in and what comes out");
     expect(prompt).toContain("why the part is separate from its caller or callee");
     expect(prompt).toContain("do not invent types, behavior or invariants");
+    expect(prompt).not.toContain("{{");
+  });
+});
+
+describe("buildGlossaryContext and prompt", () => {
+  it("includes tour stops, numbered source excerpts and prompt rules within budget", () => {
+    const context = buildGlossaryContext({ root: FIXTURE_ROOT, tour: fixtureTour() });
+    expect(context.length).toBeLessThanOrEqual(GLOSSARY_CONTEXT_BUDGET);
+    expect(context).toContain("Tour: How an expense is saved");
+    expect(context).toContain("Numbered source excerpts");
+    expect(context).toContain("### Stop 1: submitExpense (src/ui.ts:L3-L6)");
+    expect(context).toContain("3: export function submitExpense");
+    expect(context).toContain("### Stop 2: saveExpense (src/store.ts:L3-L6)");
+
+    const prompt = buildGlossaryPrompt(context);
+    expect(prompt).toContain("Build a short concept glossary");
+    expect(prompt).toContain("5 to 10 terms");
+    expect(prompt).toContain("Never invent paths or line numbers");
+    expect(prompt).toContain("Context:\n" + context.slice(0, 30));
     expect(prompt).not.toContain("{{");
   });
 });

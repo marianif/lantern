@@ -104,6 +104,18 @@ interface TeachBackRecord {
   submittedAt: string;
 }
 
+interface GlossaryTerm {
+  term: string;                // short name (≤ 60 chars)
+  definition: string;          // 1–2 sentences for this codebase (≤ 300 chars)
+  path: string;                // repo-relative path of a tour stop
+  line: number;                // 1-based line inside that stop's span and real file
+}
+
+interface GlossaryRecord {
+  terms: GlossaryTerm[];       // 1–12 terms (prompt asks 5–10)
+  generatedAt: string;         // ISO 8601
+}
+
 interface ReviewItem {
   id: string;                  // `${tourId}:${stopIndex}`
   tourId: string;
@@ -208,6 +220,7 @@ lantern/
     current.json            # { "currentTourId": string | null }
     tours/<tourId>.json     # Tour
     reviews.json            # ReviewItem[] (spaced review queue)
+    glossaries/<tourId>.json # GlossaryRecord (latest successful on-demand tour glossary)
     learningPaths/<id>.json # LearningPath (2–4 steps, createdAt newest first in lists)
     teachBacks/<tourId>.json # TeachBackRecord (latest successful explanation)
 ```
@@ -215,7 +228,7 @@ lantern/
 - `repoKey` = first 16 hex chars of sha256 of the realpath of the repo root.
 - A tour is saved once, right after validation, then updated only for `agentSession` (generation or ask) — stops and prose never change after save. Loading a legacy tour with `openCodeSessionId` migrates it in memory to `agentSession: { backend: "opencode", sessionId }`; the next save writes only the generic field.
 - `progress.json` is written after every stop/question/answer change and on `Finish tour` (`completed: true`); malformed entries are skipped on load.
-- `tours/<tourId>.json` is also updated when the agent session id is first learned or changes (ask, teach back); `learningPaths/<id>.json` is written when created and when a step's `tourId` is set; `teachBacks/<tourId>.json` is written only after a successful evaluation; `reviews.json` is upserted by item `id` whenever a question is missed/skipped in a flow or file tour or answered in a review (malformed entries are skipped on load). Review due mini-tours (`goalSource: "review"`) are synthesized in memory from stored stops; they are never saved to `tours/` and have no stored progress. `Start over` clears `TourProgress.completed` as before; leaving a review returns to `choosing` with the recomputed due count.
+- `tours/<tourId>.json` is also updated when the agent session id is first learned or changes (ask, teach back); `learningPaths/<id>.json` is written when created and when a step's `tourId` is set; `teachBacks/<tourId>.json` is written only after a successful evaluation; `glossaries/<tourId>.json` is written only after a successful on-demand glossary build (malformed or missing records load as null); `reviews.json` is upserted by item `id` whenever a question is missed/skipped in a flow or file tour or answered in a review (malformed entries are skipped on load). Review due mini-tours (`goalSource: "review"`) are synthesized in memory from stored stops; they are never saved to `tours/` and have no stored progress. `Start over` clears `TourProgress.completed` as before; leaving a review returns to `choosing` with the recomputed due count.
 - Deleting `repos/<repoKey>/` resets the repo's Lantern state; no UI for it in the MVP.
 - `ProposalSet` cache is reused only when its `graphStamp` equals the current one; `Regenerate` bypasses the cache.
 - Current tour per repo lives in `current.json`; cleared or replaced when a new tour is generated, set to null only if the tour no longer exists.

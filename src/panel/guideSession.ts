@@ -9,6 +9,7 @@ import type {
   ErrorClass,
   EntryPointView,
   ErrorState,
+  GlossaryBlock,
   LearningPathContext,
   LearningPathSummary,
   NeighborRef,
@@ -23,7 +24,7 @@ import type {
   TourNeighbors,
   UiState,
 } from "../shared/messages";
-import type { FlowProposal, GoalSource, LearningPath, ReviewItem, Stop, Tour, TourProgress } from "../shared/schema";
+import type { FlowProposal, GlossaryTerm, GoalSource, LearningPath, ReviewItem, Stop, Tour, TourProgress } from "../shared/schema";
 import {
   REVIEW_MAX_ITEMS,
   dueReviewItems,
@@ -42,6 +43,7 @@ import { neighbors, parseSpan, type GraphSnapshot } from "../trail/graph";
 import { discoverEntryPoints } from "../trail/entryPoints";
 import type { LanternStore } from "../storage/store";
 import { GenerationError, generateProposals, generateTour } from "../tours/generate";
+import { generateGlossary, GlossaryGenerationError } from "../glossary/generate";
 import { buildLearningPath } from "./learningPaths";
 import { errorState, summarizeDetail } from "./states";
 
@@ -110,6 +112,8 @@ export class GuideSession {
   private readonly ignoredStaleTourIds = new Set<string>();
   private teachBack: (TeachBackBlock & { tourId: string }) | null = null;
   private teachBackSeq = 0;
+  private glossary: (GlossaryBlock & { tourId: string }) | null = null;
+  private glossarySeq = 0;
   /** Present while an ephemeral Review due mini-tour is active; maps stop order to review item id. */
   private review: { itemIds: string[] } | null = null;
 
@@ -326,6 +330,8 @@ export class GuideSession {
 
   private showChoosing(flows: FlowProposal[]): void {
     this.abortAskSilently();
+    this.glossarySeq++;
+    if (this.glossary?.loading) this.glossary = null;
     if (this.review) {
       this.review = null;
       this.tour = null;
@@ -502,6 +508,8 @@ export class GuideSession {
       this.pendingQuestionStop = null;
       this.finished = false;
       this.teachBack = null;
+      this.glossary = null;
+      this.glossarySeq++;
       this.askMessages = [];
       this.asking = null;
       this.tourStale = this.computeStale(tour);
@@ -617,6 +625,8 @@ export class GuideSession {
     this.askMessages = [];
     this.asking = null;
     this.teachBack = null;
+    this.glossary = null;
+    this.glossarySeq++;
     this.postTouring();
   }
 
@@ -693,6 +703,8 @@ export class GuideSession {
     if (this.tour?.id !== tour.id) {
       this.askMessages = [];
       this.teachBack = null;
+      this.glossary = null;
+      this.glossarySeq++;
     }
     this.tour = tour;
     this.currentStop = progress.currentStop;
@@ -831,6 +843,19 @@ export class GuideSession {
     return null;
   }
 
+  private buildGlossaryView(tour: Tour): GlossaryBlock | null {
+    if (this.glossary && this.glossary.tourId === tour.id) {
+      return {
+        ...(this.glossary.terms !== undefined ? { terms: this.glossary.terms } : {}),
+        loading: this.glossary.loading,
+        ...(this.glossary.error !== undefined ? { error: this.glossary.error } : {}),
+        ...(this.glossary.errorDetail !== undefined ? { errorDetail: this.glossary.errorDetail } : {}),
+      };
+    }
+    const record = this.options.store?.loadGlossary(tour.id);
+    return record ? { terms: record.terms, loading: false } : null;
+  }
+
   private buildTeachBackView(tour: Tour): TeachBackBlock | null {
     if (this.teachBack && this.teachBack.tourId === tour.id) {
       return {
@@ -868,6 +893,7 @@ export class GuideSession {
       guideBackend: this.guideBackend(),
       learningPath: this.contextForTour(tour.id),
       teachBack: this.finished && !this.review ? this.buildTeachBackView(tour) : null,
+      glossary: this.review ? null : this.buildGlossaryView(tour),
       ...(this.review ? { review: true } : {}),
     };
   }
@@ -1111,6 +1137,67 @@ export class GuideSession {
     this.asking = null;
     controller.abort();
     if (this.state.kind === "touring" && this.tour) this.postTouring();
+  }
+
+  async buildGlossary(): Promise<void> {
+    if (this.state.kind !== "touring" || !this.tour || this.finished || this.review) return;
+    const agent = this.options.agent;
+    const root = this.options.root;
+    if (!agent || !root) return;
+    if (this.glossary?.tourId === this.tour.id && this.glossary.loading) return;
+    const tour = this.tour;
+    const seq = ++this.glossarySeq;
+    this.glossary = { tourId: tour.id, loading: true };
+    this.postTouring();
+    try {
+      const backend = this.guideBackend();
+      const descriptor = getAgentBackend(backend);
+      const resumeId =
+        descriptor.capabilities.sessions && tour.agentSession?.backend === backend
+          ? tour.agentSession.sessionId
+          : undefined;
+      const { record, sessionId } = await generateGlossary(
+        { root, agent },
+        {
+          tour,
+          ...(resumeId ? { sessionId: resumeId } : {}),
+          signal: new AbortController().signal,
+        },
+      );
+      if (seq !== this.glossarySeq || this.tour?.id !== tour.id) return;
+      if (
+        sessionId &&
+        (!tour.agentSession ||
+          tour.agentSession.backend !== backend ||
+          tour.agentSession.sessionId !== sessionId)
+      ) {
+        tour.agentSession = { backend, sessionId };
+        this.options.store?.saveTour(tour);
+      }
+      this.options.store?.saveGlossary(tour.id, record);
+      this.glossary = { tourId: tour.id, terms: record.terms, loading: false };
+      if (this.state.kind === "touring" && this.tour?.id === tour.id) this.postTouring();
+    } catch (error) {
+      if (seq !== this.glossarySeq || this.tour?.id !== tour.id) return;
+      let message = "The guide could not build the glossary.";
+      let detail: string | undefined;
+      if (error instanceof AgentError) {
+        if (error.failureClass === "agent-missing") message = "The guide is not installed or not on PATH.";
+        else if (error.failureClass === "agent-timeout") message = "The guide is not responding.";
+        else detail = error.detail ? summarizeDetail(error.detail) : error.message;
+      } else if (error instanceof GlossaryGenerationError) {
+        detail = summarizeDetail(error.message);
+      } else if (error instanceof Error) {
+        detail = summarizeDetail(error.message);
+      }
+      this.glossary = {
+        tourId: tour.id,
+        loading: false,
+        error: message,
+        ...(detail ? { errorDetail: detail } : {}),
+      };
+      if (this.state.kind === "touring" && this.tour?.id === tour.id) this.postTouring();
+    }
   }
 
   async submitTeachBack(response: string): Promise<void> {

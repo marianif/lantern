@@ -55,7 +55,8 @@ There is no timeline strip between header and panes: the header's `Stop {i} of {
    - `conceptual` → `conceptual jump`, followed by the `jumpNote`.
 3. **`Who calls it`** and **`What it calls`** — incoming and outgoing flow neighbors from the graph (calls + references; `contains` excluded). Each item: symbol name and `path:span` in muted text. A neighbor that is a stop in this tour jumps to that stop; any other opens in the native editor at its span. Up to 6 items per list, then `and {n} more` expands the rest. Empty lists show `None` in muted text.
 4. **Question block** — appears in the guide pane when a transition is pending (F3.5): prompt, option buttons stacked, then after answering the feedback (`Correct` / `Not quite`), the explanation, the correct option marked, and `Continue`. `Skip question` is a ghost link under the options.
-5. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
+5. **Glossary** — after the neighbor lists, a `Glossary` section: `Build glossary` ghost button when nothing is stored for this tour; while building, muted `Building the glossary…`; when ready, a definition list with each term in strong text, its definition in muted copy and a clickable `path:line` reference that opens the native editor at that line; on error an inline `role="alert"` block with message, optional muted detail and `Retry`. On a Review due mini-tour the section shows only the heading/empty state (no build button); it is not shown on finish.
+6. **Ask** — conversation for the current stop: student messages (`You`) and guide answers (`Guide`) rendered as sanitized Markdown with clickable `path:line` references. Composer fixed at the bottom of the guide pane: a ghost preset button `Explain this syntax` at the left (disabled while waiting; sends the built-in question about the current stop's syntax), text input/auto-growing textarea with placeholder `Ask something about this stop…`, button `Send` (becomes `Stop` while waiting), Enter sends, Shift+Enter newline, Cmd/Ctrl+Enter also sends. While waiting, the answer area shows the indicator `The guide is thinking…` and `Stop` cancels; the CLI delivers each text part complete, so the answer appears whole when it arrives (`docs/04-agent.md`).
 
 ### Footer (fixed)
 
@@ -97,6 +98,7 @@ There is no timeline strip between header and panes: the header's `Stop {i} of {
 - Question options behave as a single-choice radio group (`role="radiogroup"`), arrow keys move, Enter selects; after answering, focus moves to `Continue`.
 - Learning path steps are real buttons (`Review`, `Start`, `Continue`); status text is visible (not color-only), and the complete state uses a `role="status"` message.
 - Explain it back uses a labelled textarea, submit button and inline `role="alert"` errors; feedback Markdown links open the native editor like ask.
+- The glossary uses a definition list (`<dl>`), real buttons for `Build glossary`/`Retry` and clickable `path:line` references; its error block uses `role="alert"`; the `Explain this syntax` preset is a real button disabled while an ask is pending.
 - Shortcuts while the webview has focus: Alt+Left `Back`, Alt+Right `Next`, Cmd/Ctrl+Enter send ask. Keys inside the ask textarea do not trigger tour navigation.
 - Color is never the only signal: feedback has icon + `Correct` / `Not quite`; badges are text.
 - Code pane is a `<pre>` with `aria-label="Code of {name}, {path}, lines {start}–{end}"`; line numbers are `aria-hidden`.
@@ -129,6 +131,8 @@ These strings are the source of truth until implemented; code identifiers and me
 | Footer | `Back`, `Next`, `Finish tour` |
 | Question | `Where do we go next?`, `Skip question`, `Correct`, `Not quite`, `Continue` |
 | Ask | `Ask the guide…`, placeholder `Ask something about this stop…`, `Send`, `Stop`, `You`, `Guide`, `The guide is thinking…`, `The guide is not responding.`, `The guide could not complete the request.`, `The guide is not installed or not on PATH.`, `The guide returned an empty answer.`, `Retry` |
+| Syntax side-note | Quick ask button `Explain this syntax`; sent question `Explain the syntax used in this stop, separately from the architecture.` |
+| Glossary | `Glossary`, `Build glossary`, `Building the glossary…`, `Retry`, `The guide could not build the glossary.`, `The guide is not installed or not on PATH.`, `The guide is not responding.` |
 | Finish | `Tour complete`, `{n} stops` (`{n} stop` when 1), `Start over`, `Choose another flow`, `Open last file`; on a review finish `Start over` and `Explain it back` are hidden and `Choose another flow` is primary |
 | Spaced review | Choosing row `Review due` with muted `{n} missed question(s) from past tours` (shown only when due items exist); review finish as above; no other copy |
 | Stale banner | from `docs/01-flow.md` (Errors) |

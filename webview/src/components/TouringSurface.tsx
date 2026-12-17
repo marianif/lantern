@@ -3,6 +3,7 @@ import type {
   AskMessage,
   AskingState,
   ErrorAction,
+  GlossaryBlock,
   LearningPathContext,
   NeighborRef,
   QuestionBlock,
@@ -23,11 +24,14 @@ export interface TouringHandlers {
   onContinueQuestion: () => void;
   onStartOver: () => void;
   onTeachBack: (response: string) => void;
+  onBuildGlossary: () => void;
   onOpenPath: (pathId: string) => void;
   onAsk: (question: string) => void;
   onStopAsk: () => void;
   onOpenInFile: (path: string, span: string) => void;
 }
+
+const EXPLAIN_SYNTAX_QUESTION = "Explain the syntax used in this stop, separately from the architecture.";
 
 const RELATION_LABEL: Record<string, string> = {
   calls: "calls",
@@ -275,6 +279,17 @@ function AskComposer({
         submit();
       }}
     >
+      <button
+        type="button"
+        className="ghost-button ask-preset"
+        disabled={asking !== null}
+        onClick={() => {
+          if (asking) return;
+          onAsk(EXPLAIN_SYNTAX_QUESTION);
+        }}
+      >
+        Explain this syntax
+      </button>
       <label className="sr-only" htmlFor="lantern-ask-input">
         Ask the guide…
       </label>
@@ -418,6 +433,57 @@ function TeachBackSection({
   );
 }
 
+function GlossarySection({
+  glossary,
+  onBuildGlossary,
+  onOpenInFile,
+}: {
+  glossary: GlossaryBlock | null;
+  onBuildGlossary: () => void;
+  onOpenInFile: (path: string, span: string) => void;
+}) {
+  const terms = glossary?.terms ?? [];
+  return (
+    <section className="guide-section glossary-section" aria-label="Glossary">
+      <h2 className="guide-heading">Glossary</h2>
+      {glossary?.loading ? <p className="muted">Building the glossary…</p> : null}
+      {!glossary?.loading && glossary?.error ? (
+        <div className="ask-error" role="alert">
+          {glossary.errorDetail ? <p className="error-detail">{glossary.errorDetail}</p> : null}
+          <p className="ask-text">{glossary.error}</p>
+          <button type="button" className="action-button secondary" onClick={onBuildGlossary}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {!glossary?.loading && !glossary?.error && terms.length > 0 ? (
+        <dl className="glossary-list">
+          {terms.map((entry, index) => (
+            <div key={`${entry.term}-${index}`} className="glossary-term">
+              <dt className="glossary-term-name">{entry.term}</dt>
+              <dd className="glossary-definition">
+                <span>{entry.definition} </span>
+                <button
+                  type="button"
+                  className="link-button glossary-ref"
+                  onClick={() => onOpenInFile(entry.path, `L${entry.line}-L${entry.line}`)}
+                >
+                  {entry.path}:{entry.line}
+                </button>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {!glossary?.loading && !glossary?.error && terms.length === 0 ? (
+        <button type="button" className="ghost-button" onClick={onBuildGlossary}>
+          Build glossary
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 function TourComplete({
   tourTitle,
   stopCount,
@@ -504,6 +570,7 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
     learningPath,
     teachBack,
     review,
+    glossary,
   } = state;
   const total = tour.stops.length;
   const index = Math.min(Math.max(0, currentStop), total - 1);
@@ -649,6 +716,11 @@ export function TouringSurface({ state, handlers }: { state: TouringState; handl
                   heading="What it calls"
                   items={neighbors.outgoing}
                   onSelectStop={handlers.onSelectStop}
+                  onOpenInFile={handlers.onOpenInFile}
+                />
+                <GlossarySection
+                  glossary={glossary ?? null}
+                  onBuildGlossary={handlers.onBuildGlossary}
                   onOpenInFile={handlers.onOpenInFile}
                 />
                 {question ? (

@@ -2,12 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
+  glossaryRecordSchema,
   learningPathSchema,
   proposalSetSchema,
   reviewItemSchema,
   teachBackRecordSchema,
   tourProgressSchema,
   tourSchema,
+  type GlossaryRecord,
   type LearningPath,
   type ProposalSet,
   type ReviewItem,
@@ -188,6 +190,17 @@ export class LanternStore {
     if (index >= 0) all[index] = parsed;
     else all.push(parsed);
     this.writeJson(this.repoDir("reviews.json"), all);
+  }
+
+  saveGlossary(tourId: string, record: GlossaryRecord): void {
+    const parsed = glossaryRecordSchema.parse(record);
+    this.writeJson(this.repoDir("glossaries", `${tourId}.json`), parsed);
+  }
+
+  loadGlossary(tourId: string): GlossaryRecord | null {
+    const raw = this.readJson(this.repoDir("glossaries", `${tourId}.json`));
+    const parsed = glossaryRecordSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
   }
 
   saveTeachBack(tourId: string, record: TeachBackRecord): void {
