@@ -49,6 +49,15 @@ export function activate(context: vscode.ExtensionContext): LanternApi {
     }),
   );
 
+  // Always-visible right-side entry points into the secondary-sidebar companion.
+  const companionStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  companionStatus.name = "Lantern";
+  companionStatus.text = "$(book) Lantern";
+  companionStatus.tooltip = "Open Lantern";
+  companionStatus.command = "lantern.open";
+  companionStatus.show();
+  context.subscriptions.push(companionStatus);
+
   const openCommand = vscode.commands.registerCommand("lantern.open", async () => {
     const root = await pickWorkspaceRoot();
     output.appendLine(`[open] root=${root ?? "(none)"}`);

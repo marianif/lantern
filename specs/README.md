@@ -35,6 +35,8 @@
 | [0015-entry-point-discovery.md](0015-entry-point-discovery.md) | verified | M14 | `01-flow.md` F12 entry-point discovery, choosing cards/fallback; `03-editor.md` entry-point cards/copy; `04-agent.md` proposal context/prompt anchors; `05-build.md` M14 |
 | [0016-glossary-syntax-side-note.md](0016-glossary-syntax-side-note.md) | verified | M15 | `01-flow.md` F13 glossary + F4 syntax preset; `02-model.md` GlossaryRecord + storage; `03-editor.md` guide glossary + ask preset; `04-agent.md` glossary context/prompt/timeout + ask syntax rule; `05-build.md` M15 |
 | [0017-interface-redesign.md](0017-interface-redesign.md) | verified | Interface redesign | sidebar companion + native editor decorations, wide-tab variant; `03-editor.md` layout/accessibility/copy, `01-flow.md`; temporary `design/` handoff artifacts removed |
+| [0018-right-side-trigger.md](0018-right-side-trigger.md) | verified | M17 | right-side entry points: editor title bar icon + status bar item invoking `lantern.open`, secondary sidebar stays; `03-editor.md` Kind, `01-flow.md` F0, README |
+| 0019-onboarding-tour | pending | M18 | first-run feature tour designed with the designer (`design/onboarding/` handoff; temporary files removed after verified implementation) |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -94,6 +96,8 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `05-build.md` M14 entry-point discovery | 0015 |
 | `05-build.md` M15 glossary + syntax side-note | 0016 |
 | `05-build.md` M16 interface redesign | 0017 |
+| `03-editor.md` right-side entry points, `01-flow.md` F0 triggers | 0018 |
+| `05-build.md` M17 right-side entry points | 0018 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

@@ -1,7 +1,7 @@
 {
   "name": "lantern",
   "displayName": "Lantern",
-  "description": "Guided reading of a real codebase: Trail maps the code, a local OpenCode agent plans a tour, and a dedicated editor tab walks it stop by stop.",
+  "description": "Guided reading of a real codebase: Trail maps the code, a local agent plans tours, and a companion beside the native editor walks it stop by stop.",
   "version": "0.0.1",
   "publisher": "local",
   "private": true,
@@ -40,13 +40,15 @@
     "onCommand:lantern.selectModel",
     "onCommand:lantern.selectBackend",
     "onCommand:lantern.tourFile",
-    "onView:lantern.companion"
+    "onView:lantern.companion",
+    "onStartupFinished"
   ],
   "contributes": {
     "commands": [
       {
         "command": "lantern.open",
-        "title": "Lantern: Open guide"
+        "title": "Lantern: Open guide",
+        "icon": "$(book)"
       },
       {
         "command": "lantern.openInEditor",
@@ -116,6 +118,13 @@
         {
           "command": "lantern.tourFile",
           "when": "resourceScheme == file && !explorerResourceIsFolder",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "lantern.open",
+          "when": "resourceScheme == file",
           "group": "navigation"
         }
       ]

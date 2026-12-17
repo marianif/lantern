@@ -33,7 +33,7 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 
 ## F0 — Open the guide
 
-1. The student runs **`Lantern: Open guide`** from the command palette. The secondary-sidebar companion opens/focuses; the native editor is its code stage. **`Lantern: Open in editor tab`** opens the wide editor-tab variant.
+1. The student opens Lantern from **`Lantern: Open guide`** in the command palette, the book icon in the **editor title bar**, the **status bar item** `$(book) Lantern` on the right, or the secondary-sidebar container once open. The secondary-sidebar companion opens/focuses on the right; the native editor is its code stage. **`Lantern: Open in editor tab`** opens the wide editor-tab variant.
 2. No workspace folder → error surface `Open a project folder to use Lantern.`
 3. Repo root = the workspace folder. In a multi-root workspace, a Quick Pick lists the folders (those containing `.trail` first).
 4. Lantern resolves `trail` (setting `lantern.trailPath`, else login-shell PATH) and runs `trail status <root> --json`.
