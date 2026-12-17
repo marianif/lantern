@@ -1,7 +1,7 @@
 # Lantern — Design brief for the first-run feature tour
 
 > **Companion files**
-> - `current-states.html` — static reference gallery of the **shipped** companion and wide editor tab after the Lumen UI restyle (M18) (Choose, Path, Tour, Question, Ask, Glossary, Finish, Review, Loading, Errors). It has Light / Dark / High Contrast and Sidebar (390px) / Wide tab (1120px) switches. Previews are SSR snapshots: syntax colours are not rendered in the code stage and controls inside previews are inactive. In real VS Code the native editor supplies the code colours; the wide code stage is always dark.
+> - `current-states.html` — static reference gallery of the **shipped** companion and wide editor tab (Lumen UI geometry on VS Code theme tokens, M19) (Choose, Path, Tour, Question, Ask, Glossary, Finish, Review, Loading, Errors). It has Light / Dark / High Contrast and Sidebar (390px) / Wide tab (1120px) switches. Previews are SSR snapshots: syntax colours are not rendered in the code stage and controls inside previews are inactive. In real VS Code the native editor supplies the code colours and the wide code stage follows the active editor theme.
 > - The product leaves every existing product screen as shown in `current-states.html`; onboarding sits on top of, or alongside, those screens.
 >
 > This brief is self-contained for the design work. It describes what the product does and how people use it, not the data schema.
@@ -38,7 +38,7 @@ The shipped interface has two surfaces over one session:
 ## 4. Constraints (facts, not to redesign)
 
 - **Language:** all interface copy is **English**. Existing product controls keep the labels in `current-states.html`; onboarding copy is new and must be listed with any proposed additions/changes. No new feature promises.
-- **VS Code native, no invented brand:** reuse the shipped Lumen UI token layer (`--l-*` light/dark + High Contrast sets in `current-states.html`) and UI/code font variables (`--vscode-font-family`, `--vscode-editor-font-family`). No additional logo, mascot, brand palette, custom typeface, decorative illustration, confetti or marketing hero. Must read in **Light, Dark and High Contrast**.
+- **VS Code native, no invented brand:** reuse the shipped Lumen UI components and tokens (`--l-*` roles derived from VS Code theme variables `--vscode-*`, so Light/Dark/High Contrast and user themes apply automatically) and UI/code font variables (`--vscode-font-family`, `--vscode-editor-font-family`). No additional logo, mascot, brand palette, custom typeface, decorative illustration, confetti or marketing hero. Must read in **Light, Dark and High Contrast**.
 - **What the extension can and cannot draw (important):**
   - It can render webview UI inside the **secondary-sidebar companion** and the **wide editor tab**, with overlays/coach marks/highlights inside those webviews.
   - The **native editor** is VS Code's editor: Lantern can highlight spans with decorations, reveal/select ranges, and open files, but it **cannot draw custom coach marks, arrows, labels or cards inside the native editor**. Any pointer to the editor's highlight must be explained from the companion or with native VS Code affordances.
@@ -124,7 +124,7 @@ Every onboarding surface needs **first run**, **in progress**, **skipped**, **co
 5. Sidebar and wide-tab adaptations (or an explicit statement that wide uses the same pattern with the code stage beside it).
 6. Light / Dark / High Contrast variants; narrow and wide widths.
 7. **Component inventory** (entry prompt, step card/coach mark, progress, buttons, media/diagram, replay link, walkthrough page if used, native entry tooltips/labels, live regions) with states (default, hover, focus, disabled, skipped/completed, loading if any, error/empty guidance).
-8. **Design tokens** mapped to the shipped Lumen UI light/dark/High Contrast sets (no new brand palette), spacing/type/radii/motion; notes for Light / Dark / High Contrast.
+8. **Design tokens** mapped to the shipped Lumen UI tokens and their VS Code theme roles (no fixed brand palette), spacing/type/radii/motion; notes for Light / Dark / High Contrast.
 9. **Interaction and accessibility notes:** focus order, keyboard (Next/Back/Skip/Finish/Escape), ARIA/live announcements, `prefers-reduced-motion`, how the native editor highlight is referenced, how onboarding pauses/resumes without losing state.
 10. **Copy table** with every new English string and any old → new change; keep existing product labels unchanged. Use the Trackly sample data/copy in `current-states.html`; no lorem ipsum, no fake names/features.
 

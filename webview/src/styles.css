@@ -2,34 +2,6 @@
 
 :root {
   color-scheme: light dark;
-
-  /* Lumen UI — light tokens */
-  --l-canvas: oklch(96.3% 0.007 250);
-  --l-surface: oklch(100% 0 0);
-  --l-surface-2: oklch(97.8% 0.006 250);
-  --l-surface-3: oklch(94.8% 0.012 250);
-  --l-ink: oklch(18% 0.018 255);
-  --l-muted: oklch(47% 0.018 255);
-  --l-border: oklch(89% 0.009 250);
-  --l-border-strong: oklch(80% 0.015 252);
-  --l-accent: oklch(58% 0.18 255);
-  --l-accent-ink: oklch(99% 0.002 255);
-  --l-accent-soft: oklch(94% 0.032 255);
-  --l-ok: oklch(50% 0.13 155);
-  --l-ok-soft: oklch(94% 0.035 155);
-  --l-warn: oklch(53% 0.13 72);
-  --l-warn-soft: oklch(95% 0.04 80);
-  --l-err: oklch(53% 0.19 25);
-  --l-err-soft: oklch(95% 0.033 25);
-  --l-code: oklch(15% 0.018 255);
-  --l-code-2: oklch(20% 0.02 255);
-  --l-code-ink: oklch(93% 0.01 250);
-  --l-code-muted: oklch(63% 0.02 255);
-  --l-code-band: oklch(58% 0.18 255 / 0.22);
-  --l-code-border: oklch(100% 0 0 / 0.1);
-  --l-shadow: 0 12px 32px oklch(20% 0.04 255 / 0.1);
-  --l-focus: var(--l-accent);
-
   --l-font-display: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif);
   --l-font-body: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
   --l-font-mono: var(--vscode-editor-font-family, ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace);
@@ -38,100 +10,61 @@
   --l-motion-slow: 260ms;
 }
 
-body.vscode-light {
-  --l-canvas: oklch(96.3% 0.007 250);
-  --l-surface: oklch(100% 0 0);
-  --l-surface-2: oklch(97.8% 0.006 250);
-  --l-surface-3: oklch(94.8% 0.012 250);
-  --l-ink: oklch(18% 0.018 255);
-  --l-muted: oklch(47% 0.018 255);
-  --l-border: oklch(89% 0.009 250);
-  --l-border-strong: oklch(80% 0.015 252);
-  --l-accent: oklch(58% 0.18 255);
-  --l-accent-ink: oklch(99% 0.002 255);
-  --l-accent-soft: oklch(94% 0.032 255);
+/*
+ * Lumen UI keeps the modern geometry (radii, spacing, pills, cards, typography).
+ * Every color role below is derived from the active VS Code theme, so the webview
+ * follows Light, Dark, High Contrast and any user-installed color theme.
+ */
+.lantern-root {
+  --l-canvas: var(--vscode-editor-background, Canvas);
+  --l-ink: var(--vscode-editor-foreground, var(--vscode-foreground, CanvasText));
+  --l-muted: var(--vscode-descriptionForeground, color-mix(in srgb, var(--l-ink) 64%, transparent));
+  --l-border: var(--vscode-panel-border, var(--vscode-editorWidget-border, color-mix(in srgb, var(--l-ink) 18%, transparent)));
+  --l-border-strong: var(--vscode-widget-border, var(--vscode-editorWidget-border, color-mix(in srgb, var(--l-ink) 30%, transparent)));
+  --l-surface: color-mix(in srgb, var(--l-canvas) 95%, var(--l-ink));
+  --l-surface-2: color-mix(in srgb, var(--l-canvas) 88%, var(--l-ink));
+  --l-surface-3: color-mix(in srgb, var(--l-canvas) 78%, var(--l-ink));
+  --l-accent: var(--vscode-textLink-foreground, var(--vscode-button-background, var(--vscode-focusBorder, AccentColor)));
+  --l-accent-fill: var(--vscode-button-background, var(--l-accent));
+  --l-accent-hover: var(--vscode-button-hoverBackground, color-mix(in srgb, var(--l-accent-fill) 88%, var(--l-ink)));
+  --l-accent-ink: var(--vscode-button-foreground, Canvas);
+  --l-accent-soft: color-mix(in srgb, var(--l-accent) 14%, var(--l-surface));
+  --l-ok: var(--vscode-testing-iconPassed, var(--vscode-terminal-ansiGreen, var(--l-accent)));
+  --l-ok-soft: color-mix(in srgb, var(--l-ok) 12%, var(--l-surface));
+  --l-warn: var(--vscode-editorWarning-foreground, var(--vscode-inputValidation-warningBorder, var(--l-accent)));
+  --l-warn-soft: color-mix(in srgb, var(--l-warn) 12%, var(--l-surface));
+  --l-err: var(--vscode-errorForeground, var(--vscode-inputValidation-errorBorder, var(--vscode-testing-iconFailed, var(--l-accent))));
+  --l-err-soft: color-mix(in srgb, var(--l-err) 12%, var(--l-surface));
+  --l-progress: var(--vscode-progressBar-background, var(--l-accent-fill));
+  --l-focus: var(--vscode-focusBorder, var(--l-accent));
+  --l-focus-ring: color-mix(in srgb, var(--l-focus) 28%, transparent);
+  --l-shadow-color: var(--vscode-widget-shadow, color-mix(in srgb, var(--l-ink) 22%, transparent));
+  --l-shadow: 0 10px 28px var(--l-shadow-color);
+  --l-code: var(--vscode-editor-background, var(--l-canvas));
+  --l-code-2: var(--vscode-editorWidget-background, color-mix(in srgb, var(--l-code) 93%, var(--l-code-ink)));
+  --l-code-ink: var(--vscode-editor-foreground, var(--l-ink));
+  --l-code-muted: var(--vscode-editorLineNumber-foreground, var(--l-muted));
+  --l-code-band: var(--vscode-editor-selectionBackground, color-mix(in srgb, var(--l-accent) 22%, transparent));
+  --l-code-border: var(--vscode-editorWidget-border, var(--l-border));
 }
 
-body.vscode-dark {
-  --l-canvas: oklch(11.5% 0.014 255);
-  --l-surface: oklch(15.5% 0.017 255);
-  --l-surface-2: oklch(19% 0.018 255);
-  --l-surface-3: oklch(23.5% 0.022 255);
-  --l-ink: oklch(95% 0.008 250);
-  --l-muted: oklch(69% 0.022 250);
-  --l-border: oklch(27% 0.02 255);
-  --l-border-strong: oklch(37% 0.028 255);
-  --l-accent: oklch(72% 0.15 255);
-  --l-accent-ink: oklch(13% 0.02 255);
-  --l-accent-soft: oklch(25% 0.07 255);
-  --l-ok: oklch(75% 0.14 155);
-  --l-ok-soft: oklch(24% 0.045 155);
-  --l-warn: oklch(81% 0.12 80);
-  --l-warn-soft: oklch(25% 0.04 75);
-  --l-err: oklch(73% 0.16 25);
-  --l-err-soft: oklch(24% 0.055 25);
-  --l-code: oklch(9.5% 0.014 255);
-  --l-code-2: oklch(14.5% 0.018 255);
-  --l-code-ink: oklch(95% 0.008 250);
-  --l-code-muted: oklch(65% 0.022 255);
-  --l-code-band: oklch(72% 0.15 255 / 0.2);
-  --l-shadow: 0 16px 36px oklch(0% 0 0 / 0.38);
+.lantern-root.view-sidebar {
+  --l-canvas: var(--vscode-sideBar-background, var(--vscode-editor-background, Canvas));
+  --l-ink: var(--vscode-sideBar-foreground, var(--vscode-foreground, CanvasText));
 }
 
-body.vscode-high-contrast {
-  --l-canvas: #000000;
-  --l-surface: #000000;
-  --l-surface-2: #0d0d0d;
-  --l-surface-3: #1a1a1a;
-  --l-ink: #ffffff;
-  --l-muted: #e0e0e0;
-  --l-border: #ffffff;
-  --l-border-strong: #ffffff;
-  --l-accent: oklch(78% 0.13 245);
-  --l-accent-ink: #000000;
-  --l-accent-soft: oklch(24% 0.05 250);
-  --l-ok: oklch(82% 0.14 155);
-  --l-ok-soft: oklch(22% 0.045 155);
-  --l-warn: oklch(86% 0.13 85);
-  --l-warn-soft: oklch(23% 0.04 80);
-  --l-err: oklch(80% 0.15 25);
-  --l-err-soft: oklch(22% 0.055 25);
-  --l-code: #000000;
-  --l-code-2: #111111;
-  --l-code-ink: #ffffff;
-  --l-code-muted: #d6d6d6;
-  --l-code-band: oklch(70% 0.15 255 / 0.35);
-  --l-code-border: #ffffff;
-  --l-shadow: 0 0 0 1px #ffffff;
-  --l-focus: #ffbf47;
-}
-
-body.vscode-high-contrast-light {
-  --l-canvas: #ffffff;
-  --l-surface: #ffffff;
-  --l-surface-2: #f2f2f2;
-  --l-surface-3: #e6e6e6;
-  --l-ink: #000000;
-  --l-muted: #333333;
-  --l-border: #000000;
-  --l-border-strong: #000000;
-  --l-accent: #005fb8;
-  --l-accent-ink: #ffffff;
-  --l-accent-soft: #e1eefb;
-  --l-ok: #0a6b2e;
-  --l-ok-soft: #e3f4e8;
-  --l-warn: #7a5200;
-  --l-warn-soft: #fff3cc;
-  --l-err: #a31515;
-  --l-err-soft: #fde7e7;
-  --l-code: #000000;
-  --l-code-2: #111111;
-  --l-code-ink: #ffffff;
-  --l-code-muted: #d6d6d6;
-  --l-code-band: oklch(70% 0.15 255 / 0.35);
-  --l-code-border: #ffffff;
-  --l-shadow: 0 0 0 1px #000000;
-  --l-focus: #005fb8;
+body.vscode-high-contrast .lantern-root,
+body.vscode-high-contrast-light .lantern-root {
+  --l-surface: var(--l-canvas);
+  --l-surface-2: var(--vscode-input-background, var(--l-canvas));
+  --l-surface-3: var(--l-canvas);
+  --l-accent-soft: var(--l-canvas);
+  --l-ok-soft: var(--l-canvas);
+  --l-warn-soft: var(--l-canvas);
+  --l-err-soft: var(--l-canvas);
+  --l-border: var(--vscode-contrastBorder, var(--vscode-panel-border, var(--l-ink)));
+  --l-border-strong: var(--vscode-contrastBorder, var(--vscode-panel-border, var(--l-ink)));
+  --l-shadow: none;
 }
 
 * {
@@ -147,8 +80,8 @@ body,
 }
 
 body {
-  background: var(--l-canvas);
-  color: var(--l-ink);
+  background: var(--vscode-editor-background, Canvas);
+  color: var(--vscode-editor-foreground, var(--vscode-foreground, CanvasText));
   font-family: var(--l-font-body);
   font-size: 13px;
   line-height: 1.5;
@@ -226,13 +159,13 @@ a {
   min-height: 40px;
   padding: 0 15px;
   border: 1px solid transparent;
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   font-size: 13px;
 }
 
 .action-button.primary {
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   border-color: transparent;
 }
@@ -245,13 +178,13 @@ a {
   height: 20px;
   flex: none;
   border-radius: 50%;
-  background: color-mix(in oklch, var(--l-accent-ink) 16%, transparent);
+  background: color-mix(in srgb, var(--l-accent-ink) 16%, transparent);
   font-size: 11px;
   line-height: 1;
 }
 
 .action-button.primary:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--l-accent) 88%, var(--l-ink));
+  background: var(--l-accent-hover);
 }
 
 .action-button.secondary {
@@ -273,7 +206,7 @@ a {
 }
 
 .action-button:disabled::after {
-  background: color-mix(in oklch, var(--l-muted) 16%, transparent);
+  background: color-mix(in srgb, var(--l-muted) 16%, transparent);
 }
 
 .ghost-button {
@@ -356,16 +289,22 @@ a {
   display: inline-flex;
   align-items: center;
   padding: 3px 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--l-border);
   border-radius: 999px;
-  background: var(--l-accent-soft);
-  color: var(--l-accent);
+  background: var(--l-surface-2);
+  color: var(--l-ink);
   font-family: var(--l-font-mono);
   font-size: 10px;
   font-weight: 550;
   letter-spacing: 0;
   text-transform: none;
   white-space: nowrap;
+}
+
+.entry-name-line .badge {
+  border-color: transparent;
+  background: var(--l-accent-soft);
+  color: var(--l-accent);
 }
 
 .eyebrow {
@@ -567,7 +506,7 @@ a {
   inset: 0 auto 0 0;
   width: 42%;
   border-radius: 99px;
-  background: var(--l-accent);
+  background: var(--l-progress);
   animation: lantern-indeterminate 1.4s ease-in-out infinite;
 }
 
@@ -853,7 +792,7 @@ a {
   gap: 11px;
   margin-top: 10px;
   padding: 11px 13px;
-  border: 1px solid color-mix(in oklch, var(--l-warn) 28%, var(--l-border));
+  border: 1px solid color-mix(in srgb, var(--l-warn) 28%, var(--l-border));
   border-radius: 15px;
   background: var(--l-warn-soft);
 }
@@ -1043,7 +982,7 @@ a {
 }
 
 .flow-ledger .flow-foot .action-button.secondary {
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   border-color: transparent;
 }
@@ -1056,7 +995,7 @@ a {
   height: 16px;
   flex: none;
   border-radius: 50%;
-  background: color-mix(in oklch, var(--l-accent-ink) 16%, transparent);
+  background: color-mix(in srgb, var(--l-accent-ink) 16%, transparent);
   font-size: 9px;
   line-height: 1;
 }
@@ -1069,13 +1008,13 @@ a {
   gap: 10px;
   margin: 12px 0 4px;
   padding: 12px 13px 12px 15px;
-  border: 1px solid color-mix(in oklch, var(--l-accent) 26%, var(--l-border));
+  border: 1px solid color-mix(in srgb, var(--l-accent) 26%, var(--l-border));
   border-radius: 15px;
   background: var(--l-accent-soft);
 }
 
 .path-create-row .action-button.secondary {
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   border-color: transparent;
 }
@@ -1088,7 +1027,7 @@ a {
   height: 16px;
   flex: none;
   border-radius: 50%;
-  background: color-mix(in oklch, var(--l-accent-ink) 16%, transparent);
+  background: color-mix(in srgb, var(--l-accent-ink) 16%, transparent);
   font-size: 9px;
   line-height: 1;
 }
@@ -1324,7 +1263,7 @@ a {
 
 .path-card .action-button.secondary {
   justify-self: start;
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   border-color: transparent;
 }
@@ -1366,8 +1305,8 @@ a {
 }
 
 .goal-shell:focus-within {
-  border-color: var(--l-accent);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--l-accent) 28%, transparent);
+  border-color: var(--l-focus);
+  box-shadow: 0 0 0 2px var(--l-focus-ring);
 }
 
 .goal-input {
@@ -1499,7 +1438,7 @@ a {
 
 .path-step.active .path-step-number {
   border-color: transparent;
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
 }
 
@@ -1840,7 +1779,7 @@ a {
   background: var(--l-surface);
   color: var(--l-ink);
   font-weight: 650;
-  box-shadow: 0 1px 2px oklch(20% 0.03 250 / 0.08);
+  box-shadow: 0 1px 2px var(--l-shadow-color);
 }
 
 .guide-tabs button:focus-visible {
@@ -1911,7 +1850,7 @@ a {
   flex: 0 0 auto;
   margin: 10px 12px 0;
   padding: 10px 12px;
-  border: 1px solid color-mix(in oklch, var(--l-warn) 30%, var(--l-border));
+  border: 1px solid color-mix(in srgb, var(--l-warn) 30%, var(--l-border));
   border-radius: 15px;
   background: var(--l-warn-soft);
   color: var(--l-ink);
@@ -1947,7 +1886,7 @@ a {
   padding: 0 10px;
   border-color: transparent;
   border-radius: 9px;
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   font-size: 11.5px;
 }
@@ -2240,7 +2179,7 @@ a {
 }
 
 .question-option.correct {
-  border-color: color-mix(in oklch, var(--l-ok) 45%, var(--l-border));
+  border-color: color-mix(in srgb, var(--l-ok) 45%, var(--l-border));
   background: var(--l-ok-soft);
   color: var(--l-ink);
 }
@@ -2248,7 +2187,7 @@ a {
 .question-option.correct .question-key {
   border-color: transparent;
   background: var(--l-ok);
-  color: var(--l-accent-ink);
+  color: var(--l-canvas);
 }
 
 .question-option.correct .question-mark {
@@ -2256,7 +2195,7 @@ a {
 }
 
 .question-option.incorrect {
-  border-color: color-mix(in oklch, var(--l-err) 38%, var(--l-border));
+  border-color: color-mix(in srgb, var(--l-err) 38%, var(--l-border));
   background: var(--l-err-soft);
   color: var(--l-ink);
 }
@@ -2264,7 +2203,7 @@ a {
 .question-option.incorrect .question-key {
   border-color: transparent;
   background: var(--l-err);
-  color: var(--l-accent-ink);
+  color: var(--l-canvas);
 }
 
 .question-option.incorrect .question-mark {
@@ -2411,7 +2350,7 @@ a {
 .ask-message.you .ask-text {
   border-color: transparent;
   border-radius: 16px 16px 4px 16px;
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
 }
 
@@ -2464,7 +2403,7 @@ a {
   gap: 4px;
   margin: 2px 0;
   padding: 2px 7px;
-  border: 1px solid color-mix(in oklch, var(--l-accent) 22%, var(--l-border));
+  border: 1px solid color-mix(in srgb, var(--l-accent) 22%, var(--l-border));
   border-radius: 7px;
   background: var(--l-accent-soft);
   color: var(--l-accent);
@@ -2477,7 +2416,7 @@ a {
 }
 
 .ask-markdown a.lantern-code-ref:hover {
-  background: color-mix(in oklch, var(--l-accent-soft) 78%, var(--l-accent));
+  background: color-mix(in srgb, var(--l-accent-soft) 78%, var(--l-accent));
 }
 
 .ask-error {
@@ -2487,7 +2426,7 @@ a {
   gap: 6px;
   margin-top: 6px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in oklch, var(--l-err) 28%, var(--l-border));
+  border: 1px solid color-mix(in srgb, var(--l-err) 28%, var(--l-border));
   border-radius: 14px;
   background: var(--l-err-soft);
   color: var(--l-ink);
@@ -2578,8 +2517,8 @@ a {
 }
 
 .composer-shell:focus-within {
-  border-color: var(--l-accent);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--l-accent) 28%, transparent);
+  border-color: var(--l-focus);
+  box-shadow: 0 0 0 2px var(--l-focus-ring);
 }
 
 .composer-label {
@@ -2634,7 +2573,7 @@ a {
 }
 
 .ask-preset:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--l-accent-soft) 78%, var(--l-accent));
+  background: color-mix(in srgb, var(--l-accent-soft) 78%, var(--l-accent));
 }
 
 .ask-preset:disabled {
@@ -2721,7 +2660,7 @@ a {
   display: inline-flex;
   margin-top: 4px;
   padding: 2px 7px;
-  border: 1px solid color-mix(in oklch, var(--l-accent) 22%, var(--l-border));
+  border: 1px solid color-mix(in srgb, var(--l-accent) 22%, var(--l-border));
   border-radius: 7px;
   background: var(--l-accent-soft);
   color: var(--l-accent);
@@ -2733,7 +2672,7 @@ a {
 
 .glossary-ref:hover {
   text-decoration: none;
-  background: color-mix(in oklch, var(--l-accent-soft) 78%, var(--l-accent));
+  background: color-mix(in srgb, var(--l-accent-soft) 78%, var(--l-accent));
 }
 
 .glossary-section > .action-button {
@@ -2833,8 +2772,8 @@ a {
 }
 
 .teach-back-input:focus-visible {
-  border-color: var(--l-accent);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--l-accent) 28%, transparent);
+  border-color: var(--l-focus);
+  box-shadow: 0 0 0 2px var(--l-focus-ring);
 }
 
 .teach-back-actions {
@@ -2966,7 +2905,7 @@ a {
   padding: 3px 8px;
   border: 1px solid var(--l-code-border);
   border-radius: 999px;
-  background: oklch(100% 0 0 / 0.05);
+  background: color-mix(in srgb, var(--l-code-ink) 6%, transparent);
   color: var(--l-code-muted);
   font-size: 10.5px;
   line-height: 1.4;
@@ -3004,14 +2943,14 @@ a {
 }
 
 .code-stage .ghost-button:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--l-code-ink) 10%, transparent);
+  background: color-mix(in srgb, var(--l-code-ink) 10%, transparent);
 }
 
 .code-stage .action-button.secondary {
   min-height: 28px;
   padding: 0 10px;
   border-color: var(--l-code-border);
-  background: color-mix(in oklch, var(--l-code-ink) 8%, transparent);
+  background: color-mix(in srgb, var(--l-code-ink) 8%, transparent);
   color: var(--l-code-ink);
   font-size: 11px;
 }
@@ -3032,7 +2971,7 @@ a {
   align-items: center;
   padding: 4px 7px;
   border-radius: 7px;
-  background: var(--l-accent);
+  background: var(--l-accent-fill);
   color: var(--l-accent-ink);
   font-family: var(--l-font-mono);
   font-size: 10.5px;
@@ -3084,7 +3023,7 @@ a {
 .code-line.highlighted {
   background: var(--l-code-band);
   color: var(--l-code-ink);
-  box-shadow: inset 3px 0 0 var(--l-accent);
+  box-shadow: inset 3px 0 0 var(--l-focus);
 }
 
 .code-line-number {
@@ -3135,7 +3074,7 @@ a {
   height: 6px;
   flex: none;
   border-radius: 50%;
-  background: oklch(80% 0.14 155);
+  background: var(--l-ok);
 }
 
 /* ---------------------------------------------------------------- narrow reflow */

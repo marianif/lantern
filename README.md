@@ -12,7 +12,7 @@ Courses teach syntax on toy projects. Coding agents do the work and hide the map
 
 Because implementation is not learned by watching an agent do it. It is learned by walking the code — and learning to see what holds it together.
 
-> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live), its prompt-only explanation enrichment (M12 verified live), spaced review (`Review due`, M13 verified by tests), deterministic entry-point discovery (M14 verified live on Trackly), a concept glossary + syntax side-note preset (M15 verified live) and the interface redesign with a secondary-sidebar companion plus native editor code stage (M16 verified by tests, build and Extension Development Host smoke), now reachable from a right-side title bar book icon and status bar item (M17), and restyled with the modern Lumen UI token layer (M18 verified by tests, build, SSR previews and Extension Development Host smoke). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
+> **Status:** MVP implemented locally (M0–M4 verified against Trackly), guide model selection (M5 verified), pluggable agent backends with OpenCode and Codex CLI (M6 verified live on Trackly; Claude Code and Gemini CLI are M6b), plus learning paths and explain-it-back (M9+M10 verified live), the lean file tour (`Lantern: Tour this file`, M11 verified live), its prompt-only explanation enrichment (M12 verified live), spaced review (`Review due`, M13 verified by tests), deterministic entry-point discovery (M14 verified live on Trackly), a concept glossary + syntax side-note preset (M15 verified live) and the interface redesign with a secondary-sidebar companion plus native editor code stage (M16 verified by tests, build and Extension Development Host smoke), now reachable from a right-side title bar book icon and status bar item (M17), restyled with the modern Lumen UI components (M18) and now driven by the user's VS Code theme tokens (M19 verified by tests, build, theme previews and Extension Development Host smoke). M7 map and M8 editor-practice experiments were removed. Expect a local OpenCode installation and a Trail-indexed repository; Windows/Linux and a packaged `.vsix` are not part of this first build.
 
 ## What it does
 
@@ -118,7 +118,7 @@ Paths are resolved through your login-shell `PATH` so nvm/Homebrew binaries work
 .
 ├── PRODUCT.md              product truth: problem, thesis, MVP scope, metrics, risks
 ├── docs/                   sources of truth (flow, model, editor surfaces, agent, build plan)
-├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M18 verified; M6b pending)
+├── specs/                  lean spec-driven work log, one file per milestone (M0–M6, M9–M19 verified; M6b pending)
 ├── src/
 │   ├── extension.ts        activation, commands (companion, editor tab, model/backend, file tour), workspace folder picker
 │   ├── panel/              shared controller, sidebar companion provider, editor-tab panel, GuideSession state machine, error/copy mapping, model picker
@@ -142,7 +142,7 @@ Design documents:
 - [docs/03-editor.md](docs/03-editor.md) — companion and wide-tab anatomy, native editor stage, behavior, accessibility, UI copy.
 - [docs/04-agent.md](docs/04-agent.md) — agent backends (OpenCode, Codex), context budgets, prompts (including explain-it-back, file tour and glossary), failure classes.
 - [docs/05-build.md](docs/05-build.md) — stack, manifest, milestones, acceptance checklist, deferred work.
-- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M18 work log (M7/M8 dropped).
+- [specs/README.md](specs/README.md) — how the lean spec workflow works and the M0–M19 work log (M7/M8 dropped).
 
 ## Testing
 
@@ -191,6 +191,7 @@ The vitest suites cover the validator (V1–V13, one failing test per rule), gra
 - **M16 — Interface redesign** (done, verified by tests, build and host smoke): secondary-sidebar companion as the primary surface with the native editor as the code stage; wide editor tab kept as the secondary variant; redesigned companion surfaces with stop plate, `Stop` / `Glossary` / `Ask` tabs, pinned Ask composer, choosing ledger and question radiogroup (see [docs/03-editor.md](docs/03-editor.md) and [specs/0017-interface-redesign.md](specs/0017-interface-redesign.md)).
 - **M17 — Right-side entry points** (done): companion stays in the secondary sidebar on the right; `Lantern: Open guide` is clickable from a right-side title bar book icon (proposed `contribTitleBar` menu id; launch config passes `--enable-proposed-api=local.lantern`) and a right status bar item (`Lantern`) without the command palette.
 - **M18 — Lumen UI restyle** (done, verified by tests, build, SSR previews and host smoke): modern-minimal Lumen UI palette and components across choosing, tour companion, question/ask/glossary/teach-back and an always-dark wide-tab code stage; flow, copy and keyboard behavior unchanged (see [docs/03-editor.md](docs/03-editor.md) and [specs/0020-lumen-ui-restyle.md](specs/0020-lumen-ui-restyle.md)).
+- **M19 — Lumen UI on VS Code theme tokens** (done, verified by tests, build, theme previews and host smoke): the same modern Lumen geometry and components, now with all color roles derived from the active VS Code theme (Light, Dark, High Contrast and user themes); wide-tab code stage follows the editor theme with light/dark Shiki highlighting (see [specs/0021-theme-native-style.md](specs/0021-theme-native-style.md)).
 - **Deferred backlog** (not scheduled): cross-language/framework idiom translator, structured role/layer tagging, dependency & blast-radius preview, data-contract tracker, boundary explainer, module/folder read order, Socratic hint ladder, per-stop notes, exportable summary (see [docs/05-build.md](docs/05-build.md)).
 
 ## License

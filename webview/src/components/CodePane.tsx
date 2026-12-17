@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { TourCodeView } from "../../../src/shared/messages";
 import { computeCodeWindow } from "../codeWindow";
-import { highlightLines, type TokenLine } from "../highlight";
+import { detectVsCodeThemeKind, highlightLines, type ThemeKind, type TokenLine } from "../highlight";
 import { Icon } from "./Icon";
 
 export interface CodePaneProps {
@@ -27,6 +27,7 @@ export function CodePane({
   onOpenInFile,
 }: CodePaneProps) {
   const [expanded, setExpanded] = useState(false);
+  const [themeKind, setThemeKind] = useState<ThemeKind>(() => detectVsCodeThemeKind());
   const [tokens, setTokens] = useState<TokenLine[] | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const spanStartRef = useRef<HTMLDivElement | null>(null);
@@ -34,6 +35,12 @@ export function CodePane({
   useEffect(() => {
     setExpanded(false);
   }, [stop.path, stop.span, stop.name]);
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => setThemeKind(detectVsCodeThemeKind()));
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
 
   const windowInfo = useMemo(
     () => computeCodeWindow(code?.lines.length ?? 0, stop.span, expanded),
@@ -51,7 +58,7 @@ export function CodePane({
       return;
     }
     setTokens(null);
-    highlightLines(visibleLines, code.path, "dark")
+    highlightLines(visibleLines, code.path, themeKind)
       .then((result) => {
         if (!cancelled) setTokens(result);
       })
@@ -61,7 +68,7 @@ export function CodePane({
     return () => {
       cancelled = true;
     };
-  }, [code, visibleLines]);
+  }, [code, visibleLines, themeKind]);
 
   useEffect(() => {
     const pane = bodyRef.current;
