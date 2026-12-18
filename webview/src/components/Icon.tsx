@@ -1,5 +1,6 @@
 export type IconName =
   | "alert"
+  | "arrow"
   | "check"
   | "file"
   | "history"
@@ -37,6 +38,12 @@ export function Icon({
           <path d="M12 3 2.5 20h19L12 3Z" />
           <path d="M12 9v5" />
           <path d="M12 17h.01" />
+        </>
+      ) : null}
+      {name === "arrow" ? (
+        <>
+          <path d="M4 12h15" />
+          <path d="m13 6 6 6-6 6" />
         </>
       ) : null}
       {name === "check" ? <path d="m5 12 4.5 4.5L19 7" /> : null}

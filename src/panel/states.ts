@@ -133,6 +133,7 @@ export function debugState(name: string | undefined): UiState | undefined {
         kind: "choosing",
         flows: SAMPLE_FLOWS,
         recentTours: [],
+        repoName: "Trackly",
         paths: [],
         guideModel: "",
         guideBackend: "opencode",

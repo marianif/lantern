@@ -22,7 +22,7 @@ checking ──► indexing (optional) ──► proposing ──► choosing �
 - `checking`: resolve the repo root, run `trail status`, load the graph.
 - `indexing`: the student asked to run `trail build`; on success back to `checking`.
 - `proposing`: build the graph context and call the agent for flow proposals.
-- `choosing`: show proposals, deterministic entry-point chapters, learning paths, spaced-review row when due, free-text goal and recent tours.
+- `choosing`: V2 Choose — startup always lands here. Shows up to three doors: `Resume` (in-progress tour card, active file row, recent tours), `Flows` (the proposed flows + `Regenerate`) and `Describe a goal`. Entry-point chapters, learning paths and the spaced-review row stay in the state for the later V2 pass but are not rendered.
 - `generating`: the agent plans a tour for the chosen flow, goal or file; validation and enrichment.
 - `path`: learning path overview (ordered flows, completion from tour progress).
 - `touring`: companion with stop plate and `Stop` / `Glossary` / `Ask` tabs (no timeline; navigation via `Back`/`Next` and guide links); the sidebar target uses the native editor as the code stage, the wide tab adds the webview code stage; also hosts the ephemeral `Review due` mini-tour.
@@ -44,23 +44,15 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 ## F1 — Choose a flow
 
 1. In `proposing`, the extension reads a cached proposal set if the graph stamp matches; otherwise it builds the proposal context and calls the agent (`docs/04-agent.md`).
-2. Ready → `choosing`:
-   - heading `Choose a path`; header controls `Guide: {Backend} · {model}`, `Change backend`, `Regenerate` (ignores cache);
-   - active-file ticket when the active workspace file (the last editor focused in this repo) has at least 3 symbol nodes in the graph: `Active file`, file path, `Start with the file you are reading.`, primary `Start` → F10; it refreshes when the student switches editor;
-   - when at least one review question is due, a row with count, `Review due`, `{n} missed question(s) from past tours` and button `Review due` (F11);
-   - `Flows` ledger with `Proposed by {backend}`: 3–5 indexed flows (title, goal one-liner, `Starts at <file>`, `Start`); first flow featured; no stop chain or recommendation badge;
-   - `Start a learning path` with `Walk {n} flows in order, then explain them back.` when at least 2 flows exist (F8);
-   - secondary starting points: `Or start from` tabs in the sidebar (`Entry points`, `Learning paths`, `Describe a goal`, `Recent tours`) or a second column in the wide tab:
-     - `Entry points` when deterministic discovery finds chapters: helper `Chosen by Trail, not the agent`, up to 4 rows (name, reason, `{path}:{span}`, `Start`); clicking one starts a tour from that node with the flow `Start at {name}` (F12);
-     - `Learning paths` cards with title, `{n} steps`, `{completed} of {n} steps done · {goal}`, `Open path` (F8);
-     - `Describe a goal`: label `Or describe what you want to understand…`, placeholder `e.g. How is an expense saved?`, `Generate tour`;
-     - `Recent tours` rows with title, `Stop {i} of {n}`, `Continue` when recent tours exist;
-   - when flows are empty but entry points exist, the fallback shows the calm note `No flows were proposed for this repository. Entry points come straight from the code map.` with entry rows directly (no flow cards or learning-path CTA);
-   - minimal choosing (flows present, no active file, nothing due, no entry points, paths or recent tours) shows the flow ledger, four quiet empty rows and the `Describe a goal` section.
+2. Ready → `choosing` (V2 layout, `docs/03-editor.md`): app header and `Choose a path`, then:
+   - `Resume` when a tour is in progress (tinted card: tour title, `Stop {i} of {n}`, `{stop title} · lines {a}–{b}`, rail, primary `Continue` → F6 at the saved stop; the in-progress tour is the one persisted as the repo's current tour and not completed), when the active workspace file has ≥3 symbol nodes (`Active file` row: path, `Start with the file you are reading.`, `Start` → F10; refreshes when the student switches editor), or when another recent tour exists (`Recent tours`: up to 2 rows, title, `Stop {i} of {n}`, `Continue`);
+   - `Flows` when proposals exist: `Proposed by {OpenCode|Codex} from the code map.`, text action `Regenerate` (ignores cache), rows with index, title, goal, `Starts at {file}` and `Start`; the first flow's `Start` is primary only when there is no in-progress tour, otherwise all flow Starts are secondary;
+   - `Describe a goal`: single-line growing composer (`e.g. How is an expense saved?`, `Generate tour`) and note `A tour for what the flows above don’t cover.`; with no flows the Flows door disappears, the goal door follows Resume, the goal note reads `No flows were proposed — describe what you want to understand.`, and the active-file `Start` (when shown) is primary.
+   - The header model pill, `Change backend`, `Or start from` tabs, entry-point rows, learning-path cards and the `Review due` row are not rendered on Choose in V2; the state still carries `entryPoints`, `paths`, `reviewDue`, `guideModel`, `guideBackend`, and the session handlers (`choose-entry-point`, `create-path`, `open-path`, `start-path-step`, `start-review`) remain available.
 3. Clicking a flow → F2 with `goalSource: "proposal"`.
 4. Submitting free text → F2 with `goalSource: "student"`; the agent builds the tour from that goal directly (no proposal cards).
-5. Clicking a recent tour → `touring` at its saved stop (F6).
-6. No usable proposals after the repair retry → if deterministic entry-point chapters exist, `choosing` is shown with an empty flow list and the chapter cards (no error surface); otherwise error surface `The agent did not produce any valid paths.` actions `Retry`, `Describe a goal yourself` (F12).
+5. Clicking `Continue` (Resume card or a recent tour) → `touring` at its saved stop (F6).
+6. No usable proposals after the repair retry → if deterministic entry-point chapters exist, `choosing` is shown with an empty flow list (the entries are not rendered on the V2 Choose; the calm fallback falls to Resume + Describe a goal); otherwise error surface `The agent did not produce any valid paths.` actions `Retry`, `Describe a goal yourself` (F12).
 
 ## F2 — Generate the tour
 
@@ -111,7 +103,7 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 
 ## F6 — Reopen, staleness, changes
 
-1. Running `Lantern: Open guide` again focuses the existing companion; `Lantern: Open in editor tab` attaches/reveals the wide tab over the same session. If a current tour exists for the repo, it is restored at its saved stop.
+1. Running `Lantern: Open guide` again focuses the existing companion; `Lantern: Open in editor tab` attaches/reveals the wide tab over the same session. On startup (and any `check`), Lantern never opens a saved tour by itself: it loads proposals (cache or agent) and lands on `choosing`; an unfinished current tour is offered in the `Resume` card and only reopens when the student clicks `Continue`.
 2. On entering `touring`, the extension compares the tour's `graphStamp` with the current graph stamp and checks that each stored stop still resolves to a node whose `path` exists and whose `span` is within the file:
    - mismatch or missing span → non-blocking banner `The code changed after this tour was generated.` with `Regenerate tour` and `Ignore`;
    - `Regenerate tour` re-runs F2 for the same title/goal and replaces the current tour on success;
@@ -121,13 +113,13 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 ## F7 — Choose the guide backend and model
 
 1. Backend entry points:
-   - the `Change backend` button in the `choosing` header and the `Guide actions` menu in the stop plate (F1, F3) — available even when an existing tour is restored directly in `touring`;
+   - the `Guide actions` menu in the stop plate (F3) — the V2 Choose has no header controls;
    - the command **`Lantern: Select guide backend`** from the command palette;
    - the secondary `Change backend` action on the `agent-missing` error surface (Errors);
    - the setting `lantern.backend` (`opencode` default, `codex`).
    The extension shows a native Quick Pick listing the available backends (`OpenCode`, `Codex`), with the current one marked `Current`. The selection writes `lantern.backend` in the user (Global) settings; Lantern never writes workspace settings or files in the repository. If a workspace setting overrides it, a warning says `This workspace overrides lantern.backend in its settings.`
 2. Model entry points:
-   - the model indicator in the `choosing` header and the stop plate (F1, F3), plus `Change model` in the stop-plate menu — label `Guide: {Backend} · {model}` where `{model}` is `default model` or `provider · model#variant`;
+   - the stop plate (F3), plus `Change model` in the stop-plate menu — label `Guide: {Backend} · {model}` where `{model}` is `default model` or `provider · model#variant`;
    - the secondary `Change model` action on the `agent-timeout`, `agent-error` and `agent-nonjson` error surfaces (Errors);
    - the command **`Lantern: Select guide model`** from the command palette.
 3. For a backend with a model catalog (OpenCode), the extension opens a native Quick Pick: first `Use the default model` (OpenCode's configured default), then the models returned by `opencode models`, grouped by provider with a separator. The current model is marked `Current`; a current model id missing from the catalog is kept as a `Current` item. A variant is labelled `{name} ({variant})`. If `opencode models` fails or returns no models, an input box asks for a model id (`provider/model`) or an empty value for the default. The catalog is cached for 60 s.
@@ -137,7 +129,7 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 
 ## F8 — Learning path
 
-1. In `choosing`, when at least two flows are available, `Start a learning path` appears with the hint `Walk {n} flows in order, then explain them back.` (`n = min(4, flows.length)`). Existing paths are listed under `Learning paths` with title, `{completed} of {n} steps done` and `Open path`.
+1. Learning paths are not rendered on the V2 Choose (the `Start a learning path` CTA and the `paths` list stay in the state for the later V2 pass); the host handlers and the path overview below are unchanged.
 2. Creating a path orders the proposed flows by graph reachability between their start nodes (outgoing `calls`/`references` BFS, stable Kahn by proposal order; mutual pairs keep proposal order), takes 2–4 flows, and persists a `LearningPath` with title `Main flows of this repository` and goal `Walk {n} real flows in dependency order, then explain the system back in your own words.` No agent call is made.
 3. The path overview (`path` state) shows each step with status:
    - `completed` — the step's tour exists and its `TourProgress.completed` is true; action `Review`;
@@ -159,7 +151,7 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 
 1. Entry points:
    - command **`Lantern: Tour this file`** from the Command Palette or the editor/explorer context menu of a workspace file. It resolves the file's workspace folder, opens or focuses the Lantern companion and starts the tour of that file.
-   - in `choosing`, the `Active file` ticket with the active file path and primary `Start` (F1).
+   - in `choosing`, the `Active file` row inside Resume with the active file path and `Start` (primary when no tour is in progress and no flows exist) (F1).
 2. A file with fewer than 3 symbol nodes (including a file with no symbols in the graph) does not call the agent: it goes to the `file-not-tourable` error surface (Errors); the detail states how many symbols were found.
 3. Otherwise the extension enters `generating` with the file path as the subject, builds the file context (`docs/04-agent.md`), calls the agent for a tour draft and validates it with V1–V12 plus V13 (every stop must be a symbol node in that file). The resulting Tour carries `scope: { kind: "file", path }` and `goalSource: "file"` (`docs/02-model.md`); the one repair retry applies as in F2. Within the existing `why` text, the prompt also asks the guide to make each part's role/layer clear when relevant, state the data contract at that boundary (what goes in and what comes out), and explain why the part is separate from its caller or callee when an intermediate step could look redundant; this uses no new fields and no new controls.
 4. Walking, questions, ask, explain it back, resume, finish and `Start over` work as F3–F6/F9; the recent tours list shows file tours by their title. File tours never belong to a learning path. `Regenerate tour` (stale banner) and `Retry` keep the file scope; `Cancel` during generation returns to the previous surface.
@@ -168,7 +160,7 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 
 1. **Queueing:** in any flow or file tour, answering a prediction question incorrectly or skipping it records/updates a `ReviewItem` (`docs/02-model.md`) due in **1 day** at box 0, incrementing `lapses` and keeping `createdAt`; correct first-time answers are not queued. The item id is `{tourId}:{stopIndex}`; a repeat miss resets `box` to 0 and the due date to +1 day.
 2. **Schedule:** intervals are **1, 3, 7, 16, 35 days** (`box` indexes the next interval, capped at 4). On a review answer: correct → `box + 1` (cap 4) and due after that interval's days (`+3, +7, +16, +35, +35` from the answer time), `lapses` unchanged, `lastReviewedAt` set, `lastResult: "correct"`; incorrect or skipped → `box = 0`, due +1 day, `lapses + 1`, `lastResult: "incorrect" | "skipped"`. A question answered in a normal tour does not alter an existing schedule except as a miss/skip above.
-3. **Entry:** when `choosing` is shown and at least one valid item is due (`dueAt <= now`, source tour and stop with question still loadable), the row `Review due` appears with the number of due items (`{n} missed question(s) from past tours`) and a `Review due` button. It is not an action while nothing is due; no agent call is made anywhere in review.
+3. **Entry:** the `Review due` row is not rendered on the V2 Choose; `choosing.reviewDue` still carries the due count and `start-review` / `startReview()` still run the mini-tour (kept for the later V2 pass). No agent call is made anywhere in review.
 4. **Start:** `Review due` starts an in-memory `Review due` mini-tour (`goalSource: "review"`, ephemeral id `review-…`) made of up to **3** due items, sorted oldest due first with stable tie-breakers, skipping duplicate `nodeId`s. Each stop reuses the source stop's `nodeId`, `path`, `span`, `name`, `kind`, `title`, `why` and `question`; transitions after the first are `conceptual` with `jumpNote: Review from "{source tour title}"` (first `relationFromPrevious: null`). Review tours are never saved to `tours/`, never change `currentTourId` and never write `progress.json`; due items not selected remain queued. The companion stop plate shows `Review due`, `Stop {i} of {n}`, no Glossary tab, and later stops carry the `Review from "{title}"` jump note; there is no missed-answer disclosure or invented date.
 5. **Walk:** the mini-tour reuses the `touring` surface, questions, `Back`/`Next`, neighbors, ask and finish. Answers update `reviews.json` immediately; the review tour's own progress stays in memory. The finish surface shows `Tour complete`, optional `{n} stop(s)`, `Choose another flow` (primary) and `Open last file`; `Start over` and `Explain it back` are hidden and ignored by the host; `Next`/`Finish tour` complete the session. Leaving with `Choose another flow` returns to `choosing` with the due count recomputed.
 6. **Reopen / limits:** schedules persist across reloads; that due count drives the next `Review due` row. Closing the surface mid-session does not restore the ephemeral mini-tour (answered items keep their updated schedules; unanswered due items remain due). There is no review command, dedicated screen, or automatic agent call.
@@ -188,7 +180,7 @@ One shared controller per workspace folder. Running `Lantern: Open guide` again 
 3. **Name/path hints:** before token hints, path directories `app/`, `pages/`, `routes/`, `screens/` yield `UI route` (38) and basenames `ui` or `root` yield `UI entry` (28). Then tokenized name (camelCase split) + path, first match among: `Route or controller` (32; route/routes/controller/controllers/endpoint/endpoints/api), `Handler` (30; handler/handlers/webhook/webhooks/listener/listeners/lambda), `Background job` (28; worker/job/jobs/cron/task/tasks/queue/queues), `CLI or command` (28; cli/bin/command/commands/script/scripts/main), `UI entry` (26; page/pages/screen/screens/view/views/app), `Startup entry` (26; server/index/entry/bootstrap).
 4. **Graph score:** +10 when the node has no incoming `calls` edge, +5 when `exported`, plus `min(outgoing reachable calls/references nodes, 25)` with reach bounded to depth 4 and 200 nodes. Final score = source signal + path/token hint + the graph terms. Reasons: source signal reason, else path/token hint reason, else `Exported symbol with no internal callers`, `Exported symbol`, or `Symbol entry candidate`. Sorting: score desc, reach desc, path asc, id asc; default limit 8 (proposal context top 20; `choosing` cards top 4). On Trackly (M14 probe) the top chapters were `website-next/app/llms.txt/route.ts#GET` (`HTTP route`) followed by Expo Router screens under `src/app/**` (`UI route`).
 5. **Proposal anchors:** the proposal context (`docs/04-agent.md`) lists `## Entry-point chapters` with `nodeId | kind | name | path:span | reason | score` (top 20), and the proposals prompt tells the guide to anchor flows at those real nodes and prefer distinct chapters when they fit the repo (they are anchors, not a whitelist).
-6. **Choosing cards and start:** `choosing` carries `entryPoints` (`nodeId`, `name`, `path`, `span`, `reason`) and renders `Entry points` (helper `Chosen by Trail, not the agent`) with up to 4 rows. Selecting one sends `choose-entry-point { nodeId }`; the host accepts only a `nodeId` currently listed in `choosing.entryPoints`, builds a flow with id uuid v4, title `Start at {name}` (name clipped to 45 chars + `…` if longer, title ≤ 60), goal `Read the flow that starts at {name} ({reason}).` (≤ 140), `startNodeId`, `startPath`, and runs F2 as for a proposed flow (`goalSource` becomes `"proposal"` on the saved tour, as with any flow).
+6. **Choosing cards and start:** `choosing` still carries `entryPoints` (`nodeId`, `name`, `path`, `span`, `reason`), but the V2 Choose does not render `Entry points` (kept for the later V2 pass). The `choose-entry-point { nodeId }` handler is unchanged: the host accepts only a `nodeId` currently listed in `choosing.entryPoints`, builds a flow with id uuid v4, title `Start at {name}` (name clipped to 45 chars + `…` if longer, title ≤ 60), goal `Read the flow that starts at {name} ({reason}).` (≤ 140), `startNodeId`, `startPath`, and runs F2 as for a proposed flow (`goalSource` becomes `"proposal"` on the saved tour, as with any flow).
 7. **Proposal-failure fallback:** when proposal generation fails with `no-proposals` or `agent-nonjson` after its repair retry and discovery returns at least one chapter, the surface shows `choosing` with `flows: []`, the calm entry-point fallback note, entry-point rows, free-text goal, review row and recent tours still available — no error surface. Other failures (`agent-missing`, `agent-error`, `agent-timeout`, `stale`, `trail-missing`, etc.) still surface their errors.
 
 ## F13 — Concept glossary (on demand)

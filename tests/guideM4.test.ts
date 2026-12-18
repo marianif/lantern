@@ -273,6 +273,20 @@ describe("GuideSession M4 — reopen, stale, regenerate", () => {
     const freshAgent = new ScriptAgent([]);
     const fresh = makeSession(freshAgent, store);
     await fresh.guide.start();
+    const choosing = fresh.states[fresh.states.length - 1]!;
+    expect(choosing.kind).toBe("choosing");
+    if (choosing.kind === "choosing") {
+      expect(choosing.currentTour).toMatchObject({
+        id: tourId,
+        title: tourState.tour.title,
+        currentStop: 1,
+        stopCount: 3,
+        stopTitle: tourState.tour.stops[1]!.title,
+        stopSpan: tourState.tour.stops[1]!.span,
+      });
+      expect(choosing.flows.length).toBeGreaterThan(0);
+    }
+    await fresh.guide.resumeTour(tourId);
     const restored = latestTouring(fresh.states);
     expect(restored.tour.id).toBe(tourId);
     expect(restored.currentStop).toBe(1);
@@ -289,6 +303,10 @@ describe("GuideSession M4 — reopen, stale, regenerate", () => {
     const agent = new ScriptAgent([{ text: tourJson() }]);
     const fresh = makeSession(agent, store);
     await fresh.guide.start();
+    const choosing = fresh.states[fresh.states.length - 1]!;
+    expect(choosing.kind).toBe("choosing");
+    if (choosing.kind === "choosing") expect(choosing.currentTour?.id).toBe(oldTour.id);
+    await fresh.guide.resumeTour(oldTour.id);
     const stale = latestTouring(fresh.states);
     expect(stale.stale).toBe(true);
     expect(stale.tour.id).toBe(oldTour.id);
@@ -319,6 +337,8 @@ describe("GuideSession M4 — reopen, stale, regenerate", () => {
     store.setCurrentTourId(broken.id);
     const fresh = makeSession(new ScriptAgent([]), store);
     await fresh.guide.start();
+    expect(fresh.states[fresh.states.length - 1]!.kind).toBe("choosing");
+    await fresh.guide.resumeTour(broken.id);
     expect(latestTouring(fresh.states).stale).toBe(true);
   });
 });
@@ -687,6 +707,8 @@ describe("GuideSession M10 — explain it back", () => {
 
     const fresh = makeSession(new ScriptAgent([]), store);
     await fresh.guide.start();
+    expect(fresh.states[fresh.states.length - 1]!.kind).toBe("choosing");
+    await fresh.guide.resumeTour(evaluated.tour.id);
     const restored = latestTouring(fresh.states);
     expect(restored.finished).toBe(true);
     expect(restored.teachBack).toMatchObject({ response: explanation, feedback, evaluating: false });

@@ -39,7 +39,7 @@
 | 0019-onboarding-tour | pending | M21 | first-run feature tour designed with the designer (`design/onboarding/` handoff; paused until `0022` ships so the tour teaches the simplified UI; temporary files removed after verified implementation) |
 | [0020-lumen-ui-restyle.md](0020-lumen-ui-restyle.md) | verified | M18 | Lumen UI restyle: token layer (light/dark/High Contrast), component restyle, always-dark wide-tab code stage; `03-editor.md` visual rules/copy, `05-build.md` M18, README; onboarding gallery refreshed |
 | [0021-theme-native-style.md](0021-theme-native-style.md) | verified | M19 | Lumen UI geometry on VS Code theme tokens: `--l-*` roles derived from `--vscode-*`, theme-aware wide code stage, neutral badges, docs visual rules, README, onboarding gallery/brief |
-| 0022-flow-simplification | pending | M20 | simplify Choose and Touring hierarchy (one screen = one decision), startup always lands on `Choose a path` with an explicit `Continue` row; design handoff in `design/simplification/` (temporary, removed after verified implementation) |
+| [0022-flow-simplification.md](0022-flow-simplification.md) | verified | M20 | Choose a path V2 from the Open Design prototype: three doors (Resume, Flows, Describe a goal), startup always lands on Choose with an explicit Resume card; `ChoosingState.currentTour`/`repoName`; docs/flow/editor/build, README |
 
 Pending rows become files when their milestone starts. The index is the thread: status here + `Next step` in the active spec say what happens next.
 
@@ -104,6 +104,9 @@ Pending rows become files when their milestone starts. The index is the thread: 
 | `03-editor.md` Lumen UI visual rules, stop plate/tabs/composer, wide code stage | 0020, 0021 |
 | `05-build.md` M18 Lumen UI restyle | 0020 |
 | `05-build.md` M19 Lumen UI on VS Code theme tokens | 0021 |
+| `01-flow.md` F1 Choose V2, F6 startup lands on Choose + Resume, V2-hidden entry points/paths/review | 0022 |
+| `03-editor.md` choosing V2 layout, responsive choose rules, UI copy | 0022 |
+| `05-build.md` M20 Choose a path V2 | 0022 |
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.

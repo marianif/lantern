@@ -170,6 +170,20 @@ describe("GuideSession — file tour", () => {
 
     const reopened = makeSession(new ScriptAgent([]), store);
     await reopened.guide.start();
+    const choosing = reopened.states[reopened.states.length - 1]!;
+    expect(choosing.kind).toBe("choosing");
+    if (choosing.kind === "choosing") {
+      expect(choosing.currentTour).toMatchObject({
+        id: state.tour.id,
+        title: state.tour.title,
+        currentStop: 0,
+        stopCount: 3,
+        stopTitle: state.tour.stops[0]!.title,
+        stopSpan: state.tour.stops[0]!.span,
+      });
+      expect(choosing.recentTours.some((tour) => tour.id === state.tour.id)).toBe(true);
+    }
+    await reopened.guide.resumeTour(state.tour.id);
     const restored = lastTouring(reopened.states);
     expect(restored.tour.scope).toEqual({ kind: "file", path: "src/store.ts" });
     expect(restored.currentStop).toBe(0);

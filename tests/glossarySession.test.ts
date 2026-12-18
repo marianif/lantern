@@ -155,6 +155,9 @@ describe("GuideSession — concept glossary", () => {
 
     const reopened = makeSession(new ScriptAgent([]), store);
     await reopened.guide.start();
+    const choosing = lastChoosing(reopened.states);
+    expect(choosing.currentTour).toMatchObject({ id: tourId, stopCount: 3 });
+    await reopened.guide.resumeTour(tourId);
     const restored = lastTouring(reopened.states);
     expect(restored.glossary).toEqual({ terms: state.glossary?.terms, loading: false });
   });

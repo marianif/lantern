@@ -168,124 +168,156 @@ describe("StateView surfaces (from host messages)", () => {
     expect(escaped).toContain(">Change model</button>");
   });
 
-  it("renders choosing with flow cards, regenerate, free-text form and resume rows", () => {
+  const chooseFlows = [
+    { id: "f1", title: "Save an expense", goal: "From submit to the model.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
+    { id: "f2", title: "Report an expense", goal: "Format a row for display.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
+  ];
+
+  it("renders Choose V2 with Resume card, recent tours, flows and the goal composer", () => {
     const state: UiState = {
       kind: "choosing",
-      flows: [
-        { id: "f1", title: "Save an expense", goal: "From submit to the model.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
-        { id: "f2", title: "Report an expense", goal: "Format a row for display.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
+      flows: chooseFlows,
+      recentTours: [
+        { id: "t1", title: "How an expense is saved", currentStop: 1, stopCount: 4 },
+        { id: "t2", title: "Read the dashboard", currentStop: 0, stopCount: 5 },
+        { id: "t3", title: "Old tour", currentStop: 0, stopCount: 2 },
+        { id: "t4", title: "Fourth tour", currentStop: 0, stopCount: 2 },
       ],
-      recentTours: [{ id: "t1", title: "How an expense is saved", currentStop: 1, stopCount: 4 }],
+      currentTour: {
+        id: "t1",
+        title: "How an expense is saved",
+        currentStop: 1,
+        stopCount: 4,
+        stopTitle: "Save",
+        stopSpan: "L3-L4",
+      },
+      repoName: "Trackly",
+      activeFile: { path: "src/ui.ts", available: true },
       paths: [],
       guideModel: "opencode-go/deepseek-v4.1-flash",
       guideBackend: "opencode",
     };
     const html = render(state);
+    expect(html).toContain('class="lantern-state choosing-state"');
+    expect(html).toContain(">Lantern</span>");
+    expect(html).toContain("Trackly");
+    expect(html).toContain("Code map ready · 2 flows");
     expect(html).toContain("Choose a path");
-    expect(html).toContain("Guide: OpenCode · opencode-go · deepseek-v4.1-flash");
-    expect(html).toContain('aria-label="Change guide model. Current: OpenCode · opencode-go · deepseek-v4.1-flash"');
-    expect(html).toContain(">Change backend</button>");
-    expect(html).toContain(">Regenerate</button>");
-    expect(html).toContain("Save an expense");
-    expect(html).toContain("From submit to the model.");
-    expect(html).toContain("Starts at src/ui.ts");
-    expect(html).toContain("Or describe what you want to understand…");
-    expect(html).toContain('placeholder="e.g. How is an expense saved?"');
-    expect(html).toContain(">Generate tour</button>");
-    expect(html).toContain(">Recent tours</h2>");
-    expect(html).toContain("How an expense is saved");
+    expect(html).toContain(">Resume</h2>");
+    expect(html).toContain(">How an expense is saved</span>");
     expect(html).toContain("Stop 2 of 4");
-    expect(html).toContain(">Continue</button>");
-    expect((html.match(/class="flow-ledger(?: is-featured)?"/g) ?? []).length).toBe(2);
-    expect(html).toContain("Starts at src/ui.ts");
-    expect(html).not.toContain("Start here");
-  });
-
-  it("shows the calm recent-tours empty state and the default model label when there are no recent tours", () => {
-    const html = render({ kind: "choosing", flows: [], recentTours: [], paths: [], guideModel: "", guideBackend: "opencode" });
-    expect(html).toContain("Choose a path");
-    expect(html).toContain("Guide: OpenCode · default model");
-    expect(html).toContain("No recent tours yet.");
-    expect(html).not.toContain(">Continue</button>");
-  });
-
-  it("renders the sidebar companion choosing with tabs for the secondary starting points", () => {
-    const html = render(
-      {
-        kind: "choosing",
-        flows: [
-          { id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
-          { id: "f2", title: "Report an expense", goal: "Format a row.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
-        ],
-        recentTours: [],
-        paths: [],
-        activeFile: { path: "src/ui.ts", available: true },
-        guideModel: "",
-        guideBackend: "opencode",
-      },
-      "sidebar",
-    );
-    expect(html).toContain('class="lantern-state choosing-state is-sidebar"');
-    expect(html).toContain('role="tablist"');
-    expect(html).toContain("Or start from");
-    expect(html).toContain('role="tab" id="choose-tab-entry"');
+    expect(html).toContain("Save · lines 3–4");
+    expect(html).toContain('role="img" aria-label="Stop 2 of 4"');
+    expect(html).toMatch(/class="btn primary"[^>]*>Continue/);
     expect(html).toContain("Active file");
     expect(html).toContain("Start with the file you are reading.");
-    expect(html).not.toContain("choose-secondary-column");
+    expect(html).toContain('aria-label="Start a tour of the active file src/ui.ts"');
+    expect(html).toContain("Recent tours");
+    expect(html).toContain("Read the dashboard");
+    expect(html).toContain("Old tour");
+    expect(html).not.toContain("Fourth tour");
+    expect(html).not.toContain('aria-label="Continue How an expense is saved');
+    expect((html.match(/class="r-row"/g) ?? []).length).toBe(3);
+    expect(html).toContain(">Flows</h2>");
+    expect(html).toContain("Proposed by OpenCode from the code map.");
+    expect(html).toContain("Regenerate");
+    expect(html).toContain(">Save an expense</h3>");
+    expect(html).toContain("From submit to the model.");
+    expect(html).toContain("Starts at");
+    expect(html).toContain("src/ui.ts");
+    expect((html.match(/class="flow-row"/g) ?? []).length).toBe(2);
+    expect(html).toContain('aria-label="Start flow Save an expense"');
+    expect(html).not.toMatch(/class="btn sm primary"[^>]*aria-label="Start flow/);
+    expect(html).toContain('placeholder="e.g. How is an expense saved?"');
+    expect(html).toContain('aria-label="Generate tour"');
+    expect(html).toMatch(/disabled=""/);
+    expect(html).toContain("A tour for what the flows above don’t cover.");
+    expect(html.indexOf(">Resume</h2>")).toBeLessThan(html.indexOf(">Flows</h2>"));
+    expect(html.indexOf(">Flows</h2>")).toBeLessThan(html.indexOf(">Describe a goal</h2>"));
   });
 
-  it("renders the minimal choosing state with quiet empty rows and one Describe a goal heading", () => {
-    const html = render(
-      {
-        kind: "choosing",
-        flows: [{ id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" }],
-        recentTours: [],
-        paths: [],
-        guideModel: "",
-        guideBackend: "opencode",
-      },
-      "sidebar",
-    );
-    expect(html).toContain("Nothing due right now.");
-    expect(html).toContain("No entry points were found in this code map.");
-    expect(html).toContain("No saved learning paths yet.");
-    expect(html).toContain("No recent tours yet.");
-    expect((html.match(/>Describe a goal<\/h2>/g) ?? []).length).toBe(1);
-    expect(html).not.toContain("Start a learning path");
+  it("marks only the first flow Start primary when no tour is in progress", () => {
+    const html = render({
+      kind: "choosing",
+      flows: chooseFlows,
+      recentTours: [],
+      activeFile: { path: "src/ui.ts", available: true },
+      paths: [],
+      guideModel: "",
+      guideBackend: "opencode",
+    });
+    expect(html).not.toContain('class="resume-tour"');
+    expect(html).not.toContain("Recent tours");
+    expect(html).toContain(">Resume</h2>");
+    expect(html).toMatch(/class="btn sm primary"[^>]*aria-label="Start flow Save an expense"/);
+    expect(html).toMatch(/class="btn sm secondary"[^>]*aria-label="Start flow Report an expense"/);
+    expect(html).toMatch(/class="btn sm secondary"[^>]*aria-label="Start a tour of the active file src\/ui.ts"/);
   });
 
-  it("renders the entry-point fallback without flow cards and with the calm note", () => {
-    const html = render(
-      {
-        kind: "choosing",
-        flows: [],
-        recentTours: [],
-        paths: [],
-        entryPoints: [
-          { nodeId: "src/orders.controller.ts#OrdersController", name: "OrdersController", path: "src/orders.controller.ts", span: "L1-L7", reason: "HTTP route" },
-        ],
-        guideModel: "",
-        guideBackend: "opencode",
-      },
-      "sidebar",
-    );
-    expect(html).toContain("No flows were proposed for this repository. Entry points come straight from the code map.");
-    expect(html).toContain("OrdersController");
-    expect(html).toContain("src/orders.controller.ts:L1-L7");
-    expect(html).not.toContain("flow-ledger");
-    expect(html).not.toContain("Start a learning path");
-  });
-
-  it("shows the Codex backend label with its default model", () => {
+  it("renders the no-flows state with the goal after Resume and the active-file Start primary", () => {
     const html = render({
       kind: "choosing",
       flows: [],
       recentTours: [],
+      activeFile: { path: "src/ui.ts", available: true },
       paths: [],
       guideModel: "",
       guideBackend: "codex",
     });
-    expect(html).toContain("Guide: Codex · default model");
+    expect(html).toContain("Code map ready · no flows");
+    expect(html).toContain(">Resume</h2>");
+    expect(html).not.toContain(">Flows</h2>");
+    expect(html).not.toContain("Proposed by");
+    expect(html).toContain("No flows were proposed — describe what you want to understand.");
+    expect(html).toMatch(/class="btn sm primary"[^>]*aria-label="Start a tour of the active file src\/ui.ts"/);
+    expect(html.indexOf(">Resume</h2>")).toBeLessThan(html.indexOf(">Describe a goal</h2>"));
+  });
+
+  it("names the guide backend on the Flows sub-line and skips an unavailable active file", () => {
+    const html = render({
+      kind: "choosing",
+      flows: chooseFlows,
+      recentTours: [],
+      activeFile: { path: "package.json", available: false },
+      paths: [],
+      guideModel: "",
+      guideBackend: "codex",
+    });
+    expect(html).toContain("Proposed by Codex from the code map.");
+    expect(html).not.toContain(">Resume</h2>");
+    expect(html).not.toContain("Start with the file you are reading.");
+  });
+
+  it("keeps the V2 Choose free of tabs, entry points, learning paths, review due and header configuration", () => {
+    const html = render({
+      kind: "choosing",
+      flows: chooseFlows,
+      recentTours: [],
+      paths: [
+        {
+          id: "p1",
+          title: "Main flows of this repository",
+          goal: "Walk 2 real flows in dependency order.",
+          completedSteps: 1,
+          stepCount: 2,
+        },
+      ],
+      reviewDue: 2,
+      entryPoints: [
+        { nodeId: "src/ui.ts#submitExpense", name: "submitExpense", path: "src/ui.ts", span: "L3-L6", reason: "UI entry" },
+      ],
+      guideModel: "opencode-go/deepseek-v4.1-flash",
+      guideBackend: "opencode",
+    });
+    expect(html).not.toContain("Or start from");
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain("Entry points");
+    expect(html).not.toContain("submitExpense");
+    expect(html).not.toContain("Learning paths");
+    expect(html).not.toContain("Start a learning path");
+    expect(html).not.toContain("Review due");
+    expect(html).not.toContain("Change backend");
+    expect(html).not.toContain("Change guide model");
   });
 
   it("renders generating with flow title, building copy, progress bar and Cancel", () => {
@@ -480,45 +512,6 @@ describe("TouringSurface M4", () => {
 });
 
 describe("StateView M9/M10 — learning paths and teach back", () => {
-  it("offers Start a learning path when there are flows and lists saved paths", () => {
-    const createHtml = render({
-      kind: "choosing",
-      flows: [
-        { id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" },
-        { id: "f2", title: "Report an expense", goal: "Format a row.", startNodeId: "src/store.ts#reportExpense", startPath: "src/store.ts" },
-      ],
-      recentTours: [],
-      paths: [],
-      guideModel: "",
-      guideBackend: "opencode",
-    });
-    expect(createHtml).toContain(">Start a learning path</button>");
-    expect(createHtml).toContain("Walk 2 flows in order, then explain them back.");
-    expect(createHtml).not.toContain(">Learning paths</h2>");
-
-    const pathsHtml = render({
-      kind: "choosing",
-      flows: [],
-      recentTours: [],
-      paths: [
-        {
-          id: "p1",
-          title: "Main flows of this repository",
-          goal: "Walk 2 real flows in dependency order, then explain the system back in your own words.",
-          completedSteps: 1,
-          stepCount: 2,
-        },
-      ],
-      guideModel: "",
-      guideBackend: "opencode",
-    });
-    expect(pathsHtml).toContain(">Learning paths</h2>");
-    expect(pathsHtml).toContain("Main flows of this repository");
-    expect(pathsHtml).toContain("1 of 2 steps done");
-    expect(pathsHtml).toContain(">Open path</button>");
-    expect(pathsHtml).not.toContain(">Start a learning path</button>");
-  });
-
   it("renders the learning path overview with step statuses and actions", () => {
     const state: UiState = {
       kind: "path",
@@ -645,7 +638,7 @@ describe("StateView — file tour affordance", () => {
     expect(html).toContain("Active file");
     expect(html).toContain("src/store.ts");
     expect(html).toContain("Start with the file you are reading.");
-    expect(html).toContain('aria-label="Start a tour of src/store.ts"');
+    expect(html).toContain('aria-label="Start a tour of the active file src/store.ts"');
   });
 
   it("hides the active-file ticket when the active file is unavailable or absent", () => {
@@ -671,16 +664,10 @@ describe("StateView — spaced review", () => {
     guideBackend: "opencode" as const,
   };
 
-  it("renders the Review due row with pluralized missed-question copy when items are due", () => {
-    const two = render({ ...baseChoosing, reviewDue: 2 });
-    expect(two).toContain(">Review due</button>");
-    expect(two).toContain("2 missed questions from past tours");
-    const one = render({ ...baseChoosing, reviewDue: 1 });
-    expect(one).toContain("1 missed question from past tours");
-    expect(one).not.toContain("1 missed questions");
-    expect(render({ ...baseChoosing, reviewDue: 0 })).not.toContain(">Review due</button>");
-    expect(render(baseChoosing)).not.toContain(">Review due</button>");
-    expect(render(baseChoosing)).not.toContain("missed question");
+  it("does not surface Review due in the V2 Choose (the schedule stays in state)", () => {
+    const due = render({ ...baseChoosing, reviewDue: 2 });
+    expect(due).not.toContain("Review due");
+    expect(due).not.toContain("missed question");
   });
 
   it("hides Start over and Explain it back on a review finish and pluralizes one stop", () => {
@@ -710,43 +697,23 @@ describe("StateView — spaced review", () => {
 });
 
 describe("StateView — deterministic entry points", () => {
-  const base = {
-    kind: "choosing" as const,
-    flows: [],
-    recentTours: [],
-    paths: [],
-    guideModel: "",
-    guideBackend: "opencode" as const,
-  };
-
-  it("renders entry-point rows with name, reason and path span", () => {
+  it("keeps entry-point rows out of the V2 Choose while the data stays in state", () => {
     const html = render({
-      ...base,
+      kind: "choosing",
+      flows: [],
+      recentTours: [],
+      paths: [],
       entryPoints: [
         { nodeId: "src/orders.controller.ts#OrdersController", name: "OrdersController", path: "src/orders.controller.ts", span: "L1-L7", reason: "HTTP route" },
         { nodeId: "src/lambda/handler.ts#handler", name: "handler", path: "src/lambda/handler.ts", span: "L1-L3", reason: "Request handler" },
       ],
+      guideModel: "",
+      guideBackend: "opencode",
     });
-    expect(html).toContain("Entry points");
-    expect(html).toContain("Chosen by Trail, not the agent");
-    expect(html).toContain("OrdersController");
-    expect(html).toContain("HTTP route");
-    expect(html).toContain("src/orders.controller.ts:L1-L7");
-    expect(html).toContain("handler");
-    expect(html).toContain("Request handler");
-    expect(html).toContain("src/lambda/handler.ts:L1-L3");
-  });
-
-  it("shows the calm entry-point empty state when no chapter is discovered", () => {
-    const html = render({
-      ...base,
-      flows: [{ id: "f1", title: "Save an expense", goal: "From submit.", startNodeId: "src/ui.ts#submitExpense", startPath: "src/ui.ts" }],
-      activeFile: { path: "src/ui.ts", available: true },
-      entryPoints: [],
-    });
-    expect(html).toContain("No entry points were found in this code map.");
+    expect(html).not.toContain("Entry points");
     expect(html).not.toContain("OrdersController");
     expect(html).not.toContain("entry-row");
+    expect(html).toContain("No flows were proposed — describe what you want to understand.");
   });
 });
 

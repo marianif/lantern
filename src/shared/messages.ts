@@ -72,10 +72,21 @@ export interface EntryPointView {
   reason: string;
 }
 
+export interface CurrentTourSummary {
+  id: string;
+  title: string;
+  currentStop: number;
+  stopCount: number;
+  stopTitle: string;
+  stopSpan: string;
+}
+
 export interface ChoosingState {
   kind: "choosing";
   flows: FlowProposal[];
   recentTours: RecentTourSummary[];
+  currentTour?: CurrentTourSummary | null;
+  repoName?: string;
   paths: LearningPathSummary[];
   activeFile?: ActiveFileChoice | null;
   reviewDue?: number;

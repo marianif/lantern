@@ -6,6 +6,7 @@ import type {
   ActiveFileChoice,
   AskMessage,
   AskingState,
+  CurrentTourSummary,
   ErrorClass,
   EntryPointView,
   ErrorState,
@@ -278,16 +279,43 @@ export class GuideSession {
         this.finished = Boolean(progress.completed);
         this.tourStale = this.computeStale(savedTour);
         store?.setCurrentTourId(savedTour.id);
-        this.postTouring();
+      }
+      // Startup always lands on Choose a path; an interrupted tour stays reachable from Resume
+      // and only reopens when the student explicitly continues it.
+      this.setState({ kind: "proposing" });
+      if (!this.options.agent) {
+        if (savedTour) {
+          const stamp = this.safeGraphStamp();
+          const cached = stamp ? (store?.loadProposalSet(stamp)?.flows ?? []) : [];
+          this.showChoosing(cached);
+        }
         return;
       }
-      this.setState({ kind: "proposing" });
-      if (!this.options.agent) return;
       await this.loadProposals(runId, false);
     } catch (error) {
       if (runId !== this.opSeq) return;
       this.setState(this.toErrorState(error));
     }
+  }
+
+  private currentTourSummary(): CurrentTourSummary | null {
+    const store = this.options.store;
+    const id = store?.getCurrentTourId() ?? null;
+    if (!store || !id) return null;
+    const tour = store.loadTour(id);
+    if (!tour) return null;
+    const progress = this.normalizeProgress(store.loadTourProgress(id) ?? null, tour);
+    if (progress.completed) return null;
+    const stop = tour.stops[progress.currentStop];
+    if (!stop) return null;
+    return {
+      id: tour.id,
+      title: tour.title,
+      currentStop: progress.currentStop,
+      stopCount: tour.stops.length,
+      stopTitle: stop.title,
+      stopSpan: stop.span,
+    };
   }
 
   private recentTours(): RecentTourSummary[] {
@@ -348,6 +376,8 @@ export class GuideSession {
       kind: "choosing",
       flows,
       recentTours: this.recentTours(),
+      currentTour: this.currentTourSummary(),
+      repoName: this.options.root ? path.basename(this.options.root) : "",
       paths: this.recentPaths(),
       activeFile: this.activeFileContext(),
       reviewDue: this.dueReviewCandidates().length,
