@@ -64,6 +64,8 @@ export interface RepoFile {
   language: string;
 }
 
+export type WorkbenchView = 'overview' | 'component' | 'files' | 'flow' | 'stop';
+
 export type ThemePreference = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
 

@@ -1,7 +1,7 @@
 # Lantern — Product
 
 > Name: **Lantern** (repo `~/Developer/lantern`).
-> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). **V2.0 read-only local desktop workbench is built and verified** in `app/` (spec 0023, Tauri 2.13 + Monaco 0.58). V2.1 reading surfaces, V2.2 coverage/change/history/blast radius and V2.3 agentic editing remain pending rows in `specs/README.md`. The VS Code extension M0–M20 is legacy history kept in verified specs.
+> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). **V2.0 read-only local desktop workbench (spec 0023) and V2.1a reading surfaces (spec 0024) are built and verified** in `app/` (Tauri 2.13 + Monaco 0.58). V2.1b language intelligence & scoped guide, V2.2 coverage/change/history/blast radius and V2.3 agentic editing remain pending rows in `specs/README.md`. The VS Code extension M0–M20 is legacy history kept in verified specs.
 >
 > **Answers:** what the product is, the problem, for whom, what the current build does and does not do, principles, success, risks.
 > **Does not answer:** flows (`docs/01-flow.md`), data contract (`docs/02-model.md`), workbench design (`docs/03-editor.md`), agent and Trail integration (`docs/04-agent.md`), build plan (`docs/05-build.md`).
@@ -31,22 +31,25 @@ Education is an implicit and explicit capability of the product — orientation,
 
 ## What the current phase (V2 read-only workbench) does
 
-### Built and verified now (V2.0 foundation, `app/`)
+### Built and verified now (V2.0 + V2.1a, `app/`)
 
 1. **Local desktop app**, macOS-first, with its own flat Notion-style workbench (dark default + light + system theme, reduced motion). Tauri 2.13 + Rust shell, React 19 + TypeScript + Vite, Monaco 0.58. Not a VS Code plugin or fork (Electron 45 fallback not needed).
 2. **Welcome** with local recent repositories and native `Open folder…`; opening a folder enters an honest **Syncing** state (three labelled read steps, no fake wait) and then the workbench.
 3. **Territory Overview** — the home: parts derived by path grouping, resolved cross-part dependencies, entry candidates (filename rules), hotspots and unresolved-edge unknowns from the real local Trail code map, with `graph` / `derived` provenance and a selected-part inspector.
 4. **Honest freshness** — `Code map · In sync`, `Behind` (amber banner, expandable `What may be stale?`, local `Refresh code map` running `trail build`), `Unavailable` (honest empty state with `trail status → graph-missing`, `Try again`, `Open Files`; no fallback structure) and no-agent (`Local guide · off`, disabled Ask).
-5. **Files** free reading in Monaco: read-only file tree with Support de-emphasized, tabs, real content, safe file facts (language, lines, size, code-map membership) and bridge actions (`Show in System map`; `Open flow` marked V2.1).
+5. **Files** free reading in Monaco: read-only file tree with Support de-emphasized, tabs, real content, safe file facts (language, lines, size, code-map membership) and bridge actions (`Show in System map` opens Component zoom; `Open flow` traces a callable in the file).
 6. **Settings** modal: appearance (Dark/Light/System, reduce motion), reading (support folders, coverage overlay on open stored for V2.2), local guide status + CLI detection only, code-map status/refresh/refresh-on-open, local-data notice. Persists locally in app-data `state.json`.
-7. **⌘K palette** with grouped implemented destinations and clearly tagged planned ones (V2.1/V2.2) that explain their milestone instead of dead links.
-8. **Read-only and local**: the app never edits repository source, never launches an agent, has no accounts/keys/network services, and works with no agent configured.
+7. **Component zoom** — selecting a part opens a derived boundary board: `Used by` / `Inside` (top symbols by call degree with `Trace` action) / `Depends on`, boundary note when no cross-part calls resolve, files and entry candidates.
+8. **Flow** — deterministic longest resolved `calls` paths: up to four proposals from root callables plus user-traced flows from any symbol. Four linked lenses of the same steps: **Map** (grouped by part), **Sequence** (file/part lifelines and resolve-only messages), **Data flow** (recorded signatures only), **Narrative** (deterministic, anchored `derived` paragraphs; unresolved spans hide prose). No question set while O1 is open.
+9. **Stop/Proof** — real file in read-only Monaco with the step span highlighted and scrolled into view, `Stop i of n · Proof` header, `Flow` / `Previous` / `Next` / `Open file`, `←`/`→` step navigation, deterministic anchored explanation, resolved callers/callees connections, and a `What depends on this?` preview card with Blast radius marked V2.2. Stale/unreadable anchors hide prose and show an honest revalidation state.
+10. **⌘K palette** with grouped implemented destinations (Flow now live, `⌘2`) and clearly tagged planned ones (V2.2) that explain their milestone instead of dead links.
+11. **Read-only and local**: the app never edits repository source, never launches an agent, has no accounts/keys/network services, and works with no agent configured.
 
 ### Next slices in the read-only phase (pending; interactive Open Design prototype exists)
 
-- **V2.1 reading surfaces:** Component zoom, Flow with Map / Sequence / Data flow / Narrative lenses, Stop/Proof with real Monaco spans, LSP, scoped Ask and anchored narration states (loading, failed, answer).
+- **V2.1b language intelligence & scoped guide:** LSP hover/definition/diagnostics child process, terminal/PTY UI, optional local CLI narration and scoped Ask with claim anchoring and loading/failed/answer states. (V2.1a Narrative is deterministic graph-derived prose, not AI.)
 - **V2.2 derived surfaces:** Coverage overlay, territory syllabus with chapters, advisory prerequisites and stale chapters; Change entry/diff; History & why with “is this still true?” checks and no-recorded-why; Blast radius, break scenarios and leaf/uncertainty.
-- Question sets and assessment stay out while O1 is open. **No editing by the guide or the agent** in any current or planned V2.1–V2.2 read-only slice; narration, when it arrives, stays optional, local-CLI-backed and anchored.
+- Question sets and assessment stay out while O1 is open. **No editing by the guide or the agent** in any current or planned read-only slice; narration, when it arrives, stays optional, local-CLI-backed and anchored.
 
 ## Evolution (north star, not the current contract)
 

@@ -4,6 +4,7 @@ import { formatNumber } from '../model/format';
 import { PART_LAYER_ORDER, type PartNode, type TerritoryModel } from '../model/territory';
 import { buildFileGroups } from '../model/files';
 import { partIdForPath } from '../model/support';
+import { stepSpanLabel, type FlowProposal } from '../model/flow';
 import { Icon } from './Icon';
 
 export function SystemSidebar({
@@ -162,6 +163,98 @@ export function FilesSidebar({
       <div className="side-sub">Read-only · local repository</div>
       <div className="side-scroll">
         {rows.length === 0 ? <div className="side-empty">No readable text files found in this repository.</div> : rows}
+      </div>
+    </div>
+  );
+}
+
+export function FlowSidebar({
+  flows,
+  activeFlowId,
+  selectedStepIndex,
+  inStop,
+  onSelectFlow,
+  onSelectStep,
+}: {
+  flows: FlowProposal[];
+  activeFlowId: string | null;
+  selectedStepIndex: number;
+  inStop: boolean;
+  onSelectFlow: (flowId: string) => void;
+  onSelectStep: (stepIndex: number) => void;
+}) {
+  const activeFlow = flows.find((flow) => flow.id === activeFlowId) ?? flows[0] ?? null;
+  const userFlows = flows.filter((flow) => flow.source === 'user');
+  const proposals = flows.filter((flow) => flow.source === 'proposal');
+
+  const renderFlowButton = (flow: FlowProposal) => (
+    <button
+      key={flow.id}
+      type="button"
+      className={`flow-side-item ${activeFlow?.id === flow.id ? 'sel' : ''}`}
+      onClick={() => onSelectFlow(flow.id)}
+      title={flow.goal}
+    >
+      <span className="fsi-title">{flow.title}</span>
+      <span className="fsi-meta">
+        {flow.steps.length} steps · {flow.partIds.length} parts
+      </span>
+    </button>
+  );
+
+  return (
+    <div className="sidebar-inner" aria-label="Flow list">
+      <div className="side-head">
+        <span className="side-title">Flow</span>
+        <span className="side-count">{flows.length} flows</span>
+      </div>
+      <div className="side-sub">One flow · four lenses · same steps</div>
+      <div className="side-scroll">
+        {flows.length === 0 && (
+          <div className="side-empty">
+            No root callable with a resolved outgoing call exists in this code map. Open Component zoom and trace from
+            a symbol, or refresh the code map.
+          </div>
+        )}
+        {userFlows.length > 0 && (
+          <div className="side-group">
+            <div className="side-label">Traced from symbol</div>
+            {userFlows.map(renderFlowButton)}
+          </div>
+        )}
+        {proposals.length > 0 && (
+          <div className="side-group">
+            <div className="side-label">
+              Proposals <span>derived</span>
+            </div>
+            {proposals.map(renderFlowButton)}
+          </div>
+        )}
+        {activeFlow && (
+          <div className="side-group flow-steps-group">
+            <div className="side-label">
+              Steps <span>{activeFlow.steps.length}</span>
+            </div>
+            {activeFlow.steps.map((step) => (
+              <button
+                key={step.nodeId}
+                type="button"
+                className={`flow-side-step ${inStop && selectedStepIndex === step.index ? 'sel' : ''}`}
+                onClick={() => onSelectStep(step.index)}
+                title={`${step.path} ${stepSpanLabel(step)}`}
+              >
+                <span className="fss-num">{step.order < 10 ? `0${step.order}` : step.order}</span>
+                <span className="fss-main">
+                  <span className="fss-name">{step.name}</span>
+                  <span className="fss-meta">
+                    {step.fileBase} · {stepSpanLabel(step)}
+                  </span>
+                </span>
+                <Icon name="chevronRight" size={12} />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

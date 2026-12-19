@@ -32,7 +32,7 @@ export function Welcome({ recentRepos, resolvedTheme, onToggleTheme, onOpenFolde
               <Icon name="folder" size={16} />
               Open folder…
             </button>
-            <span className="w-hint">Read-only in V2.0 · never edits your files</span>
+            <span className="w-hint">Read-only · never edits your files</span>
           </div>
 
           <div className="w-label">Recent on this Mac</div>
@@ -72,7 +72,7 @@ export function Welcome({ recentRepos, resolvedTheme, onToggleTheme, onOpenFolde
         </div>
       </main>
       <footer className="layer-foot">
-        <span>Lantern V2.0 · Foundation</span>
+        <span>Lantern V2.1a · Read-only</span>
         <span className="right">No account · No cloud · Local files only</span>
       </footer>
     </div>

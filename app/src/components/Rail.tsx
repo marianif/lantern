@@ -1,7 +1,8 @@
+import type { WorkbenchView } from '../types';
 import { Icon } from './Icon';
 
 interface RailProps {
-  view: 'overview' | 'files';
+  view: WorkbenchView;
   changesCount: number;
   onOverview: () => void;
   onFiles: () => void;
@@ -12,14 +13,15 @@ interface RailProps {
 }
 
 export function Rail({ view, changesCount, onOverview, onFiles, onPalette, onChanges, onCoverage, onSettings }: RailProps) {
+  const systemActive = view !== 'files';
   return (
     <nav className="rail" aria-label="Primary">
       <button
         type="button"
-        className={`rail-btn ${view === 'overview' ? 'active' : ''}`}
+        className={`rail-btn ${systemActive ? 'active' : ''}`}
         onClick={onOverview}
         aria-label="System map"
-        aria-current={view === 'overview' ? 'page' : undefined}
+        aria-current={systemActive ? 'page' : undefined}
         title="System map"
       >
         <Icon name="map" size={18} />

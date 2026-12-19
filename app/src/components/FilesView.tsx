@@ -19,6 +19,7 @@ interface FilesViewProps {
   onCloseTab: (filePath: string) => void;
   onShowInMap: (partId: string) => void;
   onOpenSettings: () => void;
+  onOpenFlowFromFile: (filePath: string) => void;
   onPlanned: (label: string, version: string) => void;
 }
 
@@ -35,6 +36,7 @@ export function FilesView({
   onCloseTab,
   onShowInMap,
   onOpenSettings,
+  onOpenFlowFromFile,
   onPlanned,
 }: FilesViewProps) {
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
@@ -153,7 +155,7 @@ export function FilesView({
                   ? '; the code map is unavailable, so facts come from the file itself.'
                   : ' and the inspector shows whether the code map tracks it.'}
               </p>
-              <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'V2.1')}>
+              <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'V2.1b')}>
                 <Icon name="search" size={14} />
                 Search files
               </button>
@@ -171,7 +173,7 @@ export function FilesView({
         error={error}
         onShowInMap={onShowInMap}
         onOpenSettings={onOpenSettings}
-        onPlanned={onPlanned}
+        onOpenFlow={onOpenFlowFromFile}
       />
     </div>
   );

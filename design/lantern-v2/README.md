@@ -1,6 +1,6 @@
 # Lantern V2 — design reference
 
-Design was produced directly in the local Open Design project **Lantern V2** (flat Notion direction, dark default + light; no backend, static HTML mock with Story Room sample data). The prototype is design-only: no accounts, connections, or repository access. The **V2.0 foundation is implemented** in `app/` (Tauri + React/Vite + Monaco; see `specs/0023-lantern-v2-foundation.md`); the remaining prototype surfaces are the design reference for pending V2.1–V2.2 slices.
+Design was produced directly in the local Open Design project **Lantern V2** (flat Notion direction, dark default + light; no backend, static HTML mock with Story Room sample data). The prototype is design-only: no accounts, connections, or repository access. The **V2.0 foundation and V2.1a reading surfaces are implemented** in `app/` (Tauri + React/Vite + Monaco; see `specs/0023-lantern-v2-foundation.md`, `specs/0024-lantern-v2-reading-surfaces.md`): Territory, Component zoom, Flow with four lenses and Stop/Proof. The remaining prototype surfaces are the design reference for pending V2.1b–V2.2 slices.
 
 Prototype files in the Open Design project:
 

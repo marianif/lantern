@@ -1,6 +1,7 @@
 export type PaletteActionId =
   | 'goto-overview'
   | 'goto-files'
+  | 'goto-flow'
   | 'open-folder'
   | 'refresh-code-map'
   | 'toggle-theme'
@@ -22,7 +23,7 @@ export interface PaletteItem extends PaletteEntry {
 }
 
 export function plannedMessage(label: string, version: string): string {
-  return `${label} is planned for ${version} — not in the V2.0 foundation build.`;
+  return `${label} is planned for ${version} — not built yet.`;
 }
 
 export const PALETTE_ENTRIES: PaletteEntry[] = [
@@ -48,10 +49,10 @@ export const PALETTE_ENTRIES: PaletteEntry[] = [
     id: 'flow',
     group: 'Go to',
     label: 'Flow · Map, Sequence, Data flow, Narrative',
-    description: 'Trace how work travels through the system',
+    description: 'Trace a resolved call path and open any stop as proof',
     keywords: ['paths', 'flow', 'sequence', 'narrative', 'data', 'steps', 'stop', 'proof'],
-    available: false,
-    plannedVersion: 'V2.1',
+    available: true,
+    action: 'goto-flow',
   },
   {
     id: 'coverage',

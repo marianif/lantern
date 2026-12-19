@@ -115,8 +115,8 @@ export function Overview({
             <details className="banner-details">
               <summary>What may be stale?</summary>
               <p>
-                Any part, file count or dependency shown here can lag behind the working tree. V2.0 does not list
-                changed files yet; refreshing rebuilds the local code map with Trail.
+                Any part, file count or dependency shown here can lag behind the working tree. Lantern does
+                not list changed files yet; refreshing rebuilds the local code map with Trail.
               </p>
             </details>
           </div>
@@ -150,7 +150,7 @@ export function Overview({
         <div className="panel-head">
           <div>
             <h2 id="territory-map-heading">Territory map</h2>
-            <p>Parts are derived by path grouping; cross-part edges come only from resolved graph references.</p>
+            <p>Parts are derived by path grouping; cross-part edges come only from resolved graph references. Select a part to open its component zoom.</p>
           </div>
           <ProvChip type="derived" />
         </div>
@@ -178,8 +178,8 @@ export function Overview({
                       type="button"
                       className={`part-card ${selected ? 'sel' : ''} ${part.kind === 'support' ? 'support' : ''}`}
                       onClick={() => onSelectPart(part.id)}
-                      aria-pressed={selected}
-                      title={`${part.id} · ${part.fileCount} files · ${part.nodeCount} nodes`}
+                      aria-current={selected ? 'true' : undefined}
+                      title={`${part.id} · ${part.fileCount} files · ${part.nodeCount} nodes · open component zoom`}
                     >
                       <span className="part-top">
                         <span className="part-name">{part.id}</span>
@@ -273,7 +273,7 @@ export function Overview({
               ))}
             </div>
           )}
-          <p className="panel-note">Filename rules: main.py, main.tsx, App.tsx, routes.py, __main__.py. Route handlers are not enumerated in V2.0.</p>
+          <p className="panel-note">Filename rules: main.py, main.tsx, App.tsx, routes.py, __main__.py. Route handlers are not enumerated yet.</p>
         </section>
 
         <section className="panel list-panel" aria-labelledby="hotspot-heading">
@@ -348,7 +348,7 @@ export function Overview({
           </span>
           <div>
             <b>No dead-code verdict</b>
-            <p>Dynamic dispatch and unresolved imports stay unknown; V2.0 shows what the graph resolves and nothing more.</p>
+            <p>Dynamic dispatch and unresolved imports stay unknown; this snapshot shows what the graph resolves and nothing more.</p>
           </div>
         </div>
       </div>

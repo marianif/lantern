@@ -58,7 +58,7 @@ export function Syncing({ repoName, resolvedTheme, onToggleTheme }: SyncingProps
         </div>
       </main>
       <footer className="layer-foot">
-        <span>Lantern V2.0 · Foundation</span>
+        <span>Lantern V2.1a · Read-only</span>
         <span className="right">Local files only · Read-only</span>
       </footer>
     </div>

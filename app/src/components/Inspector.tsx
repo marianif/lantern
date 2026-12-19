@@ -27,7 +27,7 @@ function placeholderInspector(message: string) {
   );
 }
 
-function AskBox({ label, hint, onOpenSettings }: { label: string; hint: string; onOpenSettings: () => void }) {
+export function AskBox({ label, hint, onOpenSettings }: { label: string; hint: string; onOpenSettings: () => void }) {
   return (
     <div className="ask-box">
       <label className="ask-label" htmlFor="inspector-ask">
@@ -89,12 +89,14 @@ export function OverviewInspector({
   onOpenFile,
   onSelectPart,
   onOpenSettings,
+  onOpenFlow,
 }: {
   model: TerritoryModel | null;
   part: PartNode | null;
   onOpenFile: (filePath: string) => void;
   onSelectPart: (partId: string) => void;
   onOpenSettings: () => void;
+  onOpenFlow?: (() => void) | null;
 }) {
   if (!model) {
     return (
@@ -110,7 +112,7 @@ export function OverviewInspector({
         </div>
         <AskBox
           label="Ask about this repository"
-          hint="Local guide is off · narration arrives in V2.1 when a local agent is available."
+          hint="Local guide is off · narration arrives in V2.1b when a local agent is available."
           onOpenSettings={onOpenSettings}
         />
       </aside>
@@ -163,6 +165,25 @@ export function OverviewInspector({
           </b>
         </div>
       </div>
+
+      {onOpenFlow && (
+        <section className="insp-section">
+          <div className="insp-section-head">
+            <h3>Flow</h3>
+            <span className="minor-count">resolved calls</span>
+          </div>
+          <div className="action-stack">
+            <button type="button" className="btn secondary block" onClick={onOpenFlow}>
+              <Icon name="map" size={14} />
+              Open flow from {part.id}
+              <Icon name="arrowRight" size={13} />
+            </button>
+          </div>
+          <p className="minor-empty flow-insp-note">
+            Longest resolved call path from a root callable in this part. Trace from a symbol in Component zoom for other starts.
+          </p>
+        </section>
+      )}
 
       <section className="insp-section">
         <div className="insp-section-head">
@@ -241,7 +262,7 @@ export function OverviewInspector({
 
       <AskBox
         label="Ask about this part"
-        hint="Local guide is off · narration and scoped answers arrive in V2.1. No agent is connected."
+        hint="Local guide is off · narration and scoped answers arrive in V2.1b. No agent is connected."
         onOpenSettings={onOpenSettings}
       />
     </aside>
@@ -257,7 +278,7 @@ export function FileInspector({
   error,
   onShowInMap,
   onOpenSettings,
-  onPlanned,
+  onOpenFlow,
 }: {
   snapshot: RepoSnapshot;
   model: TerritoryModel | null;
@@ -267,7 +288,7 @@ export function FileInspector({
   error: string | null;
   onShowInMap: (partId: string) => void;
   onOpenSettings: () => void;
-  onPlanned: (label: string, version: string) => void;
+  onOpenFlow: (filePath: string) => void;
 }) {
   if (!activePath) {
     return placeholderInspector('Select a file from the tree. Lantern shows code-map facts and keeps reading read-only.');
@@ -277,6 +298,13 @@ export function FileInspector({
   const groupId = inMap?.part.id ?? partIdForPath(activePath);
   const support = isSupportPath(activePath);
   const graphState = snapshot.codeMap.status === 'unavailable' ? 'Unavailable' : inMap ? 'In map' : 'Not in map';
+  const hasCallable =
+    snapshot.codeMap.status !== 'unavailable' &&
+    Boolean(
+      snapshot.graph?.nodes.some(
+        (node) => node.path === activePath && (node.kind === 'function' || node.kind === 'method'),
+      ),
+    );
 
   let claimText: string;
   let claimSmall: string;
@@ -380,10 +408,15 @@ export function FileInspector({
             <Icon name="map" size={14} />
             Show in System map
           </button>
-          <button type="button" className="btn secondary block" onClick={() => onPlanned('Flow view', 'V2.1')}>
+          <button
+            type="button"
+            className="btn secondary block"
+            onClick={() => onOpenFlow(activePath)}
+            disabled={!hasCallable}
+            title={hasCallable ? 'Trace a resolved call path from a callable symbol in this file' : 'This file has no callable symbol in the code map.'}
+          >
             <Icon name="book" size={14} />
             Open flow
-            <span className="planned-tag">V2.1</span>
           </button>
         </div>
         {!inMap && snapshot.codeMap.status !== 'unavailable' && (
@@ -393,7 +426,7 @@ export function FileInspector({
 
       <AskBox
         label="Ask about this file"
-        hint="Local guide is off · V2.0 reads files without AI narration. No agent is connected."
+        hint="Local guide is off · reading uses deterministic graph facts only. Scoped answers arrive with V2.1b."
         onOpenSettings={onOpenSettings}
       />
     </aside>

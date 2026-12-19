@@ -12,13 +12,13 @@ export function FootBar({ snapshot, refreshing, onPlanned }: FootBarProps) {
   return (
     <footer className="footbar">
       <div className="foot-tabs">
-        <button type="button" className="foot-tab" onClick={() => onPlanned('Terminal', 'V2.1')}>
+        <button type="button" className="foot-tab" onClick={() => onPlanned('Terminal', 'V2.1b')}>
           Terminal
         </button>
-        <button type="button" className="foot-tab" onClick={() => onPlanned('Problems', 'V2.1')}>
+        <button type="button" className="foot-tab" onClick={() => onPlanned('Problems', 'V2.1b')}>
           Problems
         </button>
-        <button type="button" className="foot-tab" onClick={() => onPlanned('Output', 'V2.1')}>
+        <button type="button" className="foot-tab" onClick={() => onPlanned('Output', 'V2.1b')}>
           Output
         </button>
       </div>

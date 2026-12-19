@@ -110,38 +110,91 @@ export interface CursorPosition {
   column: number;
 }
 
+export interface MonacoAnchorRange {
+  startLine: number;
+  endLine: number;
+}
+
 export function MonacoCode({
   value,
   filePath,
   language,
   theme,
   onCursor,
+  highlight = null,
 }: {
   value: string;
   filePath: string;
   language: string;
   theme: ResolvedTheme;
   onCursor?: (position: CursorPosition) => void;
+  highlight?: MonacoAnchorRange | null;
 }) {
   const cursorDisposable = useRef<monaco.IDisposable | null>(null);
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const decorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+
+  const applyAnchor = (editor: monaco.editor.IStandaloneCodeEditor, range: MonacoAnchorRange | null) => {
+    const model = editor.getModel();
+    const collection = decorationsRef.current ?? editor.createDecorationsCollection([]);
+    decorationsRef.current = collection;
+    if (!range || !model) {
+      collection.clear();
+      return;
+    }
+    const lineCount = model.getLineCount();
+    const start = Math.max(1, Math.min(range.startLine, lineCount));
+    const end = Math.max(start, Math.min(range.endLine, lineCount));
+    const endColumn = Math.max(1, model.getLineMaxColumn(end));
+    collection.set([
+      {
+        range: new monaco.Range(start, 1, end, endColumn),
+        options: {
+          isWholeLine: true,
+          className: 'lantern-anchor-line',
+          linesDecorationsClassName: 'lantern-anchor-gutter',
+          overviewRuler: {
+            color: '#6aa6f8',
+            darkColor: '#6aa6f8',
+            position: monaco.editor.OverviewRulerLane.Full,
+          },
+        },
+      },
+    ]);
+    // Keep the caret at the start of the proof range while selecting the whole span.
+    editor.setSelection(new monaco.Selection(end, endColumn, start, 1));
+    editor.revealLineInCenterIfOutsideViewport(start, monaco.editor.ScrollType.Immediate);
+  };
 
   useEffect(() => {
     return () => {
       cursorDisposable.current?.dispose();
       cursorDisposable.current = null;
+      decorationsRef.current?.clear();
+      decorationsRef.current = null;
+      editorRef.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (editor) applyAnchor(editor, highlight);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlight?.startLine, highlight?.endLine, filePath]);
+
   const handleMount: OnMount = (editor) => {
+    editorRef.current = editor;
     cursorDisposable.current?.dispose();
     cursorDisposable.current = editor.onDidChangeCursorPosition((event) => {
       onCursor?.({ line: event.position.lineNumber, column: event.position.column });
     });
+    applyAnchor(editor, highlight);
     const position = editor.getPosition();
     if (position) onCursor?.({ line: position.lineNumber, column: position.column });
   };
 
   return (
+    <div className="monaco-host" data-anchor-range={highlight ? `${highlight.startLine}-${highlight.endLine}` : ''}>
     <Editor
       height="100%"
       width="100%"
@@ -156,7 +209,7 @@ export function MonacoCode({
         readOnly: true,
         domReadOnly: true,
         ariaLabel: 'Read-only code view',
-        readOnlyMessage: { value: 'Lantern V2.0 is read-only. Files cannot be edited.' },
+        readOnlyMessage: { value: 'Lantern is read-only in this phase. Files cannot be edited.' },
         fontFamily: '"SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
         fontSize: 12.5,
         lineHeight: 20,
@@ -185,5 +238,6 @@ export function MonacoCode({
         guides: { indentation: true, bracketPairs: false },
       }}
     />
+    </div>
   );
 }

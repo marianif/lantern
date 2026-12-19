@@ -151,8 +151,8 @@ export function SettingsModal({
                   <span className="dot gray" /> No local agent connected
                 </div>
                 <p>
-                  Local guide is off. V2.0 uses deterministic graph facts only. No accounts or provider keys live in
-                  Lantern; scoped narration arrives in V2.1.
+                  Local guide is off. V2.1a uses deterministic graph facts only. No accounts or provider keys live in
+                  Lantern; scoped narration arrives with V2.1b.
                 </p>
               </div>
               <div className="st-agent-actions">
@@ -163,7 +163,7 @@ export function SettingsModal({
                 {agents !== null && (
                   <p className="st-detect-result">
                     {agents.length > 0
-                      ? `Found on this Mac: ${agents.join(', ')}. Still not connected in V2.0.`
+                      ? `Found on this Mac: ${agents.join(', ')}. Still not connected; local guide is off.`
                       : 'No local CLI agent found on PATH.'}
                   </p>
                 )}
@@ -230,7 +230,7 @@ export function SettingsModal({
         </div>
 
         <div className="st-foot">
-          <small>Changes apply immediately · Lantern V2.0 · Read-only foundation</small>
+          <small>Changes apply immediately · Lantern V2.1a · Read-only</small>
           <div className="st-foot-actions">
             <button type="button" className="btn secondary small" onClick={onClose}>
               Cancel

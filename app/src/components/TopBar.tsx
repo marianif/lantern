@@ -1,16 +1,21 @@
-import type { RepoSnapshot, ResolvedTheme } from '../types';
+import type { RepoSnapshot, ResolvedTheme, WorkbenchView } from '../types';
+import type { FlowProposal } from '../model/flow';
 import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
 import { BrandMark, Icon } from './Icon';
 import { ThemeButton } from './common';
 
 interface TopBarProps {
   snapshot: RepoSnapshot;
-  view: 'overview' | 'files';
+  view: WorkbenchView;
   selectedPartId: string | null;
   activeFilePath: string | null;
+  activeFlow: FlowProposal | null;
+  selectedStepIndex: number;
   refreshing: boolean;
   resolvedTheme: ResolvedTheme;
   onOverview: () => void;
+  onOpenComponent: (partId: string) => void;
+  onOpenFlow: () => void;
   onPalette: () => void;
   onCoverage: () => void;
   onSettings: () => void;
@@ -22,9 +27,13 @@ export function TopBar({
   view,
   selectedPartId,
   activeFilePath,
+  activeFlow,
+  selectedStepIndex,
   refreshing,
   resolvedTheme,
   onOverview,
+  onOpenComponent,
+  onOpenFlow,
   onPalette,
   onCoverage,
   onSettings,
@@ -36,6 +45,11 @@ export function TopBar({
     status === 'unavailable'
       ? snapshot.codeMap.message ?? 'Code map unavailable'
       : `${formatNumber(snapshot.codeMap.nodes)} nodes · ${formatNumber(snapshot.codeMap.edges)} edges${snapshot.codeMap.graphStamp ? ' · ' + snapshot.codeMap.graphStamp : ''}`;
+
+  const flowPartId = activeFlow?.steps[0]?.partId ?? selectedPartId;
+  const flowStart = activeFlow?.steps[0];
+  const stopIndex = activeFlow ? Math.max(0, Math.min(selectedStepIndex, activeFlow.steps.length - 1)) : 0;
+  const stopStep = activeFlow?.steps[stopIndex];
 
   return (
     <header className="topbar">
@@ -70,26 +84,68 @@ export function TopBar({
           System
         </button>
         <span className="crumb-sep">›</span>
-        {view === 'overview' ? (
+
+        {view === 'files' ? (
           <>
-            <button type="button" className="crumb link" onClick={onOverview}>
-              {snapshot.repoName}
-            </button>
-            {selectedPartId && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{selectedPartId}</span>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <span className="crumb">Files</span>
+            <span className={activeFilePath ? 'crumb' : 'crumb current'}>Files</span>
             {activeFilePath && (
               <>
                 <span className="crumb-sep">›</span>
                 <span className="crumb current" title={activeFilePath}>
                   {activeFilePath}
+                </span>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <button type="button" className="crumb link" onClick={onOverview}>
+              {snapshot.repoName}
+            </button>
+
+            {view === 'component' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">{selectedPartId}</span>
+              </>
+            )}
+
+            {view === 'flow' && (
+              <>
+                {flowPartId && activeFlow && (
+                  <>
+                    <span className="crumb-sep">›</span>
+                    <button type="button" className="crumb link" onClick={() => onOpenComponent(flowPartId)}>
+                      {flowPartId}
+                    </button>
+                  </>
+                )}
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">{flowStart ? `Flow · ${flowStart.name}` : 'Flow'}</span>
+              </>
+            )}
+
+            {view === 'stop' && (
+              <>
+                {flowPartId && activeFlow && (
+                  <>
+                    <span className="crumb-sep">›</span>
+                    <button type="button" className="crumb link" onClick={() => onOpenComponent(flowPartId)}>
+                      {flowPartId}
+                    </button>
+                  </>
+                )}
+                {activeFlow && (
+                  <>
+                    <span className="crumb-sep">›</span>
+                    <button type="button" className="crumb link" onClick={onOpenFlow} title={activeFlow.title}>
+                      Flow · {flowStart?.name}
+                    </button>
+                  </>
+                )}
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">
+                  {stopStep ? `Stop ${stopStep.order} of ${activeFlow?.steps.length}` : 'Stop'}
                 </span>
               </>
             )}

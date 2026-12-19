@@ -16,7 +16,7 @@
 
 ## Current state (19 Dec 2026)
 
-The truth documents (`PRODUCT.md`, `docs/01-flow.md` … `docs/05-build.md`, `docs/adr/0001`) describe **Lantern V2**, the standalone local desktop IDE. Specs **0001–0022** are the verified history of the legacy VS Code extension (plus `0009`, an unfinished legacy backend row); their references to old `01-flow.md` F0–F13 / `03-editor.md` shell sections are historical and stay in those frozen specs. **V2.0 is built and verified in spec 0023** (`app/`: Tauri 2.13 + Monaco read-only workbench on Story Room). No spec is active now; V2.1 reading surfaces is the next pending row.
+The truth documents (`PRODUCT.md`, `docs/01-flow.md` … `docs/05-build.md`, `docs/adr/0001`) describe **Lantern V2**, the standalone local desktop IDE. Specs **0001–0022** are the verified history of the legacy VS Code extension (plus `0009`, an unfinished legacy backend row); their references to old `01-flow.md` F0–F13 / `03-editor.md` shell sections are historical and stay in those frozen specs. **V2.0 (spec 0023) and V2.1a reading surfaces (spec 0024) are built and verified** in `app/` (Tauri 2.13 + Monaco read-only workbench on Story Room: Territory, Component zoom, Flow with four lenses, Stop/Proof). No spec is active now; **V2.1b** language intelligence & scoped guide is the next pending row, then V2.2 and V2.3.
 
 ## Index
 
@@ -45,33 +45,39 @@ The truth documents (`PRODUCT.md`, `docs/01-flow.md` … `docs/05-build.md`, `do
 | [0021-theme-native-style.md](0021-theme-native-style.md) | verified | M19 | Lumen UI geometry on VS Code theme tokens: `--l-*` roles derived from `--vscode-*`, theme-aware wide code stage, neutral badges, docs visual rules, README, onboarding gallery/brief |
 | [0022-flow-simplification.md](0022-flow-simplification.md) | verified | M20 (legacy) | Choose a path V2 from the Open Design prototype: three doors (Resume, Flows, Describe a goal), startup always lands on Choose with an explicit Resume card; `ChoosingState.currentTour`/`repoName`; docs/flow/editor/build, README |
 | [0023-lantern-v2-foundation.md](0023-lantern-v2-foundation.md) | verified | V2.0 | `PRODUCT.md` current phase; `docs/adr/0001`; `docs/01-flow.md` §1–4.1, §4.9–4.11, frame, palette; `docs/02-model.md` §1–2 Territory/app state, §4 local storage; `docs/03-editor.md` §1–2 tokens, frame, breakpoints; `docs/04-agent.md` §1 Trail boundary, no-agent state; `docs/05-build.md` V2.0 stack/layout/milestones; `README.md` |
+| [0024-lantern-v2-reading-surfaces.md](0024-lantern-v2-reading-surfaces.md) | verified | V2.1a | Component zoom boundary board; deterministic Flow proposals + user traces; Map / Sequence / Data flow / Narrative lenses; Stop/Proof with real-file Monaco highlight, deterministic anchored explanation, connections, Blast radius preview and stale-anchor revalidation (`docs/01-flow.md` §4.2–4.4, §4.9, §4.11, §5–6; `docs/02-model.md` Flow/Stop + concrete V2.1a rules; `docs/03-editor.md` §3–4; `docs/04-agent.md` §1 agent-free boundary; `docs/05-build.md`) |
 
 V2 pending rows (written as files only when the previous spec closes):
 
 | Slice | Status | Milestone | Intent |
 |---|---|---|---|
-| V2.1 reading surfaces | pending | V2.1 | Component zoom, Flow + Map/Sequence/Data-flow/Narrative lenses, Stop/Proof in Monaco, LSP, scoped Ask, all honest states (`docs/01-flow.md` §4.2–4.5, `docs/05-build.md` V2.1) |
+| V2.1b language intelligence & scoped guide | pending | V2.1b | LSP child process (hover/definition/diagnostics), terminal/PTY UI, optional local CLI narration + scoped Ask with claim anchoring, loading/failed/answer/stale-claim states |
 | V2.2 coverage, change, history, blast radius | pending | V2.2 | Coverage overlay/syllabus/chapters/staleness, Change entry/diff, History & why, Blast radius/scenarios/leaf derived from Trail (`docs/01-flow.md` §4.5–4.8, `docs/02-model.md`, `docs/05-build.md` V2.2) |
 | V2.3 agentic editing evaluation | pending | V2.3 (evolution) | Plan → impact preview → approval → local checkpoint → diff/tests → map refresh → decision record; only after V2.0–V2.2 validate real use (`docs/04-agent.md` §3) |
 
-Pending rows become files only when their milestone starts; after V2.0 verified there is no active spec until V2.1 begins.
+Pending rows become files only when their milestone starts; after V2.1a verified there is no active spec until V2.1b begins.
 
 ## Coverage map — V2 truth
 
 | Truth | Covered by |
 |---|---|
-| `PRODUCT.md` V2 positioning, V2.0 read-only workbench, evolution, principles, success, risks | 0023 (V2.0 verified), V2.1–V2.3 pending |
+| `PRODUCT.md` V2 positioning, V2.0/V2.1a read-only workbench, evolution, principles, success, risks | 0023, 0024; V2.1b–V2.3 pending |
 | `docs/adr/0001` standalone desktop IDE, Tauri chosen / Electron fallback not needed, Monaco | 0023 |
-| `docs/01-flow.md` §1–4.1, §2–3 frame, §4.9 Files, §4.10 Settings, §4.11 palette, §5 Syncing/behind/unavailable/no local agent | 0023 |
-| `docs/01-flow.md` §4.2–4.4, §4.5–4.8, §5 stale/loading/failed/answer/stale chapter/clean tree/no recorded why, §6 future shortcuts | V2.1 / V2.2 pending |
-| `docs/02-model.md` §1 provenance/freshness, §2 Territory + app state + recent repos, §4 local storage | 0023 (V2.0 boundary; data contracts for later surfaces in V2.1/V2.2) |
-| `docs/02-model.md` Flow/stops, representations, coverage/syllabus, change, history, blast radius | V2.1 / V2.2 pending |
-| `docs/03-editor.md` §1–2 tokens, frame, breakpoints; §4 keyboard basics | 0023 |
-| `docs/03-editor.md` §3 reading/evidence scenes, §4 full copy | V2.1 / V2.2 pending |
-| `docs/04-agent.md` §1 Trail status/snapshot/read + explicit refresh, no-agent operation; read-only boundary §2 | 0023 (V2.0; narration and scoped Ask in V2.1) |
-| `docs/04-agent.md` §2 optional local guide, anchors, caching, §3 agentic editing evolution | V2.1 pending (guide), V2.3 pending (editing) |
-| `docs/05-build.md` stack, layout, V2.0 milestone, V2 verification gates | 0023 |
-| `docs/05-build.md` V2.1–V2.3 milestones | pending |
+| `docs/01-flow.md` §1–4.1, §2–3 frame, §4.10 Settings, §5 Syncing/behind/unavailable/no local agent | 0023 |
+| `docs/01-flow.md` §4.9 Files + bridge actions, §4.11 palette | 0023, 0024 |
+| `docs/01-flow.md` §4.2–4.4 Component zoom / Flow lenses / Stop-Proof, §5 stale anchor, §6 navigation + shortcuts | 0024 |
+| `docs/01-flow.md` §4.5–4.8, §5 narration loading/failed/answer/stale chapter/clean tree/no recorded why | V2.1b / V2.2 pending |
+| `docs/02-model.md` §1 provenance/freshness, §2 Territory + app state + recent repos, §4 local storage | 0023 |
+| `docs/02-model.md` Flow/Step/Stop, representations + concrete V2.1a rules, component boundary/node connections | 0024 |
+| `docs/02-model.md` coverage/syllabus, change, history, blast radius | V2.2 pending |
+| `docs/03-editor.md` §1–2 tokens, frame, breakpoints | 0023 |
+| `docs/03-editor.md` §3 V2.0–V2.1a scenes, §4 keyboard/copy | 0023, 0024 |
+| `docs/03-editor.md` §3 planned V2.1b–V2.2 scenes | V2.1b / V2.2 pending |
+| `docs/04-agent.md` §1 Trail status/snapshot/read + explicit refresh, agent-free V2.1a reading, read-only boundary | 0023, 0024 |
+| `docs/04-agent.md` §2 optional local guide, anchors, caching | V2.1b pending |
+| `docs/04-agent.md` §3 agentic editing evolution | V2.3 pending |
+| `docs/05-build.md` stack, layout, V2.0 + V2.1a milestones, verification gates | 0023, 0024 |
+| `docs/05-build.md` V2.1b–V2.3 milestones | pending |
 
 ## Coverage map — legacy extension truth (0001–0022, history)
 

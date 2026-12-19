@@ -35,10 +35,10 @@ Monaco uses a paired theme per mode (flat neutral syntax palette; line highlight
 
 - **Top bar (48 px, flat panel):** native macOS title bar/traffic lights (the Tauri window keeps standard decorations), brand mark + `Lantern`, repo pill (`storyroom` + branch), code-map status pill (`Code map · In sync` blue dot / `Behind` amber / `Unavailable` red / `Syncing` blue while refreshing), clickable breadcrumb, top actions: `Coverage` pill, `Jump to…` palette trigger `⌘K`, theme sun/moon button, Settings gear. No model/backend controls, no fake traffic lights in the web content.
 - **Rail (48 px):** System map, Files, Search (palette), `Change entry` (badge = working-tree entries from `git status --porcelain`; hidden when zero), spacer, Coverage, Settings. Active rail item uses surface-3 + blue icon; no neon bar.
-- **Sidebar (252 px; 222 / 202 / 184 px at ≤1360 / ≤1220 / ≤1120):** one panel per mode (see `docs/01-flow.md`): V2.0 ships System tree and Files tree; later slices add Changes, Flow, Syllabus, History & why, Blast radius/Scenarios. Section headers use small neutral cap labels, body rows 25–28 px, hover surface-2, selected surface-3.
-- **Stage (flex):** the object scene; padding 20–26 px (14 px at ≤1120); scrolls vertically if needed; never horizontal page scroll (code blocks own their horizontal scroll). Files uses full-height tabs + Monaco + 26 px status bar.
-- **Inspector (340 px; 304 / 288 / 264 px at ≤1360 / ≤1220 / ≤1120):** contextual Guide/Inspector panel. Eyebrow + provenance chips on top, title, mono path, claims as a neutral `surface-2` block with a full 1px neutral border and 6px radius (never a colored left border), facts grid (2 columns, 1 at ≤1120), evidence rows, scoped actions, disabled Ask shell at bottom in V2.0. No global chat.
-- **Footbar (28 px):** Terminal / Problems / Output anchors (planned V2.1 toast; hidden at ≤1120), code-map node count + status, guide status (`Local guide · off` amber dot; no agent in V2.0), `Read-only` label.
+- **Sidebar (252 px; 222 / 202 / 184 px at ≤1360 / ≤1220 / ≤1120):** one panel per mode (see `docs/01-flow.md`): V2.1a ships System tree, Files tree and **Flow** (traced flow + proposals + active steps); later slices add Changes, Syllabus, History & why, Blast radius/Scenarios. Section headers use small neutral cap labels, body rows 25–28 px, hover surface-2, selected surface-3.
+- **Stage (flex):** the object scene; padding 20–26 px (14 px at ≤1120; Stop 16/20 px); scrolls vertically if needed; never horizontal page scroll (code blocks and the sequence board own their horizontal scroll). Files uses full-height tabs + Monaco + 26 px status bar; Stop uses a compact header, optional stale banner and a full-height Monaco card with highlight and status bar.
+- **Inspector (340 px; 304 / 288 / 264 px at ≤1360 / ≤1220 / ≤1120):** contextual Guide/Inspector panel. Eyebrow + provenance chips on top, title, mono path, claims as a neutral `surface-2` block with a full 1px neutral border and 6px radius (never a colored left border), facts grid (2 columns, 1 at ≤1120), evidence rows, scoped actions, disabled Ask shell at bottom in V2.1a; Stop adds connections and the planned Blast radius preview card, Flow adds lens explanation + selected-step card. No global chat.
+- **Footbar (28 px):** Terminal / Problems / Output anchors (planned V2.1b toast; hidden at ≤1120), code-map node count + status, guide status (`Local guide · off` amber dot; no agent launched in V2.1a), `Read-only` label.
 - **Breakpoints (implemented):** primary 1440×900; verified 1280×800 and 1024×640 in dark and light. Widths compress instead of hiding panels so the Files tree and inspector stay usable at 1024: ≤1360 sidebar 222 / inspector 304; ≤1220 sidebar 202 / inspector 288, Coverage and Jump-to labels become icon-only, overview grid and info strip stack to one column, Settings body to one column; ≤1120 sidebar 190 / inspector 274, facts become one column, footbar tabs hidden; ≤1024 sidebar 184 / inspector 264, branch hidden in the repo pill. No horizontal page overflow at any verified size.
 
 ## 3. Screen inventory and layout notes
@@ -48,38 +48,35 @@ Monaco uses a paired theme per mode (flat neutral syntax palette; line highlight
 | Welcome layer (V2.0) | full-window flat layer with brand top, centered headline, `Open folder…`, local recent repos, local promise, version foot | no inspector |
 | Syncing layer (V2.0) | full-window layer, brand + repo + `Syncing…`, three read steps (Repository files / Trail code map / Territory overview), no skip | no inspector |
 | Territory Overview (V2.0) | header + graph stamp, behind banner when needed, 4 summary tiles, territory map by layer, resolved cross-part edge chips, entry candidates + hotspots panels, unknowns/languages/no-verdict strip; unavailable state with command, `Try again`, `Open Files` | selected part derived claim, facts, connections, evidence files, entry candidates, disabled Ask |
-| Files (V2.0) | tabs, Monaco read-only at real content, language + Read-only tags, status bar (cursor, lines, bytes, language) | file facts (language, lines, size, code map membership, group, access), code-map evidence, `Show in System map` (disabled when not in map), `Open flow` (V2.1), disabled Ask |
+| Files (V2.0) | tabs, Monaco read-only at real content, language + Read-only tags, status bar (cursor, lines, bytes, language) | file facts (language, lines, size, code map membership, group, access), code-map evidence, `Show in System map` (opens Component zoom; disabled when not in map), `Open flow` (traces best callable in the file; disabled when none), disabled Ask |
+| Component zoom (V2.1a) | header + 4 stats, 3-column boundary board (`Used by` · `Inside` top symbols with `Trace` · `Depends on`), boundary note, entry candidates panel; stacks to 1 column at ≤1220 | part claim, facts, `Open flow from part`, connections, evidence files, entry candidates, disabled Ask |
+| Flow (V2.1a) | header + goal, lens switcher (`Map` · `Sequence` · `Data flow` · `Narrative`), lens panel; Map groups by part, Sequence draws lifelines/messages, Data flow lists graph signatures, Narrative lists anchored paragraphs with stale hiding | flow claim/goal, lens explanation, selected-step card with `Open Stop/Proof`, disabled Ask |
+| Stop/Proof (V2.1a) | `Stop i of n · Proof` header + range chip + `Flow` / `Previous` / `Next` / `Open file`; stale banner when revalidation fails; Monaco at real file with span highlighted (blue line decoration + gutter marker + reversed selection scrolled to start); status bar | stop claim (deterministic anchored explanation), anchor chips, facts, connections (prev/next, callers, callees), `What depends on this?` preview with caller/callee counts and `Open blast radius · V2.2`, disabled Ask |
 | Settings modal (V2.0) | 880 px modal over dimmed workbench: Appearance, Reading, Local guide, Code map, Local data; Cancel / Done | — |
 | Command palette (V2.0) | 580 px dialog, filter, grouped implemented destinations + planned tagged items, ↑/↓/Enter/Esc footer | — |
 
-Planned V2.1–V2.2 surfaces (design reference in Open Design, not built yet):
+Planned V2.1b–V2.2 surfaces (design reference in Open Design, not built yet):
 
 | Screen | Stage | Inspector focus |
 |---|---|---|
-| Component zoom | three-column boundary board (Depends on · Inside · Used by), boundary foot, two note cards | anchored reading, evidence, **History & why** entry, Ask |
-| Flow · Map | flow board across boundaries + explicit view switcher + notes | flow step guide with anchored claim |
-| Flow · Sequence | lifelines + 8 messages; selected 05 in amber | message guide with evidence |
-| Flow · Data flow | 5 ordered transformation stages with field chips | stage guide |
-| Flow · Narrative | 3 anchored prose chapters | narrated/graph provenance + evidence |
-| Stop/Proof | code stage in Monaco at anchored lines; stop header + range chip; chips | anchored explanation, connections, **Blast radius** card, Ask (submits → answer) |
 | Coverage | Overview + coverage overlay banner and map tags; inspector stats/next/syllabus entry | coverage summary, next chapter |
 | Syllabus / Chapter / Stale | progress bar + 6 ordered chapter rows; concept rows + summary; stale banner + changed list + expired claims | why order / chapter rules / stale revisit |
 | Change entry / Diff | stats + ordered units + Safe to skim; diff code stage with hunk + anchored note | why this change matters / proof claims |
 | History decision / commit / empty | ADR quote + timeline; commit message + files + hunk + impact; empty evidence cards | **Still true?** checks; provenance `history` + `graph` |
 | Blast radius / Scenario / Leaf | 3-column radius board + impact cards; scenario segmented + rows + flow strip; empty rings + possible meanings | "If this signature changes" claims with uncertainty |
 
-Surface states (loading, stale, behind, unavailable, no agent, failed, answer, errors) follow `docs/01-flow.md`; every state is a real screen or panel, never a toast-only explanation.
+Surface states (loading, stale anchor, behind, unavailable, no agent, and later narration failed/answer) follow `docs/01-flow.md`; every state is a real screen or panel, never a toast-only explanation. V2.1a implements the stale-anchor state in Stop and Narrative (span parse failure, unreadable file, or span outside current lines).
 
 ## 4. Copy and accessibility
 
 - UI copy is **English**; labels in prototypes are the reference (e.g. `Open folder…`, `Choose a path` is legacy and absent, `Open change entry →`, `Revisit chapter 05 →`, `No recorded rationale here`).
 - Sample data uses Story Room (`storyroom`, Python/FastAPI + React/TS): Journey API, Journey store, Binder, Operators, `routes.py`, `store.py`, etc. Tests/scripts are Support and de-emphasized in the map/tree.
-- Keyboard: visible 2px blue focus outline (offset 2), `⌘K` toggles the palette (↑/↓/Enter inside it), `⌘1` goes to Overview, `⌘2`/`⌘3` show the planned Flow/Coverage toasts in V2.0, Escape closes the path dialog, palette or Settings; controls are real buttons/inputs.
+- Keyboard: visible 2px blue focus outline (offset 2), `⌘K` toggles the palette (↑/↓/Enter inside it), `⌘1` goes to Overview, `⌘2` opens Flow, `⌘3` shows the planned Coverage toast, `←`/`→` move steps in Stop when focus is outside inputs and Monaco, Escape closes the path dialog, palette or Settings; controls are real buttons/inputs.
 - Contrast: body/secondary text meets readable contrast in both themes; never use color alone for status (dot + label + icon/tag).
 - Icons: 1.5–1.75 stroke rounded line icons, no emoji in chrome.
 
 ## 5. Design artifacts
 
 - Open Design project `Lantern V2` (local) holds the full interactive mock: `index.html` is the integrated walkthrough; `design-system.html` is the token/component sheet; feature decks are `states.html`, `chrome.html`, `change-entry.html`, `history-why.html`, `blast-radius.html`, `multi-rep.html`, `coverage-syllabus.html`.
-- The Open Design prototype is **design only**: static HTML/CSS/JS with sample data, no accounts, no backend, no repository touches. The implemented V2.0 app lives in `app/` and follows the same tokens; its `src/styles.css` is the compiled implementation of this section.
+- The Open Design prototype is **design only**: static HTML/CSS/JS with sample data, no accounts, no backend, no repository touches. The implemented app lives in `app/` (V2.0 + V2.1a) and follows the same tokens; its `src/styles.css` is the compiled implementation of this section.
 - Claims and honest/stale notes in the mocks use neutral `surface-2` blocks with a full 1px neutral border and 6px radius (no colored left borders). The app uses the same treatment (`.claim`, `.fact`, evidence rows, settings cards); keep the rule: no accent `border-left` on rounded cards or blocks; use surface tone, spacing, a neutral full border or a full focus outline.
