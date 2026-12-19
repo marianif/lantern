@@ -64,7 +64,22 @@ export interface RepoFile {
   language: string;
 }
 
-export type WorkbenchView = 'overview' | 'component' | 'files' | 'flow' | 'stop';
+export type WorkbenchView =
+  | 'overview'
+  | 'component'
+  | 'files'
+  | 'flow'
+  | 'stop'
+  | 'coverage'
+  | 'syllabus'
+  | 'chapter'
+  | 'changes'
+  | 'change-diff'
+  | 'history'
+  | 'history-decision'
+  | 'history-commit'
+  | 'blast-radius'
+  | 'blast-scenario';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
@@ -75,6 +90,17 @@ export interface RecentRepo {
   lastOpenedAt: number;
 }
 
+
+export interface CoverageEntry {
+  repoPath: string;
+  targetId: string;
+  chapterId: string;
+  kind: string;
+  status: string;
+  visitedAt: number;
+  anchorHashes: string[];
+}
+
 export interface AppState {
   theme: ThemePreference;
   reduceMotion: boolean;
@@ -82,6 +108,7 @@ export interface AppState {
   coverageOverlayOnOpen: boolean;
   refreshOnOpen: boolean;
   recentRepos: RecentRepo[];
+  coverage: CoverageEntry[];
 }
 
 export const DEFAULT_APP_STATE: AppState = {
@@ -91,6 +118,7 @@ export const DEFAULT_APP_STATE: AppState = {
   coverageOverlayOnOpen: false,
   refreshOnOpen: false,
   recentRepos: [],
+  coverage: [],
 };
 
 export function normalizeAppState(value: unknown): AppState {
@@ -112,6 +140,19 @@ export function normalizeAppState(value: unknown): AppState {
     coverageOverlayOnOpen: raw.coverageOverlayOnOpen === true,
     refreshOnOpen: raw.refreshOnOpen === true,
     recentRepos: recent,
+    coverage: Array.isArray(raw.coverage)
+      ? raw.coverage.filter(
+          (entry): entry is CoverageEntry =>
+            !!entry &&
+            typeof entry.repoPath === 'string' &&
+            typeof entry.targetId === 'string' &&
+            typeof entry.chapterId === 'string' &&
+            typeof entry.kind === 'string' &&
+            typeof entry.status === 'string' &&
+            typeof entry.visitedAt === 'number' &&
+            Array.isArray(entry.anchorHashes),
+        )
+      : [],
   };
 }
 
@@ -152,4 +193,70 @@ export interface TerminalInfo {
   cwd: string;
   cols: number;
   rows: number;
+}
+
+export interface ChangeStats {
+  files: number;
+  added: number;
+  removed: number;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: string;
+  added: number;
+  removed: number;
+  diff: string;
+}
+
+export interface ChangeSet {
+  repoPath: string;
+  branch: string | null;
+  files: ChangedFile[];
+  stats: ChangeStats;
+  fetchedAt: number;
+}
+
+export interface DecisionRecord {
+  id: string;
+  title: string;
+  date: string | null;
+  status: string;
+  source: string;
+  sourceRef: string;
+  quote: string;
+  body: string;
+}
+
+export interface CommitSummary {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  subject: string;
+  body: string;
+  files: string[];
+}
+
+export interface HistoryData {
+  decisions: DecisionRecord[];
+  commits: CommitSummary[];
+  generatedAt: number;
+}
+
+export interface CommitFileStat {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface CommitDetail {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  subject: string;
+  body: string;
+  files: CommitFileStat[];
+  diff: string;
 }

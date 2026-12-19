@@ -13,6 +13,7 @@ export function SystemSidebar({
   status,
   selectedPartId,
   showSupport,
+  partCoverage = null,
   onSelectPart,
 }: {
   model: TerritoryModel;
@@ -20,6 +21,7 @@ export function SystemSidebar({
   status: CodeMapStatus;
   selectedPartId: string | null;
   showSupport: boolean;
+  partCoverage?: Record<string, string> | null;
   onSelectPart: (partId: string) => void;
 }) {
   const visibleCount = model.parts.filter((part) => showSupport || part.kind !== 'support').length;
@@ -55,6 +57,12 @@ export function SystemSidebar({
                 >
                   <span className={`dot ${part.kind === 'support' ? 'gray' : 'blue'}`} />
                   <span className="sp-name">{part.id}</span>
+                  {partCoverage && partCoverage[part.id] && (
+                    <span
+                      className={`cov-mini cov-${partCoverage[part.id]}`}
+                      title={`Coverage · ${partCoverage[part.id].replace('_', ' ')}`}
+                    />
+                  )}
                   <span className="sp-count">{part.fileCount}</span>
                 </button>
               ))}

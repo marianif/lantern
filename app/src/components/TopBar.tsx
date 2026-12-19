@@ -20,6 +20,16 @@ interface TopBarProps {
   onCoverage: () => void;
   onSettings: () => void;
   onToggleTheme: () => void;
+  onOpenSyllabus?: () => void;
+  onOpenChanges?: () => void;
+  onOpenHistory?: () => void;
+  onOpenBlastRadius?: () => void;
+  chapterLabel?: string | null;
+  changePath?: string | null;
+  decisionLabel?: string | null;
+  commitLabel?: string | null;
+  scenarioLabel?: string | null;
+  blastAnchorName?: string | null;
 }
 
 export function TopBar({
@@ -38,6 +48,16 @@ export function TopBar({
   onCoverage,
   onSettings,
   onToggleTheme,
+  onOpenSyllabus,
+  onOpenChanges,
+  onOpenHistory,
+  onOpenBlastRadius,
+  chapterLabel = null,
+  changePath = null,
+  decisionLabel = null,
+  commitLabel = null,
+  scenarioLabel = null,
+  blastAnchorName = null,
 }: TopBarProps) {
   const status = snapshot.codeMap.status;
   const statusText = codeMapStatusLabel(status, refreshing);
@@ -149,12 +169,96 @@ export function TopBar({
                 </span>
               </>
             )}
+
+            {view === 'coverage' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">Coverage overlay</span>
+              </>
+            )}
+
+            {view === 'syllabus' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">Territory syllabus</span>
+              </>
+            )}
+
+            {view === 'chapter' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenSyllabus}>
+                  Territory syllabus
+                </button>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">{chapterLabel ?? 'Chapter'}</span>
+              </>
+            )}
+
+            {view === 'changes' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">Change entry</span>
+              </>
+            )}
+
+            {view === 'change-diff' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenChanges}>
+                  Change entry
+                </button>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current" title={changePath ?? undefined}>{changePath ?? 'Diff proof'}</span>
+              </>
+            )}
+
+            {view === 'history' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">History &amp; why</span>
+              </>
+            )}
+
+            {(view === 'history-decision' || view === 'history-commit') && (
+              <>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenHistory}>
+                  History &amp; why
+                </button>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">{view === 'history-decision' ? decisionLabel ?? 'Decision' : commitLabel ?? 'Commit'}</span>
+              </>
+            )}
+
+            {view === 'blast-radius' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">Blast radius{blastAnchorName ? ' · ' + blastAnchorName : ''}</span>
+              </>
+            )}
+
+            {view === 'blast-scenario' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenBlastRadius}>
+                  Blast radius{blastAnchorName ? ' · ' + blastAnchorName : ''}
+                </button>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">{scenarioLabel ?? 'Scenario'}</span>
+              </>
+            )}
           </>
         )}
       </nav>
 
       <div className="top-actions">
-        <button type="button" className="pill-btn" onClick={onCoverage} title="Coverage is planned for V2.2">
+        <button
+          type="button"
+          className={`pill-btn ${view === 'coverage' || view === 'syllabus' || view === 'chapter' ? 'active' : ''}`}
+          onClick={onCoverage}
+          title="Coverage overlay · territory syllabus (⌘3)"
+        >
           <Icon name="coverage" size={14} />
           <span>Coverage</span>
         </button>

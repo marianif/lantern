@@ -1,6 +1,6 @@
 # Lantern V2 — design reference
 
-Design was produced directly in the local Open Design project **Lantern V2** (flat Notion direction, dark default + light; no backend, static HTML mock with Story Room sample data). The prototype is design-only: no accounts, connections, or repository access. The **app now implements V2.0, V2.1a and V2.1b** in `app/` (Tauri + React/Vite + Monaco; see `specs/0023`, `specs/0024`, `specs/0025`): Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP language intelligence, PTY terminal/Problems and the optional Codex read-only scoped guide. The remaining prototype surfaces are the design reference for the pending V2.2 slice.
+Design was produced directly in the local Open Design project **Lantern V2** (flat Notion direction, dark default + light; no backend, static HTML mock with Story Room sample data). The prototype is design-only: no accounts, connections, or repository access. The **app now implements V2.0–V2.2** in `app/` (Tauri + React/Vite + Monaco; see `specs/0023`, `specs/0024`, `specs/0025`, `specs/0026`): Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP language intelligence, PTY terminal/Problems, the optional Codex read-only scoped guide, Coverage overlay + territory syllabus/chapters/staleness, Change entry/diff proof, History & why and Blast radius/scenarios/leaf. The Open Design prototype remains the visual/design reference; `docs/` is implementation truth.
 
 Prototype files in the Open Design project:
 

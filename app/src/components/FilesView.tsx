@@ -162,7 +162,7 @@ export function FilesView({
                   ? '; the code map is unavailable, so facts come from the file itself.'
                   : ' and the inspector shows whether the code map tracks it.'}
               </p>
-              <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'V2.2')}>
+              <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'a later milestone')}>
                 <Icon name="search" size={14} />
                 Search files
               </button>

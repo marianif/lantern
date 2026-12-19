@@ -10,6 +10,9 @@ import {
   lspOpenFile,
   openRepo,
   pickFolder,
+  readChangeSet,
+  readCommitDetail,
+  readHistory,
   readRepoFile,
   refreshCodeMap,
   saveAppState,
@@ -18,6 +21,9 @@ import {
   DEFAULT_APP_STATE,
   normalizeAppState,
   type AppState,
+  type ChangeSet,
+  type CommitDetail,
+  type HistoryData,
   type RepoFile,
   type RepoSnapshot,
   type ResolvedTheme,
@@ -38,6 +44,24 @@ import {
   type FlowLens,
 } from './model/flow';
 import { deriveComponentBoundary, deriveNodeConnections } from './model/component';
+import {
+  buildSyllabus,
+  chapterForId,
+  deriveCoverage,
+  markChapterCovered,
+  markConceptCovered,
+  type SyllabusConcept,
+} from './model/coverage';
+import { deriveChangeEntry, parseUnifiedDiff } from './model/changes';
+import { currentCheckForCommit, reasoningCheckForDecision } from './model/history';
+import {
+  buildScenarios,
+  deriveBlastRadius,
+  deriveLeaf,
+  listLeafCandidates,
+  pickDefaultBlastAnchor,
+  type BlastScenario,
+} from './model/blast';
 import {
   buildLspMarkers,
   cleanHoverText,
@@ -67,6 +91,26 @@ import { ComponentZoom } from './components/ComponentZoom';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
 import { AskBox, OverviewInspector } from './components/Inspector';
+import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
+import {
+  ChapterInspector,
+  ChapterView,
+  CoverageInspector,
+  SyllabusInspector,
+  SyllabusSidebar,
+  SyllabusView,
+} from './components/CoverageViews';
+import {
+  CommitInspector,
+  CommitView,
+  DecisionInspector,
+  DecisionView,
+  HistoryInspector,
+  HistorySidebar,
+  HistoryView,
+  PartHistorySection,
+} from './components/HistoryViews';
+import { BlastInspector, BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/BlastViews';
 import { LspSection } from './components/LspSection';
 import { FootBar } from './components/FootBar';
 import { BottomPanel, type BottomPanelKind } from './components/BottomPanel';
@@ -123,6 +167,25 @@ export default function App() {
   const [selectedStepIndex, setSelectedStepIndex] = useState(0);
   const [stopLoad, setStopLoad] = useState<StopLoadState>(EMPTY_STOP);
   const [stopReloadTick, setStopReloadTick] = useState(0);
+
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
+  const [changeSet, setChangeSet] = useState<ChangeSet | null>(null);
+  const [changeLoading, setChangeLoading] = useState(false);
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const [selectedChangePath, setSelectedChangePath] = useState<string | null>(null);
+  const changeSeqRef = useRef(0);
+  const [history, setHistory] = useState<HistoryData | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historySeqRef = useRef(0);
+  const [selectedDecisionId, setSelectedDecisionId] = useState<string | null>(null);
+  const [selectedCommitHash, setSelectedCommitHash] = useState<string | null>(null);
+  const [commitDetail, setCommitDetail] = useState<CommitDetail | null>(null);
+  const [commitLoading, setCommitLoading] = useState(false);
+  const [commitError, setCommitError] = useState<string | null>(null);
+  const commitSeqRef = useRef(0);
+  const [blastAnchorId, setBlastAnchorId] = useState<string | null>(null);
+  const [activeScenarioId, setActiveScenarioId] = useState<BlastScenario['id']>('return_shape');
 
   const [localAgents, setLocalAgents] = useState<string[] | null>(null);
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
@@ -233,6 +296,99 @@ export default function App() {
   }, [allFlows, proposals, activeFlowId]);
   const safeStepIndex = activeFlow ? Math.max(0, Math.min(selectedStepIndex, activeFlow.steps.length - 1)) : 0;
   const activeStep = activeFlow?.steps[safeStepIndex] ?? null;
+
+  const syllabus = useMemo(
+    () =>
+      territory && snapshot?.graph
+        ? buildSyllabus(territory, snapshot.graph, snapshot.repoPath, snapshot.codeMap.graphStamp ?? '', proposals)
+        : null,
+    [territory, snapshot?.graph, snapshot?.repoPath, snapshot?.codeMap.graphStamp, proposals],
+  );
+  const coverageOverview = useMemo(
+    () => deriveCoverage(syllabus, appState.coverage),
+    [syllabus, appState.coverage],
+  );
+  const selectedChapter = useMemo(() => {
+    const item = chapterForId(coverageOverview, activeChapterId);
+    return item ?? coverageOverview.nextChapter ?? coverageOverview.chapters[0] ?? null;
+  }, [coverageOverview, activeChapterId]);
+
+  const changeEntry = useMemo(
+    () => deriveChangeEntry(changeSet, snapshot?.graph ?? null),
+    [changeSet, snapshot?.graph],
+  );
+  const changeSummary = useMemo(
+    () =>
+      changeSet
+        ? {
+            files: changeEntry.stats.files,
+            added: changeEntry.stats.added,
+            removed: changeEntry.stats.removed,
+            units: changeEntry.stats.units,
+          }
+        : null,
+    [changeSet, changeEntry],
+  );
+  const selectedChangeFile = useMemo(() => {
+    if (!selectedChangePath) return null;
+    for (const unit of changeEntry.units) {
+      const found = unit.files.find((file) => file.path === selectedChangePath);
+      if (found) return found;
+    }
+    return changeEntry.noiseFiles.find((file) => file.path === selectedChangePath) ?? null;
+  }, [selectedChangePath, changeEntry]);
+  const selectedChangeDiff = useMemo(
+    () => (selectedChangeFile ? parseUnifiedDiff(selectedChangeFile.diff, 500) : null),
+    [selectedChangeFile],
+  );
+  const selectedChangeCanOpen = Boolean(
+    selectedChangeFile && snapshot?.repoFiles.includes(selectedChangeFile.path),
+  );
+
+  const selectedDecision = useMemo(
+    () => history?.decisions.find((decision) => decision.id === selectedDecisionId) ?? null,
+    [history, selectedDecisionId],
+  );
+  const selectedDecisionCheck = useMemo(
+    () =>
+      selectedDecision
+        ? reasoningCheckForDecision(selectedDecision, snapshot?.graph ?? null, snapshot?.repoFiles ?? [])
+        : null,
+    [selectedDecision, snapshot?.graph, snapshot?.repoFiles],
+  );
+  const selectedCommit = useMemo(
+    () => history?.commits.find((commit) => commit.hash === selectedCommitHash) ?? null,
+    [history, selectedCommitHash],
+  );
+  const selectedCommitCheck = useMemo(
+    () =>
+      selectedCommit
+        ? currentCheckForCommit({ files: selectedCommit.files }, snapshot?.graph ?? null, snapshot?.repoFiles ?? [])
+        : null,
+    [selectedCommit, snapshot?.graph, snapshot?.repoFiles],
+  );
+
+  const blastRadius = useMemo(
+    () =>
+      snapshot?.graph && blastAnchorId
+        ? deriveBlastRadius(snapshot.graph, blastAnchorId, proposals, snapshot.codeMap.graphStamp ?? '')
+        : null,
+    [snapshot?.graph, blastAnchorId, proposals, snapshot?.codeMap.graphStamp],
+  );
+  const blastScenarios = useMemo(() => (blastRadius ? buildScenarios(blastRadius) : []), [blastRadius]);
+  const activeScenario = blastScenarios.find((scenario) => scenario.id === activeScenarioId) ?? blastScenarios[0] ?? null;
+  const blastLeaf = useMemo(() => (blastRadius ? deriveLeaf(blastRadius) : null), [blastRadius]);
+  const leafCandidates = useMemo(() => listLeafCandidates(snapshot?.graph ?? null, 8), [snapshot?.graph]);
+  const stopBlastTests = useMemo(() => {
+    if (!activeStep || !snapshot?.graph || !activeStep) return 0;
+    const radius = deriveBlastRadius(
+      snapshot.graph,
+      activeStep.nodeId,
+      proposals,
+      snapshot.codeMap.graphStamp ?? '',
+    );
+    return radius ? radius.tests.length : 0;
+  }, [activeStep, snapshot?.graph, proposals, snapshot?.codeMap.graphStamp]);
 
   const componentBoundary = useMemo(
     () =>
@@ -532,6 +688,59 @@ export default function App() {
     />
   ) : null;
 
+  const loadChanges = async (repoPath: string) => {
+    const seq = changeSeqRef.current + 1;
+    changeSeqRef.current = seq;
+    setChangeLoading(true);
+    setChangeError(null);
+    try {
+      const data = await readChangeSet(repoPath);
+      if (changeSeqRef.current !== seq) return;
+      setChangeSet(data);
+    } catch (error) {
+      if (changeSeqRef.current !== seq) return;
+      setChangeSet(null);
+      setChangeError(errorMessage(error));
+    } finally {
+      if (changeSeqRef.current === seq) setChangeLoading(false);
+    }
+  };
+
+  const loadHistory = async (repoPath: string) => {
+    const seq = historySeqRef.current + 1;
+    historySeqRef.current = seq;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const data = await readHistory(repoPath);
+      if (historySeqRef.current !== seq) return;
+      setHistory(data);
+    } catch (error) {
+      if (historySeqRef.current !== seq) return;
+      setHistoryError(errorMessage(error));
+    } finally {
+      if (historySeqRef.current === seq) setHistoryLoading(false);
+    }
+  };
+
+  const loadCommitDetail = async (repoPath: string, hash: string) => {
+    const seq = commitSeqRef.current + 1;
+    commitSeqRef.current = seq;
+    setCommitLoading(true);
+    setCommitError(null);
+    setCommitDetail(null);
+    try {
+      const detail = await readCommitDetail(repoPath, hash);
+      if (commitSeqRef.current !== seq) return;
+      setCommitDetail(detail);
+    } catch (error) {
+      if (commitSeqRef.current !== seq) return;
+      setCommitError(errorMessage(error));
+    } finally {
+      if (commitSeqRef.current === seq) setCommitLoading(false);
+    }
+  };
+
   /* ---------- app actions ---------- */
 
   const patchAppState = (patch: Partial<AppState>) => {
@@ -566,7 +775,7 @@ export default function App() {
       }
       setSnapshot(next);
       setSelectedPartId(choosePartAfterSnapshot(next, null));
-      setView('overview');
+      setView(appState.coverageOverlayOnOpen && next.graph ? 'coverage' : 'overview');
       setFiles(EMPTY_FILES);
       setFlowLens('map');
       setActiveFlowId(null);
@@ -575,7 +784,22 @@ export default function App() {
       setStopLoad(EMPTY_STOP);
       setStopReloadTick(0);
       setBottomPanel(null);
+      setActiveChapterId(null);
+      setChangeSet(null);
+      setChangeError(null);
+      setSelectedChangePath(null);
+      setHistory(null);
+      setHistoryError(null);
+      setSelectedDecisionId(null);
+      setSelectedCommitHash(null);
+      setCommitDetail(null);
+      setCommitError(null);
+      commitSeqRef.current += 1;
+      setBlastAnchorId(null);
+      setActiveScenarioId('return_shape');
       setPhase('workbench');
+      void loadChanges(next.repoPath);
+      void loadHistory(next.repoPath);
       setAppState((prev) => ({
         ...prev,
         recentRepos: upsertRecent(prev.recentRepos, {
@@ -791,8 +1015,128 @@ export default function App() {
 
   const showInMap = (partId: string) => openComponent(partId);
 
-  const showCoveragePlanned = () => planned('Coverage & syllabus', 'V2.2');
-  const showChangesPlanned = () => planned('Change entry', 'V2.2');
+  const openCoverage = () => {
+    setView('coverage');
+    closeOverlays();
+  };
+
+  const openSyllabus = () => {
+    setView('syllabus');
+    closeOverlays();
+  };
+
+  const openChapter = (chapterId: string) => {
+    setActiveChapterId(chapterId);
+    setView('chapter');
+    closeOverlays();
+  };
+
+  const markConcept = (chapterId: string, concept: SyllabusConcept) => {
+    if (!syllabus) return;
+    const item = chapterForId(coverageOverview, chapterId);
+    const chapter = item?.chapter ?? syllabus.chapters.find((candidate) => candidate.id === chapterId);
+    if (!chapter) return;
+    const now = Date.now();
+    setAppState((prev) => ({
+      ...prev,
+      coverage: markConceptCovered(prev.coverage, syllabus.repoPath, chapter, concept, now),
+    }));
+    showToast('Marked covered · ' + concept.title + ' (anchor hashes saved locally)');
+  };
+
+  const markChapter = (chapterId: string) => {
+    if (!syllabus) return;
+    const item = chapterForId(coverageOverview, chapterId);
+    if (!item) return;
+    const now = Date.now();
+    setAppState((prev) => ({
+      ...prev,
+      coverage: markChapterCovered(prev.coverage, syllabus.repoPath, item, now),
+    }));
+    showToast(item.status === 'stale' ? 'Chapter refreshed · stale anchors re-recorded' : 'Chapter marked covered · progress saved locally');
+  };
+
+  const goChanges = () => {
+    setView('changes');
+    setSelectedChangePath(null);
+    closeOverlays();
+  };
+
+  const openChanges = () => {
+    if (!snapshot) return;
+    goChanges();
+    void loadChanges(snapshot.repoPath);
+  };
+
+  const openChangeDiff = (filePath: string) => {
+    setSelectedChangePath(filePath);
+    setView('change-diff');
+    closeOverlays();
+  };
+
+  const goHistory = () => {
+    setView('history');
+    closeOverlays();
+  };
+
+  const openHistory = () => {
+    if (!snapshot) return;
+    goHistory();
+    void loadHistory(snapshot.repoPath);
+  };
+
+  const openDecision = (decisionId: string) => {
+    setSelectedDecisionId(decisionId);
+    setView('history-decision');
+    closeOverlays();
+    if (snapshot && !history && !historyLoading) void loadHistory(snapshot.repoPath);
+  };
+
+  const openCommit = (hash: string) => {
+    if (!snapshot) return;
+    setSelectedCommitHash(hash);
+    setView('history-commit');
+    closeOverlays();
+    void loadCommitDetail(snapshot.repoPath, hash);
+  };
+
+  const backToBlastRadius = () => {
+    setView('blast-radius');
+    closeOverlays();
+  };
+
+  const openBlastRadius = (nodeId?: string) => {
+    if (!snapshot?.graph) {
+      showToast('No readable code map to derive a blast radius from.');
+      return;
+    }
+    let target = nodeId ?? null;
+    if (!target && blastAnchorId && snapshot.graph.nodes.some((node) => node.id === blastAnchorId)) {
+      target = blastAnchorId;
+    }
+    if (!target) target = pickDefaultBlastAnchor(snapshot.graph);
+    if (!target) {
+      showToast('No resolved symbol in this code map to inspect.');
+      return;
+    }
+    setBlastAnchorId(target);
+    if (nodeId || !blastAnchorId) setActiveScenarioId('return_shape');
+    setView('blast-radius');
+    closeOverlays();
+  };
+
+  const openBlastScenario = (scenarioId: BlastScenario['id']) => {
+    setActiveScenarioId(scenarioId);
+    setView('blast-scenario');
+    closeOverlays();
+  };
+
+  const selectBlastAnchor = (nodeId: string) => {
+    setBlastAnchorId(nodeId);
+    setActiveScenarioId('return_shape');
+    setView('blast-radius');
+    closeOverlays();
+  };
 
   const togglePanel = (panel: BottomPanelKind) => {
     setBottomPanel((current) => (current === panel ? null : panel));
@@ -835,7 +1179,8 @@ export default function App() {
           openFlowDefault();
         } else if (event.key === '3') {
           event.preventDefault();
-          planned('Coverage & syllabus', 'V2.2');
+          setView('coverage');
+          closeOverlays();
         }
         return;
       }
@@ -876,6 +1221,18 @@ export default function App() {
         case 'goto-flow':
           run = openFlowDefault;
           break;
+        case 'goto-coverage':
+          run = openCoverage;
+          break;
+        case 'goto-changes':
+          run = openChanges;
+          break;
+        case 'goto-history':
+          run = openHistory;
+          break;
+        case 'goto-blast-radius':
+          run = () => openBlastRadius();
+          break;
         case 'open-folder':
           run = () => {
             void handleOpenFolder();
@@ -901,6 +1258,18 @@ export default function App() {
   });
 
   const showOverviewOpenFlow = Boolean(selectedPart && proposals.length > 0);
+
+  const partHistorySlot = selectedPart ? (
+    <PartHistorySection
+      part={selectedPart}
+      decisions={history?.decisions ?? null}
+      commits={history?.commits ?? null}
+      loading={historyLoading}
+      error={historyError}
+      onOpenHistory={openHistory}
+      onOpenDecision={openDecision}
+    />
+  ) : null;
 
   return (
     <div className="app-root">
@@ -935,9 +1304,19 @@ export default function App() {
               setSettingsOpen(false);
               setPaletteOpen(true);
             }}
-            onCoverage={showCoveragePlanned}
+            onCoverage={openCoverage}
             onSettings={() => setSettingsOpen(true)}
             onToggleTheme={toggleTheme}
+            onOpenSyllabus={openSyllabus}
+            onOpenChanges={goChanges}
+            onOpenHistory={goHistory}
+            onOpenBlastRadius={backToBlastRadius}
+            chapterLabel={selectedChapter ? String(selectedChapter.chapter.order).padStart(2, '0') + ' · ' + selectedChapter.chapter.title : null}
+            changePath={selectedChangeFile?.path ?? null}
+            decisionLabel={selectedDecision?.title ?? null}
+            commitLabel={selectedCommit?.shortHash ?? selectedCommitHash}
+            scenarioLabel={activeScenario?.title ?? null}
+            blastAnchorName={blastRadius?.anchor.name ?? null}
           />
 
           <div className="workspace">
@@ -947,8 +1326,8 @@ export default function App() {
               onOverview={gotoOverview}
               onFiles={() => setView('files')}
               onPalette={() => setPaletteOpen(true)}
-              onChanges={showChangesPlanned}
-              onCoverage={showCoveragePlanned}
+              onChanges={openChanges}
+              onCoverage={openCoverage}
               onSettings={() => setSettingsOpen(true)}
             />
 
@@ -958,6 +1337,46 @@ export default function App() {
                   repoFiles={snapshot.repoFiles}
                   activePath={files.activePath}
                   showSupport={appState.showSupportFolders}
+                  onOpenFile={openFile}
+                />
+              ) : view === 'changes' || view === 'change-diff' ? (
+                <ChangesSidebar
+                  entry={changeEntry}
+                  loading={changeLoading}
+                  error={changeError}
+                  selectedPath={selectedChangePath}
+                  inDiff={view === 'change-diff'}
+                  onOpenEntry={goChanges}
+                  onOpenDiff={openChangeDiff}
+                />
+              ) : view === 'syllabus' || view === 'chapter' ? (
+                <SyllabusSidebar
+                  overview={coverageOverview}
+                  activeChapterId={selectedChapter?.chapter.id ?? null}
+                  onOpenSyllabus={openSyllabus}
+                  onOpenChapter={openChapter}
+                />
+              ) : view === 'history' || view === 'history-decision' || view === 'history-commit' ? (
+                <HistorySidebar
+                  history={history}
+                  loading={historyLoading}
+                  error={historyError}
+                  activeDecisionId={view === 'history-decision' ? selectedDecision?.id ?? null : null}
+                  activeCommitHash={view === 'history-commit' ? selectedCommit?.hash ?? selectedCommitHash : null}
+                  onOpenHistory={goHistory}
+                  onOpenDecision={openDecision}
+                  onOpenCommit={openCommit}
+                />
+              ) : view === 'blast-radius' || view === 'blast-scenario' ? (
+                <BlastSidebar
+                  radius={blastRadius}
+                  scenarios={blastScenarios}
+                  activeScenarioId={activeScenario?.id ?? null}
+                  inScenario={view === 'blast-scenario'}
+                  leafCandidates={leafCandidates}
+                  onOpenRadius={backToBlastRadius}
+                  onOpenScenario={openBlastScenario}
+                  onSelectAnchor={selectBlastAnchor}
                   onOpenFile={openFile}
                 />
               ) : view === 'flow' || view === 'stop' ? (
@@ -976,6 +1395,7 @@ export default function App() {
                   status={snapshot.codeMap.status}
                   selectedPartId={selectedPartId}
                   showSupport={appState.showSupportFolders}
+                  partCoverage={coverageOverview.byPartId}
                   onSelectPart={openComponent}
                 />
               ) : (
@@ -1012,6 +1432,8 @@ export default function App() {
                     }}
                     onRefresh={() => void handleRefresh()}
                     onRetry={handleRetry}
+                    changeSummary={changeSummary}
+                    onOpenChanges={openChanges}
                   />
                 </main>
                 <OverviewInspector
@@ -1022,6 +1444,43 @@ export default function App() {
                   onOpenSettings={() => setSettingsOpen(true)}
                   onOpenFlow={showOverviewOpenFlow && selectedPart ? () => openFlowFromPart(selectedPart.id) : null}
                   askSlot={askSlot}
+                  historySlot={partHistorySlot}
+                />
+              </>
+            )}
+
+            {view === 'coverage' && (
+              <>
+                <main className="stage" aria-label="Territory overview with coverage overlay">
+                  <Overview
+                    snapshot={snapshot}
+                    model={territory}
+                    selectedPartId={selectedPartId}
+                    showSupport={appState.showSupportFolders}
+                    refreshing={refreshing}
+                    onSelectPart={openComponent}
+                    onOpenFiles={(filePath) => {
+                      if (filePath) {
+                        openFile(filePath);
+                      } else {
+                        closeOverlays();
+                        setView('files');
+                      }
+                    }}
+                    onRefresh={() => void handleRefresh()}
+                    onRetry={handleRetry}
+                    coverage={coverageOverview}
+                    changeSummary={changeSummary}
+                    onOpenChapter={openChapter}
+                    onOpenSyllabus={openSyllabus}
+                    onOpenChanges={openChanges}
+                  />
+                </main>
+                <CoverageInspector
+                  syllabus={syllabus}
+                  overview={coverageOverview}
+                  onOpenSyllabus={openSyllabus}
+                  onOpenChapter={openChapter}
                 />
               </>
             )}
@@ -1065,6 +1524,7 @@ export default function App() {
                   onOpenSettings={() => setSettingsOpen(true)}
                   onOpenFlow={selectedPart && proposals.length > 0 ? () => openFlowFromPart(selectedPart.id) : null}
                   askSlot={askSlot}
+                  historySlot={partHistorySlot}
                 />
               </>
             )}
@@ -1143,7 +1603,8 @@ export default function App() {
                     onSelectStep={selectStopStep}
                     onBackFlow={backToFlow}
                     onOpenSettings={() => setSettingsOpen(true)}
-                    onPlanned={planned}
+                    onOpenBlastRadius={() => openBlastRadius(activeStep.nodeId)}
+                    testsCount={stopBlastTests}
                     askSlot={askSlot}
                     lspSlot={lspSlot}
                   />
@@ -1157,6 +1618,267 @@ export default function App() {
                     askSlot={askSlot}
                   />
                 )}
+              </>
+            )}
+
+            {view === 'syllabus' && (
+              <>
+                <main className="stage" aria-label="Territory syllabus">
+                  <SyllabusView overview={coverageOverview} onOpenChapter={openChapter} />
+                </main>
+                <SyllabusInspector
+                  syllabus={syllabus}
+                  overview={coverageOverview}
+                  onOpenChapter={openChapter}
+                />
+              </>
+            )}
+
+            {view === 'chapter' && (
+              <>
+                <main className="stage" aria-label="Syllabus chapter">
+                  {selectedChapter ? (
+                    <ChapterView
+                      item={selectedChapter}
+                      overview={coverageOverview}
+                      onOpenSyllabus={openSyllabus}
+                      onOpenChapter={openChapter}
+                      onOpenAnchor={openFile}
+                      onMarkConcept={(concept) => markConcept(selectedChapter.chapter.id, concept)}
+                      onMarkChapter={() => markChapter(selectedChapter.chapter.id)}
+                    />
+                  ) : (
+                    <div className="stage-scroll">
+                      <div className="panel empty-card">
+                        <div className="empty-icon"><Icon name="book" size={22} /></div>
+                        <h2>No chapter selected</h2>
+                        <p>The territory syllabus needs a readable code map with parts. Refresh the code map or open another repository.</p>
+                        <div className="empty-actions">
+                          <button type="button" className="btn primary" onClick={openSyllabus}>Open territory syllabus</button>
+                          <button type="button" className="btn secondary" onClick={gotoOverview}>Back to Overview</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </main>
+                <ChapterInspector
+                  item={selectedChapter}
+                  overview={coverageOverview}
+                  onMarkChapter={() => {
+                    if (selectedChapter) markChapter(selectedChapter.chapter.id);
+                  }}
+                  onOpenChapter={openChapter}
+                  onOpenSyllabus={openSyllabus}
+                />
+              </>
+            )}
+
+            {view === 'changes' && (
+              <>
+                <main className="stage" aria-label="Change entry">
+                  <ChangeEntryView
+                    entry={changeEntry}
+                    changeSet={changeSet}
+                    loading={changeLoading}
+                    error={changeError}
+                    onOpenDiff={openChangeDiff}
+                    onRetry={() => void loadChanges(snapshot.repoPath)}
+                  />
+                </main>
+                <ChangeInspector
+                  mode="entry"
+                  entry={changeEntry}
+                  file={null}
+                  parsed={null}
+                  canOpenFile={false}
+                  onOpenFiles={openFile}
+                />
+              </>
+            )}
+
+            {view === 'change-diff' && (
+              <>
+                <main className="stage" aria-label="Diff proof">
+                  <ChangeDiffView
+                    file={selectedChangeFile}
+                    entry={changeEntry}
+                    parsed={selectedChangeDiff}
+                    canOpenFile={selectedChangeCanOpen}
+                    onBack={goChanges}
+                    onOpenFiles={openFile}
+                  />
+                </main>
+                <ChangeInspector
+                  mode="diff"
+                  entry={changeEntry}
+                  file={selectedChangeFile}
+                  parsed={selectedChangeDiff}
+                  canOpenFile={selectedChangeCanOpen}
+                  onOpenFiles={openFile}
+                />
+              </>
+            )}
+
+            {view === 'history' && (
+              <>
+                <main className="stage" aria-label="History and why">
+                  <HistoryView
+                    history={history}
+                    loading={historyLoading}
+                    error={historyError}
+                    graph={snapshot.graph}
+                    repoFiles={snapshot.repoFiles}
+                    onOpenDecision={openDecision}
+                    onOpenCommit={openCommit}
+                    onRetry={() => void loadHistory(snapshot.repoPath)}
+                  />
+                </main>
+                <HistoryInspector
+                  history={history}
+                  loading={historyLoading}
+                  error={historyError}
+                  graph={snapshot.graph}
+                  repoFiles={snapshot.repoFiles}
+                  onOpenDecision={openDecision}
+                  onOpenCommit={openCommit}
+                  onOpenHistory={goHistory}
+                />
+              </>
+            )}
+
+            {view === 'history-decision' && (
+              <>
+                <main className="stage" aria-label="Decision record">
+                  {selectedDecision && selectedDecisionCheck ? (
+                    <DecisionView
+                      decision={selectedDecision}
+                      history={history}
+                      check={selectedDecisionCheck}
+                      onOpenHistory={goHistory}
+                      onOpenCommit={openCommit}
+                    />
+                  ) : (
+                    <div className="stage-scroll">
+                      <div className="panel empty-card">
+                        <div className="empty-icon"><Icon name="book" size={22} /></div>
+                        <h2>Decision not available</h2>
+                        <p>This decision record is not loaded. Return to History &amp; why and choose a recorded ADR.</p>
+                        <div className="empty-actions">
+                          <button type="button" className="btn primary" onClick={goHistory}>Back to history &amp; why</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </main>
+                {selectedDecision && selectedDecisionCheck ? (
+                  <DecisionInspector
+                    decision={selectedDecision}
+                    check={selectedDecisionCheck}
+                    onOpenHistory={goHistory}
+                  />
+                ) : (
+                  <HistoryInspector
+                    history={history}
+                    loading={historyLoading}
+                    error={historyError}
+                    graph={snapshot.graph}
+                    repoFiles={snapshot.repoFiles}
+                    onOpenDecision={openDecision}
+                    onOpenCommit={openCommit}
+                    onOpenHistory={goHistory}
+                  />
+                )}
+              </>
+            )}
+
+            {view === 'history-commit' && (
+              <>
+                <main className="stage" aria-label="Commit evidence">
+                  <CommitView
+                    commit={selectedCommit}
+                    detail={commitDetail}
+                    loading={commitLoading}
+                    error={commitError}
+                    check={selectedCommitCheck}
+                    onOpenHistory={goHistory}
+                    onOpenFiles={openFile}
+                    onRetry={() => {
+                      if (selectedCommit) void loadCommitDetail(snapshot.repoPath, selectedCommit.hash);
+                    }}
+                  />
+                </main>
+                {selectedCommit ? (
+                  <CommitInspector
+                    commit={selectedCommit}
+                    check={selectedCommitCheck}
+                    loading={commitLoading}
+                    error={commitError}
+                    onOpenHistory={goHistory}
+                  />
+                ) : (
+                  <HistoryInspector
+                    history={history}
+                    loading={historyLoading}
+                    error={historyError}
+                    graph={snapshot.graph}
+                    repoFiles={snapshot.repoFiles}
+                    onOpenDecision={openDecision}
+                    onOpenCommit={openCommit}
+                    onOpenHistory={goHistory}
+                  />
+                )}
+              </>
+            )}
+
+            {view === 'blast-radius' && (
+              <>
+                <main className="stage" aria-label="Blast radius">
+                  <BlastRadiusView
+                    radius={blastRadius}
+                    leaf={blastLeaf}
+                    scenarios={blastScenarios}
+                    onOpenScenario={openBlastScenario}
+                    onOpenFile={openFile}
+                    onOpenFlow={selectFlow}
+                  />
+                </main>
+                <BlastInspector
+                  radius={blastRadius}
+                  leaf={blastLeaf}
+                  scenarios={blastScenarios}
+                  mode="radius"
+                  activeScenario={null}
+                  onOpenScenario={openBlastScenario}
+                  onBackRadius={backToBlastRadius}
+                  onOpenFile={openFile}
+                />
+              </>
+            )}
+
+            {view === 'blast-scenario' && (
+              <>
+                <main className="stage" aria-label="Break scenario">
+                  <BlastScenarioView
+                    radius={blastRadius}
+                    leaf={blastLeaf}
+                    scenarios={blastScenarios}
+                    scenario={activeScenario}
+                    onSelectScenario={setActiveScenarioId}
+                    onBackRadius={backToBlastRadius}
+                    onOpenFile={openFile}
+                    onOpenFlow={selectFlow}
+                  />
+                </main>
+                <BlastInspector
+                  radius={blastRadius}
+                  leaf={blastLeaf}
+                  scenarios={blastScenarios}
+                  mode="scenario"
+                  activeScenario={activeScenario}
+                  onOpenScenario={openBlastScenario}
+                  onBackRadius={backToBlastRadius}
+                  onOpenFile={openFile}
+                />
               </>
             )}
 

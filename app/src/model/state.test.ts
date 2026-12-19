@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RepoSnapshot } from '../types';
+import { normalizeAppState } from '../types';
 import {
   choosePartAfterSnapshot,
   filterPaletteItems,
@@ -43,6 +44,38 @@ describe('app state helpers', () => {
     expect(choosePartAfterSnapshot(snapshot, null)).toBe('apps/api');
     expect(choosePartAfterSnapshot(snapshot, 'apps/web')).toBe('apps/web');
     expect(choosePartAfterSnapshot(snapshot, 'gone')).toBe('apps/api');
+  });
+
+  it('normalizes older app state without coverage and keeps valid entries', () => {
+    const legacy = normalizeAppState({ theme: 'light', recentRepos: [] });
+    expect(legacy.theme).toBe('light');
+    expect(legacy.coverage).toEqual([]);
+    const withCoverage = normalizeAppState({
+      theme: 'dark',
+      coverage: [
+        {
+          repoPath: '/repo',
+          targetId: 'orient:territory',
+          chapterId: 'chapter:orientation',
+          kind: 'concept',
+          status: 'covered',
+          visitedAt: 123,
+          anchorHashes: ['abc'],
+        },
+        { repoPath: '/repo', targetId: 'broken' },
+      ],
+    });
+    expect(withCoverage.coverage).toHaveLength(1);
+    expect(withCoverage.coverage[0].anchorHashes).toEqual(['abc']);
+  });
+
+  it('exposes the V2.2 destinations as available palette items', () => {
+    for (const id of ['coverage', 'changes', 'history', 'blast-radius']) {
+      const entry = PALETTE_ENTRIES.find((item) => item.id === id);
+      expect(entry?.available).toBe(true);
+    }
+    expect(filterPaletteItems(PALETTE_ENTRIES, 'syllabus').map((item) => item.id)).toContain('coverage');
+    expect(filterPaletteItems(PALETTE_ENTRIES, 'adr').map((item) => item.id)).toContain('history');
   });
 
   it('filters palette items by tokens across label and keywords', () => {

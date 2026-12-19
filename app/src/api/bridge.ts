@@ -148,3 +148,15 @@ export async function terminalResize(cols: number, rows: number): Promise<void> 
 export async function terminalStop(): Promise<void> {
   await call('terminal_stop');
 }
+
+export async function readChangeSet(path: string): Promise<import('../types').ChangeSet> {
+  return call('read_change_set', { path });
+}
+
+export async function readHistory(path: string): Promise<import('../types').HistoryData> {
+  return call('read_history', { path });
+}
+
+export async function readCommitDetail(path: string, hash: string): Promise<import('../types').CommitDetail> {
+  return call('read_commit_detail', { path, hash });
+}

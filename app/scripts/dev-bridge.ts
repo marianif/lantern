@@ -713,6 +713,226 @@ async function guideAskDev(rawRepo: string, rawPrompt: string): Promise<string> 
   }
 }
 
+/* ---------- VCS: change set, history and commit detail (dev bridge mirror) ---------- */
+
+const VCS_MAX_CHANGE_FILES = 200;
+const VCS_MAX_HISTORY_COMMITS = 20;
+const VCS_MAX_DIFF_CHARS = 180000;
+const VCS_MAX_FULL_DIFF_CHARS = 120000;
+
+function truncateChars(input: string, max: number): string {
+  if (input.length <= max) return input;
+  return input.slice(0, max) + '…';
+}
+
+function runGitRaw(root: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
+      resolve({
+        code: error ? 1 : 0,
+        stdout: String(stdout ?? ''),
+        stderr: String(stderr ?? '') || (error ? error.message : ''),
+      });
+    });
+  });
+}
+
+function countPatchLines(diff: string): [number, number] {
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('+')) added += 1;
+    else if (line.startsWith('-')) removed += 1;
+  }
+  return [added, removed];
+}
+
+function normalizeChangeStatus(raw: string): string {
+  const x = raw[0] ?? ' ';
+  const y = raw[1] ?? ' ';
+  if (x === '?' && y === '?') return 'untracked';
+  if (x === 'A' || y === 'A') return 'added';
+  if (x === 'D' || y === 'D') return 'deleted';
+  if (x === 'R' || y === 'R') return 'renamed';
+  if (x === 'C' || y === 'C') return 'copied';
+  return 'modified';
+}
+
+async function readChangeSetDev(rawRepo: string) {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const inside = await runGitRaw(root, ['rev-parse', '--is-inside-work-tree']);
+  if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
+    throw new Error('Not a git working tree. Change entry needs local git history.');
+  }
+  let branch: string | null = null;
+  const branchRes = await runGitRaw(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (branchRes.code === 0) {
+    const name = branchRes.stdout.trim();
+    if (name && name !== 'HEAD') branch = name;
+  }
+  const status = await runGitRaw(root, ['status', '--porcelain=v1', '-uall']);
+  if (status.code !== 0) throw new Error(status.stderr.trim() || 'git status failed');
+  const files: Array<{ path: string; status: string; added: number; removed: number; diff: string }> = [];
+  for (const line of status.stdout.split('\n')) {
+    if (files.length >= VCS_MAX_CHANGE_FILES || line.length < 4) continue;
+    const normalized = normalizeChangeStatus(line.slice(0, 2));
+    let rawPath = line.slice(3).trim();
+    if (rawPath.includes(' -> ')) rawPath = rawPath.split(' -> ').pop()!.trim();
+    const filePath = rawPath.replace(/^"|"$/g, '');
+    if (!filePath || filePath.includes('..')) continue;
+    let diff = '';
+    if (normalized === 'untracked') {
+      const res = await runGitRaw(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', path.join(root, filePath)]);
+      diff = res.stdout;
+    } else {
+      const res = await runGitRaw(root, ['diff', '--no-color', 'HEAD', '--', filePath]);
+      diff = res.stdout;
+      if (!diff.trim()) {
+        const cached = await runGitRaw(root, ['diff', '--no-color', '--cached', '--', filePath]);
+        diff = cached.stdout;
+      }
+    }
+    const [added, removed] = countPatchLines(diff);
+    files.push({ path: filePath, status: normalized, added, removed, diff: truncateChars(diff, VCS_MAX_DIFF_CHARS) });
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    repoPath: root,
+    branch,
+    files,
+    stats: {
+      files: files.length,
+      added: files.reduce((sum, file) => sum + file.added, 0),
+      removed: files.reduce((sum, file) => sum + file.removed, 0),
+    },
+    fetchedAt: Date.now(),
+  };
+}
+
+function stripMd(input: string): string {
+  return input
+    .replace(/\*\*/g, '')
+    .replace(/__/g, '')
+    .replace(/`/g, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n')
+    .trim();
+}
+
+function firstDate(text: string): string | null {
+  const match = /(?:19|20)\d{2}-\d{2}-\d{2}/.exec(text);
+  return match ? match[0] : null;
+}
+
+async function readHistoryDev(rawRepo: string) {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const decisions: Array<Record<string, unknown>> = [];
+  const adrDir = path.join(root, 'docs', 'adr');
+  let names: string[] = [];
+  try {
+    names = (await fs.readdir(adrDir)).filter((name) => name.endsWith('.md')).sort();
+  } catch {
+    names = [];
+  }
+  for (const name of names) {
+    try {
+      const text = await fs.readFile(path.join(adrDir, name), 'utf8');
+      const titleMatch = /^#\s+(.+)$/m.exec(text);
+      const title = titleMatch ? titleMatch[1].trim() : name;
+      const statusLine = text.split('\n').find((line) => line.toLowerCase().includes('status:'));
+      const status = statusLine ? stripMd(statusLine.includes(':') ? statusLine.slice(statusLine.indexOf(':') + 1) : statusLine) : 'recorded';
+      const date = firstDate(text.split('\n').slice(0, 20).join('\n'));
+      const lines = text.split('\n');
+      let inDecision = false;
+      const decisionLines: string[] = [];
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('## ')) {
+          if (inDecision) break;
+          inDecision = trimmed.toLowerCase() === '## decision' || trimmed.toLowerCase() === '## decision record';
+          continue;
+        }
+        if (inDecision) decisionLines.push(line);
+      }
+      const quoteSource = decisionLines.length
+        ? decisionLines.join('\n')
+        : lines.filter((line) => !line.trimStart().startsWith('#') && !line.includes('Status:') && !line.includes('Date:')).slice(0, 14).join('\n');
+      const stem = name.replace(/\.md$/, '');
+      decisions.push({
+        id: 'adr:' + stem,
+        title,
+        date,
+        status: truncateChars(status, 140),
+        source: 'adr',
+        sourceRef: 'docs/adr/' + name,
+        quote: truncateChars(stripMd(quoteSource), 760),
+        body: truncateChars(text, 4200),
+      });
+    } catch {
+      // Skip unreadable ADR docs.
+    }
+  }
+  const commits: Array<Record<string, unknown>> = [];
+  const log = await runGitRaw(root, [
+    'log',
+    '-n' + String(VCS_MAX_HISTORY_COMMITS),
+    '--name-only',
+    '--pretty=format:%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f',
+  ]);
+  if (log.code === 0) {
+    for (const record of log.stdout.split('\x1e')) {
+      const cleaned = record.replace(/^[\r\n]+/, '');
+      if (!cleaned.trim()) continue;
+      const parts = cleaned.split('\x1f');
+      if (parts.length < 7) continue;
+      const files = [...new Set(parts[6].split('\n').map((line) => line.trim()).filter(Boolean))].sort();
+      commits.push({
+        hash: parts[0].trim(),
+        shortHash: parts[1].trim(),
+        author: parts[2].trim(),
+        date: parts[3].trim(),
+        subject: parts[4].trim(),
+        body: parts[5].trim(),
+        files,
+      });
+    }
+  }
+  return { decisions, commits, generatedAt: Date.now() };
+}
+
+async function readCommitDetailDev(rawRepo: string, rawHash: string) {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const hash = String(rawHash ?? '').trim();
+  if (!/^[0-9a-fA-F]{7,40}$/.test(hash)) throw new Error('Invalid commit hash.');
+  const metaRes = await runGitRaw(root, ['show', '-s', '--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b', hash]);
+  if (metaRes.code !== 0) throw new Error(metaRes.stderr.trim() || 'Commit metadata could not be read.');
+  const parts = metaRes.stdout.split('\x1f');
+  if (parts.length < 6) throw new Error('Commit metadata could not be read.');
+  const numstat = await runGitRaw(root, ['show', '--numstat', '--format=', hash]);
+  const files = numstat.stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const cols = line.split('\t');
+      if (cols.length < 3) return null;
+      return { path: cols.slice(2).join('\t'), added: Number.parseInt(cols[0], 10) || 0, removed: Number.parseInt(cols[1], 10) || 0 };
+    })
+    .filter((item): item is { path: string; added: number; removed: number } => Boolean(item));
+  const diff = await runGitRaw(root, ['show', '--format=', '--no-color', '--unified=3', hash]);
+  return {
+    hash: parts[0].trim(),
+    shortHash: parts[1].trim(),
+    author: parts[2].trim(),
+    date: parts[3].trim(),
+    subject: parts[4].trim(),
+    body: parts[5].trim(),
+    files,
+    diff: truncateChars(diff.stdout, VCS_MAX_FULL_DIFF_CHARS),
+  };
+}
+
 function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -766,6 +986,12 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return lspShutdownDev();
         case 'guide_ask':
           return guideAskDev(String(body.repoPath ?? ''), String(body.prompt ?? ''));
+        case 'read_change_set':
+          return readChangeSetDev(String(body.path ?? ''));
+        case 'read_history':
+          return readHistoryDev(String(body.path ?? ''));
+        case 'read_commit_detail':
+          return readCommitDetailDev(String(body.path ?? ''), String(body.hash ?? ''));
         case 'terminal_start':
         case 'terminal_write':
         case 'terminal_resize':

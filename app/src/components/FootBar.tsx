@@ -36,7 +36,7 @@ export function FootBar({ snapshot, refreshing, panel, guideReady, problemsCount
           Problems
           {problemsCount > 0 && <span className="foot-tab-count">{problemsCount}</span>}
         </button>
-        <button type="button" className="foot-tab" onClick={() => onPlanned('Output', 'V2.2')} title="Output channel · planned V2.2">
+        <button type="button" className="foot-tab" onClick={() => onPlanned('Output', 'a later milestone')} title="Output channel · not built yet">
           Output
         </button>
       </div>

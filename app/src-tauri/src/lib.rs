@@ -9,6 +9,7 @@ use tauri::Manager;
 mod guide;
 mod lsp;
 mod terminal;
+mod vcs;
 
 const MAX_READ_BYTES: u64 = 1_000_000;
 const MAX_REPO_FILES: usize = 5000;
@@ -23,6 +24,18 @@ struct RecentRepo {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
+struct CoverageEntry {
+    repo_path: String,
+    target_id: String,
+    chapter_id: String,
+    kind: String,
+    status: String,
+    visited_at: u64,
+    anchor_hashes: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 struct AppState {
     theme: String,
     reduce_motion: bool,
@@ -30,6 +43,8 @@ struct AppState {
     coverage_overlay_on_open: bool,
     refresh_on_open: bool,
     recent_repos: Vec<RecentRepo>,
+    #[serde(default)]
+    coverage: Vec<CoverageEntry>,
 }
 
 impl Default for AppState {
@@ -41,6 +56,7 @@ impl Default for AppState {
             coverage_overlay_on_open: false,
             refresh_on_open: false,
             recent_repos: Vec::new(),
+            coverage: Vec::new(),
         }
     }
 }
@@ -80,7 +96,7 @@ struct RepoFile {
     language: String,
 }
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
@@ -534,7 +550,10 @@ pub fn run() {
             terminal::terminal_write,
             terminal::terminal_resize,
             terminal::terminal_stop,
-            guide::guide_ask
+            guide::guide_ask,
+            vcs::read_change_set,
+            vcs::read_history,
+            vcs::read_commit_detail
         ])
         .on_page_load(|_webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)

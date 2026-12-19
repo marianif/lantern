@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { RepoSnapshot } from '../types';
 import { baseName, formatNumber } from '../model/format';
+import { statusLabel, type CoverageOverview } from '../model/coverage';
 import {
   PART_LAYER_ORDER,
   relationSummary,
@@ -20,6 +21,11 @@ interface OverviewProps {
   onOpenFiles: (filePath?: string) => void;
   onRefresh: () => void;
   onRetry: () => void;
+  coverage?: CoverageOverview | null;
+  changeSummary?: { files: number; added: number; removed: number; units: number } | null;
+  onOpenChapter?: (chapterId: string) => void;
+  onOpenSyllabus?: () => void;
+  onOpenChanges?: () => void;
 }
 
 function layerNote(part: PartNode): string {
@@ -39,6 +45,11 @@ export function Overview({
   onOpenFiles,
   onRefresh,
   onRetry,
+  coverage = null,
+  changeSummary = null,
+  onOpenChapter,
+  onOpenSyllabus,
+  onOpenChanges,
 }: OverviewProps) {
   if (!model) {
     return (
@@ -115,16 +126,88 @@ export function Overview({
             <details className="banner-details">
               <summary>What may be stale?</summary>
               <p>
-                Any part, file count or dependency shown here can lag behind the working tree. Lantern does
-                not list changed files yet; refreshing rebuilds the local code map with Trail.
+                Any part, file count or dependency shown here can lag behind the working tree. Open Change entry to
+                read the actual working-tree files and diffs read-only, or refresh to rebuild the local code map with Trail.
               </p>
             </details>
           </div>
-          <button type="button" className="btn small secondary" onClick={onRefresh} disabled={refreshing}>
-            <Icon name="refresh" size={13} />
-            {refreshing ? 'Refreshing…' : 'Refresh code map'}
-          </button>
+          <div className="banner-actions">
+            {onOpenChanges && (
+              <button type="button" className="btn small secondary" onClick={onOpenChanges}>
+                <Icon name="changes" size={13} /> Open change entry
+              </button>
+            )}
+            <button type="button" className="btn small secondary" onClick={onRefresh} disabled={refreshing}>
+              <Icon name="refresh" size={13} />
+              {refreshing ? 'Refreshing…' : 'Refresh code map'}
+            </button>
+          </div>
         </div>
+      )}
+
+      {coverage && onOpenSyllabus && (
+        <section className="panel coverage-overlay-banner" aria-label="Coverage overlay">
+          <div className="cov-overlay-main">
+            <div className="eyebrow"><span className="dot blue" /> Coverage overlay · Local progress</div>
+            <b>
+              {coverage.coveredConcepts} of {coverage.totalConcepts} concepts covered
+              {coverage.staleChapters > 0 ? ' · ' + coverage.staleChapters + ' stale' : ''}
+            </b>
+            <p>
+              {coverage.nextChapter
+                ? (coverage.nextChapter.status === 'stale' ? 'Needs revalidation: ' : coverage.nextChapter.status === 'in_progress' ? 'Continue: ' : 'Next: ') + 'chapter ' + String(coverage.nextChapter.chapter.order).padStart(2, '0') + ' — ' + coverage.nextChapter.chapter.title
+                : 'All chapters are covered and their anchors are fresh. Revisit any chapter from the syllabus.'}
+            </p>
+          </div>
+          <div className="cov-overlay-stats">
+            <div><b>{coverage.coveredChapters}</b><span>chapters covered</span></div>
+            <div><b>{coverage.staleChapters}</b><span>stale</span></div>
+            <div><b>{coverage.inProgressChapters}</b><span>in progress</span></div>
+            <div><b>{coverage.notStartedChapters}</b><span>to go</span></div>
+          </div>
+          <div className="cov-overlay-actions">
+            {coverage.nextChapter && onOpenChapter && (
+              <button type="button" className="btn primary small" onClick={() => onOpenChapter(coverage.nextChapter!.chapter.id)}>
+                <Icon name="book" size={13} /> {coverage.nextChapter.status === 'stale' ? 'Revisit chapter' : coverage.nextChapter.status === 'in_progress' ? 'Continue chapter' : 'Open chapter'} {String(coverage.nextChapter.chapter.order).padStart(2, '0')}
+              </button>
+            )}
+            <button type="button" className="btn secondary small" onClick={onOpenSyllabus}>
+              Open territory syllabus <Icon name="arrowRight" size={12} />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {changeSummary && onOpenChanges && (
+        <section className={`panel change-callout ${changeSummary.files === 0 ? 'clean' : ''}`} aria-label="Working tree changes">
+          <div className="change-callout-main">
+            <div className="eyebrow"><span className={`dot ${changeSummary.files > 0 ? 'amber' : 'gray'}`} /> Change entry · Working tree</div>
+            {changeSummary.files > 0 ? (
+              <>
+                <b>
+                  {changeSummary.files} changed {changeSummary.files === 1 ? 'file' : 'files'}{' '}
+                  {changeSummary.units > 0
+                    ? 'across ' + changeSummary.units + ' derived ' + (changeSummary.units === 1 ? 'unit' : 'units')
+                    : 'outside derived code units'}
+                </b>
+                <p>
+                  +{changeSummary.added} −{changeSummary.removed} diff lines in the working tree.{' '}
+                  {changeSummary.units > 0
+                    ? 'Read them grouped by system understanding, with real unified diff proof.'
+                    : 'All of them are in Safe to skim (outside the code map, support files or generated output). Read the real diff proof, no unit is invented.'}
+                </p>
+              </>
+            ) : (
+              <>
+                <b>Working tree is clean</b>
+                <p>No uncommitted or untracked files are present. Change entry opens a calm empty state rather than inventing units.</p>
+              </>
+            )}
+          </div>
+          <button type="button" className={`btn small ${changeSummary.files > 0 ? 'primary' : 'secondary'}`} onClick={onOpenChanges}>
+            <Icon name="changes" size={13} /> Open change entry <Icon name="arrowRight" size={12} />
+          </button>
+        </section>
       )}
 
       <div className="stat-row" aria-label="Territory summary">
@@ -172,11 +255,12 @@ export function Overview({
                   const outTotal = part.dependsOn.reduce((sum, link) => sum + link.total, 0);
                   const inTotal = part.usedBy.reduce((sum, link) => sum + link.total, 0);
                   const selected = selectedPartId === part.id;
+                  const covStatus = coverage?.byPartId[part.id] ?? null;
                   return (
                     <button
                       key={part.id}
                       type="button"
-                      className={`part-card ${selected ? 'sel' : ''} ${part.kind === 'support' ? 'support' : ''}`}
+                      className={`part-card ${selected ? 'sel' : ''} ${part.kind === 'support' ? 'support' : ''} ${covStatus ? 'cov-' + covStatus : ''}`}
                       onClick={() => onSelectPart(part.id)}
                       aria-current={selected ? 'true' : undefined}
                       title={`${part.id} · ${part.fileCount} files · ${part.nodeCount} nodes · open component zoom`}
@@ -185,6 +269,11 @@ export function Overview({
                         <span className="part-name">{part.id}</span>
                         <span className="part-kind">{layerNote(part)}</span>
                       </span>
+                      {covStatus && (
+                        <span className={`part-cov-tag cov-${covStatus}`}>
+                          <i /> {statusLabel(covStatus)}
+                        </span>
+                      )}
                       <span className="part-counts">
                         <span>
                           <b>{formatNumber(part.fileCount)}</b> files

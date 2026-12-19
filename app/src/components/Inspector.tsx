@@ -226,6 +226,7 @@ export function OverviewInspector({
   onOpenSettings,
   onOpenFlow,
   askSlot,
+  historySlot,
 }: {
   model: TerritoryModel | null;
   part: PartNode | null;
@@ -234,6 +235,7 @@ export function OverviewInspector({
   onOpenSettings: () => void;
   onOpenFlow?: (() => void) | null;
   askSlot?: ReactNode;
+  historySlot?: ReactNode;
 }) {
   if (!model) {
     return (
@@ -323,6 +325,8 @@ export function OverviewInspector({
           </p>
         </section>
       )}
+
+      {historySlot}
 
       <section className="insp-section">
         <div className="insp-section-head">

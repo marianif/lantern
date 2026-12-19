@@ -16,7 +16,7 @@
 
 ## Current state (19 Dec 2026)
 
-The truth documents (`PRODUCT.md`, `docs/01-flow.md` … `docs/05-build.md`, `docs/adr/0001`) describe **Lantern V2**, the standalone local desktop IDE. Specs **0001–0022** are the verified history of the legacy VS Code extension (plus `0009`, an unfinished legacy backend row); their references to old `01-flow.md` F0–F13 / `03-editor.md` shell sections are historical and stay in those frozen specs. **V2.0 (spec 0023), V2.1a reading surfaces (spec 0024) and V2.1b language intelligence, terminal & scoped guide (spec 0025) are built and verified** in `app/` (Tauri 2.13 + Monaco read-only workbench on Story Room: Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP diagnostics/hover/definition, PTY terminal/Problems panel, Codex CLI read-only scoped guide). No spec is active now; **V2.2** coverage/change/history/blast radius is the next pending row, then V2.3.
+The truth documents (`PRODUCT.md`, `docs/01-flow.md` … `docs/05-build.md`, `docs/adr/0001`) describe **Lantern V2**, the standalone local desktop IDE. Specs **0001–0022** are the verified history of the legacy VS Code extension (plus `0009`, an unfinished legacy backend row); their references to old `01-flow.md` F0–F13 / `03-editor.md` shell sections are historical and stay in those frozen specs. **V2.0 (spec 0023), V2.1a reading surfaces (spec 0024), V2.1b language intelligence, terminal & scoped guide (spec 0025) and V2.2 coverage, change, history & blast radius (spec 0026) are built and verified** in `app/` (Tauri 2.13 + Monaco read-only workbench on Story Room: Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP diagnostics/hover/definition, PTY terminal/Problems panel, Codex CLI read-only scoped guide, Coverage overlay + territory syllabus/chapters/staleness, Change entry/diff proof, History & why, Blast radius/scenarios/leaf). No spec is active now; the read-only phase V2.0–V2.2 is complete and **V2.3** agentic editing evaluation is the next pending row.
 
 ## Index
 
@@ -47,39 +47,39 @@ The truth documents (`PRODUCT.md`, `docs/01-flow.md` … `docs/05-build.md`, `do
 | [0023-lantern-v2-foundation.md](0023-lantern-v2-foundation.md) | verified | V2.0 | `PRODUCT.md` current phase; `docs/adr/0001`; `docs/01-flow.md` §1–4.1, §4.9–4.11, frame, palette; `docs/02-model.md` §1–2 Territory/app state, §4 local storage; `docs/03-editor.md` §1–2 tokens, frame, breakpoints; `docs/04-agent.md` §1 Trail boundary, no-agent state; `docs/05-build.md` V2.0 stack/layout/milestones; `README.md` |
 | [0024-lantern-v2-reading-surfaces.md](0024-lantern-v2-reading-surfaces.md) | verified | V2.1a | Component zoom boundary board; deterministic Flow proposals + user traces; Map / Sequence / Data flow / Narrative lenses; Stop/Proof with real-file Monaco highlight, deterministic anchored explanation, connections, Blast radius preview and stale-anchor revalidation (`docs/01-flow.md` §4.2–4.4, §4.9, §4.11, §5–6; `docs/02-model.md` Flow/Stop + concrete V2.1a rules; `docs/03-editor.md` §3–4; `docs/04-agent.md` §1 agent-free boundary; `docs/05-build.md`) |
 | [0025-lantern-v2-language-terminal-guide.md](0025-lantern-v2-language-terminal-guide.md) | verified | V2.1b | LSP child process (diagnostics, hover, definition) for Python/TS with Monaco markers + Language-intelligence section + Problems panel; PTY terminal in xterm.js (desktop) with honest browser boundary; optional Codex CLI `--sandbox read-only` scoped guide with bounded context, allow-listed anchor validation, `narrated` claims and loading/answer/failed states clearing on scope/graph change (`docs/01-flow.md` §2–3, §4.2–4.4, §4.9–4.11, new §4.12–4.14, §5–6; `docs/02-model.md` V2.1b contract; `docs/03-editor.md` §3–4; `docs/04-agent.md` §1–2; `docs/05-build.md`) |
+| [0026-lantern-v2-coverage-change-history-blast-radius.md](0026-lantern-v2-coverage-change-history-blast-radius.md) | verified | V2.2 | Coverage overlay + local coverage state + deterministic syllabus/chapters/anchor-hash staleness; read-only git change set + derived units + Safe to skim + unified diff proof; read-only ADRs/commits history with live current-tree checks, no-recorded-why and commit evidence; derived blast radius/scenarios/leaf with Stop/palette/sidebar entry points; palette/rail/topbar/`⌘3`/Overview callout/behind handling + Settings apply (`docs/01-flow.md` §3, §4.1–4.2, §4.4–4.11, §5–6; `docs/02-model.md` coverage/change/history/blast/views; `docs/03-editor.md` §2–4; `docs/04-agent.md` §1; `docs/05-build.md`; `PRODUCT.md`; `README.md`) |
 
 V2 pending rows (written as files only when the previous spec closes):
 
 | Slice | Status | Milestone | Intent |
 |---|---|---|---|
-| V2.2 coverage, change, history, blast radius | pending | V2.2 | Coverage overlay/syllabus/chapters/staleness, Change entry/diff, History & why, Blast radius/scenarios/leaf derived from Trail (`docs/01-flow.md` §4.5–4.8, `docs/02-model.md`, `docs/05-build.md` V2.2) |
 | V2.3 agentic editing evaluation | pending | V2.3 (evolution) | Plan → impact preview → approval → local checkpoint → diff/tests → map refresh → decision record; only after V2.0–V2.2 validate real use (`docs/04-agent.md` §3) |
 
-Pending rows become files only when their milestone starts; after V2.1b verified there is no active spec until V2.2 begins.
+Pending rows become files only when their milestone starts; after V2.2 verified there is no active spec until V2.3 begins. V2.2 is frozen as spec 0026.
 
 ## Coverage map — V2 truth
 
 | Truth | Covered by |
 |---|---|
-| `PRODUCT.md` V2 positioning, V2.0/V2.1a/V2.1b read-only workbench, evolution, principles, success, risks | 0023, 0024, 0025; V2.2–V2.3 pending |
+| `PRODUCT.md` V2 positioning, V2.0–V2.2 read-only workbench, evolution, principles, success, risks | 0023, 0024, 0025, 0026; V2.3 pending |
 | `docs/adr/0001` standalone desktop IDE, Tauri chosen / Electron fallback not needed, Monaco | 0023 |
 | `docs/01-flow.md` §1–4.1, §2–3 frame, §4.10 Settings, §5 Syncing/behind/unavailable/no local agent | 0023 |
 | `docs/01-flow.md` §4.9 Files + bridge actions, §4.11 palette | 0023, 0024, 0025 |
 | `docs/01-flow.md` §4.2–4.4 Component zoom / Flow lenses / Stop-Proof, §5 stale anchor, §6 navigation + shortcuts | 0024, 0025 (scoped Ask/LSP notes) |
 | `docs/01-flow.md` §4.12–4.14 Language intelligence, bottom panel/terminal/Problems, optional Codex read-only guide, §5 no-agent/loading/failed/answer/unavailable states | 0025 |
-| `docs/01-flow.md` §4.5–4.8, §5 stale chapter/clean tree/no recorded why | V2.2 pending |
+| `docs/01-flow.md` §4.5–4.8 (Coverage overlay/syllabus/chapters/staleness, Change entry/diff, History & why, Blast radius/scenarios/leaf), §5 stale chapter/clean tree/no recorded why/empty radius/check unknown, §6 new breadcrumbs/⌘3 | 0026 |
 | `docs/02-model.md` §1 provenance/freshness, §2 Territory + app state + recent repos, §4 local storage | 0023 |
 | `docs/02-model.md` Flow/Step/Stop, representations + V2.1a rules, component boundary/node connections | 0024 |
 | `docs/02-model.md` LSP diagnostics, terminal boundary, GuideAnchor/Claim/AskState + allow-list validation, no-cache clearing | 0025 |
-| `docs/02-model.md` coverage/syllabus, change, history, blast radius | V2.2 pending |
-| `docs/03-editor.md` §1–2 tokens, frame, breakpoints | 0023, 0025 (bottom panel/footbar/LSP-guide chrome) |
+| `docs/02-model.md` coverage/syllabus, change entry, history & why, blast radius/scenarios/leaf, new local state/views | 0026 |
+| `docs/03-editor.md` §1–2 tokens, frame, breakpoints | 0023, 0025 (bottom panel/footbar/LSP-guide chrome), 0026 (V2.2 topbar/rail/sidebar/inspector/responsive) |
 | `docs/03-editor.md` §3 V2.0–V2.1b scenes, §4 keyboard/copy | 0023, 0024, 0025 |
-| `docs/03-editor.md` §3 planned V2.2 scenes | V2.2 pending |
-| `docs/04-agent.md` §1 Trail status/snapshot/read + explicit refresh, LSP/PTY commands, Codex read-only guide invocation, read-only boundary | 0023, 0024, 0025 |
+| `docs/03-editor.md` §3 V2.2 scenes (Coverage/Syllabus/Chapter, Change entry/Diff, History/Decision/Commit/Empty, Blast radius/Scenario/Leaf), §4 keyboard/copy | 0026 |
+| `docs/04-agent.md` §1 Trail status/snapshot/read + explicit refresh, LSP/PTY commands, Codex read-only guide invocation, read-only VCS commands + deterministic V2.2 reading, read-only boundary | 0023, 0024, 0025, 0026 |
 | `docs/04-agent.md` §2 optional local guide (Codex CLI), scope/prompt, anchored claims, loading/failed/answer, no disk cache | 0025 |
 | `docs/04-agent.md` §3 agentic editing evolution | V2.3 pending |
-| `docs/05-build.md` stack, layout, V2.0 + V2.1a + V2.1b milestones, verification gates | 0023, 0024, 0025 |
-| `docs/05-build.md` V2.2–V2.3 milestones | pending |
+| `docs/05-build.md` stack, layout, V2.0 + V2.1a + V2.1b + V2.2 milestones, verification gates | 0023, 0024, 0025, 0026 |
+| `docs/05-build.md` V2.3 milestone | pending |
 
 ## Coverage map — legacy extension truth (0001–0022, history)
 

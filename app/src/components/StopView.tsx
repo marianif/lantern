@@ -242,7 +242,8 @@ export interface StopInspectorProps {
   onSelectStep: (stepIndex: number) => void;
   onBackFlow: () => void;
   onOpenSettings: () => void;
-  onPlanned: (label: string, version: string) => void;
+  onOpenBlastRadius: () => void;
+  testsCount?: number;
   askSlot?: ReactNode;
   lspSlot?: ReactNode;
 }
@@ -258,7 +259,8 @@ export function StopInspector({
   onSelectStep,
   onBackFlow,
   onOpenSettings,
-  onPlanned,
+  onOpenBlastRadius,
+  testsCount = 0,
   askSlot,
   lspSlot,
 }: StopInspectorProps) {
@@ -359,7 +361,7 @@ export function StopInspector({
       <section className="insp-section">
         <div className="insp-section-head">
           <h3>What depends on this?</h3>
-          <span className="minor-count">preview</span>
+          <span className="minor-count">blast radius</span>
         </div>
         <div className="depends-card">
           <div className="depends-stats">
@@ -371,15 +373,19 @@ export function StopInspector({
               <b>{formatNumber(connections.callees.length)}</b>
               <span>callees</span>
             </div>
+            <div>
+              <b>{formatNumber(testsCount)}</b>
+              <span>tests</span>
+            </div>
           </div>
           <p>
-            Counts come from resolved <code>calls</code> edges at this node. Tests, break scenarios and transitive impact
-            arrive with the Blast radius lens in V2.2.
+            Counts come from resolved graph edges at this node. Tests, indirect callers, break scenarios and the leaf
+            check are derived in the Blast radius lens — no runtime simulation.
           </p>
-          <button type="button" className="btn secondary small block" onClick={() => onPlanned('Blast radius', 'V2.2')}>
+          <button type="button" className="btn secondary small block" onClick={onOpenBlastRadius}>
             <Icon name="coverage" size={13} />
             Open blast radius
-            <span className="planned-tag">V2.2</span>
+            <Icon name="arrowRight" size={12} />
           </button>
         </div>
       </section>

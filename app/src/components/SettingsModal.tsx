@@ -136,7 +136,7 @@ export function SettingsModal({
               <div className="st-row">
                 <div className="st-row-main">
                   <b>Coverage overlay on open</b>
-                  <small>Saved now; takes effect when Coverage arrives in V2.2.</small>
+                  <small>Open repositories on the Coverage overlay instead of the plain Overview.</small>
                 </div>
                 <Switch
                   checked={appState.coverageOverlayOnOpen}
