@@ -1,7 +1,7 @@
 # Lantern — Product
 
 > Name: **Lantern** (repo `~/Developer/lantern`).
-> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). Current build target: read-only local desktop workbench (spec 0023). The VS Code extension M0–M20 is legacy history kept in verified specs.
+> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). **V2.0 read-only local desktop workbench is built and verified** in `app/` (spec 0023, Tauri 2.13 + Monaco 0.58). V2.1 reading surfaces, V2.2 coverage/change/history/blast radius and V2.3 agentic editing remain pending rows in `specs/README.md`. The VS Code extension M0–M20 is legacy history kept in verified specs.
 >
 > **Answers:** what the product is, the problem, for whom, what the current build does and does not do, principles, success, risks.
 > **Does not answer:** flows (`docs/01-flow.md`), data contract (`docs/02-model.md`), workbench design (`docs/03-editor.md`), agent and Trail integration (`docs/04-agent.md`), build plan (`docs/05-build.md`).
@@ -31,17 +31,22 @@ Education is an implicit and explicit capability of the product — orientation,
 
 ## What the current phase (V2 read-only workbench) does
 
-1. **Local desktop app**, macOS-first, with its own flat Notion-style workbench (dark default + light theme). Not a VS Code plugin or fork.
-2. **Welcome** with local recent repositories; opening a folder enters an honest **Syncing** state and then the workbench.
-3. **Territory Overview** — the home: parts, boundaries, dependencies, entry points, data/state and hotspots, derived from the local Trail code map with provenance.
-4. **Coherent zoom** on the same system: Territory → Component/boundary → Flow → Stop/Proof (real code in Monaco at the anchored span). The breadcrumb preserves where you are in the whole.
-5. **Honest freshness and coverage** — code-map behind/unavailable, stale claims, no agent, narration loading/failed and scoped Ask response states. Coverage overlay, territory syllabus with chapters, prerequisites as guidance and stale chapters.
-6. **Change entry (E8)** — incoming agent/PR changes become “what of the system changed”: ordered units, diff proof and anchored impact.
-7. **History & why (E4)** — decisions and commits as evidence with a live “is this still true?” check; no recorded rationale is an explicit state.
-8. **Blast radius (E7)** — callers, callees, tests and break scenarios for a selected symbol; leaf and uncertainty shown honestly.
-9. **Multi-representation (E6)** — the same flow as Map, Sequence, Data flow and anchored Narrative. Question sets stay out while the assessment question (O1) is open.
-10. **Files** free reading in Monaco with safe file facts; **Settings** modal for appearance (Dark/Light/System), reading, local guide, code map and local data; **⌘K palette** over everything.
-11. **No editing by the guide or the agent in the current read-only build.** Narration is optional, local-CLI-backed and anchored; the app works without any agent.
+### Built and verified now (V2.0 foundation, `app/`)
+
+1. **Local desktop app**, macOS-first, with its own flat Notion-style workbench (dark default + light + system theme, reduced motion). Tauri 2.13 + Rust shell, React 19 + TypeScript + Vite, Monaco 0.58. Not a VS Code plugin or fork (Electron 45 fallback not needed).
+2. **Welcome** with local recent repositories and native `Open folder…`; opening a folder enters an honest **Syncing** state (three labelled read steps, no fake wait) and then the workbench.
+3. **Territory Overview** — the home: parts derived by path grouping, resolved cross-part dependencies, entry candidates (filename rules), hotspots and unresolved-edge unknowns from the real local Trail code map, with `graph` / `derived` provenance and a selected-part inspector.
+4. **Honest freshness** — `Code map · In sync`, `Behind` (amber banner, expandable `What may be stale?`, local `Refresh code map` running `trail build`), `Unavailable` (honest empty state with `trail status → graph-missing`, `Try again`, `Open Files`; no fallback structure) and no-agent (`Local guide · off`, disabled Ask).
+5. **Files** free reading in Monaco: read-only file tree with Support de-emphasized, tabs, real content, safe file facts (language, lines, size, code-map membership) and bridge actions (`Show in System map`; `Open flow` marked V2.1).
+6. **Settings** modal: appearance (Dark/Light/System, reduce motion), reading (support folders, coverage overlay on open stored for V2.2), local guide status + CLI detection only, code-map status/refresh/refresh-on-open, local-data notice. Persists locally in app-data `state.json`.
+7. **⌘K palette** with grouped implemented destinations and clearly tagged planned ones (V2.1/V2.2) that explain their milestone instead of dead links.
+8. **Read-only and local**: the app never edits repository source, never launches an agent, has no accounts/keys/network services, and works with no agent configured.
+
+### Next slices in the read-only phase (pending; interactive Open Design prototype exists)
+
+- **V2.1 reading surfaces:** Component zoom, Flow with Map / Sequence / Data flow / Narrative lenses, Stop/Proof with real Monaco spans, LSP, scoped Ask and anchored narration states (loading, failed, answer).
+- **V2.2 derived surfaces:** Coverage overlay, territory syllabus with chapters, advisory prerequisites and stale chapters; Change entry/diff; History & why with “is this still true?” checks and no-recorded-why; Blast radius, break scenarios and leaf/uncertainty.
+- Question sets and assessment stay out while O1 is open. **No editing by the guide or the agent** in any current or planned V2.1–V2.2 read-only slice; narration, when it arrives, stays optional, local-CLI-backed and anchored.
 
 ## Evolution (north star, not the current contract)
 

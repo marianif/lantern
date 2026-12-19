@@ -1,9 +1,9 @@
 # 0023 — Lantern V2 foundation: read-only desktop workbench
 
-Status: approved
+Status: verified
 Milestone: V2.0
 Covers: `PRODUCT.md` (V2 positioning, current phase), `docs/adr/0001-standalone-desktop-ide.md`, `docs/01-flow.md` (§1–4.1, frame, palette), `docs/02-model.md` (§1–2 Territory/app state), `docs/03-editor.md` (§1–2, tokens, frame, copy basic), `docs/04-agent.md` (§1 Trail, no-agent state), `docs/05-build.md` (V2.0, stack, planned layout), `README.md`
-Next step: Start build mode — scaffold `app/` and run the Tauri vs Electron spike on Story Room.
+Next step: None for V2.0 — verified. V2.1 reading surfaces is a pending row; write its spec when work starts.
 
 ## Goal
 
@@ -48,11 +48,11 @@ New app location and outputs: `app/` with `app/src/`, `app/src-tauri/` (or Elect
 
 ## Tasks
 
-- [ ] T1 — Shell spike: scaffold `app/` Tauri 2.13 shell, open Story Room, spawn `trail status`, spawn a long-lived process (dummy PTY/LSP probe); measure cold start, idle RAM, bundle size, compare with Electron 45 fallback criteria; record decision.
-- [ ] T2 — Design tokens + base components + workbench frame; dark/light/system; no colored left-border accents; 1440/1280/1024 layout rules.
-- [ ] T3 — Welcome/Syncing layers, local recent repo store, `Open folder…`; Settings modal shell (theme/motion/support toggles persisted); guide unavailable state.
-- [ ] T4 — Trail adapter + TerritoryModel minimum + Territory Overview with real Story Room data; code-map statuses/refresh; provenance; inspector; ⌘K palette; basic Files tree + read-only Monaco file view.
-- [ ] T5 — Tests (state/navigation, Trail parsing/derivations, token smoke), build, Story Room manual smoke, light/dark screenshots at three breakpoints; docs fold-back and commit.
+- [x] T1 — Shell spike: scaffold `app/` Tauri 2.13 shell, open Story Room, spawn `trail status`, spawn a long-lived process (dummy PTY/LSP probe); measure cold start, idle RAM, bundle size, compare with Electron 45 fallback criteria; record decision.
+- [x] T2 — Design tokens + base components + workbench frame; dark/light/system; no colored left-border accents; 1440/1280/1024 layout rules.
+- [x] T3 — Welcome/Syncing layers, local recent repo store, `Open folder…`; Settings modal shell (theme/motion/support toggles persisted); guide unavailable state.
+- [x] T4 — Trail adapter + TerritoryModel minimum + Territory Overview with real Story Room data; code-map statuses/refresh; provenance; inspector; ⌘K palette; basic Files tree + read-only Monaco file view.
+- [x] T5 — Tests (state/navigation, Trail parsing/derivations, token smoke), build, Story Room manual smoke, light/dark screenshots at three breakpoints; docs fold-back and commit.
 
 ## Verification
 
@@ -66,4 +66,8 @@ New app location and outputs: `app/` with `app/src/`, `app/src-tauri/` (or Elect
 
 ## Findings
 
-- (to append during work)
+- 2026-12-19 — **Shell spike (T1): Tauri 2.13.1 + Rust 1.100.1 (edition 2024) passed on macOS 26.7 (arm64); Electron 45 fallback was not built.** Release bundle `Lantern.app` is **13.11 MiB**; cold launch to page loaded **1,517 ms**, warm launch **384–430 ms**, idle RSS **95.6–96.8 MB** (debug bundle 34.65 MiB). `trail status --json` and `trail build` spawn correctly from the Rust bridge (it resolves the nvm-installed Trail binary and prepends its directory to `PATH`). Long-lived child (`sleep 30` + kill) and PTY probe via `/usr/bin/script -q /dev/null /bin/sh -c 'echo PTY_OK'` pass as Cargo tests. The native window renders Welcome at 1440×900 (screenshot checked); release app at `app/src-tauri/target/release/bundle/macos/Lantern.app`.
+- 2026-12-19 — **Story Room real snapshot after Refresh code map:** 112 files, 1,444 nodes, 3,981 edges, 516 unresolved/external edges, graph stamp `a2d7729b6b513e9d`. Seven derived parts: apps/api, apps/web, packages, packages/binder, packages/operators, scripts, tests. Six resolved cross-part links: scripts→packages/operators 59, tests→packages/operators 49, tests→packages/binder 41, apps/api→packages/binder 17, scripts→packages/binder 13, tests→scripts 4. `apps/web` ↔ `apps/api` has no resolved static edge (HTTP is not a call edge); the Overview reports 0 outgoing/incoming for `apps/web` rather than inventing one. Refreshing updated Story Room's `.trail` cache to 1,444 nodes.
+- 2026-12-19 — **Browser dev smoke (Vite dev server + dev-only bridge):** Story Room and a no-map temp repo. Verified Welcome, Syncing (transient), Overview behind/in-sync/unavailable, part selection, Connections jump, Entry candidates → Open file, Files tabs/close/support file, Show in System map, ⌘K palette filter/Enter/Esc, planned toasts (Coverage, Changes, Flow, Blast radius, Open flow), Settings (Dark/Light, Reduce motion, support folders, Refresh on open, Detect local agents), theme persistence across reload. Layout checked at 1440×900, 1280×800 and 1024×640 in dark and light: no horizontal page overflow; 1024 widths are sidebar 184 / inspector 264 / stage 528. Console errors: 0. `routes.py` opens read-only in Monaco at 1,625 lines / 66 KB; support test file 254 lines / 9.2 KB.
+- 2026-12-19 — **Build decisions vs design docs:** (a) at narrow widths panels compress instead of hiding the sidebar at ≤1360 so Files tree + inspector stay usable at 1024 (`docs/03-editor.md` updated); (b) the Syncing layer has no Skip because sync is one real local read, not a timed fake wait (`docs/01-flow.md` updated); (c) V2.0 storage is app-data `state.json`; SQLite deferred; (d) `refreshOnOpen` works; `coverageOverlayOnOpen` persists but only applies in V2.2 and its helper says so; (e) `detect_local_agents` only reports PATH hits and never connects/runs a CLI; (f) the Changes rail badge uses the real working-tree entry count from `git status --porcelain` (hidden at 0), and no change callout is drawn on Overview without a change model; (g) entry candidates are filename-rule candidates only — route handlers are not enumerated in V2.0; (h) the Tauri production bundle has no network calls; the `/__lantern/*` bridge exists only in `vite dev`.
+- 2026-12-19 — **Verification:** `npm run typecheck` pass; `npm test` 9/9; `cargo test` 7/7 (real Story Room snapshot/read, path traversal rejection, long-lived child, PTY probe, language map, home path, agent detection); `npm run build` pass; `npx tauri build --debug --bundles app` and `npx tauri build --bundles app` pass; release shell smoke pass. No editing controls in Files; no network/account/provider-key surface.

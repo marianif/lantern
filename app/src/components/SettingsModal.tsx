@@ -1,0 +1,246 @@
+import { useState } from 'react';
+import type { AppState, RepoSnapshot, ThemePreference } from '../types';
+import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
+import { Icon } from './Icon';
+
+interface SettingsModalProps {
+  appState: AppState;
+  snapshot: RepoSnapshot;
+  refreshing: boolean;
+  onPatch: (patch: Partial<AppState>) => void;
+  onRefresh: () => void;
+  onDetectAgents: () => Promise<string[]>;
+  onClose: () => void;
+}
+
+function Switch({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={`switch ${checked ? 'on' : ''}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span />
+    </button>
+  );
+}
+
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+  { value: 'system', label: 'System' },
+];
+
+export function SettingsModal({
+  appState,
+  snapshot,
+  refreshing,
+  onPatch,
+  onRefresh,
+  onDetectAgents,
+  onClose,
+}: SettingsModalProps) {
+  const [agents, setAgents] = useState<string[] | null>(null);
+  const [detecting, setDetecting] = useState(false);
+
+  const detect = async () => {
+    setDetecting(true);
+    try {
+      const found = await onDetectAgents();
+      setAgents(found);
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  const status = snapshot.codeMap.status;
+  const statusText = codeMapStatusLabel(status, refreshing);
+
+  return (
+    <div
+      className="scrim settings-scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+        <div className="st-head">
+          <h2 id="settings-heading">Settings</h2>
+          <button type="button" className="st-close" onClick={onClose} aria-label="Close settings" title="Close">
+            <Icon name="x" size={15} />
+          </button>
+        </div>
+
+        <div className="st-body">
+          <div>
+            <section className="st-group">
+              <div className="st-label">Appearance</div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>Theme</b>
+                  <small>Flat neutral surfaces. Dark is the default.</small>
+                </div>
+                <div className="st-seg" role="group" aria-label="Theme">
+                  {THEME_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={appState.theme === option.value ? 'on' : ''}
+                      aria-pressed={appState.theme === option.value}
+                      onClick={() => onPatch({ theme: option.value })}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>Reduce motion</b>
+                  <small>Disable non-essential transitions and progress animations.</small>
+                </div>
+                <Switch
+                  checked={appState.reduceMotion}
+                  label="Reduce motion"
+                  onChange={(next) => onPatch({ reduceMotion: next })}
+                />
+              </div>
+            </section>
+
+            <section className="st-group">
+              <div className="st-label">Reading</div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>Show support folders</b>
+                  <small>Include tests and scripts, de-emphasized under Support.</small>
+                </div>
+                <Switch
+                  checked={appState.showSupportFolders}
+                  label="Show support folders"
+                  onChange={(next) => onPatch({ showSupportFolders: next })}
+                />
+              </div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>Coverage overlay on open</b>
+                  <small>Saved now; takes effect when Coverage arrives in V2.2.</small>
+                </div>
+                <Switch
+                  checked={appState.coverageOverlayOnOpen}
+                  label="Coverage overlay on open"
+                  onChange={(next) => onPatch({ coverageOverlayOnOpen: next })}
+                />
+              </div>
+            </section>
+
+            <section className="st-group">
+              <div className="st-label">Local guide</div>
+              <div className="st-agent">
+                <div className="a-status">
+                  <span className="dot gray" /> No local agent connected
+                </div>
+                <p>
+                  Local guide is off. V2.0 uses deterministic graph facts only. No accounts or provider keys live in
+                  Lantern; scoped narration arrives in V2.1.
+                </p>
+              </div>
+              <div className="st-agent-actions">
+                <button type="button" className="btn secondary small" onClick={detect} disabled={detecting}>
+                  <Icon name="search" size={13} />
+                  {detecting ? 'Checking PATH…' : 'Detect local agents'}
+                </button>
+                {agents !== null && (
+                  <p className="st-detect-result">
+                    {agents.length > 0
+                      ? `Found on this Mac: ${agents.join(', ')}. Still not connected in V2.0.`
+                      : 'No local CLI agent found on PATH.'}
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <div>
+            <section className="st-group">
+              <div className="st-label">Code map</div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>
+                    <span className={`dot ${codeMapDotClass(status, refreshing)}`} /> Code map · {statusText}
+                  </b>
+                  <small>
+                    {status === 'unavailable'
+                      ? snapshot.codeMap.message ?? 'No readable Trail code map.'
+                      : `${formatNumber(snapshot.codeMap.nodes)} nodes · ${formatNumber(snapshot.codeMap.edges)} edges · graph ${snapshot.codeMap.graphStamp ?? '—'}`}
+                    {status === 'behind' ? ' · behind the working tree' : ''}
+                  </small>
+                </div>
+                <button type="button" className="btn secondary small" onClick={onRefresh} disabled={refreshing}>
+                  <Icon name="refresh" size={13} />
+                  {refreshing ? 'Refreshing…' : 'Refresh now'}
+                </button>
+              </div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>Refresh on open</b>
+                  <small>Run Trail build automatically when the code map is behind. Never edits your files.</small>
+                </div>
+                <Switch
+                  checked={appState.refreshOnOpen}
+                  label="Refresh on open"
+                  onChange={(next) => onPatch({ refreshOnOpen: next })}
+                />
+              </div>
+            </section>
+
+            <section className="st-group">
+              <div className="st-label">Local data</div>
+              <div className="st-local">
+                <p>
+                  Settings and recent repositories are stored on this Mac only. Nothing syncs to an account or cloud.
+                </p>
+                <ul>
+                  <li>
+                    <span>App state</span>
+                    <b>local JSON store</b>
+                  </li>
+                  <li>
+                    <span>Repository files</span>
+                    <b>read-only · never written</b>
+                  </li>
+                  <li>
+                    <span>Network</span>
+                    <b>none from the app</b>
+                  </li>
+                </ul>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div className="st-foot">
+          <small>Changes apply immediately · Lantern V2.0 · Read-only foundation</small>
+          <div className="st-foot-actions">
+            <button type="button" className="btn secondary small" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn primary small" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -67,6 +67,8 @@ V2 contract. The existing codebase still contains legacy extension types (tour s
 
 ## 4. Storage
 
-- **Local SQLite / app data** for app state, recent repos, coverage, settings, cached narration and model preferences (no keys).
-- **Repo-local option later**: plain Markdown/JSON artifacts for exports (tour/syllabus/decision record) reviewable in Git; not required in the read-only foundation spec.
+- **V2.0 app-local store:** `app_data_dir()/state.json` holds `AppState` (`theme`, `reduceMotion`, `showSupportFolders`, `coverageOverlayOnOpen`, `refreshOnOpen`, `recentRepos[{path, name, lastOpenedAt}]`). The browser dev preview mirrors the same shape in `.lantern-dev-state.json` (git-ignored) and `localStorage`; neither is part of the desktop contract.
+- **SQLite** arrives with coverage/history/narration caches when those records outgrow a small app-state JSON; still local app data with our schema/migrations, never a provider database. No keys/accounts are stored.
+- **Read-only repository access:** the app reads `.trail/cache/.graph/wiring.json` and repository text files (≤1 MB, UTF-8, path-confined to the repo root) and lists text files while skipping hidden dirs, `.trail`, `node_modules`, virtualenvs, build output and binary extensions (cap 5000). Explicit `Refresh code map` is the only repo-affecting action: it runs `trail build`, which updates the local `.trail` cache and never edits source.
+- **Repo-local option later:** plain Markdown/JSON artifacts for exports (syllabus/decision record) reviewable in Git; not required in the read-only foundation spec.
 - Everything stays on the Mac; nothing syncs or leaves the machine except what an optional local CLI agent already does under the user's own configuration.

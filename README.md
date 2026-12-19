@@ -2,7 +2,7 @@
 
 **Lantern is a local desktop IDE that keeps a whole codebase understandable while people and agents work on it.** The system territory — parts, boundaries, entry points, flows, history, coverage — is the persistent surface; code, flows and agents are lenses on it.
 
-> **Status (19 Dec 2026):** Lantern V2 product direction adopted (ADR 0001). Current slice: **V2.0 foundation** — read-only desktop workbench with Tauri + Monaco (`specs/0023-lantern-v2-foundation.md`, status `approved`). The design is complete as a mocked interactive prototype in Open Design; the V2 app code is not built yet. The older VS Code extension (M0–M20) is **legacy history** in `specs/0001`–`0022` and the existing `src/` / `webview/` code.
+> **Status (19 Dec 2026):** Lantern V2 product direction adopted (ADR 0001). **V2.0 foundation is built and verified** — read-only local desktop workbench with Tauri 2.13 + Monaco in `app/` (`specs/0023-lantern-v2-foundation.md`, status `verified`). The interactive design prototype lives in Open Design; the next slice (reading surfaces: Flow, Stop/Proof, scoped Ask) is a pending V2.1 row in `specs/README.md`. The older VS Code extension (M0–M20) is **legacy history** in `specs/0001`–`0022` and the existing `src/` / `webview/` code.
 
 ## What it is
 
@@ -14,7 +14,27 @@
 
 **Next evolution (north star, not current contract):** map-first agentic editing — select an object, agent returns a plan, the map previews impact and risks, you approve in a local checkpoint, tests/diff run, the code map and coverage refresh, a decision record stays on the code. See `PRODUCT.md` and `docs/04-agent.md`.
 
-## Prototype (design only)
+## Run the V2.0 app
+
+The read-only workbench lives in `app/` (Tauri 2.13 + Rust shell, React 19 + TypeScript + Vite, Monaco 0.58). It uses the local `trail` CLI for `trail status` / `trail build` and reads `.trail/cache/.graph/wiring.json`; no accounts, provider keys or network services.
+
+```bash
+cd app
+npm install
+npm run dev              # browser preview with the dev-only local bridge
+npm run tauri:dev        # native desktop app in development
+npm run tauri:build      # debug .app bundle
+npm run tauri:release    # release .app bundle
+npm test                 # Vitest model tests
+npm run typecheck
+cd src-tauri && cargo test   # Rust bridge tests, includes real Story Room smoke when present
+```
+
+What V2.0 does: Welcome with local recent repositories, native folder picker, honest Syncing layer, **Territory Overview** derived live from the Trail code map (parts, cross-part edges, entry candidates, hotspots, unresolved edges, `derived` / `graph` provenance), `In sync` / `Behind` / `Unavailable` code-map states with local **Refresh code map**, **Files** read-only tree + Monaco tabs + file facts, **Settings** modal (Dark/Light/System, reduce motion, support folders, refresh on open, local guide status + CLI detection, local data notice) and **⌘K palette** with planned destinations labelled `V2.1` / `V2.2`. Everything is read-only: no file edits, no code-writing agent, no terminal/LSP yet.
+
+`app/` layout: `src/` UI and pure model (`model/territory.ts`), `src-tauri/` Rust commands and unit tests, `scripts/dev-bridge.ts` dev-only browser bridge, `scripts/shell-smoke.mjs` release/debug launch probe. Test target is Story Room (`~/Developer/storyroom`).
+
+## Design prototype
 
 The full interactive mock lives in the local **Open Design** project `Lantern V2`:
 
@@ -23,11 +43,11 @@ The full interactive mock lives in the local **Open Design** project `Lantern V2
 
 It is static HTML/JS with sample data from **Story Room** (`~/Developer/storyroom`): no accounts, no backend, no network, no real repository touched. Design truth for implementation: `docs/03-editor.md`. Design reference: [design/lantern-v2/README.md](design/lantern-v2/README.md).
 
-## Planned V2 stack
+## V2 stack
 
-Tauri 2.13 + Rust shell (Electron 45 measured fallback) · React 19 + TypeScript + Vite · **Monaco** · LSP child processes · xterm.js + PTY · Trail local code map · SQLite local store · optional local CLI agents (narration only). See `docs/05-build.md`.
+**Implemented in V2.0:** Tauri 2.13.1 + Rust (edition 2024; Electron 45 was the measured fallback but Tauri passed the spike) · React 19.3.1 + TypeScript 7.1 + Vite 8.4 · Monaco 0.58 via `@monaco-editor/react` · tauri-plugin-dialog 2.9 · app-local JSON state in the Tauri app-data directory · Trail local code map. **Reserved for later slices:** LSP child processes, xterm.js + PTY terminal, SQLite store, optional local CLI narration (V2.1), derived coverage/change/history/blast-radius models (V2.2), agentic editing (V2.3). See `docs/05-build.md`.
 
-Planned app location: `app/` (`app/src/` UI, `app/src-tauri/` Rust shell). Legacy extension code in `src/` + `webview/` is not extended.
+App location: `app/` (`app/src/` UI, `app/src-tauri/` Rust shell). Legacy extension code in `src/` + `webview/` is not extended.
 
 ## Truth documents
 
@@ -40,7 +60,7 @@ Planned app location: `app/` (`app/src/` UI, `app/src-tauri/` Rust shell). Legac
 | Visual language, tokens, workbench layout, copy, accessibility | [docs/03-editor.md](docs/03-editor.md) |
 | Trail integration, optional local guide, future editing boundary | [docs/04-agent.md](docs/04-agent.md) |
 | Stack, repo layout, milestones, verification | [docs/05-build.md](docs/05-build.md) |
-| Spec workflow, index, active slice | [specs/README.md](specs/README.md) |
+| Spec workflow, index, verified V2.0 slice, pending V2.1 | [specs/README.md](specs/README.md) |
 
 ## Verify a real repository
 

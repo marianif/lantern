@@ -15,24 +15,26 @@ Coverage is an overlay, not a fifth section. A flow is a zoom, never the home. A
 
 ## 2. Startup and app layers
 
-1. **Welcome** (first layer): brand, local promise (“No account · No cloud · Read-only guide”), primary `Open folder…`, drop hint, recent repositories from this Mac only. No catalogue, no login, no cloud.
-2. Clicking `Open folder…` or a recent repo enters **Syncing**: honest progress (Code map → Language servers → Territory overview), one quiet card, `Skip the wait →`. No invented structure while waiting. The mocked prototype auto-advances after ~1.5 s; the real app waits for real steps.
+1. **Welcome** (first layer): brand, local promise (no account, no cloud, read-only in V2.0), primary `Open folder…`, recent repositories from this Mac only. In the desktop app `Open folder…` opens the native folder picker; in the browser dev preview it opens a path dialog. No catalogue, no login, no cloud.
+2. Clicking `Open folder…` or a recent repo enters **Syncing** while the real snapshot is read: repository files, `trail status` and the local wiring snapshot. Three labelled steps show what the read is doing; there is **no artificial wait and no skip** because the work is one real local read. On failure the app returns to Welcome (or keeps the previous repository) with an error toast. No invented structure while waiting.
 3. **Territory Overview** is the home. No “Choose a path” landing in V2.
-4. **Settings** is a modal over the workbench, not a state of the workbench. **⌘K command palette** reaches every surface/state; it closes before navigation.
+4. **Settings** is a modal over the workbench, not a state of the workbench. **⌘K command palette** reaches every implemented surface; planned entries close with a milestone toast instead of a dead link.
 
 ## 3. Workbench frame
 
-- **Top bar:** repository + branch, code-map freshness (`In sync` / `Behind by N files` / `Unavailable` / `Syncing`), zoom breadcrumb (clickable), Coverage button (active in coverage/syllabus surfaces), palette trigger, theme toggle, Settings.
-- **Rail:** System map, Files, Search (palette), Change entry (badge = changed files), spacer, Coverage, Settings.
-- **Sidebar:** mode-specific panel — System tree (territory/coverage dots), Files tree, Changes list (grouped by unit + Safe to skim), Flow (views + steps), Syllabus (chapters), History & why (decisions/docs/commits), Blast radius (reached/calls/tests), Scenarios.
-- **Stage:** one synchronized scene: map/overview/editor or derived surface for the selected object. Breadcrumb preserves “where I am in the whole”.
-- **Inspector (right):** contextual Guide/Inspector for the selected object: anchored claims, provenance (`graph`, `derived`, `narrated`, `diff`, `history`), evidence rows, scoped actions, and a scoped Ask input. Never a global chat.
-- **Footbar:** terminal/problems/output anchors (terminal collapsed; not part of the learning flow), code-map node count, local guide status (`ready` / `off`), read-only indicator.
+- **Top bar (48 px):** brand, repository pill + branch, code-map freshness (`Code map · In sync` blue dot / `Behind` amber / `Unavailable` red / `Syncing` blue when refreshing), clickable breadcrumb, Coverage pill, `Jump to…` palette trigger with `⌘K`, theme sun/moon toggle, Settings gear. Branch is hidden at ≤1024 px; Coverage and Jump-to labels become icon-only at ≤1220 px.
+- **Rail:** System map, Files, Search (palette), Change entry (badge = working-tree entries from `git status --porcelain`, hidden when zero), spacer, Coverage, Settings. Planned entries (Changes, Coverage) show a V2.2 toast; active states use surface-3 and the blue icon.
+- **Sidebar:** mode-specific, 252 px at 1440 and compressed down to 184 px at 1024 — **System** tree (parts grouped by Applications / Packages / Other / Support, with Support de-emphasized and hideable), or **Files** tree (collapsible path groups, Support separated and dimmed). Later slices add Flow, Syllabus, History & why, Blast radius and other panels.
+- **Stage:** one synchronized scene — Overview, or the read-only Files editor in Monaco with file tabs. Breadcrumb preserves “where I am in the whole”: `System › repo › part` or `System › Files › path`.
+- **Inspector (right, 340 px at 1440 → 264 px at 1024):** contextual Guide/Inspector for the selected object: derived claim block, provenance chips (`graph`, `derived`), facts, evidence rows, scoped actions, and a disabled scoped Ask shell (local guide is off in V2.0). Never a global chat.
+- **Footbar (28 px):** Terminal / Problems / Output anchors (planned V2.1 toast; hidden at ≤1120 px), code-map node count + status, `Local guide · off` amber dot, `Read-only`.
 
 ## 4. Surfaces
 
 ### 4.1 Territory Overview (`overview`)
-Default home. App header, eyebrow `Territory · Whole system`, title, summary; **Change entry callout** when incoming changes exist (`N files changed across P parts`, primary `Open change entry →`); territory map panel with flat nodes and subtle edges; chapters/orientation cards; inspector for the selected component(s) with facts, evidence and actions.
+Default home. Header with eyebrow `Territory · Whole system`, title, repo summary and graph stamp; when the map is behind, an amber banner (`Code map is behind the code`, expandable `What may be stale?`, `Refresh code map`) sits above everything. **No Change entry callout or chapters are drawn while no change/coverage model exists** (V2.0); they arrive in V2.2. Four summary tiles (parts, files, symbols/nodes, edges/unresolved). Territory map panel with part cards grouped by layer, resolved cross-part edge chips, and inspector for the selected part.
+
+V2.0 derivation rules, all deterministic and labelled `derived`: parts are directory groups (`apps/<name>`, `packages/<name>`, top-level directories; tests/scripts are Support; loose root files are `(root)`); cross-part edges count resolved graph edges with relation `calls`, `references`, `extends` or `imports` between different parts; entry candidates come from file basenames (`main.py`, `main.tsx`/`main.ts`, `App.tsx`, `routes.py`, `__main__.py`); hotspots rank nodes by incoming resolved `calls`, `references` and `extends` (top 8); unresolved or external graph edges are counted as unknowns and never drawn as structure. When the code map is unavailable, the stage shows `Code map unavailable`, the actual message, `trail status → graph-missing`, `Try again` and `Open Files`; the inspector says no structure can be inspected and Files remains fully readable.
 
 ### 4.2 Component zoom (`component`)
 Zoom on a part/boundary (e.g. Journey API): inside/outside, dependencies, files/symbols, state ownership, entry points. Inspector `Guide · Component` shows anchored reading, evidence, History & why entry (if history exists), actions (trace flow, back). Domain history appears as a section on the object — never a new global section.
@@ -72,16 +74,16 @@ Real code in Monaco at the symbol span with the range highlighted, stop header (
 Monaco code stage with file tabs, syntax, file tree with `Support` (tests/scripts) de-emphasized; inspector shows factual file facts (language, lines, symbols, code map membership) and bridge actions (`Show in System map`, `Open flow`). No territory object selected; Ask is scoped to the file.
 
 ### 4.10 Settings modal
-Sections: Appearance (Theme Dark/Light/System, Reduce motion), Reading (Show support folders, Coverage overlay on open), Local guide (no local agent connected; Detect local agents; no accounts/keys), Code map (status, Refresh now, Refresh on open), Local data (stays on this Mac; Export). Changes apply immediately in mock; Cancel/Done close.
+Two-column 880 px modal. Appearance (Theme Dark/Light/System, Reduce motion); Reading (Show support folders, Coverage overlay on open — stored now, applies when Coverage ships in V2.2); Local guide (`No local agent connected`; `Detect local agents` checks PATH and common install dirs for `opencode`, `codex`, `claude` and reports found CLIs without connecting them; no accounts/keys); Code map (status, node/edge counts + graph stamp, Refresh now, Refresh on open — runs `trail build` locally when opening a behind map); Local data notice (app state in local JSON, repository files read-only, no network). Changes apply immediately and persist locally; Cancel/Done close.
 
 ### 4.11 Command palette (`⌘K`)
-Flat dialog with grouped destinations, filter, Enter first result, Esc close. Current prototype exposes Welcome, Syncing, Files, Settings, Overview, Component, Flow, Stop, Coverage, Change entry/Diff, History decision/commit/empty, Blast radius/scenario/leaf, Sequence/Data flow/Narrative, Syllabus/Chapter/Stale, and edge states.
+Flat 580 px dialog with grouped destinations, token filter, ↑/↓ selection, Enter to open, Esc close. V2.0 exposes: **Go to** — Territory Overview, Files, Flow (planned V2.1), Coverage & syllabus / Change entry / History & why / Blast radius (planned V2.2); **Actions** — Open folder…, Refresh code map, Toggle theme, Settings. Planned rows carry a `planned V2.x` tag and close with a toast naming the milestone. The wider Open Design mock (`index.html`) additionally walks through the planned V2.1–V2.2 surfaces and edge states.
 
 ## 5. Honest states and transitions
 
 | State | Trigger | What the user sees | Rule |
 |---|---|---|---|
-| **Syncing** | Opening a repo | progress steps, skip | never invent structure before map is real |
+| **Syncing** | Opening a repo | three labelled read steps; no skip | never invent structure before map is real |
 | **Code map behind** (`behind`) | Files changed since sync | amber banner on Overview, freshness status, `What may be stale`, `Refresh code map`; Change callout hidden | show which files may be stale; never silently present old structure |
 | **Code map unavailable** (`unavailable`) | graph missing or unreadable | honest empty center with `trail status → graph-missing`, `Open Files`, `Try again` | no fallback fiction; Files remains |
 | **No local agent** (`noagent`) | no CLI agent configured | deterministic Overview, inspector `Local guide is off`, disabled Ask, `Choose a local agent in Settings` | never block the map on AI |
@@ -96,7 +98,7 @@ Flat dialog with grouped destinations, filter, Enter first result, Esc close. Cu
 ## 6. Actions and navigation rules
 
 - Buttons/rows use real destinations with breadcrumbs back to parent surfaces (Overview, Component, Flow, Stop, Coverage, Syllabus, etc.).
-- `⌘1` Overview, `⌘2` Flow, `⌘3` Coverage; `⌘K` palette; `Esc` closes modal/palette or returns to Overview.
-- Theme toggle exists in top bar, Welcome/Syncing layer and Settings; preference Dark/Light/System.
-- Ask forms are scoped to their panel/object; the Stop Ask submits into the pre-baked `answer` state in the mock; real app calls a local agent only within scope.
+- `⌘1` Overview; `⌘2` and `⌘3` show the planned Flow (V2.1) / Coverage (V2.2) toasts in V2.0; `⌘K` toggles the palette; `Esc` closes the path dialog, palette or Settings.
+- Theme toggle exists in top bar, Welcome/Syncing layer and Settings; preference Dark/Light/System (System follows `prefers-color-scheme`).
+- Ask inputs are scoped to the selected object and render disabled with a `Local guide is off` hint in V2.0; scoped answers arrive in V2.1. No global chat.
 - No surface offers edit/approve/merge actions in the current read-only phase. The evolution flow is specified separately when its slice starts.
