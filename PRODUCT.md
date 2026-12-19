@@ -1,90 +1,95 @@
 # Lantern — Product
 
 > Name: **Lantern** (repo `~/Developer/lantern`).
-> Status: MVP implemented (M0–M4 verified); M5+ roadmap in `docs/05-build.md`. Date: 2026-12-15.
+> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). Current build target: read-only local desktop workbench (spec 0023). The VS Code extension M0–M20 is legacy history kept in verified specs.
 >
-> **Answers:** what the product is, the problem, for whom, what the MVP does and does not do, principles, how success is measured, main risks.
-> **Does not answer:** user flows (`docs/01-flow.md`), data contract (`docs/02-model.md`), the editor tab (`docs/03-editor.md`), agent and Trail integration (`docs/04-agent.md`), build plan (`docs/05-build.md`).
+> **Answers:** what the product is, the problem, for whom, what the current build does and does not do, principles, success, risks.
+> **Does not answer:** flows (`docs/01-flow.md`), data contract (`docs/02-model.md`), workbench design (`docs/03-editor.md`), agent and Trail integration (`docs/04-agent.md`), build plan (`docs/05-build.md`).
 
 ## In one line
 
-**Lantern teaches a student to read a real codebase by walking it.** Trail maps the code, a local OpenCode agent plans a guided route through one flow, and a dedicated VS Code editor tab shows that route stop by stop next to the real code.
+**Lantern is a local desktop IDE that keeps a whole system understandable while people and agents work on it.** The system territory is the persistent surface; code, flows and agents are lenses on it.
 
 ## Problem
 
-A generation learning to program inside the AI era asks a new question: *why learn to code if the AI writes it?* Syntax is no longer the scarce skill. Reading an existing system is: where a flow starts, where the data model is declared, who calls whom, what happens after a click, which file owns a decision.
+Developers now work in two incomplete places. Classic IDEs give a powerful editor and a file tree, but the system map in the sidebar is ignored the moment real work starts. Agent-first interfaces (OpenCode, Claude Code, Codex and similar) are fast, but terminal-first: they lose the shape of the codebase, its boundaries, history and blast radius.
 
-Courses teach syntax on toy projects. Coding agents do the work and hide the map. A student dropped into a large, real repository does not know where to start, and an assistant that answers every question on demand gives them the fish instead of the route.
+Meanwhile explanation is free — every coding agent explains a codebase — and comprehension is not. Code changes faster than anyone can keep the whole system in their head. The scarce skill is knowing **what changed, what depends on it, what is stale, and what can safely be done next**.
 
 ## Thesis
 
-Implementation is learned by **guided reading of real code** — not by tutorials and not by letting an agent write it. The graph knows the nodes and the edges; the agent knows how to tell a story through them; the editor is where the student sees the actual lines. The student still does the last step: predict, check, explain.
+**Map-first development.** The territory (parts, boundaries, entry points, state ownership, flows, history, coverage) is the primary surface. Agents and editing happen inside that context instead of beside it. In the current phase Lantern reads and explains a real repository with verified provenance; in the next evolution the same map constrains and previews agent-made changes.
 
-## For whom (MVP)
+Education is an implicit and explicit capability of the product — orientation, anchored explanation, coverage and guided chapters — not the whole identity. A student, a new hire and an agent-native developer use the same surface.
 
-- **One student**, self-directed, on a **real existing repository** already indexed by Trail — not a demo, not a greenfield exercise.
-- Knows the language syntax; has never held the implementation of a large codebase in their head.
-- On macOS, VS Code desktop, with a local OpenCode installation already configured (default backend) or a logged-in Codex CLI (optional native backend).
-- **Not for:** absolute beginners learning syntax; classrooms and teachers; team onboarding; sharing between people.
+## For whom
 
-## What the MVP does
+- **Primary (current and next):** developers working on a real local repository with a local coding agent, who want to keep the system in view while agents help.
+- **Also served directly:** students and career-switchers reading a real codebase; new hires onboarding; mentors and educators using the guided chapters.
+- **Local-first, one person at a time.** No accounts, cloud sync, logins or provider keys inside Lantern. Local CLI agents are optional.
+- **Not for:** absolute beginners learning syntax; generic course catalogues; team dashboards or surveillance; hosted API-key management.
 
-1. Opens as a **dedicated editor tab** in VS Code. No fork, no separate app.
-2. Reads the Trail code map of the open repository (`trail status/map/ask/callers/skeleton --json`, plus the graph nodes and edges behind the Trail adapter). If the graph is missing, offers to run `trail build`.
-3. Asks the **local OpenCode agent** — with the model the student selected among those their OpenCode configuration exposes — to propose 3–5 main flows of the repository, plus model/data-model landmarks. The student can also type a goal in plain English.
-4. Has the agent **plan a tour** for the chosen flow as an ordered list of stops. Every stop is a real Trail node: the extension derives path, span and symbol from the graph. The agent supplies node ids, titles, explanations, the relation type and optionally a prediction question. Invalid stops are rejected.
-5. Shows the tour in a **timeline** (`Stop i of n`): the code of the stopping symbol is shown read-only with syntax highlighting and the exact span highlighted; the guide pane explains why we are here, where we come from (calls / called by / reference / conceptual jump), and which symbols call or are called by this one.
-6. Before moving to the next stop, asks a **prediction question** (`Where do we go next?`) when the tour provides one: 2–4 options, immediate feedback and explanation, option to skip.
-7. Lets the student **ask the guide about the current stop**; the answer appears in the guide pane, anchored to that stop and to the tour.
-8. **`Open in file`** jumps to the native editor at the stop span; the Lantern tab stays open.
-9. Stores proposals, tours and progress locally; reopening the tab offers recent tours. If the graph or the code changed since generation, it warns and offers to regenerate.
+## What the current phase (V2 read-only workbench) does
 
-## Non-goals (MVP)
+1. **Local desktop app**, macOS-first, with its own flat Notion-style workbench (dark default + light theme). Not a VS Code plugin or fork.
+2. **Welcome** with local recent repositories; opening a folder enters an honest **Syncing** state and then the workbench.
+3. **Territory Overview** — the home: parts, boundaries, dependencies, entry points, data/state and hotspots, derived from the local Trail code map with provenance.
+4. **Coherent zoom** on the same system: Territory → Component/boundary → Flow → Stop/Proof (real code in Monaco at the anchored span). The breadcrumb preserves where you are in the whole.
+5. **Honest freshness and coverage** — code-map behind/unavailable, stale claims, no agent, narration loading/failed and scoped Ask response states. Coverage overlay, territory syllabus with chapters, prerequisites as guidance and stale chapters.
+6. **Change entry (E8)** — incoming agent/PR changes become “what of the system changed”: ordered units, diff proof and anchored impact.
+7. **History & why (E4)** — decisions and commits as evidence with a live “is this still true?” check; no recorded rationale is an explicit state.
+8. **Blast radius (E7)** — callers, callees, tests and break scenarios for a selected symbol; leaf and uncertainty shown honestly.
+9. **Multi-representation (E6)** — the same flow as Map, Sequence, Data flow and anchored Narrative. Question sets stay out while the assessment question (O1) is open.
+10. **Files** free reading in Monaco with safe file facts; **Settings** modal for appearance (Dark/Light/System), reading, local guide, code map and local data; **⌘K palette** over everything.
+11. **No editing by the guide or the agent in the current read-only build.** Narration is optional, local-CLI-backed and anchored; the app works without any agent.
 
-- No fork of VS Code, no custom editor core, no standalone app, no VS Code for the web.
-- The agent never edits code, runs commands for the student, or completes an exercise. Lantern is not a coding agent inside the editor.
-- No syntax courses, lessons, graded quizzes, scores, streaks or progress analytics.
-- No teacher dashboard, accounts, login, cloud sync, sharing or telemetry.
-- No provider accounts, API keys or billing inside the extension, no VS Code Language Model API: models come from the student's local agent backend — OpenCode (default) or Codex CLI — and its configuration, and the student selects the backend and model. Claude Code and Gemini CLI native adapters are planned in M6b.
-- No re-implementation of the code indexer: Trail is the engine. No Trail `--deep` requirement; summaries are optional if already present.
-- No guarantee for every language or dynamic pattern: whatever Trail indexes is readable; dynamic flows may need conceptual jumps.
-- No Windows/Linux promise for this test (standard VS Code APIs only; portability is a bonus).
+## Evolution (north star, not the current contract)
+
+Map-first agentic editing, once the read-only workbench is validated on a real repo:
+
+- select an object on the map; ask an agent to change or extend it;
+- the agent returns a structured plan (files, symbols, expected edges, tests, risks);
+- the map shows an **impact preview** (blast radius, affected flows, what is untouched) before approval;
+- user approves → the agent edits in a local checkout/checkpoint → diff + tests/run → Trail graph, coverage and stale claims refresh;
+- a lightweight **decision record** stays attached to the code.
+
+Still local-first, agent-agnostic, no keys/accounts in the app. Planned as later slices; see `docs/05-build.md` and `docs/04-agent.md`.
+
+## Non-goals
+
+- Not a wiki, static docs site or generated wiki pages as the product.
+- Not a new graph engine: Trail is the map engine; Lantern uses the local code map.
+- Not a generic course catalogue, streak game or leaderboard.
+- Not a team dashboard, remote surveillance or hosted analytics.
+- Not a VS Code plugin for V2 (the extension M0–M20 is legacy), not a VS Code fork, not web or mobile.
+- No provider accounts, API keys or billing inside Lantern.
+- In the current build: no code-writing agent, no edits to the user's repository, no approve/merge actions on PRs.
+- No question set/assessment across levels while O1 is open.
 
 ## Principles
 
-1. **The code is the lesson.** Every stop points to a real file, line span and symbol. Never synthetic examples, never invented references.
-2. **Graph where deterministic, agent where interpretive.** Trail resolves nodes, spans and edges; the agent sequences and explains. Validation against the graph is not optional.
-3. **Discovery before reveal.** When a question exists, the student commits to an answer before the next stop opens.
-4. **Guide, not ghostwriter.** The agent explains the flow; it does not write, patch or refactor code.
-5. **A tab, not a fork.** Stay inside the VS Code extension API so upstream updates, themes and the student's setup keep working.
-6. **Local first.** Trail local, OpenCode local, tours local. Nothing leaves the machine except what the student's own OpenCode model configuration already sends.
-7. **One tour, one flow.** A route has a beginning and an end. Not an exhaustive encyclopedia of the repository.
-8. **Declared jumps.** When consecutive stops are not connected by a Trail edge, the relation is marked `conceptual` and explained. No silent hand-waving.
-9. **Everything we build is in English.** Code, docs, UI copy, prompts, schema content and agent output. Italian exists only in the live conversation with the author.
+1. **The system is the surface.** Not a chat window with a sidebar; the territory is always the frame.
+2. **Provenance or silence.** Every fact is traceable to the code map/derived rule/source; every narrated claim has an anchor. Unanchored prose is dropped.
+3. **Graph decides, AI narrates.** Structure and stale flags are deterministic; an optional local agent explains within anchors.
+4. **Honest states.** Behind, unavailable, stale, unseen, no-agent, zero-dependents and no-record are first-class; never invent structure or rationale.
+5. **Read-only first.** The current build teaches and orients; editing arrives later with plan, impact and approval.
+6. **Local first.** Files, map, coverage and settings stay on the machine; the app works without an agent.
+7. **Flat Notion craft.** Neutral surfaces, hairline borders, small radii, airy spacing, clear affordances. No glow, gradients, glass, Tron styling, editorial serif or colored left-border accents on rounded blocks.
+8. **One flow, multiple lenses.** Map, Sequence, Data flow and Narrative are views of the same object, never separate artifacts.
+9. **Everything we create is in English** — code, docs, UI copy, prompts, tests. Italian stays in live conversation.
 
-## How success is measured
+## How success is measured (current phase)
 
-The MVP is a test on one real repository — first candidate **Trackly**, which has a Trail graph of 3,369 nodes and 6,047 edges. Success means a student who knows syntax can walk a real flow and explain it afterwards.
-
-| Measure | MVP threshold |
-|---|---|
-| Proposals visible | ≤ 60 s from opening the tab on a warm local OpenCode |
-| Tour generated | ≤ 300 s; 1 agent call (+ at most 1 repair retry) |
-| Stops per tour | 3–10; every stop resolves to a real node and an existing file/span |
-| Invented references shown | 0 — invalid stops are rejected before display |
-| Traversal honesty | 100% of consecutive pairs are a real Trail edge with direction, or a declared `conceptual` jump with a note |
-| Answer ("why this?") | appears in the guide pane; target ≤ 60 s on the warm local OpenCode |
-| Dead ends | 0 stops that cannot be opened in the native editor; 0 tours without an ending |
-| External cost | No cost added by Lantern beyond the student's existing agent CLI configuration/provider plan (OpenCode or Codex) |
-| First test | 3 flows on Trackly; at least 2 completed end-to-end by the student without help |
-
-Qualitative acceptance: after the tour, the student can say in their own words where the flow starts, where the data/model is declared, and which call or event connects the stops.
+- Open Storyroom (`~/Developer/storyroom`, Python/FastAPI + React/TS) and reach Territory Overview from the real local code map.
+- Map, coverage and freshness states reflect the real Trail snapshot; no invented components, edges or rationale.
+- Every screen works in dark and light; no horizontal page overflow at 1440×900, 1280×800 or 1024×640; keyboard/focus visible.
+- App remains fully useful with no local agent; narration only appears anchored; Ask stays scoped to the selected object.
+- Editing evolution: comprehension stays with the human as agents write (prediction/explain/coverage signals become the measure).
 
 ## Main risks
 
-- **The Trail graph misses dynamic edges** (React hooks, events, runtime routes) → declare conceptual jumps with a note; never pretend there is a call edge.
-- **The agent invents nodes or picks poor flows** → offer a bounded graph slice, accept only node ids from the offered set, validate against the graph, one repair retry, then a clear error.
-- **The selected model is slow or weak at JSON** → strict JSON extraction, fixed context budgets, a waiting indicator for questions, one repair retry, timeouts, a `Retry` action, and a model picker with `Change model` on agent errors.
-- **The tab becomes a wall of text** → one symbol span per stop, short `why`, full file only behind a context toggle.
-- **Trail's internal graph file changes** → graph access is isolated in the Trail adapter; tested with Trail 0.30.5; CLI JSON is the public surface, the graph file is read behind the adapter.
-- **The agent gives the solution instead of teaching** → the ask prompt is anchored to the current stop and asks to explain; the agent has no code-writing role.
+- **The map stays a beautiful sidebar.** If agents and work do not actually use it as context, Lantern is only a nicer viewer. The evolution must tie plans and edits to map objects.
+- **Graph gaps** (dynamic dispatch, runtime routes): show uncertainty and conservative provenance; never claim dead code or full coverage from the static graph.
+- **Scope explosion.** The workbench has many surfaces; build the foundation as one read-only slice (spec 0023), not the whole evolution at once.
+- **Tool market noise.** Agents and IDEs are crowded and fast-moving; the moat is the map/anchor/impact/history loop, not another editor or chat.
+- **Editing safety (next evolution).** Requires checkpoints, approval, tests and clear rollback before any agent writes code.
