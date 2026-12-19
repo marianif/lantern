@@ -114,3 +114,42 @@ export function normalizeAppState(value: unknown): AppState {
     recentRepos: recent,
   };
 }
+
+export interface LspOpenResult {
+  server: string;
+  root: string;
+  fileUri: string;
+}
+
+export interface LspDiagnostic {
+  range: {
+    start: { line: number; character: number };
+    end: { line: number; character: number };
+  };
+  severity?: number;
+  code?: string | number | { value?: string | number };
+  source?: string;
+  message: string;
+}
+
+export interface LspDiagnosticsResult {
+  ready: boolean;
+  diagnostics: LspDiagnostic[];
+}
+
+export interface LspHoverResult {
+  contents: string | null;
+}
+
+export interface DefinitionLocation {
+  path: string;
+  line: number;
+  column: number;
+}
+
+export interface TerminalInfo {
+  shell: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+}

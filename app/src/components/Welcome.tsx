@@ -72,7 +72,7 @@ export function Welcome({ recentRepos, resolvedTheme, onToggleTheme, onOpenFolde
         </div>
       </main>
       <footer className="layer-foot">
-        <span>Lantern V2.1a · Read-only</span>
+        <span>Lantern V2.1b · Read-only</span>
         <span className="right">No account · No cloud · Local files only</span>
       </footer>
     </div>

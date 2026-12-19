@@ -1,7 +1,7 @@
 # Lantern — Product
 
 > Name: **Lantern** (repo `~/Developer/lantern`).
-> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). **V2.0 read-only local desktop workbench (spec 0023) and V2.1a reading surfaces (spec 0024) are built and verified** in `app/` (Tauri 2.13 + Monaco 0.58). V2.1b language intelligence & scoped guide, V2.2 coverage/change/history/blast radius and V2.3 agentic editing remain pending rows in `specs/README.md`. The VS Code extension M0–M20 is legacy history kept in verified specs.
+> Status: **Lantern V2 direction adopted 19 Dec 2026** (ADR 0001). **V2.0 (spec 0023), V2.1a reading surfaces (spec 0024) and V2.1b language intelligence, terminal & scoped guide (spec 0025) are built and verified** in `app/` (Tauri 2.13 + Monaco 0.58). V2.2 coverage/change/history/blast radius and V2.3 agentic editing remain pending rows in `specs/README.md`. The VS Code extension M0–M20 is legacy history kept in verified specs.
 >
 > **Answers:** what the product is, the problem, for whom, what the current build does and does not do, principles, success, risks.
 > **Does not answer:** flows (`docs/01-flow.md`), data contract (`docs/02-model.md`), workbench design (`docs/03-editor.md`), agent and Trail integration (`docs/04-agent.md`), build plan (`docs/05-build.md`).
@@ -31,7 +31,7 @@ Education is an implicit and explicit capability of the product — orientation,
 
 ## What the current phase (V2 read-only workbench) does
 
-### Built and verified now (V2.0 + V2.1a, `app/`)
+### Built and verified now (V2.0 + V2.1a + V2.1b, `app/`)
 
 1. **Local desktop app**, macOS-first, with its own flat Notion-style workbench (dark default + light + system theme, reduced motion). Tauri 2.13 + Rust shell, React 19 + TypeScript + Vite, Monaco 0.58. Not a VS Code plugin or fork (Electron 45 fallback not needed).
 2. **Welcome** with local recent repositories and native `Open folder…`; opening a folder enters an honest **Syncing** state (three labelled read steps, no fake wait) and then the workbench.
@@ -42,14 +42,16 @@ Education is an implicit and explicit capability of the product — orientation,
 7. **Component zoom** — selecting a part opens a derived boundary board: `Used by` / `Inside` (top symbols by call degree with `Trace` action) / `Depends on`, boundary note when no cross-part calls resolve, files and entry candidates.
 8. **Flow** — deterministic longest resolved `calls` paths: up to four proposals from root callables plus user-traced flows from any symbol. Four linked lenses of the same steps: **Map** (grouped by part), **Sequence** (file/part lifelines and resolve-only messages), **Data flow** (recorded signatures only), **Narrative** (deterministic, anchored `derived` paragraphs; unresolved spans hide prose). No question set while O1 is open.
 9. **Stop/Proof** — real file in read-only Monaco with the step span highlighted and scrolled into view, `Stop i of n · Proof` header, `Flow` / `Previous` / `Next` / `Open file`, `←`/`→` step navigation, deterministic anchored explanation, resolved callers/callees connections, and a `What depends on this?` preview card with Blast radius marked V2.2. Stale/unreadable anchors hide prose and show an honest revalidation state.
-10. **⌘K palette** with grouped implemented destinations (Flow now live, `⌘2`) and clearly tagged planned ones (V2.2) that explain their milestone instead of dead links.
-11. **Read-only and local**: the app never edits repository source, never launches an agent, has no accounts/keys/network services, and works with no agent configured.
+10. **Language intelligence (LSP)** — local Pyright/TypeScript language servers feed diagnostics as Monaco squiggles, the inspector Language intelligence section and the Problems panel; cursor-scoped **Hover** and **Definition** queries return real server output or honest unavailable/empty states. No server configured → clear message, everything else works.
+11. **Bottom panel** — **Terminal** opens a local user-typed PTY shell in xterm.js (desktop; browser preview explains the desktop-only boundary); **Problems** lists the active file's diagnostics with count badge. Output stays planned V2.2.
+12. **Optional scoped guide** — when Codex CLI is available, each inspector's Ask box is enabled and builds a bounded scope with an allow-list of anchors. Codex runs with `--sandbox read-only` and a strict JSON schema; valid claims show as `narrated` with anchor chips, while invalid JSON, timeouts, failures or zero anchored claims show `Narration unavailable` and never prose. Loading skeleton, follow-up input, and clearing on scope/repo/graph change are implemented; no disk cache. With no Codex CLI, guide is `off` and the app stays fully deterministic.
+13. **⌘K palette** with grouped implemented destinations (Flow now live, `⌘2`) and clearly tagged planned ones (V2.2) that explain their milestone instead of dead links.
+14. **Read-only by default**: the app never edits repository source, stores no accounts/keys and makes no network calls; the guide itself runs Codex read-only and has no terminal control. The terminal accepts only what the user types.
 
 ### Next slices in the read-only phase (pending; interactive Open Design prototype exists)
 
-- **V2.1b language intelligence & scoped guide:** LSP hover/definition/diagnostics child process, terminal/PTY UI, optional local CLI narration and scoped Ask with claim anchoring and loading/failed/answer states. (V2.1a Narrative is deterministic graph-derived prose, not AI.)
 - **V2.2 derived surfaces:** Coverage overlay, territory syllabus with chapters, advisory prerequisites and stale chapters; Change entry/diff; History & why with “is this still true?” checks and no-recorded-why; Blast radius, break scenarios and leaf/uncertainty.
-- Question sets and assessment stay out while O1 is open. **No editing by the guide or the agent** in any current or planned read-only slice; narration, when it arrives, stays optional, local-CLI-backed and anchored.
+- Question sets and assessment stay out while O1 is open. **No editing by the guide or the agent** in any current or planned read-only slice; narration stays optional, local-CLI-backed (Codex CLI read-only in V2.1b) and anchored.
 
 ## Evolution (north star, not the current contract)
 

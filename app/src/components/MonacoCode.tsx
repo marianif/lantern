@@ -7,6 +7,7 @@ import cssWorker from 'monaco-editor/language/css/css.worker?worker';
 import htmlWorker from 'monaco-editor/language/html/html.worker?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import type { ResolvedTheme } from '../types';
+import type { LspMarker } from '../model/lsp';
 
 loader.config({ monaco });
 
@@ -122,6 +123,7 @@ export function MonacoCode({
   theme,
   onCursor,
   highlight = null,
+  markers = [],
 }: {
   value: string;
   filePath: string;
@@ -129,6 +131,7 @@ export function MonacoCode({
   theme: ResolvedTheme;
   onCursor?: (position: CursorPosition) => void;
   highlight?: MonacoAnchorRange | null;
+  markers?: LspMarker[];
 }) {
   const cursorDisposable = useRef<monaco.IDisposable | null>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -166,15 +169,36 @@ export function MonacoCode({
     editor.revealLineInCenterIfOutsideViewport(start, monaco.editor.ScrollType.Immediate);
   };
 
+  const applyMarkers = (editor: monaco.editor.IStandaloneCodeEditor, list: LspMarker[]) => {
+    const model = editor.getModel();
+    if (!model) return;
+    monaco.editor.setModelMarkers(
+      model,
+      'lantern-lsp',
+      list.map((marker) => ({
+        ...marker,
+        severity: marker.severity as monaco.MarkerSeverity,
+      })),
+    );
+  };
+
   useEffect(() => {
     return () => {
       cursorDisposable.current?.dispose();
       cursorDisposable.current = null;
+      const model = editorRef.current?.getModel();
+      if (model) monaco.editor.setModelMarkers(model, 'lantern-lsp', []);
       decorationsRef.current?.clear();
       decorationsRef.current = null;
       editorRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (editor) applyMarkers(editor, markers);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markers]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -189,6 +213,7 @@ export function MonacoCode({
       onCursor?.({ line: event.position.lineNumber, column: event.position.column });
     });
     applyAnchor(editor, highlight);
+    applyMarkers(editor, markers);
     const position = editor.getPosition();
     if (position) onCursor?.({ line: position.lineNumber, column: position.column });
   };
@@ -217,6 +242,7 @@ export function MonacoCode({
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
         renderLineHighlight: 'line',
+        renderValidationDecorations: 'on',
         renderWhitespace: 'selection',
         lineNumbersMinChars: 4,
         glyphMargin: false,

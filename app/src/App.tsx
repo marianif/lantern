@@ -1,8 +1,13 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   detectLocalAgents,
+  guideAsk,
   isTauriRuntime,
   loadAppState,
+  lspDefinition,
+  lspDiagnostics,
+  lspHover,
+  lspOpenFile,
   openRepo,
   pickFolder,
   readRepoFile,
@@ -18,8 +23,8 @@ import {
   type ResolvedTheme,
   type WorkbenchView,
 } from './types';
-import { baseName, codeMapStatusLabel, resolveTheme } from './model/format';
-import { deriveTerritory, findPart } from './model/territory';
+import { baseName, codeMapStatusLabel, languageLabel, resolveTheme } from './model/format';
+import { deriveTerritory, findFileInTerritory, findPart } from './model/territory';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
 import {
@@ -33,6 +38,25 @@ import {
   type FlowLens,
 } from './model/flow';
 import { deriveComponentBoundary, deriveNodeConnections } from './model/component';
+import {
+  buildLspMarkers,
+  cleanHoverText,
+  diagnosticProblems,
+  EMPTY_LSP_STATE,
+  lspLanguageFor,
+  type LspActionState,
+  type LspLoadState,
+} from './model/lsp';
+import {
+  buildComponentGuideScope,
+  buildFileGuideScope,
+  buildFlowGuideScope,
+  buildGuidePrompt,
+  buildStopGuideScope,
+  toGuideAskState,
+  type GuideAskState,
+  type GuideScope,
+} from './model/guide';
 import { Welcome } from './components/Welcome';
 import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
@@ -42,13 +66,16 @@ import { Overview } from './components/Overview';
 import { ComponentZoom } from './components/ComponentZoom';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
-import { OverviewInspector } from './components/Inspector';
+import { AskBox, OverviewInspector } from './components/Inspector';
+import { LspSection } from './components/LspSection';
 import { FootBar } from './components/FootBar';
+import { BottomPanel, type BottomPanelKind } from './components/BottomPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { Palette } from './components/Palette';
 import { OpenFolderDialog } from './components/OpenFolderDialog';
 import { Toast } from './components/common';
 import { Icon } from './components/Icon';
+import type { CursorPosition } from './components/MonacoCode';
 
 const FilesView = lazy(() => import('./components/FilesView').then((module) => ({ default: module.FilesView })));
 
@@ -97,6 +124,14 @@ export default function App() {
   const [stopLoad, setStopLoad] = useState<StopLoadState>(EMPTY_STOP);
   const [stopReloadTick, setStopReloadTick] = useState(0);
 
+  const [localAgents, setLocalAgents] = useState<string[] | null>(null);
+  const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
+  const [lspState, setLspState] = useState<LspLoadState>(EMPTY_LSP_STATE);
+  const [lspAction, setLspAction] = useState<LspActionState>(null);
+  const [askState, setAskState] = useState<{ scopeKey: string; state: NonNullable<GuideAskState> } | null>(null);
+  const askSeqRef = useRef(0);
+  const [bottomPanel, setBottomPanel] = useState<BottomPanelKind | null>(null);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [openFolderPromptOpen, setOpenFolderPromptOpen] = useState(false);
@@ -107,6 +142,15 @@ export default function App() {
   const closeOverlays = () => {
     setPaletteOpen(false);
     setSettingsOpen(false);
+  };
+
+  const refreshLocalAgents = async (): Promise<void> => {
+    try {
+      const found = await detectLocalAgents();
+      setLocalAgents(found);
+    } catch {
+      setLocalAgents([]);
+    }
   };
 
   // Load local app state once.
@@ -125,6 +169,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // Detect local CLI agents for the optional guide (names only; no agent is launched here).
+  useEffect(() => {
+    void refreshLocalAgents();
   }, []);
 
   // Persist after user changes or initial hydration.
@@ -215,9 +264,9 @@ export default function App() {
   if (activeStep && activeStep.range === null) {
     stopStaleReason = 'The Trail snapshot has no readable line span for this node.';
   } else if (stopFileError) {
-    stopStaleReason = `Could not read ${activeStep?.path}: ${stopFileError}`;
+    stopStaleReason = 'Could not read ' + (activeStep?.path ?? 'the file') + ': ' + stopFileError;
   } else if (activeStep && stopFile && !stopHighlight) {
-    stopStaleReason = `Span ${stepSpanLabel(activeStep)} falls outside the current ${stopFile.lineCount} lines.`;
+    stopStaleReason = 'Span ' + stepSpanLabel(activeStep) + ' falls outside the current ' + stopFile.lineCount + ' lines.';
   }
 
   // Load the active Stop/Proof file locally; cache per flow step, retry on demand.
@@ -244,6 +293,246 @@ export default function App() {
     // stopReloadTick intentionally retries the same anchor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, snapshot?.repoPath, activeFlow?.id, activeStep?.nodeId, activeStep?.path, activeStep?.span, stopReloadTick]);
+
+  /* ---------- LSP target, state and actions ---------- */
+
+  const lspTarget = useMemo(() => {
+    if (view === 'files' && files.file) {
+      return { key: 'file:' + files.file.path, path: files.file.path, language: files.file.language, text: files.file.text };
+    }
+    if (view === 'stop' && activeStep && stopFile) {
+      return {
+        key: 'stop:' + (activeFlow?.id ?? '') + ':' + activeStep.nodeId,
+        path: activeStep.path,
+        language: stopFile.language,
+        text: stopFile.text,
+      };
+    }
+    return null;
+  }, [view, files.file, activeStep, activeFlow?.id, stopFile]);
+  const lspActiveKey = lspTarget?.key ?? '';
+  const lspDisplay: LspLoadState = lspTarget
+    ? lspState.key === lspTarget.key
+      ? lspState
+      : { ...EMPTY_LSP_STATE, key: lspTarget.key, status: 'loading' }
+    : EMPTY_LSP_STATE;
+  const lspMarkers = useMemo(
+    () => (lspTarget && lspState.key === lspTarget.key && lspState.status === 'ready' ? buildLspMarkers(lspState.diagnostics) : []),
+    [lspTarget, lspState],
+  );
+  const lspProblems = useMemo(
+    () => (lspTarget && lspState.key === lspTarget.key && lspState.status === 'ready' ? diagnosticProblems(lspState.diagnostics) : []),
+    [lspTarget, lspState],
+  );
+
+  useEffect(() => {
+    setCursor({ line: 1, column: 1 });
+    setLspAction(null);
+    setAskState(null);
+    askSeqRef.current += 1;
+  }, [lspActiveKey]);
+
+  useEffect(() => {
+    const target = lspTarget;
+    if (!target) {
+      setLspState(EMPTY_LSP_STATE);
+      return undefined;
+    }
+    const language = lspLanguageFor(target.language);
+    if (!language) {
+      setLspState({
+        ...EMPTY_LSP_STATE,
+        key: target.key,
+        status: 'unsupported',
+        error: 'No language server is configured for ' + languageLabel(target.language) + '.',
+      });
+      return undefined;
+    }
+    if (!snapshot) return undefined;
+    let cancelled = false;
+    const repoPath = snapshot.repoPath;
+    setLspAction(null);
+    setLspState({ key: target.key, status: 'loading', server: null, diagnostics: [], error: null, diagnosticsPublished: false });
+    const run = async () => {
+      try {
+        const opened = await lspOpenFile(repoPath, language, target.path, target.text);
+        if (cancelled) return;
+        setLspState({ key: target.key, status: 'ready', server: opened.server, diagnostics: [], error: null, diagnosticsPublished: false });
+        for (let attempt = 0; attempt < 32; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          if (cancelled) return;
+          const result = await lspDiagnostics(repoPath, language, target.path);
+          if (cancelled) return;
+          if (result.ready) {
+            setLspState({
+              key: target.key,
+              status: 'ready',
+              server: opened.server,
+              diagnostics: result.diagnostics,
+              error: null,
+              diagnosticsPublished: true,
+            });
+            return;
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setLspState({
+            key: target.key,
+            status: 'unavailable',
+            server: null,
+            diagnostics: [],
+            error: errorMessage(error),
+            diagnosticsPublished: false,
+          });
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lspActiveKey, snapshot?.repoPath]);
+
+  const runLspHover = async () => {
+    if (!snapshot || !lspTarget) return;
+    const language = lspLanguageFor(lspTarget.language);
+    if (!language) return;
+    setLspAction({ kind: 'hover', status: 'loading' });
+    try {
+      const result = await lspHover(
+        snapshot.repoPath,
+        language,
+        lspTarget.path,
+        Math.max(0, cursor.line - 1),
+        Math.max(0, cursor.column - 1),
+      );
+      setLspAction({ kind: 'hover', status: 'done', text: result.contents ? cleanHoverText(result.contents) : undefined });
+    } catch (error) {
+      setLspAction({ kind: 'hover', status: 'error', error: errorMessage(error) });
+    }
+  };
+
+  const runLspDefinition = async () => {
+    if (!snapshot || !lspTarget) return;
+    const language = lspLanguageFor(lspTarget.language);
+    if (!language) return;
+    setLspAction({ kind: 'definition', status: 'loading' });
+    try {
+      const locations = await lspDefinition(
+        snapshot.repoPath,
+        language,
+        lspTarget.path,
+        Math.max(0, cursor.line - 1),
+        Math.max(0, cursor.column - 1),
+      );
+      setLspAction({ kind: 'definition', status: 'done', locations });
+    } catch (error) {
+      setLspAction({ kind: 'definition', status: 'error', error: errorMessage(error) });
+    }
+  };
+
+  /* ---------- optional scoped guide scope ---------- */
+
+  const guideReady = localAgents?.includes('codex') === true;
+
+  const guideScope = useMemo<GuideScope | null>(() => {
+    if (!snapshot || !territory) return null;
+    if ((view === 'overview' || view === 'component') && selectedPart) {
+      const boundary =
+        componentBoundary ?? (snapshot.graph ? deriveComponentBoundary(snapshot.graph, selectedPart.id) : null);
+      const entries = territory.entryPoints.filter((entry) => entry.partId === selectedPart.id);
+      return buildComponentGuideScope(selectedPart, boundary, entries);
+    }
+    if (view === 'flow' && activeFlow) return buildFlowGuideScope(activeFlow, flowLens, safeStepIndex);
+    if (view === 'stop' && activeFlow && activeStep) {
+      return buildStopGuideScope(activeFlow, safeStepIndex, activeStep, stopFile, stopConnections);
+    }
+    if (view === 'files' && files.activePath) {
+      const inMap = findFileInTerritory(territory, files.activePath);
+      return buildFileGuideScope(files.activePath, files.file, inMap ? { partId: inMap.part.id, span: inMap.file.span } : null);
+    }
+    return null;
+  }, [
+    snapshot,
+    territory,
+    view,
+    selectedPart,
+    componentBoundary,
+    activeFlow,
+    flowLens,
+    safeStepIndex,
+    activeStep,
+    stopFile,
+    stopConnections,
+    files.activePath,
+    files.file,
+  ]);
+
+  const guideScopeKey = guideScope?.key ?? '';
+  useEffect(() => {
+    askSeqRef.current += 1;
+    setAskState(null);
+  }, [guideScopeKey, snapshot?.repoPath, snapshot?.codeMap.graphStamp]);
+
+  const visibleAskState: GuideAskState = askState && askState.scopeKey === guideScopeKey ? askState.state : null;
+  const canAsk = guideReady && Boolean(guideScope && guideScope.anchors.length > 0);
+
+  const submitAsk = (question: string) => {
+    if (!snapshot || !guideScope || !canAsk) return;
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    const scope = guideScope;
+    const seq = askSeqRef.current + 1;
+    askSeqRef.current = seq;
+    setAskState({ scopeKey: scope.key, state: { status: 'loading', question: trimmed } });
+    const prompt = buildGuidePrompt(scope, trimmed);
+    void guideAsk(snapshot.repoPath, prompt)
+      .then((raw) => {
+        if (askSeqRef.current !== seq) return;
+        const next = toGuideAskState(raw, scope, trimmed);
+        if (next) setAskState({ scopeKey: scope.key, state: next });
+      })
+      .catch((error) => {
+        if (askSeqRef.current !== seq) return;
+        setAskState({
+          scopeKey: scope.key,
+          state: { status: 'failed', question: trimmed, error: errorMessage(error), dropped: 0 },
+        });
+      });
+  };
+
+  const askHint = !guideReady
+    ? 'Local guide is off · no supported Codex CLI found. Deterministic graph facts and Flow/Proof stay available.'
+    : !guideScope || guideScope.anchors.length === 0
+      ? 'No resolvable code anchors are available for this object, so scoped Ask is disabled.'
+      : 'Local guide · Codex CLI read-only sandbox · answers are validated against allowed anchors or dropped.';
+
+  const askSlot = (
+    <AskBox
+      label={guideScope?.label ?? 'Ask about this object'}
+      placeholder={canAsk ? 'Ask about this object…' : 'Ask stays scoped to this object…'}
+      hint={askHint}
+      guideReady={canAsk}
+      askState={canAsk ? visibleAskState : null}
+      onSubmit={submitAsk}
+      onOpenSettings={() => setSettingsOpen(true)}
+    />
+  );
+
+  const lspSlot = lspTarget ? (
+    <LspSection
+      lsp={lspDisplay}
+      languageName={languageLabel(lspTarget.language)}
+      cursor={cursor}
+      action={lspAction}
+      onHover={() => void runLspHover()}
+      onDefinition={() => void runLspDefinition()}
+    />
+  ) : null;
+
+  /* ---------- app actions ---------- */
 
   const patchAppState = (patch: Partial<AppState>) => {
     setAppState((prev) => ({ ...prev, ...patch }));
@@ -285,6 +574,7 @@ export default function App() {
       setSelectedStepIndex(0);
       setStopLoad(EMPTY_STOP);
       setStopReloadTick(0);
+      setBottomPanel(null);
       setPhase('workbench');
       setAppState((prev) => ({
         ...prev,
@@ -329,7 +619,7 @@ export default function App() {
       showToast(
         next.codeMap.status === 'in_sync'
           ? 'Code map refreshed · In sync'
-          : `Code map refreshed · ${codeMapStatusLabel(next.codeMap.status)}`,
+          : 'Code map refreshed · ' + codeMapStatusLabel(next.codeMap.status),
       );
     } catch (error) {
       showToast('Code map refresh failed: ' + errorMessage(error));
@@ -504,6 +794,10 @@ export default function App() {
   const showCoveragePlanned = () => planned('Coverage & syllabus', 'V2.2');
   const showChangesPlanned = () => planned('Change entry', 'V2.2');
 
+  const togglePanel = (panel: BottomPanelKind) => {
+    setBottomPanel((current) => (current === panel ? null : panel));
+  };
+
   // Global shortcuts.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -549,7 +843,7 @@ export default function App() {
       if (paletteOpen || settingsOpen || openFolderPromptOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const target = event.target as HTMLElement | null;
-      if (isTypingTarget(target) || target?.closest?.('.monaco-editor')) return;
+      if (isTypingTarget(target) || target?.closest?.('.monaco-editor, .bottom-panel')) return;
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
         const delta = event.key === 'ArrowRight' ? 1 : -1;
@@ -563,7 +857,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, paletteOpen, settingsOpen, openFolderPromptOpen, view, activeFlow, proposals, safeStepIndex]);
+  }, [phase, paletteOpen, settingsOpen, openFolderPromptOpen, view, activeFlow, proposals, safeStepIndex, snapshot]);
 
   const paletteItems: PaletteItem[] = PALETTE_ENTRIES.map((entry) => {
     let run: () => void;
@@ -727,6 +1021,7 @@ export default function App() {
                   onSelectPart={openComponent}
                   onOpenSettings={() => setSettingsOpen(true)}
                   onOpenFlow={showOverviewOpenFlow && selectedPart ? () => openFlowFromPart(selectedPart.id) : null}
+                  askSlot={askSlot}
                 />
               </>
             )}
@@ -769,6 +1064,7 @@ export default function App() {
                   onSelectPart={openComponent}
                   onOpenSettings={() => setSettingsOpen(true)}
                   onOpenFlow={selectedPart && proposals.length > 0 ? () => openFlowFromPart(selectedPart.id) : null}
+                  askSlot={askSlot}
                 />
               </>
             )}
@@ -792,6 +1088,7 @@ export default function App() {
                   selectedStepIndex={safeStepIndex}
                   onOpenStop={selectStopStep}
                   onOpenSettings={() => setSettingsOpen(true)}
+                  askSlot={askSlot}
                 />
               </>
             )}
@@ -802,6 +1099,8 @@ export default function App() {
                   {activeFlow && activeStep ? (
                     <StopStage
                       flow={activeFlow}
+                      cursor={cursor}
+                      onCursor={setCursor}
                       stepIndex={safeStepIndex}
                       step={activeStep}
                       snapshot={snapshot}
@@ -810,6 +1109,7 @@ export default function App() {
                       error={stopFileError}
                       theme={resolvedTheme}
                       highlight={stopHighlight}
+                      markers={lspMarkers}
                       stale={stopStale}
                       staleReason={stopStaleReason}
                       onSelectStep={selectStopStep}
@@ -844,6 +1144,8 @@ export default function App() {
                     onBackFlow={backToFlow}
                     onOpenSettings={() => setSettingsOpen(true)}
                     onPlanned={planned}
+                    askSlot={askSlot}
+                    lspSlot={lspSlot}
                   />
                 ) : (
                   <FlowInspector
@@ -852,6 +1154,7 @@ export default function App() {
                     selectedStepIndex={safeStepIndex}
                     onOpenStop={selectStopStep}
                     onOpenSettings={() => setSettingsOpen(true)}
+                    askSlot={askSlot}
                   />
                 )}
               </>
@@ -877,6 +1180,11 @@ export default function App() {
                   loading={files.loading}
                   error={files.error}
                   theme={resolvedTheme}
+                  cursor={cursor}
+                  onCursor={setCursor}
+                  markers={lspMarkers}
+                  askSlot={askSlot}
+                  lspSlot={lspSlot}
                   onOpenFile={openFile}
                   onCloseTab={closeTab}
                   onShowInMap={showInMap}
@@ -888,7 +1196,27 @@ export default function App() {
             )}
           </div>
 
-          <FootBar snapshot={snapshot} refreshing={refreshing} onPlanned={planned} />
+          {bottomPanel && (
+            <BottomPanel
+              panel={bottomPanel}
+              repoPath={snapshot.repoPath}
+              resolvedTheme={resolvedTheme}
+              activePath={lspTarget?.path ?? null}
+              lsp={lspDisplay}
+              onSelect={(next) => setBottomPanel(next)}
+              onClose={() => setBottomPanel(null)}
+            />
+          )}
+
+          <FootBar
+            snapshot={snapshot}
+            refreshing={refreshing}
+            panel={bottomPanel}
+            guideReady={guideReady}
+            problemsCount={lspProblems.length}
+            onTogglePanel={togglePanel}
+            onPlanned={planned}
+          />
 
           {settingsOpen && (
             <SettingsModal
@@ -897,7 +1225,9 @@ export default function App() {
               refreshing={refreshing}
               onPatch={patchAppState}
               onRefresh={() => void handleRefresh()}
-              onDetectAgents={detectLocalAgents}
+              localAgents={localAgents}
+              guideReady={guideReady}
+              onDetectAgents={refreshLocalAgents}
               onClose={() => setSettingsOpen(false)}
             />
           )}

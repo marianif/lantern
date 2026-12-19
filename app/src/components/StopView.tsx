@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, type ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot, ResolvedTheme } from '../types';
 import { baseName, formatBytes, formatNumber, languageLabel } from '../model/format';
 import type { NodeConnections } from '../model/component';
@@ -18,6 +18,8 @@ const MonacoCode = lazy(() => import('./MonacoCode').then((module) => ({ default
 
 export interface StopStageProps {
   flow: FlowProposal;
+  cursor: CursorPosition;
+  onCursor: (position: CursorPosition) => void;
   stepIndex: number;
   step: FlowStep;
   snapshot: RepoSnapshot;
@@ -26,6 +28,7 @@ export interface StopStageProps {
   error: string | null;
   theme: ResolvedTheme;
   highlight: HighlightResolution | null;
+  markers: import('../model/lsp').LspMarker[];
   stale: boolean;
   staleReason: string | null;
   onSelectStep: (stepIndex: number) => void;
@@ -36,6 +39,8 @@ export interface StopStageProps {
 
 export function StopStage({
   flow,
+  cursor,
+  onCursor,
   stepIndex,
   step,
   file,
@@ -43,6 +48,7 @@ export function StopStage({
   error,
   theme,
   highlight,
+  markers,
   stale,
   staleReason,
   onSelectStep,
@@ -50,12 +56,7 @@ export function StopStage({
   onOpenFiles,
   onRetry,
 }: StopStageProps) {
-  const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
   const total = flow.steps.length;
-
-  useEffect(() => {
-    setCursor({ line: 1, column: 1 });
-  }, [step.nodeId]);
 
   const previous = stepIndex > 0 ? flow.steps[stepIndex - 1] : null;
   const next = stepIndex < total - 1 ? flow.steps[stepIndex + 1] : null;
@@ -174,7 +175,8 @@ export function StopStage({
                 language={file.language}
                 theme={theme}
                 highlight={stale ? null : highlight ? { startLine: highlight.startLine, endLine: highlight.endLine } : null}
-                onCursor={setCursor}
+                markers={markers}
+                onCursor={onCursor}
               />
             </Suspense>
           )}
@@ -241,6 +243,8 @@ export interface StopInspectorProps {
   onBackFlow: () => void;
   onOpenSettings: () => void;
   onPlanned: (label: string, version: string) => void;
+  askSlot?: ReactNode;
+  lspSlot?: ReactNode;
 }
 
 export function StopInspector({
@@ -255,6 +259,8 @@ export function StopInspector({
   onBackFlow,
   onOpenSettings,
   onPlanned,
+  askSlot,
+  lspSlot,
 }: StopInspectorProps) {
   const previous = stepIndex > 0 ? flow.steps[stepIndex - 1] : null;
   const next = stepIndex < flow.steps.length - 1 ? flow.steps[stepIndex + 1] : null;
@@ -317,6 +323,8 @@ export function StopInspector({
         </div>
       </div>
 
+      {lspSlot}
+
       <section className="insp-section">
         <div className="insp-section-head">
           <h3>Connections</h3>
@@ -376,11 +384,13 @@ export function StopInspector({
         </div>
       </section>
 
-      <AskBox
-        label="Ask about this stop"
-        hint="Local guide is off · deterministic graph facts only in V2.1a. Scoped answers arrive with V2.1b."
-        onOpenSettings={onOpenSettings}
-      />
+      {askSlot ?? (
+        <AskBox
+          label="Ask about this stop"
+          hint="Local guide is off · deterministic graph facts only."
+          onOpenSettings={onOpenSettings}
+        />
+      )}
 
       <div className="stop-foot-links">
         <button type="button" className="link-btn" onClick={onBackFlow}>

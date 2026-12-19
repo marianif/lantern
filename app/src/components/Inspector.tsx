@@ -1,5 +1,7 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot } from '../types';
 import { baseName, dirName, formatBytes, formatNumber, languageLabel } from '../model/format';
+import { anchorLabel, type GuideAskState } from '../model/guide';
 import {
   findFileInTerritory,
   relationSummary,
@@ -27,18 +29,151 @@ function placeholderInspector(message: string) {
   );
 }
 
-export function AskBox({ label, hint, onOpenSettings }: { label: string; hint: string; onOpenSettings: () => void }) {
+export interface AskBoxProps {
+  label: string;
+  hint: string;
+  placeholder?: string;
+  onOpenSettings: () => void;
+  guideReady?: boolean;
+  askState?: GuideAskState;
+  onSubmit?: (question: string) => void;
+}
+
+export function AskBox({
+  label,
+  hint,
+  placeholder = 'Ask about this object…',
+  onOpenSettings,
+  guideReady = false,
+  askState = null,
+  onSubmit,
+}: AskBoxProps) {
+  const [value, setValue] = useState('');
+  const [lastQuestion, setLastQuestion] = useState('');
+
+  useEffect(() => {
+    if (askState?.status === 'answer') setValue('');
+    if (askState?.question) setLastQuestion(askState.question);
+  }, [askState]);
+
+  const loading = askState?.status === 'loading';
+
+  if (!guideReady || !onSubmit) {
+    return (
+      <div className="ask-box">
+        <label className="ask-label" htmlFor="inspector-ask">
+          {label}
+        </label>
+        <div className="input-wrap disabled" aria-disabled="true">
+          <input id="inspector-ask" type="text" placeholder="Ask stays scoped to this object…" disabled />
+          <span className="ask-send" aria-hidden="true">
+            <Icon name="arrowRight" size={13} />
+          </span>
+        </div>
+        <p className="ask-hint">{hint}</p>
+        <button type="button" className="link-btn" onClick={onOpenSettings}>
+          Open Settings <Icon name="arrowRight" size={12} />
+        </button>
+      </div>
+    );
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const question = value.trim();
+    if (!question || loading) return;
+    setLastQuestion(question);
+    onSubmit(question);
+    setValue('');
+  };
+
   return (
     <div className="ask-box">
       <label className="ask-label" htmlFor="inspector-ask">
         {label}
       </label>
-      <div className="input-wrap disabled" aria-disabled="true">
-        <input id="inspector-ask" type="text" placeholder="Ask stays scoped to this object…" disabled />
-        <span className="ask-send" aria-hidden="true">
-          <Icon name="arrowRight" size={13} />
-        </span>
-      </div>
+
+      {askState?.status === 'loading' && (
+        <div className="guide-state loading" role="status" aria-live="polite">
+          <div className="guide-skel" />
+          <div className="guide-skel short" />
+          <span className="guide-status-line">
+            <span className="spinner small" aria-hidden="true" />
+            Drafting anchored answer from the local guide…
+          </span>
+        </div>
+      )}
+
+      {askState?.status === 'failed' && (
+        <div className="guide-state failed" role="alert">
+          <b>Narration unavailable.</b> {askState.error}
+          {askState.dropped > 0 ? ` · ${askState.dropped} unanchored ${askState.dropped === 1 ? 'claim' : 'claims'} dropped` : ''}
+          <div className="guide-retry">
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                if (lastQuestion) onSubmit(lastQuestion);
+              }}
+            >
+              <Icon name="refresh" size={12} /> Try narration again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {askState?.status === 'answer' && (
+        <div className="guide-state answer" aria-live="polite">
+          {askState.claims.map((claim, index) => (
+            <div className="guide-claim" key={`${index}-${claim.text.slice(0, 24)}`}>
+              <div className="guide-claim-head">
+                <ProvChip type="narrated" />
+              </div>
+              <p>{claim.text}</p>
+              <div className="anchor-chips">
+                {claim.anchors.map((anchor) => (
+                  <span
+                    className="anchor-chip"
+                    key={`${anchor.path}:${anchor.startLine}:${anchor.endLine}`}
+                    title={`${anchor.path} L${anchor.startLine}–L${anchor.endLine}`}
+                  >
+                    {anchorLabel(anchor)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+          {askState.dropped > 0 && (
+            <div className="minor-empty">
+              {askState.dropped} unanchored or invalid {askState.dropped === 1 ? 'claim was' : 'claims were'} dropped.
+            </div>
+          )}
+        </div>
+      )}
+
+      <form className="ask-form" onSubmit={submit}>
+        <div className="input-wrap">
+          <input
+            id="inspector-ask"
+            type="text"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder={placeholder}
+            disabled={loading}
+            aria-label={label}
+            autoComplete="off"
+          />
+          <button
+            type="submit"
+            className="ask-send"
+            aria-label="Ask local guide"
+            disabled={loading || !value.trim()}
+            title="Ask local guide (anchored claims only)"
+          >
+            <Icon name="arrowRight" size={13} />
+          </button>
+        </div>
+      </form>
       <p className="ask-hint">{hint}</p>
       <button type="button" className="link-btn" onClick={onOpenSettings}>
         Open Settings <Icon name="arrowRight" size={12} />
@@ -90,6 +225,7 @@ export function OverviewInspector({
   onSelectPart,
   onOpenSettings,
   onOpenFlow,
+  askSlot,
 }: {
   model: TerritoryModel | null;
   part: PartNode | null;
@@ -97,6 +233,7 @@ export function OverviewInspector({
   onSelectPart: (partId: string) => void;
   onOpenSettings: () => void;
   onOpenFlow?: (() => void) | null;
+  askSlot?: ReactNode;
 }) {
   if (!model) {
     return (
@@ -110,11 +247,13 @@ export function OverviewInspector({
           <p>No readable Trail code map is loaded for this repository, so there are no parts or anchors to explain.</p>
           <small>Open Files to read the repository directly, or refresh the code map.</small>
         </div>
-        <AskBox
-          label="Ask about this repository"
-          hint="Local guide is off · narration arrives in V2.1b when a local agent is available."
-          onOpenSettings={onOpenSettings}
-        />
+        {askSlot ?? (
+          <AskBox
+            label="Ask about this repository"
+            hint="Local guide is off · no supported local agent is available."
+            onOpenSettings={onOpenSettings}
+          />
+        )}
       </aside>
     );
   }
@@ -260,11 +399,13 @@ export function OverviewInspector({
         </section>
       )}
 
-      <AskBox
-        label="Ask about this part"
-        hint="Local guide is off · narration and scoped answers arrive in V2.1b. No agent is connected."
-        onOpenSettings={onOpenSettings}
-      />
+      {askSlot ?? (
+        <AskBox
+          label="Ask about this part"
+          hint="Local guide is off · no supported local agent is connected."
+          onOpenSettings={onOpenSettings}
+        />
+      )}
     </aside>
   );
 }
@@ -279,6 +420,8 @@ export function FileInspector({
   onShowInMap,
   onOpenSettings,
   onOpenFlow,
+  askSlot,
+  lspSlot,
 }: {
   snapshot: RepoSnapshot;
   model: TerritoryModel | null;
@@ -289,6 +432,8 @@ export function FileInspector({
   onShowInMap: (partId: string) => void;
   onOpenSettings: () => void;
   onOpenFlow: (filePath: string) => void;
+  askSlot?: ReactNode;
+  lspSlot?: ReactNode;
 }) {
   if (!activePath) {
     return placeholderInspector('Select a file from the tree. Lantern shows code-map facts and keeps reading read-only.');
@@ -393,6 +538,8 @@ export function FileInspector({
         </section>
       )}
 
+      {lspSlot}
+
       <section className="insp-section">
         <div className="insp-section-head">
           <h3>Bridge</h3>
@@ -424,11 +571,13 @@ export function FileInspector({
         )}
       </section>
 
-      <AskBox
-        label="Ask about this file"
-        hint="Local guide is off · reading uses deterministic graph facts only. Scoped answers arrive with V2.1b."
-        onOpenSettings={onOpenSettings}
-      />
+      {askSlot ?? (
+        <AskBox
+          label="Ask about this file"
+          hint="Local guide is off · reading uses deterministic graph facts only."
+          onOpenSettings={onOpenSettings}
+        />
+      )}
     </aside>
   );
 }

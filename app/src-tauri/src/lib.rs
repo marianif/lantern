@@ -6,6 +6,10 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
+mod guide;
+mod lsp;
+mod terminal;
+
 const MAX_READ_BYTES: u64 = 1_000_000;
 const MAX_REPO_FILES: usize = 5000;
 
@@ -87,11 +91,11 @@ fn home_dir() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).map(|meta| meta.is_file()).unwrap_or(false)
 }
 
-fn path_dirs() -> Vec<PathBuf> {
+pub(crate) fn path_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH")
         .map(|value| std::env::split_paths(&value).collect())
         .unwrap_or_default()
@@ -115,7 +119,7 @@ fn nvm_bin_dirs() -> Vec<PathBuf> {
     versions.into_iter().map(|(_, bin)| bin).collect()
 }
 
-fn extra_bin_dirs() -> Vec<PathBuf> {
+pub(crate) fn extra_bin_dirs() -> Vec<PathBuf> {
     let home = home_dir();
     let mut dirs = vec![
         home.join(".local").join("bin"),
@@ -151,7 +155,7 @@ fn env_with_trail_path(trail: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn expand_repo_path(input: &str) -> Result<PathBuf, String> {
+pub(crate) fn expand_repo_path(input: &str) -> Result<PathBuf, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("A repository path is required.".into());
@@ -510,15 +514,27 @@ fn detect_local_agents() -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(lsp::LspManager::default())
+        .manage(terminal::TerminalManager::default())
         .invoke_handler(tauri::generate_handler![
             open_repo,
             refresh_code_map,
             read_repo_file,
             get_app_state,
             set_app_state,
-            detect_local_agents
+            detect_local_agents,
+            lsp::lsp_open_file,
+            lsp::lsp_diagnostics,
+            lsp::lsp_hover,
+            lsp::lsp_definition,
+            lsp::lsp_shutdown,
+            terminal::terminal_start,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_stop,
+            guide::guide_ask
         ])
         .on_page_load(|_webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
@@ -527,8 +543,14 @@ pub fn run() {
                 eprintln!("LANTERN_PAGE_LOADED");
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Lantern");
+        .build(tauri::generate_context!())
+        .expect("error while building Lantern");
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            app_handle.state::<terminal::TerminalManager>().stop_session();
+            app_handle.state::<lsp::LspManager>().shutdown_all();
+        }
+    });
 }
 
 #[cfg(test)]

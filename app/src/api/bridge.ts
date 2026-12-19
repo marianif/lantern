@@ -81,3 +81,70 @@ export async function saveAppState(state: AppState): Promise<void> {
     // Browser fallback already captured it in localStorage.
   }
 }
+
+/* ---------- V2.1b: LSP, terminal and guide ---------- */
+
+export async function lspOpenFile(
+  repoPath: string,
+  language: string,
+  relPath: string,
+  text: string,
+): Promise<import('../types').LspOpenResult> {
+  return call('lsp_open_file', { repoPath, language, relPath, text });
+}
+
+export async function lspDiagnostics(
+  repoPath: string,
+  language: string,
+  relPath: string,
+): Promise<import('../types').LspDiagnosticsResult> {
+  return call('lsp_diagnostics', { repoPath, language, relPath });
+}
+
+export async function lspHover(
+  repoPath: string,
+  language: string,
+  relPath: string,
+  line: number,
+  character: number,
+): Promise<import('../types').LspHoverResult> {
+  return call('lsp_hover', { repoPath, language, relPath, line, character });
+}
+
+export async function lspDefinition(
+  repoPath: string,
+  language: string,
+  relPath: string,
+  line: number,
+  character: number,
+): Promise<import('../types').DefinitionLocation[]> {
+  return call('lsp_definition', { repoPath, language, relPath, line, character });
+}
+
+export async function lspShutdown(): Promise<void> {
+  await call('lsp_shutdown');
+}
+
+export async function guideAsk(repoPath: string, prompt: string): Promise<string> {
+  return call<string>('guide_ask', { repoPath, prompt });
+}
+
+export async function terminalStart(
+  repoPath: string,
+  cols: number,
+  rows: number,
+): Promise<import('../types').TerminalInfo> {
+  return call('terminal_start', { repoPath, cols, rows });
+}
+
+export async function terminalWrite(data: string): Promise<void> {
+  await call('terminal_write', { data });
+}
+
+export async function terminalResize(cols: number, rows: number): Promise<void> {
+  await call('terminal_resize', { cols, rows });
+}
+
+export async function terminalStop(): Promise<void> {
+  await call('terminal_stop');
+}

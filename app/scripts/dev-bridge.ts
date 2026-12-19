@@ -3,7 +3,8 @@ import { promises as fs, existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const IGNORED_DIRS = new Set([
@@ -281,6 +282,437 @@ function detectAgentsDev(): string[] {
   return found;
 }
 
+/* ---------- LSP (dev preview only; mirrors src-tauri/src/lsp.rs) ---------- */
+
+interface DevLspSession {
+  key: string;
+  server: string;
+  root: string;
+  child: ReturnType<typeof spawn>;
+  pending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>;
+  nextId: number;
+  diagnostics: Map<string, unknown[]>;
+  documents: Map<string, number>;
+  buffer: Buffer;
+  stderrTail: string;
+}
+
+const devLspSessions = new Map<string, DevLspSession>();
+
+function normalizeLspLanguage(language: string): 'python' | 'typescript' | null {
+  const lower = language.toLowerCase();
+  if (lower === 'python' || lower === 'py') return 'python';
+  if (['typescript', 'ts', 'tsx', 'javascript', 'js', 'jsx'].includes(lower)) return 'typescript';
+  return null;
+}
+
+function toolSearchDirs(): string[] {
+  const dirs: string[] = [];
+  dirs.push(path.join(process.cwd(), '.tools', 'node_modules', '.bin'));
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) if (dir) dirs.push(dir);
+  dirs.push(
+    path.join(os.homedir(), '.local', 'bin'),
+    path.join(os.homedir(), '.bun', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  );
+  const nvmRoot = path.join(os.homedir(), '.nvm', 'versions', 'node');
+  try {
+    for (const version of readdirSync(nvmRoot).sort().reverse()) {
+      dirs.push(path.join(nvmRoot, version, 'bin'));
+    }
+  } catch {
+    // No nvm install.
+  }
+  return dirs;
+}
+
+function resolveLspServer(language: 'python' | 'typescript'): { display: string; bin: string } | null {
+  const envKey = language === 'python' ? 'LANTERN_PYRIGHT_LANGESERVER' : 'LANTERN_TYPESCRIPT_LANGSERVER';
+  const candidates = language === 'python' ? ['pyright-langserver', 'basedpyright-langserver'] : ['typescript-language-server'];
+  const display = language === 'python' ? 'pyright' : 'typescript-language-server';
+  const explicit = process.env[envKey];
+  if (explicit && existsSync(explicit) && statSync(explicit).isFile()) return { display, bin: explicit };
+  for (const name of candidates) {
+    for (const dir of toolSearchDirs()) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate) && statSync(candidate).isFile()) return { display, bin: candidate };
+    }
+  }
+  return null;
+}
+
+function lspWrite(session: DevLspSession, message: unknown): void {
+  const body = Buffer.from(JSON.stringify(message), 'utf8');
+  const stdin = session.child.stdin;
+  if (!stdin || stdin.destroyed) return;
+  stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii'), body]));
+}
+
+function lspRequest(session: DevLspSession, method: string, params: unknown, timeoutMs = 12_000): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const id = session.nextId++;
+    const timer = setTimeout(() => {
+      session.pending.delete(id);
+      reject(new Error(`LSP request ${method} timed out`));
+    }, timeoutMs);
+    session.pending.set(id, { resolve, reject, timer });
+    lspWrite(session, { jsonrpc: '2.0', id, method, params });
+  });
+}
+
+function lspNotify(session: DevLspSession, method: string, params: unknown): void {
+  lspWrite(session, { jsonrpc: '2.0', method, params });
+}
+
+function lspHandleMessage(session: DevLspSession, message: Record<string, unknown>): void {
+  const method = typeof message.method === 'string' ? message.method : null;
+  if (method) {
+    if (method === 'textDocument/publishDiagnostics') {
+      const params = (message.params ?? {}) as { uri?: string; diagnostics?: unknown[] };
+      if (params.uri) session.diagnostics.set(params.uri, Array.isArray(params.diagnostics) ? params.diagnostics : []);
+    } else if (message.id !== undefined) {
+      lspWrite(session, { jsonrpc: '2.0', id: message.id, result: null });
+    }
+    return;
+  }
+  if (typeof message.id === 'number') {
+    const pending = session.pending.get(message.id);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    session.pending.delete(message.id);
+    const error = message.error as { message?: string } | undefined;
+    if (error) pending.reject(new Error(error.message ?? 'LSP error'));
+    else pending.resolve(message.result);
+  }
+}
+
+function lspConsumeBuffer(session: DevLspSession): void {
+  for (;;) {
+    const headerEnd = session.buffer.indexOf('\r\n\r\n');
+    if (headerEnd === -1) return;
+    const header = session.buffer.subarray(0, headerEnd).toString('ascii');
+    const match = /content-length:\s*(\d+)/i.exec(header);
+    if (!match) {
+      session.buffer = session.buffer.subarray(headerEnd + 4);
+      continue;
+    }
+    const length = Number(match[1]);
+    const total = headerEnd + 4 + length;
+    if (session.buffer.length < total) return;
+    const body = session.buffer.subarray(headerEnd + 4, total).toString('utf8');
+    session.buffer = session.buffer.subarray(total);
+    try {
+      lspHandleMessage(session, JSON.parse(body) as Record<string, unknown>);
+    } catch {
+      // Ignore malformed messages from the language server.
+    }
+  }
+}
+
+async function ensureLspSessionDev(rawRepo: string, rawLanguage: string): Promise<DevLspSession> {
+  const language = normalizeLspLanguage(rawLanguage);
+  if (!language) throw new Error(`No language server configured for ${rawLanguage}.`);
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const key = `${root}|${language}`;
+  const existing = devLspSessions.get(key);
+  if (existing && existing.child.exitCode === null) return existing;
+  if (existing) devLspSessions.delete(key);
+  const server = resolveLspServer(language);
+  if (!server) {
+    const hint = language === 'python'
+      ? 'Install pyright in app/.tools or set LANTERN_PYRIGHT_LANGESERVER.'
+      : 'Install typescript-language-server in app/.tools or set LANTERN_TYPESCRIPT_LANGSERVER.';
+    throw new Error(`Language server unavailable for ${language}. ${hint}`);
+  }
+  // Stop sessions for other roots so only one repo is served at a time.
+  for (const [sessionKey, session] of [...devLspSessions.entries()]) {
+    if (!sessionKey.startsWith(`${root}|`)) {
+      session.child.kill();
+      devLspSessions.delete(sessionKey);
+    }
+  }
+  const dirs = [path.dirname(server.bin), ...toolSearchDirs()];
+  const child = spawn(server.bin, ['--stdio'], {
+    cwd: root,
+    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', PATH: dirs.join(path.delimiter) },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const session: DevLspSession = {
+    key,
+    server: server.display,
+    root,
+    child,
+    pending: new Map(),
+    nextId: 1,
+    diagnostics: new Map(),
+    documents: new Map(),
+    buffer: Buffer.alloc(0),
+    stderrTail: '',
+  };
+  child.stdout?.on('data', (chunk: Buffer) => {
+    session.buffer = Buffer.concat([session.buffer, chunk]);
+    lspConsumeBuffer(session);
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    session.stderrTail = (session.stderrTail + chunk.toString('utf8')).slice(-2400);
+  });
+  child.on('exit', () => {
+    for (const pending of session.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(server.display + ' exited'));
+    }
+    session.pending.clear();
+    if (devLspSessions.get(key) === session) devLspSessions.delete(key);
+  });
+  const rootUri = pathToFileURL(root).toString();
+  try {
+    await lspRequest(session, 'initialize', {
+      processId: null,
+      rootUri,
+      workspaceFolders: [{ uri: rootUri, name: path.basename(root) }],
+      capabilities: {
+        textDocument: {
+          hover: { contentFormat: ['markdown', 'plaintext'] },
+          definition: { linkSupport: true },
+          publishDiagnostics: { relatedInformation: false },
+        },
+        workspace: { configuration: true },
+      },
+    }, 25_000);
+    lspNotify(session, 'initialized', {});
+  } catch (error) {
+    child.kill();
+    throw new Error(`${server.display} initialize failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  devLspSessions.set(key, session);
+  return session;
+}
+
+function safeRelComponents(relPath: string): string {
+  const clean = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = clean.split('/').filter(Boolean);
+  if (parts.length === 0 || parts.some((part) => part === '..')) throw new Error('Invalid file path.');
+  return parts.join('/');
+}
+
+async function lspLocationDev(repoPath: string, relPath: string): Promise<{ root: string; rel: string; abs: string; uri: string }> {
+  const root = await fs.realpath(path.resolve(expandHome(String(repoPath ?? '').trim())));
+  const rel = safeRelComponents(relPath);
+  const abs = path.resolve(root, rel);
+  if (!abs.startsWith(root + path.sep) && abs !== root) throw new Error('File is outside the repository.');
+  return { root, rel, abs, uri: pathToFileURL(abs).toString() };
+}
+
+async function lspOpenFileDev(repoPath: string, language: string, relPath: string, text: string) {
+  const { root, rel, uri } = await lspLocationDev(repoPath, relPath);
+  const session = await ensureLspSessionDev(root, language);
+  const lower = rel.toLowerCase();
+  const languageId = normalizeLspLanguage(language) === 'python'
+    ? 'python'
+    : lower.endsWith('.tsx') ? 'typescriptreact' : lower.endsWith('.jsx') ? 'javascriptreact' : lower.endsWith('.js') ? 'javascript' : 'typescript';
+  const nextVersion = (session.documents.get(uri) ?? 0) + 1;
+  const firstOpen = nextVersion === 1;
+  session.documents.set(uri, nextVersion);
+  if (firstOpen) {
+    lspNotify(session, 'textDocument/didOpen', { textDocument: { uri, languageId, version: nextVersion, text } });
+  } else {
+    lspNotify(session, 'textDocument/didChange', { textDocument: { uri, version: nextVersion }, contentChanges: [{ text }] });
+  }
+  return { server: session.server, root, fileUri: uri };
+}
+
+async function lspDiagnosticsDev(repoPath: string, language: string, relPath: string) {
+  const { root, uri } = await lspLocationDev(repoPath, relPath);
+  const languageNorm = normalizeLspLanguage(language);
+  if (!languageNorm) return { ready: false, diagnostics: [] };
+  const session = devLspSessions.get(`${root}|${languageNorm}`);
+  if (!session) return { ready: false, diagnostics: [] };
+  const entry = session.diagnostics.get(uri);
+  return entry ? { ready: true, diagnostics: entry } : { ready: false, diagnostics: [] };
+}
+
+function hoverTextDev(contents: unknown): string | null {
+  if (typeof contents === 'string') return contents.trim() || null;
+  if (Array.isArray(contents)) {
+    const parts = contents.map(hoverTextDev).filter((part): part is string => Boolean(part));
+    return parts.length ? parts.join('\n\n') : null;
+  }
+  if (contents && typeof contents === 'object' && 'value' in contents) {
+    const value = (contents as { value?: unknown }).value;
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+  return null;
+}
+
+async function lspHoverDev(repoPath: string, language: string, relPath: string, line: number, character: number) {
+  const { root, uri } = await lspLocationDev(repoPath, relPath);
+  const languageNorm = normalizeLspLanguage(language);
+  if (!languageNorm) throw new Error(`No language server configured for ${language}.`);
+  const session = devLspSessions.get(`${root}|${languageNorm}`);
+  if (!session) throw new Error('Language server is not running for this file. Open the file first.');
+  const result = await lspRequest(session, 'textDocument/hover', {
+    textDocument: { uri },
+    position: { line, character },
+  });
+  const contents = result && typeof result === 'object' ? hoverTextDev((result as { contents?: unknown }).contents) : null;
+  return { contents };
+}
+
+interface DevLocation { path: string; line: number; column: number }
+
+function pushLocationDev(locations: DevLocation[], value: unknown, root: string): void {
+  if (!value || typeof value !== 'object') return;
+  const entry = value as Record<string, unknown>;
+  let uri = typeof entry.uri === 'string' ? entry.uri : typeof entry.targetUri === 'string' ? entry.targetUri : null;
+  const range = (entry.range ?? entry.targetSelectionRange ?? entry.targetRange ?? null) as { start?: { line?: number; character?: number } } | null;
+  if (!uri) return;
+  if (uri.startsWith('file://')) {
+    try {
+      const abs = fileURLToPath(uri);
+      const rel = abs.startsWith(root + path.sep) ? path.relative(root, abs).split(path.sep).join('/') : abs;
+      const location = { path: rel, line: (range?.start?.line ?? 0) + 1, column: (range?.start?.character ?? 0) + 1 };
+      if (!locations.some((item) => item.path === location.path && item.line === location.line && item.column === location.column)) {
+        locations.push(location);
+      }
+    } catch {
+      // Ignore invalid file URIs.
+    }
+  }
+}
+
+async function lspDefinitionDev(repoPath: string, language: string, relPath: string, line: number, character: number): Promise<DevLocation[]> {
+  const { root, uri } = await lspLocationDev(repoPath, relPath);
+  const languageNorm = normalizeLspLanguage(language);
+  if (!languageNorm) throw new Error(`No language server configured for ${language}.`);
+  const session = devLspSessions.get(`${root}|${languageNorm}`);
+  if (!session) throw new Error('Language server is not running for this file. Open the file first.');
+  const result = await lspRequest(session, 'textDocument/definition', {
+    textDocument: { uri },
+    position: { line, character },
+  });
+  const locations: DevLocation[] = [];
+  if (Array.isArray(result)) for (const item of result) pushLocationDev(locations, item, root);
+  else if (result) pushLocationDev(locations, result, root);
+  return locations.slice(0, 12);
+}
+
+function lspShutdownDev(): null {
+  for (const session of devLspSessions.values()) session.child.kill();
+  devLspSessions.clear();
+  return null;
+}
+
+/* ---------- scoped guide (dev preview only; mirrors src-tauri/src/guide.rs) ---------- */
+
+const GUIDE_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    claims: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          anchors: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                path: { type: 'string' },
+                startLine: { type: 'integer' },
+                endLine: { type: 'integer' },
+              },
+              required: ['path', 'startLine', 'endLine'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['text', 'anchors'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['claims'],
+  additionalProperties: false,
+});
+
+function resolveGuideBinDev(): string | null {
+  const explicit = process.env.LANTERN_GUIDE_BIN;
+  if (explicit) return existsSync(explicit) && statSync(explicit).isFile() ? explicit : null;
+  for (const dir of toolSearchDirs()) {
+    const candidate = path.join(dir, 'codex');
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+async function guideAskDev(rawRepo: string, rawPrompt: string): Promise<string> {
+  const prompt = String(rawPrompt ?? '');
+  if (!prompt.trim()) throw new Error('Ask a question first.');
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const binary = resolveGuideBinDev();
+  if (!binary) throw new Error('Local guide unavailable: Codex CLI not found on PATH. Install codex or set LANTERN_GUIDE_BIN.');
+  const timeoutSeconds = Math.min(600, Math.max(1, Number(process.env.LANTERN_GUIDE_TIMEOUT_SECS ?? 120)));
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lantern-guide-'));
+  const schemaPath = path.join(workDir, 'schema.json');
+  const outputPath = path.join(workDir, 'answer.json');
+  await fs.writeFile(schemaPath, GUIDE_SCHEMA, 'utf8');
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const child = spawn(binary, [
+        'exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never',
+        '-C', root, '--output-schema', schemaPath, '-o', outputPath, '-',
+      ], {
+        cwd: root,
+        env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', PATH: [path.dirname(binary), ...toolSearchDirs()].join(path.delimiter) },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill('SIGKILL');
+        reject(new Error(`Local guide timed out after ${timeoutSeconds}s without returning an answer.`));
+      }, timeoutSeconds * 1000);
+      child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+      child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+      child.on('error', (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(`Could not start local guide: ${error.message}`));
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code !== 0) {
+          const detail = (stderr.trim() || stdout.trim()).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join(' · ').slice(0, 700);
+          reject(new Error(detail ? `Local guide failed: ${detail}` : 'Local guide failed without an error message.'));
+          return;
+        }
+        fs.readFile(outputPath, 'utf8')
+          .then((text) => {
+            const answer = text.trim() || stdout.trim();
+            if (!answer) reject(new Error('Local guide returned no answer.'));
+            else resolve(answer);
+          })
+          .catch(() => {
+            const fallback = stdout.trim();
+            if (!fallback) reject(new Error('Local guide returned no answer.'));
+            else resolve(fallback);
+          });
+      });
+      child.stdin?.end(prompt, 'utf8');
+    });
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -322,6 +754,23 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return null;
         case 'detect_local_agents':
           return detectAgentsDev();
+        case 'lsp_open_file':
+          return lspOpenFileDev(String(body.repoPath ?? ''), String(body.language ?? ''), String(body.relPath ?? ''), String(body.text ?? ''));
+        case 'lsp_diagnostics':
+          return lspDiagnosticsDev(String(body.repoPath ?? ''), String(body.language ?? ''), String(body.relPath ?? ''));
+        case 'lsp_hover':
+          return lspHoverDev(String(body.repoPath ?? ''), String(body.language ?? ''), String(body.relPath ?? ''), Number(body.line ?? 0), Number(body.character ?? 0));
+        case 'lsp_definition':
+          return lspDefinitionDev(String(body.repoPath ?? ''), String(body.language ?? ''), String(body.relPath ?? ''), Number(body.line ?? 0), Number(body.character ?? 0));
+        case 'lsp_shutdown':
+          return lspShutdownDev();
+        case 'guide_ask':
+          return guideAskDev(String(body.repoPath ?? ''), String(body.prompt ?? ''));
+        case 'terminal_start':
+        case 'terminal_write':
+        case 'terminal_resize':
+        case 'terminal_stop':
+          throw new Error('Terminal requires the desktop PTY shell.');
         default:
           throw new Error('Unknown dev bridge command: ' + command);
       }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { FLOW_LENSES, buildNarrative, buildSequenceModel, stepSpanLabel, type FlowLens, type FlowProposal, type FlowStep } from '../model/flow';
 import { Icon } from './Icon';
 import { AskBox } from './Inspector';
@@ -268,7 +269,7 @@ function NarrativeLens({
       ))}
       <p className="panel-note">
         Deterministic anchored narrative derived from graph facts: one paragraph per step, no sentence without an
-        anchor. AI narration arrives with V2.1b.
+        anchor. AI-backed answers appear in the Flow inspector through the optional local guide.
       </p>
     </div>
   );
@@ -389,12 +390,14 @@ export function FlowInspector({
   selectedStepIndex,
   onOpenStop,
   onOpenSettings,
+  askSlot,
 }: {
   flow: FlowProposal | null;
   lens: FlowLens;
   selectedStepIndex: number;
   onOpenStop: (stepIndex: number) => void;
   onOpenSettings: () => void;
+  askSlot?: ReactNode;
 }) {
   if (!flow) {
     return (
@@ -485,7 +488,13 @@ export function FlowInspector({
         </div>
       </section>
 
-      <AskBox label="Ask about this flow" hint="Local guide is off · deterministic graph facts only in V2.1a. Scoped answers arrive with V2.1b." onOpenSettings={onOpenSettings} />
+      {askSlot ?? (
+        <AskBox
+          label="Ask about this flow"
+          hint="Local guide is off · deterministic graph facts only."
+          onOpenSettings={onOpenSettings}
+        />
+      )}
     </aside>
   );
 }

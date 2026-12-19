@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot, ResolvedTheme } from '../types';
+import type { LspMarker } from '../model/lsp';
 import { baseName, formatBytes, formatNumber, languageLabel } from '../model/format';
 import type { TerritoryModel } from '../model/territory';
 import { MonacoCode, type CursorPosition } from './MonacoCode';
@@ -15,6 +16,11 @@ interface FilesViewProps {
   loading: boolean;
   error: string | null;
   theme: ResolvedTheme;
+  cursor: CursorPosition;
+  onCursor: (position: CursorPosition) => void;
+  markers: LspMarker[];
+  askSlot?: ReactNode;
+  lspSlot?: ReactNode;
   onOpenFile: (filePath: string) => void;
   onCloseTab: (filePath: string) => void;
   onShowInMap: (partId: string) => void;
@@ -32,6 +38,11 @@ export function FilesView({
   loading,
   error,
   theme,
+  cursor,
+  onCursor,
+  markers,
+  askSlot,
+  lspSlot,
   onOpenFile,
   onCloseTab,
   onShowInMap,
@@ -39,11 +50,6 @@ export function FilesView({
   onOpenFlowFromFile,
   onPlanned,
 }: FilesViewProps) {
-  const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
-
-  useEffect(() => {
-    setCursor({ line: 1, column: 1 });
-  }, [activePath]);
 
   return (
     <div className="files-layout">
@@ -121,7 +127,8 @@ export function FilesView({
                     filePath={file.path}
                     language={file.language}
                     theme={theme}
-                    onCursor={setCursor}
+                    markers={markers}
+                    onCursor={onCursor}
                   />
                 )}
               </div>
@@ -155,7 +162,7 @@ export function FilesView({
                   ? '; the code map is unavailable, so facts come from the file itself.'
                   : ' and the inspector shows whether the code map tracks it.'}
               </p>
-              <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'V2.1b')}>
+              <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'V2.2')}>
                 <Icon name="search" size={14} />
                 Search files
               </button>
@@ -174,6 +181,8 @@ export function FilesView({
         onShowInMap={onShowInMap}
         onOpenSettings={onOpenSettings}
         onOpenFlow={onOpenFlowFromFile}
+        askSlot={askSlot}
+        lspSlot={lspSlot}
       />
     </div>
   );

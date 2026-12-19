@@ -9,7 +9,9 @@ interface SettingsModalProps {
   refreshing: boolean;
   onPatch: (patch: Partial<AppState>) => void;
   onRefresh: () => void;
-  onDetectAgents: () => Promise<string[]>;
+  localAgents: string[] | null;
+  guideReady: boolean;
+  onDetectAgents: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -48,17 +50,17 @@ export function SettingsModal({
   refreshing,
   onPatch,
   onRefresh,
+  localAgents,
+  guideReady,
   onDetectAgents,
   onClose,
 }: SettingsModalProps) {
-  const [agents, setAgents] = useState<string[] | null>(null);
   const [detecting, setDetecting] = useState(false);
 
   const detect = async () => {
     setDetecting(true);
     try {
-      const found = await onDetectAgents();
-      setAgents(found);
+      await onDetectAgents();
     } finally {
       setDetecting(false);
     }
@@ -148,11 +150,13 @@ export function SettingsModal({
               <div className="st-label">Local guide</div>
               <div className="st-agent">
                 <div className="a-status">
-                  <span className="dot gray" /> No local agent connected
+                  <span className={`dot ${guideReady ? 'blue' : 'gray'}`} />{' '}
+                  {guideReady ? 'Local guide ready · codex' : localAgents === null ? 'Checking local agents…' : 'No local agent connected'}
                 </div>
                 <p>
-                  Local guide is off. V2.1a uses deterministic graph facts only. No accounts or provider keys live in
-                  Lantern; scoped narration arrives with V2.1b.
+                  {guideReady
+                    ? 'Scoped answers use Codex CLI in a read-only sandbox (--sandbox read-only). Answers are anchored or dropped. The CLI uses your local configuration; Lantern stores no accounts or provider keys.'
+                    : 'Local guide is off. No supported guide backend (Codex CLI) was found on this machine. The map, Flow and Stop/Proof remain fully deterministic.'}
                 </p>
               </div>
               <div className="st-agent-actions">
@@ -160,10 +164,10 @@ export function SettingsModal({
                   <Icon name="search" size={13} />
                   {detecting ? 'Checking PATH…' : 'Detect local agents'}
                 </button>
-                {agents !== null && (
+                {localAgents !== null && (
                   <p className="st-detect-result">
-                    {agents.length > 0
-                      ? `Found on this Mac: ${agents.join(', ')}. Still not connected; local guide is off.`
+                    {localAgents.length > 0
+                      ? `Found on this Mac: ${localAgents.join(', ')}.${guideReady ? ' Codex CLI powers the read-only guide.' : ' Guide needs Codex CLI.'}`
                       : 'No local CLI agent found on PATH.'}
                   </p>
                 )}
@@ -230,7 +234,7 @@ export function SettingsModal({
         </div>
 
         <div className="st-foot">
-          <small>Changes apply immediately · Lantern V2.1a · Read-only</small>
+          <small>Changes apply immediately · Lantern V2.1b · Read-only</small>
           <div className="st-foot-actions">
             <button type="button" className="btn secondary small" onClick={onClose}>
               Cancel
