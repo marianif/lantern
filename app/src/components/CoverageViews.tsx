@@ -293,7 +293,7 @@ export function SyllabusView({
             <Icon name="book" size={22} />
           </div>
           <h2>No syllabus yet</h2>
-          <p>A readable Trail code map with parts is needed to derive ordered chapters. Refresh the code map or open another repository.</p>
+          <p>A readable Trail code map with areas is needed to derive ordered chapters. Refresh the code map or open another repository.</p>
         </div>
       ) : (
         <div className="syl-list">
@@ -323,8 +323,8 @@ export function SyllabusView({
         </div>
       )}
       <p className="panel-note">
-        Derived deterministically from parts, entry candidates, hotspots and the top resolved path. Progress is local only
-        and prerequisites never lock a chapter.
+        Derived deterministically from human areas (or derived path groups when no reading exists), entry candidates,
+        hotspots and the top resolved path. Progress is local only and prerequisites never lock a chapter.
       </p>
     </div>
   );

@@ -4,6 +4,7 @@ import type { FlowProposal } from './flow';
 import { formatLineRange } from './flow';
 import { parseSpan, partIdForPath } from './support';
 import type { EntryPoint, PartNode, TerritoryModel } from './territory';
+import type { SystemArea, SystemAreasModel } from './areas';
 
 export interface CoverageAnchor {
   nodeId: string;
@@ -28,8 +29,10 @@ export interface SyllabusChapter {
   order: number;
   title: string;
   goal: string;
-  kind: 'orientation' | 'part' | 'flow';
+  kind: 'orientation' | 'part' | 'area' | 'flow';
   partId?: string;
+  areaId?: string;
+  areaPartIds?: string[];
   concepts: SyllabusConcept[];
   anchorHashes: string[];
   prerequisites: string[];
@@ -73,6 +76,7 @@ export interface CoverageOverview {
   totalConcepts: number;
   nextChapter: ChapterProgress | null;
   byPartId: Record<string, ChapterStatus>;
+  byAreaId: Record<string, ChapterStatus>;
 }
 
 export function stableHash(input: string): string {
@@ -141,12 +145,80 @@ function partLabel(part: PartNode): string {
   return 'part';
 }
 
+function incomingDegreeMap(graph: WiringGraph): Map<string, number> {
+  const degree = new Map<string, number>();
+  for (const edge of graph.edges) {
+    if (edge.relation === 'calls' || edge.relation === 'references' || edge.relation === 'extends') {
+      degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
+    }
+  }
+  return degree;
+}
+
+function areaChapterFor(
+  area: SystemArea,
+  order: number,
+  graph: WiringGraph,
+  nodeById: Map<string, WiringNode>,
+  degree: Map<string, number>,
+): SyllabusChapter | null {
+  const fileSet = new Set(area.files);
+  const fileIds = area.files
+    .map((file) => fileNodeIdForPath(graph, file))
+    .filter((id): id is string => Boolean(id));
+  const symbolIds = graph.nodes
+    .filter((node) => node.kind !== 'file' && fileSet.has(node.path))
+    .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || a.name.localeCompare(b.name))
+    .slice(0, 4)
+    .map((node) => node.id);
+  const concepts: SyllabusConcept[] = [];
+  const filesConcept = makeConcept(
+    'area:' + area.id + ':files',
+    1,
+    'Files and outline',
+    'boundary',
+    area.files.length + ' files in ' + area.name + '; ' + area.stats.nodes + ' graph nodes, ' + area.stats.symbols + ' symbols.',
+    fileIds.slice(0, 3),
+    nodeById,
+  );
+  if (filesConcept) concepts.push(filesConcept);
+  const symbolsConcept = makeConcept(
+    'area:' + area.id + ':symbols',
+    2,
+    'Symbols and call degree',
+    'boundary',
+    'Top non-file symbols by resolved call degree in ' + area.name + '.',
+    symbolIds.length > 0 ? symbolIds : fileIds.slice(1, 4),
+    nodeById,
+  );
+  if (symbolsConcept) concepts.push(symbolsConcept);
+  if (concepts.length === 0) return null;
+  return {
+    id: 'chapter:area:' + area.id,
+    order,
+    title: area.name + ' — system area',
+    goal: 'Read the boundary, files and top symbols of ' + area.name + ' (' + area.role + ').',
+    kind: 'area',
+    areaId: area.id,
+    areaPartIds: area.partIds,
+    concepts,
+    anchorHashes: [...new Set(concepts.flatMap((concept) => concept.anchorHashes))].sort(),
+    prerequisites: [],
+    unlocks: [],
+    staleIf: [
+      'A covered file node or symbol span/body hash in ' + area.name + ' changes',
+      'A covered file leaves the ' + area.name + ' anchors',
+    ],
+  };
+}
+
 export function buildSyllabus(
   territory: TerritoryModel,
   graph: WiringGraph,
   repoPath: string,
   graphStamp: string,
   flows: FlowProposal[],
+  areas?: SystemAreasModel | null,
 ): SyllabusModel {
   const nodeById = new Map<string, WiringNode>();
   for (const node of graph.nodes) nodeById.set(node.id, node);
@@ -154,16 +226,26 @@ export function buildSyllabus(
 
   const orientationConcepts: SyllabusConcept[] = [];
   const territoryAnchors: string[] = [];
-  for (const part of territory.parts.filter((part) => part.kind !== 'support').slice(0, 7)) {
-    const id = part.files.length > 0 ? fileNodeIdForPath(graph, part.files[0].path) : null;
+  const areaList = areas?.areas.filter((area) => area.kind !== 'support') ?? [];
+  for (const area of areaList.slice(0, 7)) {
+    const file = area.files[0] ?? area.anchors[0]?.path ?? null;
+    const id = file ? fileNodeIdForPath(graph, file) : null;
     if (id) territoryAnchors.push(id);
+  }
+  if (territoryAnchors.length === 0) {
+    for (const part of territory.parts.filter((part) => part.kind !== 'support').slice(0, 7)) {
+      const id = part.files.length > 0 ? fileNodeIdForPath(graph, part.files[0].path) : null;
+      if (id) territoryAnchors.push(id);
+    }
   }
   const c1 = makeConcept(
     'orient:territory',
     1,
-    'Read the territory',
+    areaList.length > 0 ? 'Read the system map' : 'Read the territory',
     'orientation',
-    'Parts, their layer and their resolved cross-part links on the Overview map.',
+    areaList.length > 0
+      ? 'Human areas, their roles and verified links on the Overview system map.'
+      : 'Parts, their layer and their resolved cross-part links on the Overview map.',
     territoryAnchors,
     nodeById,
   );
@@ -193,7 +275,9 @@ export function buildSyllabus(
       id: 'chapter:orientation',
       order: 1,
       title: 'Orientation — the whole system',
-      goal: 'Read the territory map, entry candidates and hubs before zooming into a part.',
+      goal: areaList.length > 0
+        ? 'Read the system map, entry candidates and hubs before zooming into an area.'
+        : 'Read the territory map, entry candidates and hubs before zooming into a part.',
       kind: 'orientation',
       concepts: orientationConcepts,
       anchorHashes: [...new Set(orientationConcepts.flatMap((concept) => concept.anchorHashes))].sort(),
@@ -204,6 +288,15 @@ export function buildSyllabus(
   }
 
   const partChapters: SyllabusChapter[] = [];
+  if (areaList.length > 0) {
+    const degree = incomingDegreeMap(graph);
+    for (const area of areaList) {
+      if (area.files.length === 0) continue;
+      const chapter = areaChapterFor(area, chapters.length + 1, graph, nodeById, degree);
+      if (chapter) partChapters.push(chapter);
+    }
+    chapters.push(...partChapters);
+  } else {
   for (const part of territory.parts) {
     if (part.kind === 'support') continue;
     if (part.fileCount < 2 && part.symbolCount === 0) continue;
@@ -250,6 +343,7 @@ export function buildSyllabus(
     });
   }
   chapters.push(...partChapters);
+  }
 
   const topFlow = flows[0] ?? null;
   if (topFlow) {
@@ -304,7 +398,9 @@ export function buildSyllabus(
     repoPath,
     graphStamp,
     chapters,
-    rule: 'syllabus derived from parts, entry candidates, hotspots and the top resolved flow; every concept lists graph anchors with body hashes',
+    rule: areaList.length > 0
+      ? 'syllabus derived from human areas (agent reading or derived fallback), entry candidates, hotspots and the top resolved flow; every concept lists graph anchors with body hashes'
+      : 'syllabus derived from parts, entry candidates, hotspots and the top resolved flow; every concept lists graph anchors with body hashes',
   };
 }
 
@@ -328,6 +424,7 @@ export function deriveCoverage(syllabus: SyllabusModel | null, entries: Coverage
     totalConcepts: 0,
     nextChapter: null,
     byPartId: {},
+    byAreaId: {},
   };
   if (!syllabus) return empty;
   const byTarget = new Map<string, CoverageEntry>();
@@ -367,7 +464,12 @@ export function deriveCoverage(syllabus: SyllabusModel | null, entries: Coverage
     chapterProgress.find((item) => item.status === 'not_started') ??
     null;
   const byPartId: Record<string, ChapterStatus> = {};
+  const byAreaId: Record<string, ChapterStatus> = {};
   for (const item of chapterProgress) {
+    if (item.chapter.areaId) byAreaId[item.chapter.areaId] = item.status;
+    if (item.chapter.areaPartIds) {
+      for (const partId of item.chapter.areaPartIds) byPartId[partId] = item.status;
+    }
     if (item.chapter.partId) byPartId[item.chapter.partId] = item.status;
   }
   return {
@@ -381,6 +483,7 @@ export function deriveCoverage(syllabus: SyllabusModel | null, entries: Coverage
     totalConcepts: chapterProgress.reduce((sum, item) => sum + item.concepts.length, 0),
     nextChapter,
     byPartId,
+    byAreaId,
   };
 }
 

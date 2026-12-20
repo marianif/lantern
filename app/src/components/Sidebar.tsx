@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { CodeMapStatus } from '../types';
 import { formatNumber } from '../model/format';
-import { PART_LAYER_ORDER, type PartNode, type TerritoryModel } from '../model/territory';
+import type { SystemAreasModel } from '../model/areas';
 import { buildFileGroups } from '../model/files';
 import { partIdForPath } from '../model/support';
 import { stepSpanLabel, type FlowProposal } from '../model/flow';
@@ -11,65 +11,64 @@ export function SystemSidebar({
   model,
   repoName,
   status,
-  selectedPartId,
+  selectedAreaId,
   showSupport,
-  partCoverage = null,
-  onSelectPart,
+  areaCoverage = null,
+  onSelectArea,
 }: {
-  model: TerritoryModel;
+  model: SystemAreasModel;
   repoName: string;
   status: CodeMapStatus;
-  selectedPartId: string | null;
+  selectedAreaId: string | null;
   showSupport: boolean;
-  partCoverage?: Record<string, string> | null;
-  onSelectPart: (partId: string) => void;
+  areaCoverage?: Record<string, string> | null;
+  onSelectArea: (areaId: string) => void;
 }) {
-  const visibleCount = model.parts.filter((part) => showSupport || part.kind !== 'support').length;
+  const visibleAreas = model.areas.filter((area) => showSupport || area.kind !== 'support');
+  const roles = model.roles.filter((role) => visibleAreas.some((area) => area.role === role));
   return (
-    <div className="sidebar-inner" aria-label="System tree">
+    <div className="sidebar-inner" aria-label="System areas">
       <div className="side-head">
         <span className="side-title">System</span>
-        <span className="side-count">{visibleCount} parts</span>
+        <span className="side-count">{visibleAreas.length} areas</span>
       </div>
       <div className="side-sub">
         {repoName} · {status === 'in_sync' ? 'in sync' : status}
       </div>
       <div className="side-scroll">
-        {PART_LAYER_ORDER.map((layer) => {
-          const parts = model.parts.filter(
-            (part) => part.layer === layer && (showSupport || part.kind !== 'support'),
-          );
-          if (parts.length === 0) return null;
+        {roles.map((role) => {
+          const areas = visibleAreas.filter((area) => area.role === role);
           return (
-            <div className="side-group" key={layer}>
+            <div className="side-group" key={role}>
               <div className="side-label">
-                {layer}
-                {layer === 'Support' && <span>outside the map</span>}
+                {role}
+                {role === 'Support' && <span>outside the map</span>}
               </div>
-              {parts.map((part: PartNode) => (
+              {areas.map((area) => (
                 <button
-                  key={part.id}
+                  key={area.id}
                   type="button"
-                  className={`side-part ${selectedPartId === part.id ? 'sel' : ''} ${part.kind === 'support' ? 'dim' : ''}`}
-                  onClick={() => onSelectPart(part.id)}
-                  aria-current={selectedPartId === part.id ? 'true' : undefined}
-                  title={`${part.id} · ${part.fileCount} files · ${part.nodeCount} nodes`}
+                  className={`side-part ${selectedAreaId === area.id ? 'sel' : ''} ${area.kind === 'support' ? 'dim' : ''}`}
+                  onClick={() => onSelectArea(area.id)}
+                  aria-current={selectedAreaId === area.id ? 'true' : undefined}
+                  title={`${area.name} · ${area.role} · ${area.stats.files} files · ${area.stats.nodes} nodes`}
                 >
-                  <span className={`dot ${part.kind === 'support' ? 'gray' : 'blue'}`} />
-                  <span className="sp-name">{part.id}</span>
-                  {partCoverage && partCoverage[part.id] && (
+                  <span className={`dot ${area.kind === 'support' ? 'gray' : 'blue'}`} />
+                  <span className="sp-name">{area.name}</span>
+                  {areaCoverage && areaCoverage[area.id] && (
                     <span
-                      className={`cov-mini cov-${partCoverage[part.id]}`}
-                      title={`Coverage · ${partCoverage[part.id].replace('_', ' ')}`}
+                      className={`cov-mini cov-${areaCoverage[area.id]}`}
+                      title={`Coverage · ${areaCoverage[area.id].replace('_', ' ')}`}
                     />
                   )}
-                  <span className="sp-count">{part.fileCount}</span>
+                  <span className="sp-count">{area.stats.files}</span>
                 </button>
               ))}
             </div>
           );
         })}
-        {!showSupport && (
+        {visibleAreas.length === 0 && <div className="side-empty">No readable areas in this code map.</div>}
+        {!showSupport && model.areas.some((area) => area.kind === 'support') && (
           <div className="side-empty">
             Support folders (tests, scripts) are hidden. Enable them in Settings → Reading.
           </div>

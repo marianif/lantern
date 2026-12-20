@@ -239,3 +239,15 @@ export async function subscribeAgentEvents(
     if (timer !== null) window.clearTimeout(timer);
   };
 }
+
+export async function readingDigest(repoPath: string): Promise<import('../types').ReadingDigest> {
+  return call<import('../types').ReadingDigest>('reading_digest', { repoPath });
+}
+
+export async function readingStoreGet(repoPath: string): Promise<unknown | null> {
+  return call<unknown | null>('reading_store_get', { repoPath });
+}
+
+export async function readingStoreSet(repoPath: string, record: unknown): Promise<void> {
+  await call<void>('reading_store_set', { repoPath, record });
+}

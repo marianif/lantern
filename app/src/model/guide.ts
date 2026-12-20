@@ -4,6 +4,7 @@ import type { FlowLens, FlowProposal, FlowStep } from './flow';
 import { formatLineRange, stepSpanLabel } from './flow';
 import { parseSpan } from './support';
 import type { EntryPoint, PartNode } from './territory';
+import type { SystemArea } from './areas';
 
 export interface GuideAnchor {
   path: string;
@@ -100,6 +101,24 @@ export function buildComponentGuideScope(
   }
   lines.push('Files: ' + part.files.slice(0, 10).map((file) => file.path + ' ' + file.span).join('; ') + '.');
   return { key: 'component:' + part.id, label: 'Ask about ' + part.id, context: lines.join('\n'), anchors };
+}
+
+export function buildAreaGuideScope(area: SystemArea): GuideScope {
+  const anchors: GuideAnchor[] = [];
+  for (const anchor of area.anchors) {
+    addAnchor(anchors, anchor.path, { start: anchor.startLine, end: anchor.endLine });
+    if (anchors.length >= MAX_ANCHORS) break;
+  }
+  if (anchors.length === 0 && area.files.length > 0) addAnchor(anchors, area.files[0], { start: 1, end: 1 });
+  const lines = [
+    'System area "' + area.name + '" (role: ' + area.role + ').',
+    'Provenance: ' + (area.source === 'agent' ? 'agent reading anchored to real repository files' : 'derived path group from the local Trail code map') + '.',
+    'Summary: ' + area.summary,
+    'Description: ' + area.description,
+    'Files: ' + area.files.length + '; nodes: ' + area.stats.nodes + '; symbols: ' + area.stats.symbols + '; parts: ' + (area.partIds.join(', ') || 'none') + '.',
+    'Top files: ' + area.files.slice(0, 10).join('; ') + '.',
+  ];
+  return { key: 'area:' + area.id, label: 'Ask about ' + area.name, context: lines.join('\n'), anchors };
 }
 
 export function buildFlowGuideScope(flow: FlowProposal, lens: FlowLens, selectedStepIndex: number): GuideScope {

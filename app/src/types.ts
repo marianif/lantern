@@ -305,3 +305,171 @@ export interface AgentAskResult {
   toolCalls: number;
   deniedPermissions: number;
 }
+
+
+/* ---------- Overview V3: system reading ---------- */
+
+export interface ReadingDigestLimits {
+  maxChars: number;
+  maxCacheFiles: number;
+  maxCacheExcerptLines: number;
+  maxDocs: number;
+  maxLearnings: number;
+  maxFileIndex: number;
+}
+
+export interface ReadingDigestManifest {
+  files: number;
+  parts: number;
+  dirs: number;
+  summaries: number;
+  docs: number;
+  learnings: number;
+  hotspots: number;
+  chars: number;
+  truncated: boolean;
+  limits: ReadingDigestLimits;
+}
+
+export interface ReadingDigestPartFile {
+  path: string;
+  symbolCount: number;
+  nodeCount: number;
+}
+
+export interface ReadingDigestSymbol {
+  name: string;
+  kind: string;
+  path: string;
+  span: string;
+  incoming: number;
+}
+
+export interface ReadingDigestPart {
+  id: string;
+  kind: string;
+  fileCount: number;
+  symbolCount: number;
+  nodeCount: number;
+  languages: string[];
+  topFiles: ReadingDigestPartFile[];
+  topSymbols: ReadingDigestSymbol[];
+}
+
+export interface ReadingDigestScopes {
+  scope: string;
+  dirs: Array<{
+    path: string;
+    files: number;
+    symbols: number;
+    languages: string[];
+    hubs: Array<{ name: string; kind: string; path: string; span: string; inDegree: number }>;
+  }>;
+  dropped: number;
+}
+
+export interface ReadingDigestSummary {
+  path: string;
+  excerpt: string;
+  truncated: boolean;
+}
+
+export interface ReadingDigestDoc {
+  path: string;
+  excerpt: string;
+  truncated: boolean;
+}
+
+export interface ReadingDigestLearning {
+  path: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface ReadingDigestHotspot {
+  name: string;
+  kind: string;
+  path: string;
+  span: string;
+  incoming: number;
+}
+
+export interface ReadingDigestEntryPoint {
+  path: string;
+  reason: string;
+  span: string;
+}
+
+export interface ReadingDigest {
+  repoPath: string;
+  repoName: string;
+  graphStamp: string;
+  generatedAt: number;
+  engine: string;
+  totals: { files: number; symbols: number; edges: number; languages: string[] };
+  parts: ReadingDigestPart[];
+  scopes: ReadingDigestScopes[];
+  mapDirs: number;
+  mapDropped: number;
+  summaries: ReadingDigestSummary[];
+  docs: ReadingDigestDoc[];
+  learnings: ReadingDigestLearning[];
+  hotspots: ReadingDigestHotspot[];
+  entryPoints: ReadingDigestEntryPoint[];
+  files: string[];
+  manifest: ReadingDigestManifest;
+  text: string;
+}
+
+export interface ReadingAnchor {
+  path: string;
+  span: string;
+  startLine: number;
+  endLine: number;
+  label: string;
+  verified: boolean;
+}
+
+export interface ReadingArea {
+  id: string;
+  name: string;
+  role: string;
+  summary: string;
+  description: string;
+  anchors: ReadingAnchor[];
+  directories: string[];
+  files: string[];
+}
+
+export interface ReadingLink {
+  from: string;
+  to: string;
+  summary: string;
+  anchors: ReadingAnchor[];
+}
+
+export interface ReadingOrientation {
+  title: string;
+  summary: string;
+  target: { kind: 'area' | 'flow' | 'coverage' | 'syllabus'; id?: string };
+}
+
+export interface SystemReading {
+  title: string;
+  summary: string;
+  areas: ReadingArea[];
+  links: ReadingLink[];
+  orientation: ReadingOrientation[];
+}
+
+export interface ReadingRecord {
+  version: number;
+  repoPath: string;
+  repoName: string;
+  graphStamp: string;
+  provider: string;
+  model: string;
+  generatedAt: number;
+  digest: ReadingDigestManifest;
+  reading: SystemReading;
+}

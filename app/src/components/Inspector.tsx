@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot } from '../types';
+import type { CoverageOverview } from '../model/coverage';
+import { linksForArea, areaAnchorLabel, type SystemArea, type SystemAreasModel } from '../model/areas';
+import { statusLabel } from '../model/coverage';
 import { baseName, dirName, formatBytes, formatNumber, languageLabel } from '../model/format';
 import { anchorLabel, type GuideAskState } from '../model/guide';
 import {
@@ -215,6 +218,222 @@ function LinkList({
         </div>
       )}
     </div>
+  );
+}
+
+export function AreaInspector({
+  area,
+  model,
+  coverage,
+  onSelectArea,
+  onOpenComponent,
+  onOpenFile,
+  onOpenChapter,
+  onOpenSettings,
+  askSlot,
+}: {
+  area: SystemArea | null;
+  model: SystemAreasModel | null;
+  coverage: CoverageOverview | null;
+  onSelectArea: (areaId: string) => void;
+  onOpenComponent: (partId: string) => void;
+  onOpenFile: (filePath: string) => void;
+  onOpenChapter?: (chapterId: string) => void;
+  onOpenSettings: () => void;
+  askSlot?: ReactNode;
+}) {
+  if (!model) {
+    return placeholderInspector('No readable areas in this code map. Refresh the code map or open Files to read the repository.');
+  }
+  if (!area) {
+    return placeholderInspector('Select an area on the system map to inspect its reading, evidence and links.');
+  }
+  const { outgoing, incoming } = linksForArea(model, area.id);
+  const chapterProgress = coverage?.chapters.find((item) => item.chapter.areaId === area.id) ?? null;
+  const status = coverage?.byAreaId[area.id] ?? null;
+  const anchorPaths = new Set(area.anchors.map((anchor) => anchor.path));
+  const extraFiles = area.files.filter((file) => !anchorPaths.has(file)).slice(0, Math.max(0, 8 - area.anchors.length));
+  const evidenceRows = [
+    ...area.anchors.slice(0, 8).map((anchor) => ({
+      path: anchor.path,
+      label: areaAnchorLabel(anchor),
+      sub: anchor.span,
+    })),
+    ...extraFiles.map((file) => ({ path: file, label: baseName(file), sub: dirName(file) })),
+  ];
+  const agent = area.source === 'agent';
+
+  return (
+    <aside className="inspector" aria-label={`Inspector for ${area.name}`}>
+      <div className="insp-head">
+        <span className="eyebrow">Object · Area</span>
+        <div className="prov-row">
+          <ProvChip type={agent ? 'narrated' : 'derived'} label={agent ? 'agent reading' : 'derived'} />
+          <ProvChip type="graph" />
+        </div>
+      </div>
+      <h2 className="insp-title">{area.name}</h2>
+      <div className="insp-path">
+        {area.role} · {formatNumber(area.stats.files)} files · {formatNumber(area.stats.nodes)} nodes
+      </div>
+
+      <div className="claim">
+        <p>{area.description}</p>
+        <small>
+          {agent
+            ? 'Agent reading anchored to real files. Counts, graph-verified links and staleness come from the Trail snapshot.'
+            : 'Derived path group from the local Trail code map — not narrated. Generate a system reading to replace derived areas with agent areas.'}
+        </small>
+      </div>
+
+      <div className="facts-grid">
+        <div className="fact">
+          <span>Files</span>
+          <b>{formatNumber(area.stats.files)}</b>
+        </div>
+        <div className="fact">
+          <span>Symbols</span>
+          <b>{formatNumber(area.stats.symbols)}</b>
+        </div>
+        <div className="fact">
+          <span>Nodes</span>
+          <b>{formatNumber(area.stats.nodes)}</b>
+        </div>
+        <div className="fact">
+          <span>Path groups</span>
+          <b>{area.stats.parts}</b>
+        </div>
+      </div>
+
+      {status && (
+        <section className="insp-section">
+          <div className="insp-section-head">
+            <h3>Coverage</h3>
+            <span className={`status-tag status-${status}`}>{statusLabel(status)}</span>
+          </div>
+          {chapterProgress && onOpenChapter ? (
+            <button type="button" className="btn secondary block" onClick={() => onOpenChapter(chapterProgress.chapter.id)}>
+              <Icon name="book" size={14} /> Open syllabus chapter {String(chapterProgress.chapter.order).padStart(2, '0')}
+            </button>
+          ) : (
+            <p className="minor-empty">No syllabus chapter is keyed to this area yet.</p>
+          )}
+        </section>
+      )}
+
+      {area.primaryPartId && (
+        <section className="insp-section">
+          <div className="insp-section-head">
+            <h3>Zoom</h3>
+            <span className="minor-count">derived part {area.primaryPartId}</span>
+          </div>
+          <div className="action-stack">
+            <button type="button" className="btn primary block" onClick={() => onOpenComponent(area.primaryPartId!)}>
+              <Icon name="map" size={14} /> Open component zoom
+              <Icon name="arrowRight" size={13} />
+            </button>
+          </div>
+          <p className="minor-empty flow-insp-note">
+            Component zoom shows the derived files, symbols and cross-part boundary inside {area.primaryPartId}.
+          </p>
+        </section>
+      )}
+
+      <section className="insp-section">
+        <div className="insp-section-head">
+          <h3>Links</h3>
+          <span className="minor-count">{outgoing.length + incoming.length} · agent claim + graph check</span>
+        </div>
+        {outgoing.length === 0 && incoming.length === 0 && (
+          <p className="minor-empty">No links between this area and another area in the current reading or graph.</p>
+        )}
+        {outgoing.map((link) => (
+          <button
+            key={'out:' + link.id}
+            type="button"
+            className="evidence-row area-link-row"
+            onClick={() => onSelectArea(link.to)}
+            title={`${link.fromName} → ${link.toName} · ${link.summary}`}
+          >
+            <span className="er-main">
+              <span className="er-name">→ {link.toName}</span>
+              <span className="er-path">
+                {link.summary}
+                {link.total > 0 ? ` · ${relationSummary(link.relations)} · ${link.total} resolved` : ' · agent link, no resolved edge'}
+              </span>
+            </span>
+            <span className={`area-link-proof ${link.graphVerified ? 'verified' : 'evidence-only'}`}>
+              {link.graphVerified ? '✓ graph' : 'evidence'}
+            </span>
+            <Icon name="chevronRight" size={13} />
+          </button>
+        ))}
+        {incoming.map((link) => (
+          <button
+            key={'in:' + link.id}
+            type="button"
+            className="evidence-row area-link-row"
+            onClick={() => onSelectArea(link.from)}
+            title={`${link.fromName} → ${link.toName} · ${link.summary}`}
+          >
+            <span className="er-main">
+              <span className="er-name">← {link.fromName}</span>
+              <span className="er-path">
+                {link.summary}
+                {link.total > 0 ? ` · ${relationSummary(link.relations)} · ${link.total} resolved` : ' · agent link, no resolved edge'}
+              </span>
+            </span>
+            <span className={`area-link-proof ${link.graphVerified ? 'verified' : 'evidence-only'}`}>
+              {link.graphVerified ? '✓ graph' : 'evidence'}
+            </span>
+            <Icon name="chevronRight" size={13} />
+          </button>
+        ))}
+        {[...outgoing, ...incoming].some((link) => link.evidence.length > 0) && (
+          <p className="minor-empty">
+            Evidence anchors:{' '}
+            {[...new Set([...outgoing, ...incoming].flatMap((link) => link.evidence.map((anchor) => areaAnchorLabel(anchor))))].slice(0, 4).join(' · ')}
+          </p>
+        )}
+      </section>
+
+      <section className="insp-section">
+        <div className="insp-section-head">
+          <h3>Evidence · files</h3>
+          <span className="minor-count">{area.files.length} total</span>
+        </div>
+        <div className="evidence-list">
+          {evidenceRows.map((row) => (
+            <button
+              key={row.path + row.sub}
+              type="button"
+              className="evidence-row"
+              onClick={() => onOpenFile(row.path)}
+              title={`Open ${row.path} in Files`}
+            >
+              <span className="er-main">
+                <span className="er-name">{row.label}</span>
+                <span className="er-path">
+                  {dirName(row.path) || '·'} {row.sub && <em>{row.sub}</em>}
+                </span>
+              </span>
+              <Icon name="chevronRight" size={13} />
+            </button>
+          ))}
+        </div>
+        {area.files.length > evidenceRows.length && (
+          <div className="minor-empty">Showing the top anchored files; {area.files.length - evidenceRows.length} more files belong to this area.</div>
+        )}
+      </section>
+
+      {askSlot ?? (
+        <AskBox
+          label={`Ask about ${area.name}`}
+          hint="OpenCode ACP is off · no supported local agent is connected."
+          onOpenSettings={onOpenSettings}
+        />
+      )}
+    </aside>
   );
 }
 

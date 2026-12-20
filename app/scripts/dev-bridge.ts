@@ -897,7 +897,13 @@ function acpRequest(runtime: DevAcpRuntime, method: string, params: Record<strin
       reject(new Error(`OpenCode ACP timed out waiting for ${method}.`));
     }, timeoutMs);
     runtime.pending.set(id, {
-      resolve: (value) => resolve(acpParseResult(value)),
+      resolve: (value) => {
+        try {
+          resolve(acpParseResult(value));
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
       reject: (error) => reject(error),
       timer,
     });
@@ -1573,6 +1579,538 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   });
 }
 
+/* ---------- Overview V3: Trail digest and local reading store (mirrors src-tauri/src/reading.rs) ---------- */
+
+const READING_MAX_DIGEST_CHARS = 28_000;
+const READING_MAX_CACHE_FILES = 24;
+const READING_MAX_PART_FILES = 5;
+const READING_MAX_PART_SYMBOLS = 5;
+const READING_MAX_CACHE_EXCERPT_LINES = 14;
+const READING_MAX_SUMMARY_CHARS = 900;
+const READING_MAX_DOCS = 4;
+const READING_MAX_DOC_CHARS = 700;
+const READING_MAX_LEARNINGS = 6;
+const READING_MAX_LEARNING_CHARS = 220;
+const READING_MAX_HOTSPOTS = 12;
+const READING_MAX_ENTRY_POINTS = 12;
+const READING_MAX_FILE_INDEX = 300;
+const READING_MAX_BYTES = 512 * 1024;
+const READING_MAX_MAP_DIRS = 24;
+
+function readingTruncate(input: string, max: number): string {
+  if (input.length <= max) return input;
+  return input.slice(0, Math.max(0, max - 1)) + '…';
+}
+
+function readingClip(input: string, max: number): string {
+  return input.length <= max ? input : input.slice(0, max);
+}
+
+function readingIsSupportPath(filePath: string): boolean {
+  const clean = filePath.replace(/^\.\//, '');
+  if (clean.startsWith('tests/') || clean.startsWith('test/') || clean.startsWith('scripts/')) return true;
+  const name = clean.split('/').pop() ?? clean;
+  if ((name.startsWith('test_') && name.endsWith('.py')) || name.endsWith('_test.py')) return true;
+  return /\.(test|spec)\.[cm]?[jt]sx?$/.test(name);
+}
+
+function readingPartIdForPath(filePath: string): string {
+  const segments = filePath.replace(/^\.\//, '').split('/').filter(Boolean);
+  if (segments.length === 0) return '(root)';
+  const first = segments[0];
+  if ((first === 'apps' || first === 'packages') && segments.length > 1) {
+    const second = segments[1];
+    if (!second.includes('.') && !readingIsSupportPath(`${first}/${second}/x`)) return `${first}/${second}`;
+    return first;
+  }
+  if (segments.length === 1) return '(root)';
+  return first;
+}
+
+function readingPartKind(partId: string): string {
+  if (partId === 'tests' || partId === 'scripts' || partId === 'test') return 'support';
+  if (partId.startsWith('apps/')) return 'app';
+  if (partId.startsWith('packages/') || partId === 'apps' || partId === 'packages') return 'package';
+  return 'other';
+}
+
+function readingPartLayer(kind: string): number {
+  if (kind === 'app') return 0;
+  if (kind === 'package') return 1;
+  if (kind === 'other') return 2;
+  if (kind === 'support') return 3;
+  return 4;
+}
+
+function readingEntryReason(filePath: string): { reason: string; priority: number } | null {
+  const name = filePath.split('/').pop() ?? filePath;
+  if (name === 'main.py') return { reason: 'Python entry module', priority: 1 };
+  if (name === 'main.tsx' || name === 'main.ts') return { reason: 'UI bootstrap module', priority: 2 };
+  if (name === 'App.tsx') return { reason: 'UI root component', priority: 3 };
+  if (name === 'routes.py') return { reason: 'HTTP route module', priority: 4 };
+  if (name === '__main__.py') return { reason: 'CLI entry module', priority: 5 };
+  return null;
+}
+
+async function readingCacheCards(cacheRoot: string): Promise<Map<string, string>> {
+  const cards = new Map<string, string>();
+  const visit = async (dir: string, rel: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const name = entry.name;
+      if (name === '.graph' || name.startsWith('.')) continue;
+      const nextRel = rel ? rel + '/' + name : name;
+      const full = path.join(dir, name);
+      if (entry.isDirectory()) {
+        await visit(full, nextRel);
+      } else if (entry.isFile() && name.endsWith('.md') && name !== 'INDEX.md') {
+        cards.set(nextRel.slice(0, -3), full);
+      }
+    }
+  };
+  await visit(cacheRoot, '');
+  return cards;
+}
+
+async function readingExcerptCacheCard(file: string): Promise<{ excerpt: string; truncated: boolean }> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, 'utf8');
+  } catch {
+    return { excerpt: '', truncated: false };
+  }
+  let heading = '';
+  const symbolLines: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (!heading && trimmed.startsWith('# ')) {
+      heading = trimmed;
+      continue;
+    }
+    if (trimmed.startsWith('- ')) symbolLines.push(readingClip(trimmed, 150));
+  }
+  const truncated = symbolLines.length > READING_MAX_CACHE_EXCERPT_LINES;
+  let text = '';
+  if (heading) text += heading + '\n';
+  text += symbolLines.slice(0, READING_MAX_CACHE_EXCERPT_LINES).join('\n');
+  return { excerpt: readingTruncate(text.trimEnd(), READING_MAX_SUMMARY_CHARS), truncated };
+}
+
+async function readingExcerptDoc(file: string, maxChars: number): Promise<{ excerpt: string; truncated: boolean }> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, 'utf8');
+  } catch {
+    return { excerpt: '', truncated: false };
+  }
+  const lines: string[] = [];
+  let total = 0;
+  let truncated = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trimEnd();
+    if (!trimmed.trim()) continue;
+    total += trimmed.length + 1;
+    if (total > maxChars || lines.length >= 16) {
+      truncated = true;
+      break;
+    }
+    lines.push(trimmed);
+  }
+  const joined = lines.join('\n');
+  const excerpt = readingTruncate(joined, maxChars);
+  return { excerpt, truncated: truncated || excerpt.length < joined.length };
+}
+
+async function readingExcerptLearning(file: string, maxChars: number): Promise<{ title: string; excerpt: string }> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, 'utf8');
+  } catch {
+    return { title: '', excerpt: '' };
+  }
+  let title = '';
+  let excerpt = '';
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (!title && trimmed.startsWith('#')) {
+      title = trimmed.replace(/^#+\s*/, '');
+      continue;
+    }
+    if (!excerpt) {
+      excerpt = readingTruncate(trimmed, maxChars);
+      break;
+    }
+  }
+  return { title, excerpt };
+}
+
+interface DevDigestPartAcc {
+  files: Array<{ path: string; symbols: number; nodes: number }>;
+  symbols: Array<{ name: string; kind: string; path: string; span: string; incoming: number }>;
+  languages: Set<string>;
+  symbolCount: number;
+  nodeCount: number;
+}
+
+async function readingDigestDev(rawRepo: string): Promise<Record<string, unknown>> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const repoName = path.basename(root);
+  const wiringPath = path.join(root, '.trail', 'cache', '.graph', 'wiring.json');
+  let raw: Buffer;
+  try {
+    raw = await fs.readFile(wiringPath);
+  } catch {
+    throw new Error('No readable Trail code map at .trail/cache/.graph/wiring.json. Run trail build first.');
+  }
+  let graph: { nodes?: any[]; edges?: any[] };
+  try {
+    graph = JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw new Error('The Trail code map could not be parsed.');
+  }
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes : null;
+  if (!nodes || nodes.length === 0) throw new Error('The Trail code map contains no readable nodes. Run trail build first.');
+  const edges = Array.isArray(graph.edges) ? graph.edges : [];
+  const graphStamp = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+
+  const incoming = new Map<string, number>();
+  for (const edge of edges) {
+    if (['calls', 'references', 'extends'].includes(edge?.relation)) {
+      const target = typeof edge?.target === 'string' ? edge.target : '';
+      if (target) incoming.set(target, (incoming.get(target) ?? 0) + 1);
+    }
+  }
+
+  const fileSpans = new Map<string, string>();
+  const fileSymbols = new Map<string, number>();
+  const fileNodes = new Map<string, number>();
+  const parts = new Map<string, DevDigestPartAcc>();
+  const languagesSet = new Set<string>();
+  let symbolTotal = 0;
+
+  const ensurePart = (partId: string): DevDigestPartAcc => {
+    let acc = parts.get(partId);
+    if (!acc) {
+      acc = { files: [], symbols: [], languages: new Set(), symbolCount: 0, nodeCount: 0 };
+      parts.set(partId, acc);
+    }
+    return acc;
+  };
+
+  for (const node of nodes) {
+    const kind = typeof node?.kind === 'string' ? node.kind : '';
+    const p = typeof node?.path === 'string' ? node.path : '';
+    if (!p) continue;
+    const partId = readingPartIdForPath(p);
+    const acc = ensurePart(partId);
+    acc.nodeCount += 1;
+    fileNodes.set(p, (fileNodes.get(p) ?? 0) + 1);
+    const lang = languageForPath(p);
+    acc.languages.add(lang);
+    languagesSet.add(lang);
+    if (kind === 'file') {
+      fileSpans.set(p, typeof node?.span === 'string' ? node.span : '');
+    } else {
+      symbolTotal += 1;
+      acc.symbolCount += 1;
+      fileSymbols.set(p, (fileSymbols.get(p) ?? 0) + 1);
+      const id = typeof node?.id === 'string' ? node.id : '';
+      acc.symbols.push({
+        name: typeof node?.name === 'string' ? node.name : '',
+        kind,
+        path: p,
+        span: typeof node?.span === 'string' ? node.span : '',
+        incoming: incoming.get(id) ?? 0,
+      });
+    }
+  }
+  for (const p of fileNodes.keys()) {
+    const partId = readingPartIdForPath(p);
+    const acc = parts.get(partId);
+    if (acc) acc.files.push({ path: p, symbols: fileSymbols.get(p) ?? 0, nodes: fileNodes.get(p) ?? 1 });
+  }
+  const partsJson: Array<Record<string, unknown>> = [...parts.entries()]
+    .map(([partId, acc]) => {
+      const kind = readingPartKind(partId);
+      const topFiles = [...acc.files]
+        .sort((a, b) => b.symbols - a.symbols || a.path.localeCompare(b.path))
+        .slice(0, READING_MAX_PART_FILES)
+        .map((file) => ({ path: file.path, symbolCount: file.symbols, nodeCount: file.nodes }));
+      const topSymbols = [...acc.symbols]
+        .sort((a, b) => b.incoming - a.incoming || a.name.localeCompare(b.name))
+        .slice(0, READING_MAX_PART_SYMBOLS);
+      return {
+        sortLayer: readingPartLayer(kind),
+        id: partId,
+        value: {
+          id: partId,
+          kind,
+          fileCount: acc.files.length,
+          symbolCount: acc.symbolCount,
+          nodeCount: acc.nodeCount,
+          languages: [...acc.languages].sort(),
+          topFiles,
+          topSymbols,
+        },
+      };
+    })
+    .sort((a, b) => a.sortLayer - b.sortLayer || a.id.localeCompare(b.id))
+    .map((item) => item.value);
+
+  const sortedFiles = [...fileNodes.keys()]
+    .map((p) => ({ path: p, symbols: fileSymbols.get(p) ?? 0, nodes: fileNodes.get(p) ?? 1 }))
+    .sort((a, b) => b.symbols - a.symbols || a.path.localeCompare(b.path));
+
+  let anyTruncated = false;
+  const cards = await readingCacheCards(path.join(root, '.trail', 'cache'));
+  const summaries: Array<Record<string, unknown>> = [];
+  for (const file of sortedFiles) {
+    if (summaries.length >= READING_MAX_CACHE_FILES) break;
+    const stem = file.path.includes('.') ? file.path.slice(0, file.path.lastIndexOf('.')) : file.path;
+    const card = cards.get(stem);
+    if (!card) continue;
+    const { excerpt, truncated } = await readingExcerptCacheCard(card);
+    if (!excerpt) continue;
+    if (truncated) anyTruncated = true;
+    summaries.push({ path: file.path, excerpt, truncated });
+  }
+
+  const docCandidates: string[] = [];
+  for (const name of ['README.md', 'PRODUCT.md']) {
+    const candidate = path.join(root, name);
+    if (existsSync(candidate)) docCandidates.push(candidate);
+  }
+  try {
+    const docsDir = path.join(root, 'docs');
+    const docFiles = (await fs.readdir(docsDir, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => path.join(docsDir, entry.name))
+      .sort();
+    docCandidates.push(...docFiles);
+  } catch {
+    // No docs directory.
+  }
+  const docs: Array<Record<string, unknown>> = [];
+  for (const candidate of docCandidates.slice(0, READING_MAX_DOCS)) {
+    const rel = path.relative(root, candidate).split(path.sep).join('/');
+    const { excerpt, truncated } = await readingExcerptDoc(candidate, READING_MAX_DOC_CHARS);
+    if (!excerpt) continue;
+    if (truncated) anyTruncated = true;
+    docs.push({ path: rel, excerpt, truncated });
+  }
+
+  const learnings: Array<Record<string, unknown>> = [];
+  try {
+    const files = (await fs.readdir(path.join(root, '.trail', 'learnings'), { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => entry.name)
+      .sort();
+    for (const name of files.slice(0, READING_MAX_LEARNINGS)) {
+      const { title, excerpt } = await readingExcerptLearning(path.join(root, '.trail', 'learnings', name), READING_MAX_LEARNING_CHARS);
+      if (!title && !excerpt) continue;
+      learnings.push({ path: '.trail/learnings/' + name, title, excerpt });
+    }
+  } catch {
+    // No learnings.
+  }
+
+  const hotspots = nodes
+    .filter((node) => node?.kind !== 'file' && (incoming.get(node?.id) ?? 0) > 0)
+    .map((node) => ({
+      name: node.name ?? '',
+      kind: node.kind ?? '',
+      path: node.path ?? '',
+      span: node.span ?? '',
+      incoming: incoming.get(node.id) ?? 0,
+    }))
+    .sort((a, b) => b.incoming - a.incoming || String(a.name).localeCompare(String(b.name)))
+    .slice(0, READING_MAX_HOTSPOTS);
+  hotspots.forEach((spot, index) => { (spot as any).incoming = (hotspots as any[])[index].incoming; });
+
+  const entryPoints = [...fileSpans.keys()]
+    .map((p) => {
+      const rule = readingEntryReason(p);
+      return rule ? { path: p, reason: rule.reason, span: fileSpans.get(p) ?? '', priority: rule.priority } : null;
+    })
+    .filter((entry): entry is { path: string; reason: string; span: string; priority: number } => Boolean(entry))
+    .sort((a, b) => a.priority - b.priority || a.path.localeCompare(b.path))
+    .slice(0, READING_MAX_ENTRY_POINTS)
+    .map(({ path: p, reason, span }) => ({ path: p, reason, span }));
+
+  let scopes: Array<Record<string, unknown>> = [];
+  let mapDirs = 0;
+  let mapDropped = 0;
+  const trail = resolveTrail();
+  if (trail) {
+    try {
+      const { stdout } = await execCommand(trail, ['map', '--json', '--no-refresh', '--max-dirs', String(READING_MAX_MAP_DIRS)], { cwd: root, env: trailEnv(trail) });
+      const map = JSON.parse(stdout);
+      mapDropped = Number(map?.dropped ?? 0);
+      for (const scope of Array.isArray(map?.scopes) ? map.scopes : []) {
+        const dirs = (Array.isArray(scope?.dirs) ? scope.dirs : []).map((dir: any) => {
+          mapDirs += 1;
+          return {
+            path: dir?.path ?? '',
+            files: dir?.files ?? 0,
+            symbols: dir?.symbols ?? 0,
+            languages: Array.isArray(dir?.languages) ? dir.languages : [],
+            hubs: Array.isArray(dir?.hubs) ? dir.hubs.slice(0, 3) : [],
+          };
+        });
+        scopes.push({ scope: scope?.scope ?? scope?.path ?? '', dirs, dropped: scope?.dropped ?? 0 });
+      }
+    } catch {
+      scopes = [];
+    }
+  }
+
+  let repoFilesAll: string[] = [];
+  try {
+    repoFilesAll = await walkRepoFiles(root);
+  } catch {
+    repoFilesAll = [...fileSpans.keys()];
+  }
+  const files = repoFilesAll.slice(0, READING_MAX_FILE_INDEX);
+
+  const totals = {
+    files: fileSpans.size,
+    symbols: symbolTotal,
+    edges: edges.length,
+    languages: [...languagesSet].sort(),
+  };
+
+  const sections: string[] = [];
+  sections.push(`## Header\n# Trail digest — ${repoName}\nEvery path and fact below comes from the local Trail code map, Trail cache or repository docs. Do not invent files, paths or spans.\nGraph stamp: ${graphStamp}\nTotals: ${fileSpans.size} files, ${symbolTotal} symbols, ${edges.length} edges · languages: ${[...languagesSet].sort().join(', ')}`);
+
+  let mapText = '';
+  if (scopes.length === 0) {
+    mapText = 'Trail map output unavailable; use derived path groups and file outlines below.';
+  } else {
+    for (const scope of scopes) {
+      const label = String(scope.scope ?? '');
+      mapText += `Scope ${label || '(repo root)'}:\n`;
+      for (const dir of scope.dirs as any[]) {
+        const hubs = (dir.hubs ?? []).map((hub: any) => `${hub.name} (${hub.kind}, ${hub.path} ${hub.span}, in ${hub.inDegree})`).join('; ') || 'none';
+        mapText += `- ${dir.path} — ${dir.files} files, ${dir.symbols} symbols [${(dir.languages ?? []).join('/')}]; hubs: ${hubs}\n`;
+      }
+      if (Number(scope.dropped ?? 0) > 0) mapText += `  (${scope.dropped} more directories dropped by the map budget)\n`;
+    }
+  }
+  sections.push('## Trail map — directory clusters\n' + mapText.trimEnd());
+
+  let partsText = '';
+  for (const part of partsJson as any[]) {
+    const topFiles = (part.topFiles ?? []).map((file: any) => file.path).join(', ');
+    const topSymbols = (part.topSymbols ?? []).map((symbol: any) => `${symbol.name} (${symbol.kind}, ${symbol.path} ${symbol.span})`).join('; ');
+    partsText += `- ${part.id} [${part.kind}] — ${part.fileCount} files, ${part.nodeCount} nodes, ${part.symbolCount} symbols; top files: ${topFiles}; top symbols: ${topSymbols}\n`;
+  }
+  sections.push('## Derived path groups\n' + partsText.trimEnd());
+
+  let docsText = '';
+  for (const doc of docs as any[]) docsText += `### ${doc.path}\n${doc.excerpt}\n\n`;
+  sections.push('## Repository docs\n' + (docsText.trimEnd() || 'No README, PRODUCT or docs markdown files found.'));
+
+  let learningsText = '';
+  for (const learning of learnings as any[]) learningsText += `- ${learning.title} (${learning.path}) — ${learning.excerpt}\n`;
+  sections.push('## Trail learnings\n' + (learningsText.trimEnd() || 'No Trail learnings in this repository.'));
+
+  let entriesText = '';
+  for (const entry of entryPoints as any[]) entriesText += `- ${entry.path} ${entry.span} — ${entry.reason}\n`;
+  sections.push('## Entry candidates\n' + (entriesText.trimEnd() || 'No entry candidates matched the filename rules.'));
+
+  let hotspotsText = '';
+  for (const spot of hotspots as any[]) hotspotsText += `- ${spot.name} (${spot.kind}) ${spot.path} ${spot.span} — ${spot.incoming} incoming\n`;
+  sections.push('## Hotspots (resolved incoming calls/references)\n' + (hotspotsText.trimEnd() || 'No resolved incoming calls or references in this graph.'));
+
+  let summariesText = '';
+  for (const summary of summaries as any[]) summariesText += `### ${summary.path}\n${summary.excerpt}\n\n`;
+  sections.push('## Trail cache outlines (ranked files)\n' + (summariesText.trimEnd() || 'No Trail cache outlines found for the files in this graph.'));
+
+  sections.push('## File index (real repository files)\n' + files.join('\n'));
+
+  let text = sections.join('\n\n');
+  if (text.length > READING_MAX_DIGEST_CHARS) {
+    text = readingClip(text, READING_MAX_DIGEST_CHARS - 48) + '\n\n[digest truncated at 28000 characters]';
+    anyTruncated = true;
+  }
+  const chars = text.length;
+  const manifest = {
+    files: repoFilesAll.length,
+    parts: partsJson.length,
+    dirs: mapDirs,
+    summaries: summaries.length,
+    docs: docs.length,
+    learnings: learnings.length,
+    hotspots: hotspots.length,
+    chars,
+    truncated: anyTruncated,
+    limits: {
+      maxChars: READING_MAX_DIGEST_CHARS,
+      maxCacheFiles: READING_MAX_CACHE_FILES,
+      maxCacheExcerptLines: READING_MAX_CACHE_EXCERPT_LINES,
+      maxDocs: READING_MAX_DOCS,
+      maxLearnings: READING_MAX_LEARNINGS,
+      maxFileIndex: READING_MAX_FILE_INDEX,
+    },
+  };
+  return {
+    repoPath: root,
+    repoName,
+    graphStamp,
+    generatedAt: Date.now(),
+    engine: 'lantern-reading-digest/v1',
+    totals,
+    parts: partsJson,
+    scopes,
+    mapDirs,
+    mapDropped,
+    summaries,
+    docs,
+    learnings,
+    hotspots,
+    entryPoints,
+    files,
+    manifest,
+    text,
+  };
+}
+
+function readingStoreKey(repoPath: string): string {
+  return crypto.createHash('sha256').update(repoPath).digest('hex').slice(0, 16);
+}
+
+function readingStoreFile(repoPath: string): string {
+  return path.join(process.cwd(), '.lantern-dev-reading', readingStoreKey(repoPath) + '.json');
+}
+
+async function readingStoreGetDev(rawRepo: string): Promise<unknown | null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  try {
+    const text = await fs.readFile(readingStoreFile(root), 'utf8');
+    if (text.length > READING_MAX_BYTES) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function readingStoreSetDev(rawRepo: string, record: unknown): Promise<null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const file = readingStoreFile(root);
+  const payload = JSON.stringify(record, null, 2) + '\n';
+  if (payload.length > READING_MAX_BYTES) throw new Error('Reading record is too large to store locally.');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, payload, 'utf8');
+  return null;
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -1632,6 +2170,12 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentStoreGetDev(String(body.repoPath ?? ''));
         case 'agent_store_set':
           return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null);
+        case 'reading_digest':
+          return readingDigestDev(String(body.repoPath ?? ''));
+        case 'reading_store_get':
+          return readingStoreGetDev(String(body.repoPath ?? ''));
+        case 'reading_store_set':
+          return readingStoreSetDev(String(body.repoPath ?? ''), body.record ?? null);
         case 'read_change_set':
           return readChangeSetDev(String(body.path ?? ''));
         case 'read_history':

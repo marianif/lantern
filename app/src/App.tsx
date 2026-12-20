@@ -12,6 +12,9 @@ import {
   openRepo,
   pickFolder,
   readChangeSet,
+  readingDigest,
+  readingStoreGet,
+  readingStoreSet,
   readCommitDetail,
   readHistory,
   readRepoFile,
@@ -26,6 +29,8 @@ import {
   type ChangeSet,
   type CommitDetail,
   type HistoryData,
+  type ReadingDigest,
+  type ReadingRecord,
   type RepoFile,
   type RepoSnapshot,
   type ResolvedTheme,
@@ -33,6 +38,8 @@ import {
 } from './types';
 import { baseName, codeMapStatusLabel, languageLabel, resolveTheme } from './model/format';
 import { deriveTerritory, findFileInTerritory, findPart } from './model/territory';
+import { buildSystemAreas, visibleAreas } from './model/areas';
+import { buildReadingPrompt, isReadingStale, loadReadingRecord, parseReadingResult } from './model/reading';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
 import { attachmentFromGuideScope, makeAgentAttachment, type AgentAttachment } from './model/agent';
@@ -75,6 +82,7 @@ import {
   type LspLoadState,
 } from './model/lsp';
 import {
+  buildAreaGuideScope,
   buildComponentGuideScope,
   buildFileGuideScope,
   buildFlowGuideScope,
@@ -89,11 +97,11 @@ import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
 import { Rail } from './components/Rail';
 import { FilesSidebar, FlowSidebar, SystemSidebar } from './components/Sidebar';
-import { Overview } from './components/Overview';
+import { Overview, type OverviewOrientationItem } from './components/Overview';
 import { ComponentZoom } from './components/ComponentZoom';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
-import { AskBox, FileInspector, OverviewInspector } from './components/Inspector';
+import { AreaInspector, AskBox, FileInspector, OverviewInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
 import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
 import {
@@ -161,6 +169,12 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<RepoSnapshot | null>(null);
   const [view, setView] = useState<WorkbenchView>('overview');
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
+  const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
+  const [readingRecord, setReadingRecord] = useState<ReadingRecord | null>(null);
+  const [readingDigestState, setReadingDigestState] = useState<ReadingDigest | null>(null);
+  const [readingPhase, setReadingPhase] = useState<'idle' | 'loading' | 'generating'>('idle');
+  const [readingError, setReadingError] = useState<string | null>(null);
+  const readingSeqRef = useRef(0);
   const [files, setFiles] = useState<FilesSession>(EMPTY_FILES);
   const [fileReloadTick, setFileReloadTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -308,6 +322,56 @@ export default function App() {
   const territory = useMemo(() => (snapshot ? deriveTerritory(snapshot) : null), [snapshot]);
   const selectedPart = findPart(territory, selectedPartId);
 
+  const activeReadingRecord = useMemo(
+    () => (readingRecord && snapshot && readingRecord.repoPath === snapshot.repoPath ? readingRecord : null),
+    [readingRecord, snapshot],
+  );
+  const readingStale = Boolean(
+    activeReadingRecord && snapshot && isReadingStale(activeReadingRecord, snapshot.repoPath, snapshot.codeMap.graphStamp ?? ''),
+  );
+  const areasModel = useMemo(
+    () => (territory ? buildSystemAreas(territory, activeReadingRecord, snapshot?.graph ?? null, { stale: readingStale }) : null),
+    [territory, activeReadingRecord, snapshot, readingStale],
+  );
+  const selectedArea = useMemo(
+    () => areasModel?.areas.find((area) => area.id === selectedAreaId) ?? null,
+    [areasModel, selectedAreaId],
+  );
+
+  useEffect(() => {
+    const repoPath = snapshot?.repoPath ?? null;
+    readingSeqRef.current += 1;
+    setReadingDigestState(null);
+    setReadingError(null);
+    setReadingPhase('idle');
+    if (!repoPath) {
+      setReadingRecord(null);
+      return;
+    }
+    let cancelled = false;
+    const seq = readingSeqRef.current;
+    void readingStoreGet(repoPath)
+      .then((raw) => {
+        if (cancelled || readingSeqRef.current !== seq) return;
+        const record = loadReadingRecord(raw);
+        setReadingRecord(record && record.repoPath === repoPath ? record : null);
+      })
+      .catch(() => {
+        if (!cancelled && readingSeqRef.current === seq) setReadingRecord(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot?.repoPath]);
+
+  useEffect(() => {
+    const visible = visibleAreas(areasModel, appState.showSupportFolders);
+    setSelectedAreaId((current) => {
+      if (current && visible.some((area) => area.id === current)) return current;
+      return visible[0]?.id ?? null;
+    });
+  }, [areasModel, appState.showSupportFolders]);
+
   const proposals = useMemo(
     () => (snapshot ? deriveFlowProposals(snapshot.graph, snapshot.codeMap.graphStamp ?? '') : []),
     [snapshot],
@@ -330,9 +394,9 @@ export default function App() {
   const syllabus = useMemo(
     () =>
       territory && snapshot?.graph
-        ? buildSyllabus(territory, snapshot.graph, snapshot.repoPath, snapshot.codeMap.graphStamp ?? '', proposals)
+        ? buildSyllabus(territory, snapshot.graph, snapshot.repoPath, snapshot.codeMap.graphStamp ?? '', proposals, areasModel)
         : null,
-    [territory, snapshot?.graph, snapshot?.repoPath, snapshot?.codeMap.graphStamp, proposals],
+    [territory, snapshot?.graph, snapshot?.repoPath, snapshot?.codeMap.graphStamp, proposals, areasModel],
   );
   const coverageOverview = useMemo(
     () => deriveCoverage(syllabus, appState.coverage),
@@ -625,6 +689,7 @@ export default function App() {
 
   const guideScope = useMemo<GuideScope | null>(() => {
     if (!snapshot || !territory) return null;
+    if (view === 'overview' && selectedArea) return buildAreaGuideScope(selectedArea);
     if ((view === 'overview' || view === 'component') && selectedPart) {
       const boundary =
         componentBoundary ?? (snapshot.graph ? deriveComponentBoundary(snapshot.graph, selectedPart.id) : null);
@@ -644,6 +709,7 @@ export default function App() {
     snapshot,
     territory,
     view,
+    selectedArea,
     selectedPart,
     componentBoundary,
     activeFlow,
@@ -687,6 +753,55 @@ export default function App() {
           state: { status: 'failed', question: trimmed, error: errorMessage(error), dropped: 0 },
         });
       });
+  };
+
+  const generateReading = () => {
+    if (!snapshot || !territory || !agentReady || readingPhase !== 'idle') return;
+    const repoPath = snapshot.repoPath;
+    const repoName = snapshot.repoName;
+    const graphStamp = snapshot.codeMap.graphStamp ?? '';
+    const repoFiles = snapshot.repoFiles;
+    const graph = snapshot.graph;
+    const seq = readingSeqRef.current + 1;
+    readingSeqRef.current = seq;
+    setReadingError(null);
+    setReadingDigestState(null);
+    setReadingPhase('loading');
+    void (async () => {
+      try {
+        const digest = await readingDigest(repoPath);
+        if (readingSeqRef.current !== seq) return;
+        setReadingDigestState(digest);
+        setReadingPhase('generating');
+        const result = await agentAsk(repoPath, buildReadingPrompt(digest), agentModel);
+        if (readingSeqRef.current !== seq) return;
+        const parsed = parseReadingResult(result.text, {
+          repoPath,
+          repoName,
+          graphStamp: graphStamp || digest.graphStamp,
+          repoFiles,
+          graph,
+          model: result.model || agentModel || 'opencode',
+          digest: digest.manifest,
+        });
+        if (!parsed.ok || !parsed.record) {
+          setReadingError(parsed.error ?? 'Agent reading could not be validated.');
+          setReadingPhase('idle');
+          return;
+        }
+        setReadingRecord(parsed.record);
+        setReadingPhase('idle');
+        try {
+          await readingStoreSet(repoPath, parsed.record);
+        } catch {
+          // Keep the fresh reading in memory if the local store is unavailable.
+        }
+      } catch (error) {
+        if (readingSeqRef.current !== seq) return;
+        setReadingError(errorMessage(error));
+        setReadingPhase('idle');
+      }
+    })();
   };
 
   const askHint = !agentReady
@@ -895,7 +1010,14 @@ export default function App() {
 
   const openComponent = (partId: string) => {
     setSelectedPartId(partId);
+    const area = areasModel?.areas.find((item) => item.partIds.includes(partId));
+    if (area) setSelectedAreaId(area.id);
     setView('component');
+    closeOverlays();
+  };
+
+  const selectArea = (areaId: string) => {
+    setSelectedAreaId(areaId);
     closeOverlays();
   };
 
@@ -1288,8 +1410,6 @@ export default function App() {
     return { ...entry, run };
   });
 
-  const showOverviewOpenFlow = Boolean(selectedPart && proposals.length > 0);
-
   const partHistorySlot = selectedPart ? (
     <PartHistorySection
       part={selectedPart}
@@ -1405,19 +1525,103 @@ export default function App() {
     return null;
   }, [snapshot, guideScope, view, coverageOverview, selectedChapter, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, blastRadius, blastLeaf, activeScenario]);
 
+  const overviewOrientation: OverviewOrientationItem[] = (() => {
+    if (!areasModel) return [];
+    const showSupport = appState.showSupportFolders;
+    const visibleIds = new Set(visibleAreas(areasModel, showSupport).map((area) => area.id));
+    const tones: OverviewOrientationItem['tone'][] = ['amber', 'blue', 'ring', 'blue'];
+    if (activeReadingRecord && activeReadingRecord.reading.orientation.length > 0) {
+      const items: OverviewOrientationItem[] = [];
+      activeReadingRecord.reading.orientation.forEach((item) => {
+        const target = item.target;
+        if (target.kind === 'area') {
+          if (!target.id || !visibleIds.has(target.id)) return;
+          const areaId = target.id;
+          items.push({
+            id: 'reading:area:' + areaId + ':' + items.length,
+            title: item.title,
+            summary: item.summary,
+            actionLabel: 'Inspect area',
+            tone: tones[items.length % tones.length],
+            onSelect: () => {
+              setSelectedAreaId(areaId);
+              setView('overview');
+              closeOverlays();
+            },
+          });
+        } else if (target.kind === 'flow') {
+          items.push({ id: 'reading:flow:' + items.length, title: item.title, summary: item.summary, actionLabel: 'Trace the flow', tone: tones[items.length % tones.length], onSelect: openFlowDefault });
+        } else if (target.kind === 'coverage') {
+          items.push({ id: 'reading:coverage:' + items.length, title: item.title, summary: item.summary, actionLabel: 'Open coverage', tone: tones[items.length % tones.length], onSelect: openCoverage });
+        } else if (target.kind === 'syllabus') {
+          items.push({ id: 'reading:syllabus:' + items.length, title: item.title, summary: item.summary, actionLabel: 'Open syllabus', tone: tones[items.length % tones.length], onSelect: openSyllabus });
+        }
+      });
+      if (items.length > 0) return items.slice(0, 4);
+    }
+    const items: OverviewOrientationItem[] = [];
+    const firstArea = visibleAreas(areasModel, showSupport).find((area) => area.kind !== 'support');
+    if (firstArea) {
+      items.push({
+        id: 'derived:area:' + firstArea.id,
+        title: 'Meet ' + firstArea.name,
+        summary: firstArea.summary,
+        actionLabel: 'Inspect area',
+        tone: 'amber',
+        onSelect: () => {
+          setSelectedAreaId(firstArea.id);
+          setView('overview');
+          closeOverlays();
+        },
+      });
+    }
+    const areaChapter = coverageOverview.chapters.find((item) => item.chapter.kind === 'area') ?? null;
+    if (areaChapter) {
+      items.push({
+        id: 'derived:chapter:' + areaChapter.chapter.id,
+        title: 'Read the boundary of ' + areaChapter.chapter.title.replace(/ — system area$/, ''),
+        summary: 'Syllabus chapter ' + String(areaChapter.chapter.order).padStart(2, '0') + ': files and top symbols with anchored coverage.',
+        actionLabel: 'Open chapter',
+        tone: 'blue',
+        onSelect: () => openChapter(areaChapter.chapter.id),
+      });
+    }
+    if (proposals.length > 0) {
+      items.push({
+        id: 'derived:flow',
+        title: 'Follow a resolved path',
+        summary: proposals[0].title + ' — trace the call path step by step in Map, Sequence, Data flow or Narrative.',
+        actionLabel: 'Trace the flow',
+        tone: 'ring',
+        onSelect: openFlowDefault,
+      });
+    } else if (coverageOverview.chapters.length > 0) {
+      items.push({
+        id: 'derived:coverage',
+        title: 'See what you know',
+        summary: 'Coverage over system areas — what is fresh and what went stale.',
+        actionLabel: 'Open coverage',
+        tone: 'ring',
+        onSelect: openCoverage,
+      });
+    }
+    return items.slice(0, 3);
+  })();
+
   const renderInspector = () => {
     if (!snapshot) return null;
     if (view === 'overview') {
       return (
-        <OverviewInspector
-          model={territory}
-          part={selectedPart}
+        <AreaInspector
+          area={selectedArea}
+          model={areasModel}
+          coverage={coverageOverview}
+          onSelectArea={selectArea}
+          onOpenComponent={openComponent}
           onOpenFile={openFile}
-          onSelectPart={openComponent}
+          onOpenChapter={openChapter}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenFlow={showOverviewOpenFlow && selectedPart ? () => openFlowFromPart(selectedPart.id) : null}
           askSlot={askSlot}
-          historySlot={partHistorySlot}
         />
       );
     }
@@ -1753,15 +1957,15 @@ export default function App() {
                   onSelectFlow={selectFlow}
                   onSelectStep={selectStopStep}
                 />
-              ) : territory ? (
+              ) : areasModel ? (
                 <SystemSidebar
-                  model={territory}
+                  model={areasModel}
                   repoName={snapshot.repoName}
                   status={snapshot.codeMap.status}
-                  selectedPartId={selectedPartId}
+                  selectedAreaId={selectedAreaId}
                   showSupport={appState.showSupportFolders}
-                  partCoverage={coverageOverview.byPartId}
-                  onSelectPart={openComponent}
+                  areaCoverage={coverageOverview.byAreaId}
+                  onSelectArea={selectArea}
                 />
               ) : (
                 <div className="sidebar-inner">
@@ -1783,10 +1987,20 @@ export default function App() {
                   <Overview
                     snapshot={snapshot}
                     model={territory}
-                    selectedPartId={selectedPartId}
+                    areas={areasModel}
+                    selectedAreaId={selectedAreaId}
                     showSupport={appState.showSupportFolders}
                     refreshing={refreshing}
+                    onSelectArea={selectArea}
                     onSelectPart={openComponent}
+                    readingRecord={activeReadingRecord}
+                    readingPhase={readingPhase}
+                    readingError={readingError}
+                    readingDigest={readingDigestState}
+                    agentReady={agentReady}
+                    onGenerateReading={generateReading}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    orientation={overviewOrientation}
                     onOpenFiles={(filePath) => {
                       if (filePath) {
                         openFile(filePath);
@@ -1810,10 +2024,20 @@ export default function App() {
                   <Overview
                     snapshot={snapshot}
                     model={territory}
-                    selectedPartId={selectedPartId}
+                    areas={areasModel}
+                    selectedAreaId={selectedAreaId}
                     showSupport={appState.showSupportFolders}
                     refreshing={refreshing}
+                    onSelectArea={selectArea}
                     onSelectPart={openComponent}
+                    readingRecord={activeReadingRecord}
+                    readingPhase={readingPhase}
+                    readingError={readingError}
+                    readingDigest={readingDigestState}
+                    agentReady={agentReady}
+                    onGenerateReading={generateReading}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    orientation={overviewOrientation}
                     onOpenFiles={(filePath) => {
                       if (filePath) {
                         openFile(filePath);
@@ -1951,7 +2175,7 @@ export default function App() {
                       <div className="panel empty-card">
                         <div className="empty-icon"><Icon name="book" size={22} /></div>
                         <h2>No chapter selected</h2>
-                        <p>The territory syllabus needs a readable code map with parts. Refresh the code map or open another repository.</p>
+                        <p>The territory syllabus needs a readable code map with areas. Refresh the code map or open another repository.</p>
                         <div className="empty-actions">
                           <button type="button" className="btn primary" onClick={openSyllabus}>Open territory syllabus</button>
                           <button type="button" className="btn secondary" onClick={gotoOverview}>Back to Overview</button>

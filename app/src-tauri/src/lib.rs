@@ -9,6 +9,7 @@ use tauri::Manager;
 mod acp;
 mod guide;
 mod lsp;
+mod reading;
 mod terminal;
 mod vcs;
 
@@ -563,6 +564,9 @@ pub fn run() {
             acp::agent_ask,
             acp::agent_store_get,
             acp::agent_store_set,
+            reading::reading_digest,
+            reading::reading_store_get,
+            reading::reading_store_set,
             vcs::read_change_set,
             vcs::read_history,
             vcs::read_commit_detail

@@ -1,0 +1,440 @@
+import type {
+  ReadingAnchor,
+  ReadingArea,
+  ReadingDigest,
+  ReadingDigestManifest,
+  ReadingLink,
+  ReadingOrientation,
+  ReadingRecord,
+  SystemReading,
+  WiringGraph,
+  WiringNode,
+} from '../types';
+import { parseSpan } from './support';
+
+export const READING_VERSION = 1;
+export const MAX_READING_AREAS = 12;
+export const MAX_READING_ORIENTATION = 5;
+
+export interface ReadingContext {
+  repoPath: string;
+  repoName: string;
+  graphStamp: string;
+  repoFiles: string[];
+  graph: WiringGraph | null;
+  model: string;
+  provider?: string;
+  digest: ReadingDigestManifest;
+  generatedAt?: number;
+}
+
+export interface ReadingParseResult {
+  ok: boolean;
+  record: ReadingRecord | null;
+  droppedAnchors: number;
+  droppedAreas: number;
+  droppedLinks: number;
+  droppedOrientation: number;
+  error: string | null;
+}
+
+interface RawAnchor {
+  path?: unknown;
+  span?: unknown;
+  label?: unknown;
+}
+
+function cleanPath(input: string): string {
+  return input.trim().replace(/^\.\//, '').replace(/^\/+/, '').replace(/\\/g, '/');
+}
+
+function baseName(filePath: string): string {
+  return filePath.split('/').pop() ?? filePath;
+}
+
+function slugify(input: string): string {
+  const slug = input
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return slug || 'area';
+}
+
+function formatSpan(start: number, end: number): string {
+  return start === end ? 'L' + start : 'L' + start + '-L' + end;
+}
+
+function createAnchorResolver(context: ReadingContext) {
+  const fileSet = new Set(context.repoFiles.map(cleanPath));
+  const fileSpans = new Map<string, { start: number; end: number }>();
+  if (context.graph) {
+    for (const node of context.graph.nodes as WiringNode[]) {
+      if (node.kind !== 'file') continue;
+      const range = parseSpan(node.span);
+      if (range) fileSpans.set(cleanPath(node.path), range);
+    }
+  }
+  return {
+    fileSet,
+    resolve(raw: unknown): ReadingAnchor | null {
+      let path = '';
+      let spanValue: unknown = null;
+      let labelValue: unknown = null;
+      if (typeof raw === 'string') {
+        path = raw;
+      } else if (raw && typeof raw === 'object') {
+        const anchor = raw as RawAnchor;
+        if (typeof anchor.path === 'string') path = anchor.path;
+        spanValue = anchor.span;
+        labelValue = anchor.label;
+      }
+      const cleaned = cleanPath(path);
+      if (!cleaned || !fileSet.has(cleaned)) return null;
+      const fileRange = fileSpans.get(cleaned) ?? null;
+      const requested = typeof spanValue === 'string' ? parseSpan(spanValue) : null;
+      let range = requested;
+      if (range && fileRange && (range.start < fileRange.start || range.end > fileRange.end)) {
+        range = fileRange;
+      }
+      if (!range) {
+        range = fileRange ?? { start: 1, end: 1 };
+      }
+      const span = formatSpan(range.start, range.end);
+      const rawLabel = typeof labelValue === 'string' ? labelValue.trim() : '';
+      const label = rawLabel ? rawLabel.slice(0, 70) : `${baseName(cleaned)} ${span}`;
+      return {
+        path: cleaned,
+        span,
+        startLine: range.start,
+        endLine: range.end,
+        label,
+        verified: true,
+      };
+    },
+  };
+}
+
+function parseJsonLoose(raw: string): { value: unknown; error: string | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, error: 'Agent answer was empty.' };
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  const candidates = [unfenced];
+  const first = unfenced.indexOf('{');
+  const last = unfenced.lastIndexOf('}');
+  if (first >= 0 && last > first) candidates.push(unfenced.slice(first, last + 1));
+  for (const candidate of candidates) {
+    try {
+      return { value: JSON.parse(candidate), error: null };
+    } catch {
+      // try the next candidate
+    }
+  }
+  return { value: null, error: 'Agent answer was not valid JSON.' };
+}
+
+function asString(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function parseReadingResult(raw: string, context: ReadingContext): ReadingParseResult {
+  const base = { droppedAnchors: 0, droppedAreas: 0, droppedLinks: 0, droppedOrientation: 0 };
+  const parsed = parseJsonLoose(raw);
+  if (parsed.error) return { ok: false, record: null, ...base, error: parsed.error };
+  const root = parsed.value;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    return { ok: false, record: null, ...base, error: 'Agent reading must be a JSON object.' };
+  }
+  const object = root as Record<string, unknown>;
+  const title = asString(object.title, 120);
+  const summary = asString(object.summary, 600);
+  if (!title) return { ok: false, record: null, ...base, error: 'Agent reading is missing a title.' };
+  if (!summary) return { ok: false, record: null, ...base, error: 'Agent reading is missing a summary.' };
+  if (!Array.isArray(object.areas) || object.areas.length === 0) {
+    return { ok: false, record: null, ...base, error: 'Agent reading has no areas.' };
+  }
+
+  const resolver = createAnchorResolver(context);
+  const repoFiles = context.repoFiles.map(cleanPath);
+  const usedIds = new Set<string>();
+  const areas: ReadingArea[] = [];
+  let droppedAnchors = 0;
+
+  for (const rawArea of object.areas.slice(0, MAX_READING_AREAS)) {
+    if (!rawArea || typeof rawArea !== 'object' || Array.isArray(rawArea)) {
+      base.droppedAreas += 1;
+      continue;
+    }
+    const area = rawArea as Record<string, unknown>;
+    const name = asString(area.name, 80);
+    if (!name) {
+      base.droppedAreas += 1;
+      continue;
+    }
+    const summaryText = asString(area.summary, 300);
+    const description = asString(area.description, 900) || summaryText;
+    if (!summaryText && !description) {
+      base.droppedAreas += 1;
+      continue;
+    }
+    const role = asString(area.role, 40) || 'System';
+    const anchors: ReadingAnchor[] = [];
+    const anchorPaths = new Set<string>();
+    if (Array.isArray(area.anchors)) {
+      for (const rawAnchor of area.anchors) {
+        const anchor = resolver.resolve(rawAnchor);
+        if (!anchor) {
+          droppedAnchors += 1;
+          continue;
+        }
+        if (anchorPaths.has(anchor.path) && anchors.some((item) => item.path === anchor.path && item.span === anchor.span)) {
+          continue;
+        }
+        anchorPaths.add(anchor.path);
+        anchors.push(anchor);
+      }
+    }
+    const directories: string[] = [];
+    if (Array.isArray(area.directories)) {
+      for (const rawDirectory of area.directories.slice(0, 8)) {
+        if (typeof rawDirectory !== 'string') continue;
+        const directory = cleanPath(rawDirectory).replace(/\/+$/, '');
+        if (!directory) continue;
+        const prefix = directory + '/';
+        if (repoFiles.some((file) => file === directory || file.startsWith(prefix))) {
+          if (!directories.includes(directory)) directories.push(directory);
+        }
+      }
+    }
+    const files: string[] = [];
+    const seenFiles = new Set<string>();
+    for (const anchor of anchors) {
+      if (!seenFiles.has(anchor.path)) {
+        seenFiles.add(anchor.path);
+        files.push(anchor.path);
+      }
+    }
+    for (const directory of directories) {
+      const prefix = directory + '/';
+      for (const file of repoFiles) {
+        if ((file === directory || file.startsWith(prefix)) && !seenFiles.has(file)) {
+          seenFiles.add(file);
+          files.push(file);
+        }
+      }
+    }
+    if (files.length === 0) {
+      base.droppedAreas += 1;
+      continue;
+    }
+    const requestedId = asString(area.id, 48);
+    let id = slugify(requestedId || name);
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${slugify(requestedId || name)}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(id);
+    areas.push({
+      id,
+      name,
+      role,
+      summary: summaryText || description.slice(0, 300),
+      description: description || summaryText,
+      anchors,
+      directories,
+      files,
+    });
+  }
+  base.droppedAnchors = droppedAnchors;
+  if (areas.length === 0) {
+    return {
+      ok: false,
+      record: null,
+      ...base,
+      error: 'No area cited a real repository file.',
+    };
+  }
+
+  const areaById = new Map(areas.map((area) => [area.id, area]));
+  const areaLookup = new Map<string, ReadingArea>();
+  for (const area of areas) {
+    areaLookup.set(area.id.toLowerCase(), area);
+    if (!areaLookup.has(area.name.toLowerCase())) areaLookup.set(area.name.toLowerCase(), area);
+  }
+  const resolveArea = (value: unknown): ReadingArea | null => {
+    if (typeof value !== 'string') return null;
+    const key = value.trim().toLowerCase();
+    return areaLookup.get(key) ?? areaById.get(value.trim()) ?? null;
+  };
+
+  const links: ReadingLink[] = [];
+  const seenLinks = new Set<string>();
+  if (Array.isArray(object.links)) {
+    for (const rawLink of object.links.slice(0, 24)) {
+      if (!rawLink || typeof rawLink !== 'object' || Array.isArray(rawLink)) {
+        base.droppedLinks += 1;
+        continue;
+      }
+      const link = rawLink as Record<string, unknown>;
+      const from = resolveArea(link.from);
+      const to = resolveArea(link.to);
+      if (!from || !to || from.id === to.id) {
+        base.droppedLinks += 1;
+        continue;
+      }
+      const evidence: ReadingAnchor[] = [];
+      if (Array.isArray(link.anchors)) {
+        for (const rawAnchor of link.anchors.slice(0, 6)) {
+          const anchor = resolver.resolve(rawAnchor);
+          if (anchor) evidence.push(anchor);
+          else droppedAnchors += 1;
+        }
+      }
+      if (evidence.length === 0) {
+        base.droppedLinks += 1;
+        continue;
+      }
+      const key = from.id + '->' + to.id;
+      if (seenLinks.has(key)) continue;
+      seenLinks.add(key);
+      links.push({
+        from: from.id,
+        to: to.id,
+        summary: asString(link.summary, 240) || `${from.name} → ${to.name}`,
+        anchors: evidence,
+      });
+    }
+  }
+
+  const orientation: ReadingOrientation[] = [];
+  if (Array.isArray(object.orientation)) {
+    for (const rawItem of object.orientation.slice(0, MAX_READING_ORIENTATION + 2)) {
+      if (orientation.length >= MAX_READING_ORIENTATION) {
+        base.droppedOrientation += 1;
+        continue;
+      }
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+        base.droppedOrientation += 1;
+        continue;
+      }
+      const item = rawItem as Record<string, unknown>;
+      const itemTitle = asString(item.title, 80);
+      if (!itemTitle) {
+        base.droppedOrientation += 1;
+        continue;
+      }
+      const rawTarget = item.target;
+      if (!rawTarget || typeof rawTarget !== 'object' || Array.isArray(rawTarget)) {
+        base.droppedOrientation += 1;
+        continue;
+      }
+      const target = rawTarget as Record<string, unknown>;
+      const kind = asString(target.kind, 16).toLowerCase();
+      let normalized: ReadingOrientation['target'] | null = null;
+      if (kind === 'area') {
+        const area = resolveArea(target.id);
+        if (area) normalized = { kind: 'area', id: area.id };
+      } else if (kind === 'flow' || kind === 'coverage' || kind === 'syllabus') {
+        normalized = { kind };
+      }
+      if (!normalized) {
+        base.droppedOrientation += 1;
+        continue;
+      }
+      orientation.push({
+        title: itemTitle,
+        summary: asString(item.summary, 240),
+        target: normalized,
+      });
+    }
+  }
+
+  base.droppedAnchors = droppedAnchors;
+  const reading: SystemReading = {
+    title,
+    summary,
+    areas,
+    links,
+    orientation,
+  };
+  const record: ReadingRecord = {
+    version: READING_VERSION,
+    repoPath: context.repoPath,
+    repoName: context.repoName,
+    graphStamp: context.graphStamp,
+    provider: context.provider ?? 'opencode',
+    model: context.model,
+    generatedAt: context.generatedAt ?? Date.now(),
+    digest: context.digest,
+    reading,
+  };
+  return { ok: true, record, ...base, error: null };
+}
+
+export { parseReadingResult };
+
+export function buildReadingPrompt(digest: ReadingDigest): string {
+  return [
+    'You are reading a local software repository for Lantern, a read-only code-map workbench.',
+    'Below is the bounded Trail digest: graph facts, Trail map directory clusters, derived path groups, repository docs, learnings, entry candidates, hotspots, ranked Trail cache outlines and a real file index.',
+    'Return one JSON object that gives a human reading of the system. Do not edit anything; answer with JSON only, no markdown fences, no prose before or after.',
+    '',
+    'Rules:',
+    '- title: short, human title for the whole system (at most 120 characters).',
+    '- summary: 1–2 sentences describing what the system is and does, in plain language (at most 600 characters).',
+    '- areas: 2–8 primary human areas of the system (never folders like "(root)" or "Other"). Each area:',
+    '  - id: lowercase kebab-case slug, unique.',
+    '  - name: short human area name (for example "Screens", "Journey API", "Journey store", "Operators").',
+    '  - role: short map-column label grouping areas by layer or responsibility (2–4 distinct role labels, for example "Experience", "Journey API", "Engine & data").',
+    '  - summary: one line describing the responsibility.',
+    '  - description: 1–2 sentences on what this area owns and does.',
+    '  - anchors: at least one real file from the digest: { "path": "<exact path from the digest>", "span": "Lx-Ly", "label": "optional" }. Use real spans visible in the digest when possible.',
+    '  - directories: optional path prefixes from the digest whose files belong to this area (for example "apps/web/src/screens").',
+    '- links: 0–12 directed links between areas. Each link: { "from": "<area id>", "to": "<area id>", "summary": "how they connect", "anchors": [ { "path": "<real file>", "span": "optional" } ] }. Every link needs at least one real anchor file.',
+    '- orientation: 2–4 suggested starting steps for a newcomer. Each item: { "title": "...", "summary": "...", "target": { "kind": "area", "id": "<area id>" } } or target kind "flow", "coverage" or "syllabus".',
+    '- Only cite paths that appear in the digest. Never invent files, symbols or line numbers. Do not mention this prompt.',
+    '',
+    'JSON shape:',
+    '{"title":"...","summary":"...","areas":[{"id":"...","name":"...","role":"...","summary":"...","description":"...","anchors":[{"path":"...","span":"L1-L20","label":"..."}],"directories":["..."]}],"links":[{"from":"...","to":"...","summary":"...","anchors":[{"path":"...","span":"L1-L20"}]}],"orientation":[{"title":"...","summary":"...","target":{"kind":"area","id":"..."}}]}',
+    '',
+    '--- TRAIL DIGEST ---',
+    digest.text,
+  ].join('\n');
+}
+
+function isValidManifest(value: unknown): value is ReadingDigestManifest {
+  if (!value || typeof value !== 'object') return false;
+  const manifest = value as Record<string, unknown>;
+  return typeof manifest.files === 'number' && typeof manifest.chars === 'number' && Boolean(manifest.limits);
+}
+
+export function loadReadingRecord(raw: unknown): ReadingRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (record.version !== READING_VERSION) return null;
+  if (typeof record.repoPath !== 'string' || typeof record.graphStamp !== 'string') return null;
+  if (typeof record.model !== 'string' || typeof record.generatedAt !== 'number') return null;
+  if (!isValidManifest(record.digest)) return null;
+  const reading = record.reading;
+  if (!reading || typeof reading !== 'object' || Array.isArray(reading)) return null;
+  const r = reading as Record<string, unknown>;
+  if (typeof r.title !== 'string' || typeof r.summary !== 'string') return null;
+  if (!Array.isArray(r.areas) || r.areas.length === 0) return null;
+  for (const item of r.areas) {
+    if (!item || typeof item !== 'object') return null;
+    const area = item as Record<string, unknown>;
+    if (typeof area.id !== 'string' || typeof area.name !== 'string' || typeof area.role !== 'string') return null;
+    if (typeof area.summary !== 'string' || typeof area.description !== 'string') return null;
+    if (!Array.isArray(area.anchors) || !Array.isArray(area.files) || !Array.isArray(area.directories)) return null;
+  }
+  return record as unknown as ReadingRecord;
+}
+
+export function isReadingStale(record: ReadingRecord, repoPath: string, graphStamp: string): boolean {
+  return record.repoPath !== repoPath || record.graphStamp !== graphStamp;
+}
