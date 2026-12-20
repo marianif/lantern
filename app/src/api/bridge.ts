@@ -151,15 +151,15 @@ export async function terminalStop(): Promise<void> {
 }
 
 export async function readChangeSet(path: string): Promise<import('../types').ChangeSet> {
-  return call('read_change_set', { path });
+  return call('read_change_set', { repoPath: path });
 }
 
 export async function readHistory(path: string): Promise<import('../types').HistoryData> {
-  return call('read_history', { path });
+  return call('read_history', { repoPath: path });
 }
 
 export async function readCommitDetail(path: string, hash: string): Promise<import('../types').CommitDetail> {
-  return call('read_commit_detail', { path, hash });
+  return call('read_commit_detail', { repoPath: path, hash });
 }
 
 /* ---------- V2.2c: OpenCode ACP agent ---------- */

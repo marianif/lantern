@@ -2177,11 +2177,11 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'reading_store_set':
           return readingStoreSetDev(String(body.repoPath ?? ''), body.record ?? null);
         case 'read_change_set':
-          return readChangeSetDev(String(body.path ?? ''));
+          return readChangeSetDev(String(body.repoPath ?? body.path ?? ''));
         case 'read_history':
-          return readHistoryDev(String(body.path ?? ''));
+          return readHistoryDev(String(body.repoPath ?? body.path ?? ''));
         case 'read_commit_detail':
-          return readCommitDetailDev(String(body.path ?? ''), String(body.hash ?? ''));
+          return readCommitDetailDev(String(body.repoPath ?? body.path ?? ''), String(body.hash ?? ''));
         case 'terminal_start':
         case 'terminal_write':
         case 'terminal_resize':
