@@ -11,14 +11,14 @@ interface RailProps {
   onSettings: () => void;
 }
 
-const CHANGE_VIEWS: WorkbenchView[] = ['changes', 'change-diff'];
+const GIT_VIEWS: WorkbenchView[] = ['changes', 'change-diff', 'history', 'history-decision', 'history-commit'];
 const COVERAGE_VIEWS: WorkbenchView[] = ['coverage', 'syllabus', 'chapter'];
 
 export function Rail({ view, changesCount, onOverview, onFiles, onChanges, onCoverage, onSettings }: RailProps) {
   const filesActive = view === 'files';
-  const changesActive = CHANGE_VIEWS.includes(view);
+  const gitActive = GIT_VIEWS.includes(view);
   const coverageActive = COVERAGE_VIEWS.includes(view);
-  const systemActive = !filesActive && !changesActive && !coverageActive;
+  const systemActive = !filesActive && !gitActive && !coverageActive;
   return (
     <nav className="rail" aria-label="Primary">
       <button
@@ -43,11 +43,11 @@ export function Rail({ view, changesCount, onOverview, onFiles, onChanges, onCov
       </button>
       <button
         type="button"
-        className={`rail-btn ${changesActive ? 'active' : ''}`}
+        className={`rail-btn ${gitActive ? 'active' : ''}`}
         onClick={onChanges}
-        aria-label={`Change entry${changesCount > 0 ? ` · ${changesCount} working tree changes` : ''}`}
-        aria-current={changesActive ? 'page' : undefined}
-        title={`Change entry${changesCount > 0 ? ` · ${changesCount} working tree changes` : ''}`}
+        aria-label={`Git${changesCount > 0 ? ` · ${changesCount} working tree changes` : ''}`}
+        aria-current={gitActive ? 'page' : undefined}
+        title={`Git · changes, commits & decisions${changesCount > 0 ? ` · ${changesCount} working tree changes` : ''}`}
       >
         <Icon name="changes" size={18} />
         {changesCount > 0 && <span className="rail-badge">{changesCount > 99 ? '99+' : changesCount}</span>}

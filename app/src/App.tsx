@@ -16,6 +16,7 @@ import {
   readingStoreGet,
   readingStoreSet,
   readCommitDetail,
+  readCommitFileDiff,
   readHistory,
   readRepoFile,
   refreshCodeMap,
@@ -28,6 +29,8 @@ import {
   type AppState,
   type ChangeSet,
   type CommitDetail,
+  type CommitFileDiff,
+  type CommitFileStat,
   type HistoryData,
   type ReadingDigest,
   type ReadingRecord,
@@ -103,7 +106,8 @@ import { AreaInspector, AskBox, FileInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
 import { ReadingControl } from './components/ReadingControl';
 import { AreaGuideSidebar } from './components/AreaGuideSidebar';
-import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
+import { ChangeInspector } from './components/ChangesViews';
+import { ChangeDiffView, ChangeEntryView, CommitInspector, CommitView, GitSidebar, type GitTab } from './components/GitViews';
 import {
   ChapterInspector,
   ChapterView,
@@ -112,15 +116,7 @@ import {
   SyllabusSidebar,
   SyllabusView,
 } from './components/CoverageViews';
-import {
-  CommitInspector,
-  CommitView,
-  DecisionInspector,
-  DecisionView,
-  HistoryInspector,
-  HistorySidebar,
-  HistoryView,
-} from './components/HistoryViews';
+import { DecisionInspector, DecisionView } from './components/HistoryViews';
 import { BlastInspector, BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/BlastViews';
 import { LspSection } from './components/LspSection';
 import { FootBar } from './components/FootBar';
@@ -128,7 +124,7 @@ import { BottomPanel, type BottomPanelKind } from './components/BottomPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { Palette } from './components/Palette';
 import { OpenFolderDialog } from './components/OpenFolderDialog';
-import { Toast } from './components/common';
+import { ProvChip, Toast } from './components/common';
 import { Icon } from './components/Icon';
 import type { CursorPosition } from './components/MonacoCode';
 
@@ -211,6 +207,12 @@ export default function App() {
   const [commitLoading, setCommitLoading] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
   const commitSeqRef = useRef(0);
+  const [selectedCommitFilePath, setSelectedCommitFilePath] = useState<string | null>(null);
+  const [commitFileDiff, setCommitFileDiff] = useState<CommitFileDiff | null>(null);
+  const [commitFileLoading, setCommitFileLoading] = useState(false);
+  const [commitFileError, setCommitFileError] = useState<string | null>(null);
+  const commitFileSeqRef = useRef(0);
+  const commitFileCacheRef = useRef<Map<string, CommitFileDiff>>(new Map());
   const [blastAnchorId, setBlastAnchorId] = useState<string | null>(null);
   const [activeScenarioId, setActiveScenarioId] = useState<BlastScenario['id']>('return_shape');
 
@@ -483,13 +485,13 @@ export default function App() {
     () => history?.commits.find((commit) => commit.hash === selectedCommitHash) ?? null,
     [history, selectedCommitHash],
   );
-  const selectedCommitCheck = useMemo(
-    () =>
-      selectedCommit
-        ? currentCheckForCommit({ files: selectedCommit.files }, snapshot?.graph ?? null, snapshot?.repoFiles ?? [])
-        : null,
-    [selectedCommit, snapshot?.graph, snapshot?.repoFiles],
-  );
+  const selectedCommitCheck = useMemo(() => {
+    if (!selectedCommit) return null;
+    const files = commitDetail && commitDetail.hash === selectedCommit.hash && commitDetail.files.length > 0
+      ? commitDetail.files
+      : selectedCommit.files;
+    return currentCheckForCommit({ files }, snapshot?.graph ?? null, snapshot?.repoFiles ?? []);
+  }, [selectedCommit, commitDetail, snapshot?.graph, snapshot?.repoFiles]);
 
   const blastRadius = useMemo(
     () =>
@@ -881,22 +883,83 @@ export default function App() {
     }
   };
 
+  const loadCommitFileDiff = async (repoPath: string, hash: string, file: CommitFileStat) => {
+    const cacheKey = hash + '|' + file.path + '|' + (file.oldPath ?? '');
+    const cached = commitFileCacheRef.current.get(cacheKey);
+    if (cached) {
+      commitFileSeqRef.current += 1;
+      setCommitFileDiff(cached);
+      setCommitFileLoading(false);
+      setCommitFileError(null);
+      return;
+    }
+    const seq = commitFileSeqRef.current + 1;
+    commitFileSeqRef.current = seq;
+    setCommitFileLoading(true);
+    setCommitFileError(null);
+    setCommitFileDiff(null);
+    try {
+      const data = await readCommitFileDiff(repoPath, hash, file.path, file.oldPath);
+      if (commitFileSeqRef.current !== seq) return;
+      const cache = commitFileCacheRef.current;
+      if (cache.size >= 200) {
+        const oldest = cache.keys().next().value;
+        if (oldest) cache.delete(oldest);
+      }
+      cache.set(cacheKey, data);
+      setCommitFileDiff(data);
+    } catch (error) {
+      if (commitFileSeqRef.current !== seq) return;
+      setCommitFileDiff(null);
+      setCommitFileError(errorMessage(error));
+    } finally {
+      if (commitFileSeqRef.current === seq) setCommitFileLoading(false);
+    }
+  };
+
   const loadCommitDetail = async (repoPath: string, hash: string) => {
     const seq = commitSeqRef.current + 1;
     commitSeqRef.current = seq;
+    commitFileSeqRef.current += 1;
     setCommitLoading(true);
     setCommitError(null);
     setCommitDetail(null);
+    setSelectedCommitFilePath(null);
+    setCommitFileDiff(null);
+    setCommitFileLoading(false);
+    setCommitFileError(null);
     try {
       const detail = await readCommitDetail(repoPath, hash);
       if (commitSeqRef.current !== seq) return;
       setCommitDetail(detail);
+      const first = detail.files[0];
+      if (first) {
+        setSelectedCommitFilePath(first.path);
+        void loadCommitFileDiff(repoPath, hash, first);
+      }
     } catch (error) {
       if (commitSeqRef.current !== seq) return;
       setCommitError(errorMessage(error));
     } finally {
       if (commitSeqRef.current === seq) setCommitLoading(false);
     }
+  };
+
+  const selectCommitFile = (filePath: string) => {
+    if (!snapshot || !commitDetail) return;
+    if (filePath === selectedCommitFilePath) return;
+    const file = commitDetail.files.find((candidate) => candidate.path === filePath);
+    const hash = commitDetail.hash;
+    if (!file) return;
+    setSelectedCommitFilePath(filePath);
+    void loadCommitFileDiff(snapshot.repoPath, hash, file);
+  };
+
+  const retryCommitFile = () => {
+    if (!snapshot || !commitDetail) return;
+    const file = commitDetail.files.find((candidate) => candidate.path === selectedCommitFilePath) ?? commitDetail.files[0];
+    if (!file) return;
+    void loadCommitFileDiff(snapshot.repoPath, commitDetail.hash, file);
   };
 
   /* ---------- app actions ---------- */
@@ -952,7 +1015,13 @@ export default function App() {
       setSelectedCommitHash(null);
       setCommitDetail(null);
       setCommitError(null);
+      setSelectedCommitFilePath(null);
+      setCommitFileDiff(null);
+      setCommitFileLoading(false);
+      setCommitFileError(null);
       commitSeqRef.current += 1;
+      commitFileSeqRef.current += 1;
+      commitFileCacheRef.current.clear();
       setBlastAnchorId(null);
       setActiveScenarioId('return_shape');
       setAgentModel(null);
@@ -1223,15 +1292,11 @@ export default function App() {
     closeOverlays();
   };
 
-  const goHistory = () => {
-    setView('history');
-    closeOverlays();
-  };
-
   const openHistory = () => {
     if (!snapshot) return;
-    goHistory();
-    void loadHistory(snapshot.repoPath);
+    setView('history');
+    closeOverlays();
+    if (!history && !historyLoading) void loadHistory(snapshot.repoPath);
   };
 
   const openDecision = (decisionId: string) => {
@@ -1248,6 +1313,62 @@ export default function App() {
     closeOverlays();
     void loadCommitDetail(snapshot.repoPath, hash);
   };
+
+  const selectGitTab = (next: GitTab) => {
+    if (!snapshot) return;
+    if (next === 'changes') {
+      openChanges();
+      return;
+    }
+    if (next === 'commits') {
+      closeOverlays();
+      if (history && history.commits.length > 0) {
+        const hash = selectedCommitHash && history.commits.some((commit) => commit.hash === selectedCommitHash)
+          ? selectedCommitHash
+          : history.commits[0].hash;
+        if (hash === selectedCommitHash && commitDetail && commitDetail.hash === hash) {
+          setView('history-commit');
+          return;
+        }
+        openCommit(hash);
+        return;
+      }
+      setView('history');
+      if (!history && !historyLoading) void loadHistory(snapshot.repoPath);
+      return;
+    }
+    closeOverlays();
+    if (history && history.decisions.length > 0) {
+      const id = selectedDecisionId && history.decisions.some((decision) => decision.id === selectedDecisionId)
+        ? selectedDecisionId
+        : history.decisions[0].id;
+      setSelectedDecisionId(id);
+      setView('history-decision');
+      return;
+    }
+    setView('history-decision');
+    if (!history && !historyLoading) void loadHistory(snapshot.repoPath);
+  };
+
+  useEffect(() => {
+    if (!snapshot) return;
+    if (view === 'history') {
+      if (!history) {
+        if (!historyLoading) void loadHistory(snapshot.repoPath);
+        return;
+      }
+      if (history.commits.length > 0) {
+        const hash = selectedCommitHash && history.commits.some((commit) => commit.hash === selectedCommitHash)
+          ? selectedCommitHash
+          : history.commits[0].hash;
+        openCommit(hash);
+      }
+    } else if (view === 'history-decision' && history && !selectedDecision && history.decisions.length > 0) {
+      setSelectedDecisionId(history.decisions[0].id);
+    }
+    // The history object is the trigger: once it arrives the tab opens its first (or remembered) item.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, history, historyLoading, selectedCommitHash, selectedDecision, snapshot?.repoPath]);
 
   const backToBlastRadius = () => {
     setView('blast-radius');
@@ -1461,7 +1582,7 @@ export default function App() {
         history && history.decisions.length > 0 ? 'Decision records: ' + history.decisions.map((item) => item.title + ' (' + item.sourceRef + ')').join('; ') : 'No ADR or decision note exists; no generated story.',
         history && history.commits.length > 0 ? 'Recent commits: ' + history.commits.slice(0, 8).map((commit) => commit.shortHash + ' ' + commit.subject).join('; ') : 'No commits readable.',
       ];
-      return makeAgentAttachment('history', 'History & why', lines.join('\n'));
+      return makeAgentAttachment('history', 'Git · commits & decisions', lines.join('\n'));
     }
     if (view === 'history-decision' && selectedDecision) {
       const lines = [
@@ -1473,12 +1594,18 @@ export default function App() {
       return makeAgentAttachment('decision:' + selectedDecision.id, selectedDecision.title, lines.join('\n'));
     }
     if (view === 'history-commit' && selectedCommit) {
+      const detailFiles = commitDetail && commitDetail.hash === selectedCommit.hash ? commitDetail.files : null;
+      const fileList = detailFiles
+        ? detailFiles.map((file) => file.path + ' (' + file.status + (file.binary ? ', binary' : ', +' + file.added + ' −' + file.removed) + ')').join(', ')
+        : selectedCommit.files.join(', ');
+      const selectedFile = detailFiles?.find((file) => file.path === selectedCommitFilePath) ?? detailFiles?.[0] ?? null;
       const lines = [
         'Commit evidence: ' + selectedCommit.shortHash + ' — ' + selectedCommit.subject,
-        'Author: ' + selectedCommit.author + '; date: ' + selectedCommit.date + '.',
-        'Files: ' + (selectedCommit.files.join(', ') || 'none listed') + '.',
+        'Author: ' + selectedCommit.author + '; date: ' + selectedCommit.date + '; parents: ' + (selectedCommit.parents.map((hash) => hash.slice(0, 7)).join(', ') || 'root') + '.',
+        'Files: ' + (fileList || 'none listed') + '.',
+        selectedFile ? 'Selected file: ' + selectedFile.path + ' (diff read-only from local git).' : '',
         selectedCommitCheck ? 'Current-tree check: ' + selectedCommitCheck.status + ' — ' + selectedCommitCheck.text : '',
-      ];
+      ].filter(Boolean);
       return makeAgentAttachment('commit:' + selectedCommit.hash, 'Commit ' + selectedCommit.shortHash, lines.join('\n'));
     }
     if (view === 'blast-radius' && blastRadius) {
@@ -1507,7 +1634,7 @@ export default function App() {
       return makeAgentAttachment('scenario:' + blastRadius.anchor.nodeId + ':' + activeScenario.id, 'Scenario · ' + activeScenario.kind + ' · ' + blastRadius.anchor.name, lines.join('\n'));
     }
     return null;
-  }, [snapshot, guideScope, view, coverageOverview, selectedChapter, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, blastRadius, blastLeaf, activeScenario]);
+  }, [snapshot, guideScope, view, coverageOverview, selectedChapter, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
 
   const overviewOrientation: OverviewOrientationItem[] = (() => {
     if (!areasModel) return [];
@@ -1701,59 +1828,30 @@ export default function App() {
         />
       );
     }
-    if (view === 'history') {
-      return (
-        <HistoryInspector
-          history={history}
-          loading={historyLoading}
-          error={historyError}
-          graph={snapshot.graph}
-          repoFiles={snapshot.repoFiles}
-          onOpenDecision={openDecision}
-          onOpenCommit={openCommit}
-          onOpenHistory={goHistory}
-        />
-      );
-    }
     if (view === 'history-decision') {
       return selectedDecision && selectedDecisionCheck ? (
-        <DecisionInspector
-          decision={selectedDecision}
-          check={selectedDecisionCheck}
-          onOpenHistory={goHistory}
-        />
+        <DecisionInspector decision={selectedDecision} check={selectedDecisionCheck} />
       ) : (
-        <HistoryInspector
-          history={history}
-          loading={historyLoading}
-          error={historyError}
-          graph={snapshot.graph}
-          repoFiles={snapshot.repoFiles}
-          onOpenDecision={openDecision}
-          onOpenCommit={openCommit}
-          onOpenHistory={goHistory}
-        />
+        <aside className="inspector" aria-label="Decision inspector">
+          <div className="insp-head">
+            <span className="eyebrow">Object · Decision</span>
+            <div className="prov-row"><ProvChip type="history" /></div>
+          </div>
+          <h2 className="insp-title">Decision</h2>
+          <div className="insp-path">docs/adr · local record</div>
+          <p className="minor-empty">{historyLoading ? 'Reading local decision records…' : 'No decision record selected. Choose an ADR in the Git sidebar.'}</p>
+        </aside>
       );
     }
-    if (view === 'history-commit') {
-      return selectedCommit ? (
+    if (view === 'history' || view === 'history-commit') {
+      return (
         <CommitInspector
           commit={selectedCommit}
+          detail={commitDetail}
           check={selectedCommitCheck}
-          loading={commitLoading}
+          loading={commitLoading || historyLoading}
           error={commitError}
-          onOpenHistory={goHistory}
-        />
-      ) : (
-        <HistoryInspector
-          history={history}
-          loading={historyLoading}
-          error={historyError}
-          graph={snapshot.graph}
-          repoFiles={snapshot.repoFiles}
-          onOpenDecision={openDecision}
-          onOpenCommit={openCommit}
-          onOpenHistory={goHistory}
+          selectedPath={selectedCommitFilePath}
         />
       );
     }
@@ -1864,12 +1962,11 @@ export default function App() {
             onToggleTheme={toggleTheme}
             onOpenSyllabus={openSyllabus}
             onOpenChanges={goChanges}
-            onOpenHistory={goHistory}
             onOpenBlastRadius={backToBlastRadius}
             chapterLabel={selectedChapter ? String(selectedChapter.chapter.order).padStart(2, '0') + ' · ' + selectedChapter.chapter.title : null}
             changePath={selectedChangeFile?.path ?? null}
             decisionLabel={selectedDecision?.title ?? null}
-            commitLabel={selectedCommit?.shortHash ?? selectedCommitHash}
+            commitLabel={selectedCommit?.shortHash ?? (selectedCommitHash ? selectedCommitHash.slice(0, 7) : null)}
             scenarioLabel={activeScenario?.title ?? null}
             blastAnchorName={blastRadius?.anchor.name ?? null}
           />
@@ -1894,15 +1991,29 @@ export default function App() {
                   showSupport={appState.showSupportFolders}
                   onOpenFile={openFile}
                 />
-              ) : view === 'changes' || view === 'change-diff' ? (
-                <ChangesSidebar
-                  entry={changeEntry}
-                  loading={changeLoading}
-                  error={changeError}
-                  selectedPath={selectedChangePath}
-                  inDiff={view === 'change-diff'}
-                  onOpenEntry={goChanges}
+              ) : view === 'changes' || view === 'change-diff' || view === 'history' || view === 'history-decision' || view === 'history-commit' ? (
+                <GitSidebar
+                  tab={view === 'history-decision' ? 'decisions' : view === 'history' || view === 'history-commit' ? 'commits' : 'changes'}
+                  branch={snapshot.branch ?? null}
+                  changeCount={changeSet?.stats.files ?? 0}
+                  changeLoading={changeLoading}
+                  changeError={changeError}
+                  changeEntry={changeEntry}
+                  history={history}
+                  historyLoading={historyLoading}
+                  historyError={historyError}
+                  selectedChangePath={view === 'change-diff' ? selectedChangePath : null}
+                  inChangeDiff={view === 'change-diff'}
+                  activeDecisionId={view === 'history-decision' ? selectedDecision?.id ?? selectedDecisionId : null}
+                  activeCommitHash={view === 'history-commit' ? selectedCommit?.hash ?? selectedCommitHash : view === 'history' ? selectedCommit?.hash ?? null : null}
+                  codeGraph={snapshot.graph}
+                  repoFiles={snapshot.repoFiles}
+                  onSelectTab={selectGitTab}
+                  onOpenEntry={openChanges}
                   onOpenDiff={openChangeDiff}
+                  onOpenCommit={openCommit}
+                  onOpenDecision={openDecision}
+                  onClose={() => setSidebarOpen(false)}
                 />
               ) : view === 'syllabus' || view === 'chapter' ? (
                 <SyllabusSidebar
@@ -1910,17 +2021,6 @@ export default function App() {
                   activeChapterId={selectedChapter?.chapter.id ?? null}
                   onOpenSyllabus={openSyllabus}
                   onOpenChapter={openChapter}
-                />
-              ) : view === 'history' || view === 'history-decision' || view === 'history-commit' ? (
-                <HistorySidebar
-                  history={history}
-                  loading={historyLoading}
-                  error={historyError}
-                  activeDecisionId={view === 'history-decision' ? selectedDecision?.id ?? null : null}
-                  activeCommitHash={view === 'history-commit' ? selectedCommit?.hash ?? selectedCommitHash : null}
-                  onOpenHistory={goHistory}
-                  onOpenDecision={openDecision}
-                  onOpenCommit={openCommit}
                 />
               ) : view === 'blast-radius' || view === 'blast-scenario' ? (
                 <BlastSidebar
@@ -2144,6 +2244,7 @@ export default function App() {
                     error={changeError}
                     onOpenDiff={openChangeDiff}
                     onRetry={() => void loadChanges(snapshot.repoPath)}
+                    onOpenCommits={() => selectGitTab('commits')}
                   />
                 </main>
               </>
@@ -2153,29 +2254,41 @@ export default function App() {
               <>
                 <main className="stage" aria-label="Diff proof">
                   <ChangeDiffView
-                    file={selectedChangeFile}
+                    changeSet={changeSet}
                     entry={changeEntry}
+                    file={selectedChangeFile}
                     parsed={selectedChangeDiff}
                     canOpenFile={selectedChangeCanOpen}
                     onBack={goChanges}
+                    onOpenDiff={openChangeDiff}
                     onOpenFiles={openFile}
                   />
                 </main>
               </>
             )}
 
-            {view === 'history' && (
+            {(view === 'history' || view === 'history-commit') && (
               <>
-                <main className="stage" aria-label="History and why">
-                  <HistoryView
-                    history={history}
-                    loading={historyLoading}
-                    error={historyError}
-                    graph={snapshot.graph}
-                    repoFiles={snapshot.repoFiles}
-                    onOpenDecision={openDecision}
-                    onOpenCommit={openCommit}
-                    onRetry={() => void loadHistory(snapshot.repoPath)}
+                <main className="stage" aria-label="Git commit evidence">
+                  <CommitView
+                    commit={selectedCommit}
+                    allCommits={history?.commits ?? []}
+                    detail={commitDetail}
+                    loading={commitLoading || (view === 'history' && historyLoading)}
+                    error={view === 'history' ? historyError ?? commitError : commitError}
+                    check={selectedCommitCheck}
+                    selectedPath={selectedCommitFilePath}
+                    fileDiff={commitFileDiff}
+                    fileLoading={commitFileLoading}
+                    fileError={commitFileError}
+                    onSelectFile={selectCommitFile}
+                    onOpenParent={openCommit}
+                    onOpenFiles={openFile}
+                    onRetry={() => {
+                      if (selectedCommit) void loadCommitDetail(snapshot.repoPath, selectedCommit.hash);
+                      else void loadHistory(snapshot.repoPath);
+                    }}
+                    onRetryFile={retryCommitFile}
                   />
                 </main>
               </>
@@ -2189,40 +2302,20 @@ export default function App() {
                       decision={selectedDecision}
                       history={history}
                       check={selectedDecisionCheck}
-                      onOpenHistory={goHistory}
                       onOpenCommit={openCommit}
                     />
                   ) : (
                     <div className="stage-scroll">
                       <div className="panel empty-card">
                         <div className="empty-icon"><Icon name="book" size={22} /></div>
-                        <h2>Decision not available</h2>
-                        <p>This decision record is not loaded. Return to History &amp; why and choose a recorded ADR.</p>
+                        <h2>No decision record selected</h2>
+                        <p>{historyLoading ? 'Reading local decision records…' : 'No ADR or decision note is selected. Choose a recorded ADR in the Git sidebar; nothing is generated when none exists.'}</p>
                         <div className="empty-actions">
-                          <button type="button" className="btn primary" onClick={goHistory}>Back to history &amp; why</button>
+                          <button type="button" className="btn primary" onClick={() => selectGitTab('decisions')}>Open decisions</button>
                         </div>
                       </div>
                     </div>
                   )}
-                </main>
-              </>
-            )}
-
-            {view === 'history-commit' && (
-              <>
-                <main className="stage" aria-label="Commit evidence">
-                  <CommitView
-                    commit={selectedCommit}
-                    detail={commitDetail}
-                    loading={commitLoading}
-                    error={commitError}
-                    check={selectedCommitCheck}
-                    onOpenHistory={goHistory}
-                    onOpenFiles={openFile}
-                    onRetry={() => {
-                      if (selectedCommit) void loadCommitDetail(snapshot.repoPath, selectedCommit.hash);
-                    }}
-                  />
                 </main>
               </>
             )}

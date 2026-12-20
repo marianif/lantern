@@ -1346,9 +1346,9 @@ async function guideAskDev(rawRepo: string, rawPrompt: string): Promise<string> 
 /* ---------- VCS: change set, history and commit detail (dev bridge mirror) ---------- */
 
 const VCS_MAX_CHANGE_FILES = 200;
-const VCS_MAX_HISTORY_COMMITS = 20;
+const VCS_MAX_HISTORY_COMMITS = 40;
 const VCS_MAX_DIFF_CHARS = 180000;
-const VCS_MAX_FULL_DIFF_CHARS = 120000;
+const VCS_MAX_COMMIT_PATCH_CHARS = 180000;
 
 function truncateChars(input: string, max: number): string {
   if (input.length <= max) return input;
@@ -1507,17 +1507,24 @@ async function readHistoryDev(rawRepo: string) {
   const commits: Array<Record<string, unknown>> = [];
   const log = await runGitRaw(root, [
     'log',
+    '--branches',
+    '--tags',
+    'HEAD',
+    '--topo-order',
+    '--diff-merges=first-parent',
     '-n' + String(VCS_MAX_HISTORY_COMMITS),
     '--name-only',
-    '--pretty=format:%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f',
+    '--pretty=format:%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1f%P%x1f%D%x1f',
   ]);
   if (log.code === 0) {
     for (const record of log.stdout.split('\x1e')) {
       const cleaned = record.replace(/^[\r\n]+/, '');
       if (!cleaned.trim()) continue;
       const parts = cleaned.split('\x1f');
-      if (parts.length < 7) continue;
-      const files = [...new Set(parts[6].split('\n').map((line) => line.trim()).filter(Boolean))].sort();
+      if (parts.length < 9) continue;
+      const files = [...new Set(parts[8].split('\n').map((line) => line.trim()).filter(Boolean))].sort();
+      const parents = parts[6].split(/\s+/).map((value) => value.trim()).filter(Boolean);
+      const refs = parts[7].split(',').map((value) => value.trim()).filter(Boolean);
       commits.push({
         hash: parts[0].trim(),
         shortHash: parts[1].trim(),
@@ -1525,11 +1532,64 @@ async function readHistoryDev(rawRepo: string) {
         date: parts[3].trim(),
         subject: parts[4].trim(),
         body: parts[5].trim(),
+        parents,
+        refs,
         files,
       });
     }
   }
   return { decisions, commits, generatedAt: Date.now() };
+}
+
+function validCommitPath(filePath: string): boolean {
+  return Boolean(filePath) && !filePath.startsWith('/') && !filePath.includes('\0') && !filePath.includes('\n')
+    && filePath.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
+function parseNameStatusZ(raw: string): Array<{ path: string; oldPath: string | null; status: string }> {
+  const tokens = raw.split('\0').filter(Boolean);
+  const entries: Array<{ path: string; oldPath: string | null; status: string }> = [];
+  let index = 0;
+  while (index < tokens.length) {
+    const code = tokens[index][0] ?? 'M';
+    const status = code === 'A' ? 'A' : code === 'D' ? 'D' : code === 'R' ? 'R' : 'M';
+    if (code === 'R' || code === 'C') {
+      if (index + 2 >= tokens.length) break;
+      entries.push({ path: tokens[index + 2], oldPath: tokens[index + 1], status: code === 'C' ? 'A' : status });
+      index += 3;
+    } else {
+      if (index + 1 >= tokens.length) break;
+      entries.push({ path: tokens[index + 1], oldPath: null, status });
+      index += 2;
+    }
+  }
+  return entries;
+}
+
+function parseNumstatZ(raw: string): Map<string, { added: number; removed: number; binary: boolean }> {
+  const tokens = raw.split('\0');
+  const stats = new Map<string, { added: number; removed: number; binary: boolean }>();
+  let index = 0;
+  while (index < tokens.length) {
+    const token = tokens[index];
+    if (!token) { index += 1; continue; }
+    const fields = token.split('\t');
+    if (fields.length < 3) { index += 1; continue; }
+    const binary = fields[0] === '-' || fields[1] === '-';
+    const added = Number.parseInt(fields[0], 10) || 0;
+    const removed = Number.parseInt(fields[1], 10) || 0;
+    const filePath = fields.slice(2).join('\t');
+    if (!filePath && index + 2 < tokens.length) {
+      stats.set(tokens[index + 2], { added, removed, binary });
+      index += 3;
+    } else if (filePath) {
+      stats.set(filePath, { added, removed, binary });
+      index += 1;
+    } else {
+      index += 1;
+    }
+  }
+  return stats;
 }
 
 async function readCommitDetailDev(rawRepo: string, rawHash: string) {
@@ -1540,17 +1600,27 @@ async function readCommitDetailDev(rawRepo: string, rawHash: string) {
   if (metaRes.code !== 0) throw new Error(metaRes.stderr.trim() || 'Commit metadata could not be read.');
   const parts = metaRes.stdout.split('\x1f');
   if (parts.length < 6) throw new Error('Commit metadata could not be read.');
-  const numstat = await runGitRaw(root, ['show', '--numstat', '--format=', hash]);
-  const files = numstat.stdout
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const cols = line.split('\t');
-      if (cols.length < 3) return null;
-      return { path: cols.slice(2).join('\t'), added: Number.parseInt(cols[0], 10) || 0, removed: Number.parseInt(cols[1], 10) || 0 };
-    })
-    .filter((item): item is { path: string; added: number; removed: number } => Boolean(item));
-  const diff = await runGitRaw(root, ['show', '--format=', '--no-color', '--unified=3', hash]);
+  const numstat = await runGitRaw(root, ['show', '--numstat', '--format=', '-M', '-m', '--first-parent', '-z', hash]);
+  const stats = parseNumstatZ(numstat.stdout);
+  const nameStatus = await runGitRaw(root, ['show', '--name-status', '--format=', '-M', '-m', '--first-parent', '-z', hash]);
+  const files: Array<{ path: string; oldPath: string | null; status: string; added: number; removed: number; binary: boolean }> = [];
+  const seen = new Set<string>();
+  for (const entry of parseNameStatusZ(nameStatus.stdout)) {
+    const stat = stats.get(entry.path);
+    seen.add(entry.path);
+    files.push({
+      path: entry.path,
+      oldPath: entry.oldPath,
+      status: entry.status,
+      added: stat?.added ?? 0,
+      removed: stat?.removed ?? 0,
+      binary: stat?.binary ?? false,
+    });
+  }
+  for (const [filePath, stat] of stats) {
+    if (seen.has(filePath)) continue;
+    files.push({ path: filePath, oldPath: null, status: 'M', added: stat.added, removed: stat.removed, binary: stat.binary });
+  }
   return {
     hash: parts[0].trim(),
     shortHash: parts[1].trim(),
@@ -1559,8 +1629,24 @@ async function readCommitDetailDev(rawRepo: string, rawHash: string) {
     subject: parts[4].trim(),
     body: parts[5].trim(),
     files,
-    diff: truncateChars(diff.stdout, VCS_MAX_FULL_DIFF_CHARS),
   };
+}
+
+async function readCommitFileDiffDev(rawRepo: string, rawHash: string, rawPath: string, rawOldPath: string | null) {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const hash = String(rawHash ?? '').trim();
+  if (!/^[0-9a-fA-F]{7,40}$/.test(hash)) throw new Error('Invalid commit hash.');
+  const filePath = String(rawPath ?? '');
+  if (!validCommitPath(filePath)) throw new Error('Invalid file path.');
+  const oldPath = rawOldPath ? String(rawOldPath) : null;
+  if (oldPath && !validCommitPath(oldPath)) throw new Error('Invalid file path.');
+  const args = ['show', '--format=', '--no-color', '--unified=3', '-M', '-m', '--first-parent', hash, '--', filePath];
+  if (oldPath) args.push(oldPath);
+  const res = await runGitRaw(root, args);
+  if (res.code !== 0) throw new Error(res.stderr.trim() || 'git show failed');
+  const binary = res.stdout.includes('Binary files ') || res.stdout.includes('GIT binary patch');
+  const truncated = res.stdout.length > VCS_MAX_COMMIT_PATCH_CHARS;
+  return { path: filePath, diff: truncateChars(res.stdout, VCS_MAX_COMMIT_PATCH_CHARS), binary, truncated };
 }
 
 function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -2182,6 +2268,13 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return readHistoryDev(String(body.repoPath ?? body.path ?? ''));
         case 'read_commit_detail':
           return readCommitDetailDev(String(body.repoPath ?? body.path ?? ''), String(body.hash ?? ''));
+        case 'read_commit_file_diff':
+          return readCommitFileDiffDev(
+            String(body.repoPath ?? body.path ?? ''),
+            String(body.hash ?? ''),
+            String(body.path ?? ''),
+            body.oldPath != null ? String(body.oldPath) : null,
+          );
         case 'terminal_start':
         case 'terminal_write':
         case 'terminal_resize':

@@ -267,8 +267,8 @@ export function SettingsModal({
                   {agentReady
                     ? 'OpenCode runs locally through ACP (opencode acp) in plan mode. The Agent tab and scoped Ask are read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. OpenCode uses your local configuration (including OpenCode Go); Lantern stores no accounts or provider keys.'
                     : provider?.error
-                      ? `${provider.error} The map, Flow, Stop/Proof, Coverage, Change entry, History and Blast radius remain fully deterministic without an agent.`
-                      : 'OpenCode ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, Change entry, History and Blast radius remain fully deterministic without an agent.'}
+                      ? `${provider.error} The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.`
+                      : 'OpenCode ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.'}
                 </p>
               </div>
               <div className="st-agent-actions">

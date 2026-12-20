@@ -162,6 +162,15 @@ export async function readCommitDetail(path: string, hash: string): Promise<impo
   return call('read_commit_detail', { repoPath: path, hash });
 }
 
+export async function readCommitFileDiff(
+  repoPath: string,
+  hash: string,
+  filePath: string,
+  oldPath: string | null = null,
+): Promise<import('../types').CommitFileDiff> {
+  return call('read_commit_file_diff', { repoPath, hash, path: filePath, oldPath });
+}
+
 /* ---------- V2.2c: OpenCode ACP agent ---------- */
 
 export async function agentProbe(): Promise<import('../types').AgentProviderInfo> {

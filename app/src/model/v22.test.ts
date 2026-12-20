@@ -176,7 +176,7 @@ describe('history and why', () => {
   });
 
   it('checks commit files against the current repo and matches commits to parts', () => {
-    const commit = { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'A', date: '2026-12-19T00:00:00Z', subject: 'Change routes', body: '', files: ['apps/api/routes.py', 'docs/old.md'] };
+    const commit = { hash: 'a'.repeat(40), shortHash: 'aaaaaaa', author: 'A', date: '2026-12-19T00:00:00Z', subject: 'Change routes', body: '', parents: [], refs: [], files: ['apps/api/routes.py', 'docs/old.md'] };
     const partial = currentCheckForCommit(commit, graph, ['apps/api/routes.py']);
     expect(partial.status).toBe('partial');
     expect(partial.text).toContain('1 of 2 files');

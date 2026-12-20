@@ -62,7 +62,6 @@ export function TopBar({
   onOpenFolder,
   onOpenSyllabus,
   onOpenChanges,
-  onOpenHistory,
   onOpenBlastRadius,
   chapterLabel = null,
   changePath = null,
@@ -285,7 +284,7 @@ export function TopBar({
             {view === 'changes' && (
               <>
                 <span className="crumb-sep">›</span>
-                <span className="crumb current">Change entry</span>
+                <span className="crumb current">Git · Changes</span>
               </>
             )}
 
@@ -293,7 +292,7 @@ export function TopBar({
               <>
                 <span className="crumb-sep">›</span>
                 <button type="button" className="crumb link" onClick={onOpenChanges}>
-                  Change entry
+                  Git · Changes
                 </button>
                 <span className="crumb-sep">›</span>
                 <span className="crumb current" title={changePath ?? undefined}>{changePath ?? 'Diff proof'}</span>
@@ -303,18 +302,25 @@ export function TopBar({
             {view === 'history' && (
               <>
                 <span className="crumb-sep">›</span>
-                <span className="crumb current">History &amp; why</span>
+                <span className="crumb current">Git · Commits</span>
               </>
             )}
 
-            {(view === 'history-decision' || view === 'history-commit') && (
+            {view === 'history-commit' && (
               <>
                 <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenHistory}>
-                  History &amp; why
-                </button>
+                <span className="crumb">Git · Commits</span>
                 <span className="crumb-sep">›</span>
-                <span className="crumb current">{view === 'history-decision' ? decisionLabel ?? 'Decision' : commitLabel ?? 'Commit'}</span>
+                <span className="crumb current">{commitLabel ?? 'Commit'}</span>
+              </>
+            )}
+
+            {view === 'history-decision' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb">Git · Decisions</span>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">{decisionLabel ?? 'Decision'}</span>
               </>
             )}
 

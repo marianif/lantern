@@ -569,7 +569,8 @@ pub fn run() {
             reading::reading_store_set,
             vcs::read_change_set,
             vcs::read_history,
-            vcs::read_commit_detail
+            vcs::read_commit_detail,
+            vcs::read_commit_file_diff
         ])
         .on_page_load(|_webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)

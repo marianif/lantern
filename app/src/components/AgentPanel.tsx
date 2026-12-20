@@ -458,7 +458,7 @@ export function AgentPanel({
                 </button>
               </div>
               <p className="agent-off-note">
-                The map, Flow, Stop/Proof, Coverage, Change entry, History and Blast radius stay fully deterministic without an agent.
+                The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius stay fully deterministic without an agent.
               </p>
             </>
           )}

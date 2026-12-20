@@ -234,6 +234,8 @@ export interface CommitSummary {
   date: string;
   subject: string;
   body: string;
+  parents: string[];
+  refs: string[];
   files: string[];
 }
 
@@ -245,8 +247,11 @@ export interface HistoryData {
 
 export interface CommitFileStat {
   path: string;
+  oldPath: string | null;
+  status: string;
   added: number;
   removed: number;
+  binary: boolean;
 }
 
 export interface CommitDetail {
@@ -257,7 +262,13 @@ export interface CommitDetail {
   subject: string;
   body: string;
   files: CommitFileStat[];
+}
+
+export interface CommitFileDiff {
+  path: string;
   diff: string;
+  binary: boolean;
+  truncated: boolean;
 }
 
 

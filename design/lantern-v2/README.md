@@ -19,3 +19,8 @@ Prototype files in the Open Design project:
 - `coverage-syllabus.html` — E5 coverage overlay, syllabus, chapter detail, stale chapter
 
 Implementation truth is `docs/03-editor.md` (tokens, workbench frame, surfaces, copy) and `docs/01-flow.md` (state flow). The global rule from 19 Dec 2026 — **no colored left borders on rounded cards or blocks** — is already applied in the mocks: claims and honest/stale notes use neutral `surface-2` blocks with a full 1px neutral border and 6px radius. Keep it during porting; use surface tone, spacing, a neutral full border or a full focus outline instead of accent bars.
+
+
+## Git area study (20 Dec 2026)
+
+- `git-area.html` (Open Design project `lantern-v2-22c4`, **Version 1**) — approved interactive study implemented in the app as spec 0033: rail `Git` with working-tree badge, collapsible sidebar (`Changes · Commits · Decisions`), local commit tree with lanes/branch/HEAD/tag chips/merge curves, commit stage with two-pane changed files + per-file diff (merge first-parent, rename, binary, clean tree), slim commit/working-tree/decision inspectors, light/dark and 1440/1280/1024 behavior. The implemented app is the truth; the study remains the visual reference.
