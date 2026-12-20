@@ -40,7 +40,7 @@
   - `app/scripts/shell-smoke.mjs` — launches the `.app` binary, waits for `LANTERN_PAGE_LOADED`, samples RSS, reports bundle size and stops it.
   - `app/scripts/icon.svg` + `src-tauri/icons/` — generated Lantern app icon set.
 - `docs/` — V2 truth (this file set) + `docs/adr/`.
-- `specs/` — work log; 0001–0022 legacy verified; 0023, 0024, 0025, 0026, 0027, 0028 verified; V2.3 pending row.
+- `specs/` — work log; 0001–0022 legacy verified; 0023–0030 verified; pending rows: V3.3 shell fixes (design ready), V3.4 terminal tab + icon tabs, Plugin API/community plugins, System app journey & element detail, Git area in the shell, V2.3a/V2.3b agentic editing (postponed).
 - `design/lantern-v2/README.md` — design reference note; live prototype source in the Open Design project `Lantern V2`.
 - Legacy `src/`, `webview/`, `tests/` remain until removed/archived after V2 stabilises; do not mix their state types into `app/`.
 
@@ -55,6 +55,11 @@
 - **Overview V3.1 — human-first simplification (verified, spec 0029):** removed the `Links between areas` chip strip, Entry candidates/Hotspots panels, area-inspector Links + Evidence files + `Open component zoom`, and Component zoom (view + part inspector); `WorkbenchView.component`, component crumbs/palette and ComponentZoom removed; Flow part labels static; Files `Show in System map` selects the containing area; System map visuals unchanged; main JS 534.58 kB (-26 kB). V2.3a/V2.3b pending with summaries in `specs/README.md`.
 - **V2.3a — Change plan & impact preview (pending, next, read-only):** goal on the selected object → strict JSON change plan from OpenCode (files, symbols, expected edge changes, tests, risks, verification commands), anchor validation, deterministic impact preview from the local graph (blast radius, affected flows, stale coverage, untouched boundaries), per-repo/object plan storage; no writes, no shell.
 - **V2.3b — Approved apply, checkpoint & verification (pending, evolution):** explicit per-plan approval, isolated local checkpoint, scoped edit/shell permissions, visible commands, diff + test output, deterministic rollback, Trail map/coverage refresh, decision record — only after V2.3a validates real use.
+- **V3.3 — Shell fixes: Agent first, repo switcher, collapsible syllabus sidebar (pending, design ready):** design study `v33-shell-sidebar.html` in Open Design (interactive: Agent default tab, repo switcher popover, sidebar closed default with options A syllabus / B none / C compact areas); awaits user confirmation on sidebar option + default before implementation. System map untouched.
+- **V3.4 — Right dock with three tabs: user terminal trigger & icon tabs (pending, evolution):** add the user's terminal trigger beside Agent/Inspector; switch labels to icons with tooltips/aria when three tabs exist.
+- **Plugin API & community plugins (pending, big evolution):** plugin standard/API (manifest, slots, permissions, lifecycle, local-first, no silent writes) for community extensions — later, after interview/spec.
+- **System app journey & element detail (pending, short-term after shell fixes):** user journey through the system app + richer detail of system elements; short interview first.
+- **Git area in the shell (pending, short-term, high value):** bring the designed Git area of the lateral menu into the app; design review + interview first.
 
 ## Legacy extension milestones (verified; history)
 
