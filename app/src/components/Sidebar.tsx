@@ -219,8 +219,8 @@ export function FlowSidebar({
       <div className="side-scroll">
         {flows.length === 0 && (
           <div className="side-empty">
-            No root callable with a resolved outgoing call exists in this code map. Open Component zoom and trace from
-            a symbol, or refresh the code map.
+            No root callable with a resolved outgoing call exists in this code map. Open a file in Files and use Open flow
+            to trace from a symbol, or refresh the code map.
           </div>
         )}
         {userFlows.length > 0 && (

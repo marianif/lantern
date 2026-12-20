@@ -10,7 +10,6 @@ interface FlowViewProps {
   selectedStepIndex: number;
   onSelectLens: (lens: FlowLens) => void;
   onOpenStop: (stepIndex: number) => void;
-  onOpenComponent: (partId: string) => void;
   onOpenOverview: () => void;
 }
 
@@ -30,12 +29,10 @@ function MapLens({
   flow,
   selectedStepIndex,
   onOpenStop,
-  onOpenComponent,
 }: {
   flow: FlowProposal;
   selectedStepIndex: number;
   onOpenStop: (stepIndex: number) => void;
-  onOpenComponent: (partId: string) => void;
 }) {
   return (
     <div className="flow-map" aria-label="Flow map">
@@ -44,10 +41,7 @@ function MapLens({
         return (
           <section className="flow-layer" key={partId}>
             <div className="flow-layer-head">
-              <button type="button" className="flow-part-link" onClick={() => onOpenComponent(partId)} title={`Open ${partId} component zoom`}>
-                {partId}
-                <Icon name="chevronRight" size={12} />
-              </button>
+              <span className="flow-part-link">{partId}</span>
               <span className="layer-count">
                 {steps.length} {steps.length === 1 ? 'step' : 'steps'}
               </span>
@@ -281,7 +275,6 @@ export function FlowView({
   selectedStepIndex,
   onSelectLens,
   onOpenStop,
-  onOpenComponent,
   onOpenOverview,
 }: FlowViewProps) {
   if (!flow) {
@@ -361,7 +354,7 @@ export function FlowView({
 
       <section className="panel flow-panel" aria-label={`Flow ${lens} representation`}>
         {lens === 'map' && (
-          <MapLens flow={flow} selectedStepIndex={selectedStepIndex} onOpenStop={onOpenStop} onOpenComponent={onOpenComponent} />
+          <MapLens flow={flow} selectedStepIndex={selectedStepIndex} onOpenStop={onOpenStop} />
         )}
         {lens === 'sequence' && (
           <SequenceLens flow={flow} selectedStepIndex={selectedStepIndex} onOpenStop={onOpenStop} />

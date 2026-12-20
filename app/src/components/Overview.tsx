@@ -7,9 +7,9 @@ import {
   type RefObject,
 } from 'react';
 import type { ReadingDigest, ReadingDigestManifest, ReadingRecord, RepoSnapshot } from '../types';
-import { baseName, formatNumber } from '../model/format';
+import { formatNumber } from '../model/format';
 import { statusLabel, type CoverageOverview } from '../model/coverage';
-import { relationSummary, type TerritoryModel } from '../model/territory';
+import type { TerritoryModel } from '../model/territory';
 import type { AreaKind, AreaLink, SystemAreasModel } from '../model/areas';
 import { Icon } from './Icon';
 import { ProvChip } from './common';
@@ -33,7 +33,6 @@ interface OverviewProps {
   showSupport: boolean;
   refreshing: boolean;
   onSelectArea: (areaId: string) => void;
-  onSelectPart: (partId: string) => void;
   onOpenFiles: (filePath?: string) => void;
   onRefresh: () => void;
   onRetry: () => void;
@@ -330,7 +329,6 @@ function SystemAreaMap({
     return counts;
   }, [visibleLinks]);
   const hiddenSupport = showSupport ? 0 : model.areas.filter((area) => area.kind === 'support').length;
-  const linkStrip = visibleLinks.slice(0, 8);
 
   return (
     <section className="panel territory-panel system-map-panel" aria-labelledby="system-map-heading">
@@ -406,32 +404,6 @@ function SystemAreaMap({
         </p>
       )}
 
-      <div className="link-strip" aria-label="Links between areas">
-        <span className="link-strip-label">Links between areas</span>
-        {linkStrip.length === 0 ? (
-          <span className="deps-empty">No resolved cross-area edges in this snapshot.</span>
-        ) : (
-          <>
-            {linkStrip.map((link) => (
-              <button
-                key={link.id}
-                type="button"
-                className={`area-link-chip ${link.graphVerified ? 'verified' : 'evidence-only'}`}
-                onClick={() => onSelectArea(link.to)}
-                title={`${link.summary}${link.total > 0 ? ' · ' + relationSummary(link.relations) + ' · ' + link.total + ' resolved edges' : ' · agent link with evidence anchors'}`}
-              >
-                <span>{link.fromName}</span>
-                <Icon name="arrowRight" size={11} />
-                <span>{link.toName}</span>
-                <em>{link.summary}</em>
-                <span className="link-proof">{link.graphVerified ? '✓ graph' : 'evidence'}</span>
-              </button>
-            ))}
-            {visibleLinks.length > linkStrip.length && <span className="deps-more">+{visibleLinks.length - linkStrip.length} more</span>}
-          </>
-        )}
-      </div>
-
       <div className="area-map-foot">
         <span><ProvChip type="graph" /> {formatNumber(model.coveredFiles)} of {formatNumber(model.totalFiles)} mapped files sit in areas</span>
         {model.unassignedFiles.length > 0 ? (
@@ -454,7 +426,6 @@ export function Overview({
   showSupport,
   refreshing,
   onSelectArea,
-  onSelectPart,
   onOpenFiles,
   onRefresh,
   onRetry,
@@ -712,87 +683,6 @@ export function Overview({
           </div>
         </>
       )}
-
-      <div className="overview-grid">
-        <section className="panel list-panel" aria-labelledby="entry-heading">
-          <div className="panel-head compact">
-            <div>
-              <h2 id="entry-heading">Entry candidates</h2>
-              <p>Derived from file basenames in the code map.</p>
-            </div>
-            <ProvChip type="derived" />
-          </div>
-          {model.entryPoints.length === 0 ? (
-            <div className="panel-empty">No entry candidates matched the filename rules in this graph.</div>
-          ) : (
-            <div className="row-list">
-              {model.entryPoints.map((entry) => (
-                <div className="list-row" key={entry.id}>
-                  <span className="row-icon">
-                    <Icon name="code" size={14} />
-                  </span>
-                  <div className="row-main">
-                    <div className="row-title">{entry.reason}</div>
-                    <div className="row-path">
-                      <span>{entry.path}</span>
-                      {entry.span && <em>{entry.span}</em>}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => onOpenFiles(entry.path)}
-                    aria-label={`Open ${entry.path} in Files`}
-                  >
-                    Open file <Icon name="arrowRight" size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="panel-note">Filename rules: main.py, main.tsx, App.tsx, routes.py, __main__.py. Route handlers are not enumerated yet.</p>
-        </section>
-
-        <section className="panel list-panel" aria-labelledby="hotspot-heading">
-          <div className="panel-head compact">
-            <div>
-              <h2 id="hotspot-heading">Hotspots</h2>
-              <p>Most incoming resolved calls and references.</p>
-            </div>
-            <ProvChip type="derived" />
-          </div>
-          {model.hotspots.length === 0 ? (
-            <div className="panel-empty">No resolved incoming calls or references in this graph.</div>
-          ) : (
-            <div className="row-list">
-              {model.hotspots.map((spot) => (
-                <button
-                  key={spot.nodeId}
-                  type="button"
-                  className="list-row hotspot-row"
-                  onClick={() => onSelectPart(spot.partId)}
-                  title={`${spot.name} · ${spot.kind} · ${spot.path} ${spot.span}`}
-                >
-                  <span className="incoming-badge">{spot.incoming}</span>
-                  <span className="row-main">
-                    <span className="row-title">
-                      {spot.name} <em>{spot.kind}</em>
-                    </span>
-                    <span className="row-path">
-                      <span>
-                        {baseName(spot.path)} <small>{spot.span}</small>
-                      </span>
-                      <em>{spot.partId}</em>
-                    </span>
-                  </span>
-                  <Icon name="chevronRight" size={13} />
-                </button>
-              ))}
-            </div>
-          )}
-          <p className="panel-note">Counts are in-degree over calls, references and extends. Hubs are not quality or risk scores.</p>
-        </section>
-      </div>
 
       <div className="info-strip">
         <div className="info-strip-item">

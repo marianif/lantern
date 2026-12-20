@@ -66,7 +66,6 @@ export interface RepoFile {
 
 export type WorkbenchView =
   | 'overview'
-  | 'component'
   | 'files'
   | 'flow'
   | 'stop'

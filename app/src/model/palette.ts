@@ -31,7 +31,7 @@ export function plannedMessage(label: string, version: string): string {
 }
 
 export const PALETTE_ENTRIES: PaletteEntry[] = [
-  { id: 'overview', group: 'Go to', label: 'Territory Overview', description: 'Whole-system parts, dependencies, entry candidates and hotspots', keywords: ['system', 'map', 'home', 'territory', 'overview', 'graph'], available: true, action: 'goto-overview' },
+  { id: 'overview', group: 'Go to', label: 'Territory Overview', description: 'Whole-system reading: areas, roles, orientation and coverage', keywords: ['system', 'map', 'home', 'territory', 'overview', 'graph'], available: true, action: 'goto-overview' },
   { id: 'files', group: 'Go to', label: 'Files', description: 'Read repository files in Monaco (read-only)', keywords: ['read', 'code', 'editor', 'monaco', 'browse', 'files'], available: true, action: 'goto-files' },
   { id: 'flow', group: 'Go to', label: 'Flow · Map, Sequence, Data flow, Narrative', description: 'Trace a resolved call path and open any stop as proof', keywords: ['paths', 'flow', 'sequence', 'narrative', 'data', 'steps', 'stop', 'proof'], available: true, action: 'goto-flow' },
   { id: 'coverage', group: 'Go to', label: 'Coverage & territory syllabus', description: 'Coverage overlay, ordered chapters and derived staleness', keywords: ['coverage', 'syllabus', 'chapters', 'stale', 'progress', 'orientation'], available: true, action: 'goto-coverage' },

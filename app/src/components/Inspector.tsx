@@ -1,17 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot } from '../types';
 import type { CoverageOverview } from '../model/coverage';
-import { linksForArea, areaAnchorLabel, type SystemArea, type SystemAreasModel } from '../model/areas';
+import type { SystemArea, SystemAreasModel } from '../model/areas';
 import { statusLabel } from '../model/coverage';
-import { baseName, dirName, formatBytes, formatNumber, languageLabel } from '../model/format';
+import { baseName, formatBytes, formatNumber, languageLabel } from '../model/format';
 import { anchorLabel, type GuideAskState } from '../model/guide';
-import {
-  findFileInTerritory,
-  relationSummary,
-  type PartLink,
-  type PartNode,
-  type TerritoryModel,
-} from '../model/territory';
+import { findFileInTerritory, type TerritoryModel } from '../model/territory';
 import { isSupportPath, partIdForPath } from '../model/support';
 import { Icon } from './Icon';
 import { ProvChip } from './common';
@@ -185,49 +179,10 @@ export function AskBox({
   );
 }
 
-function LinkList({
-  title,
-  links,
-  empty,
-  onSelectPart,
-}: {
-  title: string;
-  links: PartLink[];
-  empty: string;
-  onSelectPart: (partId: string) => void;
-}) {
-  return (
-    <div className="link-block">
-      <div className="minor-label">{title}</div>
-      {links.length === 0 ? (
-        <p className="minor-empty">{empty}</p>
-      ) : (
-        <div className="link-chips">
-          {links.slice(0, 5).map((link) => (
-            <button
-              key={link.partId}
-              type="button"
-              className="link-chip"
-              onClick={() => onSelectPart(link.partId)}
-              title={`${link.total} cross-part edges (${relationSummary(link.relations)})`}
-            >
-              <span>{link.partId}</span>
-              <em>{link.total}</em>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function AreaInspector({
   area,
   model,
   coverage,
-  onSelectArea,
-  onOpenComponent,
-  onOpenFile,
   onOpenChapter,
   onOpenSettings,
   askSlot,
@@ -235,9 +190,6 @@ export function AreaInspector({
   area: SystemArea | null;
   model: SystemAreasModel | null;
   coverage: CoverageOverview | null;
-  onSelectArea: (areaId: string) => void;
-  onOpenComponent: (partId: string) => void;
-  onOpenFile: (filePath: string) => void;
   onOpenChapter?: (chapterId: string) => void;
   onOpenSettings: () => void;
   askSlot?: ReactNode;
@@ -246,21 +198,10 @@ export function AreaInspector({
     return placeholderInspector('No readable areas in this code map. Refresh the code map or open Files to read the repository.');
   }
   if (!area) {
-    return placeholderInspector('Select an area on the system map to inspect its reading, evidence and links.');
+    return placeholderInspector('Select an area on the system map to inspect its reading.');
   }
-  const { outgoing, incoming } = linksForArea(model, area.id);
   const chapterProgress = coverage?.chapters.find((item) => item.chapter.areaId === area.id) ?? null;
   const status = coverage?.byAreaId[area.id] ?? null;
-  const anchorPaths = new Set(area.anchors.map((anchor) => anchor.path));
-  const extraFiles = area.files.filter((file) => !anchorPaths.has(file)).slice(0, Math.max(0, 8 - area.anchors.length));
-  const evidenceRows = [
-    ...area.anchors.slice(0, 8).map((anchor) => ({
-      path: anchor.path,
-      label: areaAnchorLabel(anchor),
-      sub: anchor.span,
-    })),
-    ...extraFiles.map((file) => ({ path: file, label: baseName(file), sub: dirName(file) })),
-  ];
   const agent = area.source === 'agent';
 
   return (
@@ -281,7 +222,7 @@ export function AreaInspector({
         <p>{area.description}</p>
         <small>
           {agent
-            ? 'Agent reading anchored to real files. Counts, graph-verified links and staleness come from the Trail snapshot.'
+            ? 'Agent reading anchored to real files. Counts and staleness come from the Trail snapshot.'
             : 'Derived path group from the local Trail code map — not narrated. Generate a system reading to replace derived areas with agent areas.'}
         </small>
       </div>
@@ -321,310 +262,9 @@ export function AreaInspector({
         </section>
       )}
 
-      {area.primaryPartId && (
-        <section className="insp-section">
-          <div className="insp-section-head">
-            <h3>Zoom</h3>
-            <span className="minor-count">derived part {area.primaryPartId}</span>
-          </div>
-          <div className="action-stack">
-            <button type="button" className="btn primary block" onClick={() => onOpenComponent(area.primaryPartId!)}>
-              <Icon name="map" size={14} /> Open component zoom
-              <Icon name="arrowRight" size={13} />
-            </button>
-          </div>
-          <p className="minor-empty flow-insp-note">
-            Component zoom shows the derived files, symbols and cross-part boundary inside {area.primaryPartId}.
-          </p>
-        </section>
-      )}
-
-      <section className="insp-section">
-        <div className="insp-section-head">
-          <h3>Links</h3>
-          <span className="minor-count">{outgoing.length + incoming.length} · agent claim + graph check</span>
-        </div>
-        {outgoing.length === 0 && incoming.length === 0 && (
-          <p className="minor-empty">No links between this area and another area in the current reading or graph.</p>
-        )}
-        {outgoing.map((link) => (
-          <button
-            key={'out:' + link.id}
-            type="button"
-            className="evidence-row area-link-row"
-            onClick={() => onSelectArea(link.to)}
-            title={`${link.fromName} → ${link.toName} · ${link.summary}`}
-          >
-            <span className="er-main">
-              <span className="er-name">→ {link.toName}</span>
-              <span className="er-path">
-                {link.summary}
-                {link.total > 0 ? ` · ${relationSummary(link.relations)} · ${link.total} resolved` : ' · agent link, no resolved edge'}
-              </span>
-            </span>
-            <span className={`area-link-proof ${link.graphVerified ? 'verified' : 'evidence-only'}`}>
-              {link.graphVerified ? '✓ graph' : 'evidence'}
-            </span>
-            <Icon name="chevronRight" size={13} />
-          </button>
-        ))}
-        {incoming.map((link) => (
-          <button
-            key={'in:' + link.id}
-            type="button"
-            className="evidence-row area-link-row"
-            onClick={() => onSelectArea(link.from)}
-            title={`${link.fromName} → ${link.toName} · ${link.summary}`}
-          >
-            <span className="er-main">
-              <span className="er-name">← {link.fromName}</span>
-              <span className="er-path">
-                {link.summary}
-                {link.total > 0 ? ` · ${relationSummary(link.relations)} · ${link.total} resolved` : ' · agent link, no resolved edge'}
-              </span>
-            </span>
-            <span className={`area-link-proof ${link.graphVerified ? 'verified' : 'evidence-only'}`}>
-              {link.graphVerified ? '✓ graph' : 'evidence'}
-            </span>
-            <Icon name="chevronRight" size={13} />
-          </button>
-        ))}
-        {[...outgoing, ...incoming].some((link) => link.evidence.length > 0) && (
-          <p className="minor-empty">
-            Evidence anchors:{' '}
-            {[...new Set([...outgoing, ...incoming].flatMap((link) => link.evidence.map((anchor) => areaAnchorLabel(anchor))))].slice(0, 4).join(' · ')}
-          </p>
-        )}
-      </section>
-
-      <section className="insp-section">
-        <div className="insp-section-head">
-          <h3>Evidence · files</h3>
-          <span className="minor-count">{area.files.length} total</span>
-        </div>
-        <div className="evidence-list">
-          {evidenceRows.map((row) => (
-            <button
-              key={row.path + row.sub}
-              type="button"
-              className="evidence-row"
-              onClick={() => onOpenFile(row.path)}
-              title={`Open ${row.path} in Files`}
-            >
-              <span className="er-main">
-                <span className="er-name">{row.label}</span>
-                <span className="er-path">
-                  {dirName(row.path) || '·'} {row.sub && <em>{row.sub}</em>}
-                </span>
-              </span>
-              <Icon name="chevronRight" size={13} />
-            </button>
-          ))}
-        </div>
-        {area.files.length > evidenceRows.length && (
-          <div className="minor-empty">Showing the top anchored files; {area.files.length - evidenceRows.length} more files belong to this area.</div>
-        )}
-      </section>
-
       {askSlot ?? (
         <AskBox
           label={`Ask about ${area.name}`}
-          hint="OpenCode ACP is off · no supported local agent is connected."
-          onOpenSettings={onOpenSettings}
-        />
-      )}
-    </aside>
-  );
-}
-
-export function OverviewInspector({
-  model,
-  part,
-  onOpenFile,
-  onSelectPart,
-  onOpenSettings,
-  onOpenFlow,
-  askSlot,
-  historySlot,
-}: {
-  model: TerritoryModel | null;
-  part: PartNode | null;
-  onOpenFile: (filePath: string) => void;
-  onSelectPart: (partId: string) => void;
-  onOpenSettings: () => void;
-  onOpenFlow?: (() => void) | null;
-  askSlot?: ReactNode;
-  historySlot?: ReactNode;
-}) {
-  if (!model) {
-    return (
-      <aside className="inspector">
-        <div className="insp-head">
-          <span className="eyebrow">Guide · Off</span>
-          <span className="minor-count">no code map</span>
-        </div>
-        <h2 className="insp-title">No structure to inspect</h2>
-        <div className="claim">
-          <p>No readable Trail code map is loaded for this repository, so there are no parts or anchors to explain.</p>
-          <small>Open Files to read the repository directly, or refresh the code map.</small>
-        </div>
-        {askSlot ?? (
-          <AskBox
-            label="Ask about this repository"
-            hint="OpenCode ACP is off · no supported local agent is available."
-            onOpenSettings={onOpenSettings}
-          />
-        )}
-      </aside>
-    );
-  }
-  if (!part) return placeholderInspector('Select a part on the territory map to inspect its evidence and connections.');
-
-  const entryPoints = model.entryPoints.filter((entry) => entry.partId === part.id);
-  const topFiles = part.files.slice(0, 6);
-
-  return (
-    <aside className="inspector" aria-label={`Inspector for ${part.id}`}>
-      <div className="insp-head">
-        <span className="eyebrow">Object · Part</span>
-        <div className="prov-row">
-          <ProvChip type="derived" />
-          <ProvChip type="graph" />
-        </div>
-      </div>
-      <h2 className="insp-title mono">{part.id}</h2>
-      <div className="insp-path">
-        {part.kind} · {formatNumber(part.fileCount)} files · {formatNumber(part.nodeCount)} nodes
-      </div>
-
-      <div className="claim">
-        <p>
-          {part.id} groups {part.fileCount} {part.fileCount === 1 ? 'file' : 'files'} and {formatNumber(part.nodeCount)}{' '}
-          graph nodes by path prefix. Counts and links are derived from the Trail snapshot, not narrated.
-        </p>
-        <small>{part.derivedBy}</small>
-      </div>
-
-      <div className="facts-grid">
-        <div className="fact">
-          <span>Files</span>
-          <b>{formatNumber(part.fileCount)}</b>
-        </div>
-        <div className="fact">
-          <span>Symbols</span>
-          <b>{formatNumber(part.symbolCount)}</b>
-        </div>
-        <div className="fact">
-          <span>Languages</span>
-          <b>{part.languages.length > 0 ? part.languages.join(', ') : '—'}</b>
-        </div>
-        <div className="fact">
-          <span>Links out / in</span>
-          <b>
-            {part.dependsOn.length} / {part.usedBy.length}
-          </b>
-        </div>
-      </div>
-
-      {onOpenFlow && (
-        <section className="insp-section">
-          <div className="insp-section-head">
-            <h3>Flow</h3>
-            <span className="minor-count">resolved calls</span>
-          </div>
-          <div className="action-stack">
-            <button type="button" className="btn secondary block" onClick={onOpenFlow}>
-              <Icon name="map" size={14} />
-              Open flow from {part.id}
-              <Icon name="arrowRight" size={13} />
-            </button>
-          </div>
-          <p className="minor-empty flow-insp-note">
-            Longest resolved call path from a root callable in this part. Trace from a symbol in Component zoom for other starts.
-          </p>
-        </section>
-      )}
-
-      {historySlot}
-
-      <section className="insp-section">
-        <div className="insp-section-head">
-          <h3>Connections</h3>
-          <span className="minor-count">resolved cross-part edges</span>
-        </div>
-        <LinkList
-          title="Depends on"
-          links={part.dependsOn}
-          empty="No resolved outgoing references to another part."
-          onSelectPart={onSelectPart}
-        />
-        <LinkList
-          title="Used by"
-          links={part.usedBy}
-          empty="No resolved incoming references from another part."
-          onSelectPart={onSelectPart}
-        />
-      </section>
-
-      <section className="insp-section">
-        <div className="insp-section-head">
-          <h3>Evidence · files</h3>
-          <span className="minor-count">{part.files.length} total</span>
-        </div>
-        <div className="evidence-list">
-          {topFiles.map((file) => (
-            <button
-              key={file.path}
-              type="button"
-              className="evidence-row"
-              onClick={() => onOpenFile(file.path)}
-              title={`Open ${file.path} in Files`}
-            >
-              <span className="er-main">
-                <span className="er-name">{baseName(file.path)}</span>
-                <span className="er-path">
-                  {dirName(file.path) || '·'} {file.span && <em>{file.span}</em>}
-                </span>
-              </span>
-              <span className="er-count">{file.nodeCount} nodes</span>
-              <Icon name="chevronRight" size={13} />
-            </button>
-          ))}
-        </div>
-        {part.files.length > topFiles.length && (
-          <div className="minor-empty">Showing the top {topFiles.length} by node count.</div>
-        )}
-      </section>
-
-      {entryPoints.length > 0 && (
-        <section className="insp-section">
-          <div className="insp-section-head">
-            <h3>Entry candidates</h3>
-            <span className="minor-count">filename rule</span>
-          </div>
-          <div className="evidence-list">
-            {entryPoints.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className="evidence-row"
-                onClick={() => onOpenFile(entry.path)}
-                title={`Open ${entry.path} in Files`}
-              >
-                <span className="er-main">
-                  <span className="er-name">{entry.reason}</span>
-                  <span className="er-path">{entry.path} {entry.span && <em>{entry.span}</em>}</span>
-                </span>
-                <Icon name="chevronRight" size={13} />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {askSlot ?? (
-        <AskBox
-          label="Ask about this part"
           hint="OpenCode ACP is off · no supported local agent is connected."
           onOpenSettings={onOpenSettings}
         />

@@ -37,7 +37,7 @@ import {
   type WorkbenchView,
 } from './types';
 import { baseName, codeMapStatusLabel, languageLabel, resolveTheme } from './model/format';
-import { deriveTerritory, findFileInTerritory, findPart } from './model/territory';
+import { deriveTerritory, findFileInTerritory } from './model/territory';
 import { buildSystemAreas, visibleAreas } from './model/areas';
 import { buildReadingPrompt, isReadingStale, loadReadingRecord, parseReadingResult } from './model/reading';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
@@ -53,7 +53,7 @@ import {
   stepSpanLabel,
   type FlowLens,
 } from './model/flow';
-import { deriveComponentBoundary, deriveNodeConnections } from './model/component';
+import { deriveNodeConnections } from './model/component';
 import {
   buildSyllabus,
   chapterForId,
@@ -83,7 +83,6 @@ import {
 } from './model/lsp';
 import {
   buildAreaGuideScope,
-  buildComponentGuideScope,
   buildFileGuideScope,
   buildFlowGuideScope,
   buildGuidePrompt,
@@ -98,10 +97,9 @@ import { TopBar } from './components/TopBar';
 import { Rail } from './components/Rail';
 import { FilesSidebar, FlowSidebar, SystemSidebar } from './components/Sidebar';
 import { Overview, type OverviewOrientationItem } from './components/Overview';
-import { ComponentZoom } from './components/ComponentZoom';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
-import { AreaInspector, AskBox, FileInspector, OverviewInspector } from './components/Inspector';
+import { AreaInspector, AskBox, FileInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
 import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
 import {
@@ -120,7 +118,6 @@ import {
   HistoryInspector,
   HistorySidebar,
   HistoryView,
-  PartHistorySection,
 } from './components/HistoryViews';
 import { BlastInspector, BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/BlastViews';
 import { LspSection } from './components/LspSection';
@@ -320,7 +317,6 @@ export default function App() {
   }, [toast]);
 
   const territory = useMemo(() => (snapshot ? deriveTerritory(snapshot) : null), [snapshot]);
-  const selectedPart = findPart(territory, selectedPartId);
 
   const activeReadingRecord = useMemo(
     () => (readingRecord && snapshot && readingRecord.repoPath === snapshot.repoPath ? readingRecord : null),
@@ -483,14 +479,6 @@ export default function App() {
     );
     return radius ? radius.tests.length : 0;
   }, [activeStep, snapshot?.graph, proposals, snapshot?.codeMap.graphStamp]);
-
-  const componentBoundary = useMemo(
-    () =>
-      view === 'component' && snapshot?.graph && selectedPartId
-        ? deriveComponentBoundary(snapshot.graph, selectedPartId)
-        : null,
-    [view, snapshot, selectedPartId],
-  );
 
   const stopKey =
     view === 'stop' && snapshot && activeFlow && activeStep
@@ -690,12 +678,6 @@ export default function App() {
   const guideScope = useMemo<GuideScope | null>(() => {
     if (!snapshot || !territory) return null;
     if (view === 'overview' && selectedArea) return buildAreaGuideScope(selectedArea);
-    if ((view === 'overview' || view === 'component') && selectedPart) {
-      const boundary =
-        componentBoundary ?? (snapshot.graph ? deriveComponentBoundary(snapshot.graph, selectedPart.id) : null);
-      const entries = territory.entryPoints.filter((entry) => entry.partId === selectedPart.id);
-      return buildComponentGuideScope(selectedPart, boundary, entries);
-    }
     if (view === 'flow' && activeFlow) return buildFlowGuideScope(activeFlow, flowLens, safeStepIndex);
     if (view === 'stop' && activeFlow && activeStep) {
       return buildStopGuideScope(activeFlow, safeStepIndex, activeStep, stopFile, stopConnections);
@@ -710,8 +692,6 @@ export default function App() {
     territory,
     view,
     selectedArea,
-    selectedPart,
-    componentBoundary,
     activeFlow,
     flowLens,
     safeStepIndex,
@@ -1008,11 +988,10 @@ export default function App() {
     if (snapshot && !selectedPartId) setSelectedPartId(choosePartAfterSnapshot(snapshot, null));
   };
 
-  const openComponent = (partId: string) => {
-    setSelectedPartId(partId);
+  const showAreaForPart = (partId: string) => {
     const area = areasModel?.areas.find((item) => item.partIds.includes(partId));
     if (area) setSelectedAreaId(area.id);
-    setView('component');
+    setView('overview');
     closeOverlays();
   };
 
@@ -1023,21 +1002,6 @@ export default function App() {
 
   const openFlowDefault = () => {
     const target = activeFlow ?? proposals[0] ?? null;
-    if (!target) {
-      showToast('No resolved call paths in this code map.');
-      return;
-    }
-    setActiveFlowId(target.id);
-    setFlowLens('map');
-    setSelectedStepIndex(0);
-    setSelectedPartId(target.steps[0].partId);
-    setStopReloadTick(0);
-    setView('flow');
-    closeOverlays();
-  };
-
-  const openFlowFromPart = (partId: string) => {
-    const target = proposals.find((flow) => flow.steps[0].partId === partId) ?? proposals[0] ?? null;
     if (!target) {
       showToast('No resolved call paths in this code map.');
       return;
@@ -1166,7 +1130,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, files.activePath, fileReloadTick, snapshot?.repoPath]);
 
-  const showInMap = (partId: string) => openComponent(partId);
 
   const openCoverage = () => {
     setView('coverage');
@@ -1410,18 +1373,6 @@ export default function App() {
     return { ...entry, run };
   });
 
-  const partHistorySlot = selectedPart ? (
-    <PartHistorySection
-      part={selectedPart}
-      decisions={history?.decisions ?? null}
-      commits={history?.commits ?? null}
-      loading={historyLoading}
-      error={historyError}
-      onOpenHistory={openHistory}
-      onOpenDecision={openDecision}
-    />
-  ) : null;
-
   const agentAttachment = useMemo<AgentAttachment | null>(() => {
     if (!snapshot) return null;
     if (guideScope) return attachmentFromGuideScope(guideScope);
@@ -1616,9 +1567,6 @@ export default function App() {
           area={selectedArea}
           model={areasModel}
           coverage={coverageOverview}
-          onSelectArea={selectArea}
-          onOpenComponent={openComponent}
-          onOpenFile={openFile}
           onOpenChapter={openChapter}
           onOpenSettings={() => setSettingsOpen(true)}
           askSlot={askSlot}
@@ -1632,20 +1580,6 @@ export default function App() {
           overview={coverageOverview}
           onOpenSyllabus={openSyllabus}
           onOpenChapter={openChapter}
-        />
-      );
-    }
-    if (view === 'component') {
-      return (
-        <OverviewInspector
-          model={territory}
-          part={selectedPart}
-          onOpenFile={openFile}
-          onSelectPart={openComponent}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenFlow={selectedPart && proposals.length > 0 ? () => openFlowFromPart(selectedPart.id) : null}
-          askSlot={askSlot}
-          historySlot={partHistorySlot}
         />
       );
     }
@@ -1829,7 +1763,7 @@ export default function App() {
           file={files.file}
           loading={files.loading}
           error={files.error}
-          onShowInMap={showInMap}
+          onShowInMap={showAreaForPart}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenFlow={openFlowFromFile}
           askSlot={askSlot}
@@ -1860,14 +1794,12 @@ export default function App() {
           <TopBar
             snapshot={snapshot}
             view={view}
-            selectedPartId={selectedPartId}
             activeFilePath={files.activePath}
             activeFlow={activeFlow}
             selectedStepIndex={safeStepIndex}
             refreshing={refreshing}
             resolvedTheme={resolvedTheme}
             onOverview={gotoOverview}
-            onOpenComponent={openComponent}
             onOpenFlow={backToFlow}
             onPalette={() => {
               setSettingsOpen(false);
@@ -1992,7 +1924,6 @@ export default function App() {
                     showSupport={appState.showSupportFolders}
                     refreshing={refreshing}
                     onSelectArea={selectArea}
-                    onSelectPart={openComponent}
                     readingRecord={activeReadingRecord}
                     readingPhase={readingPhase}
                     readingError={readingError}
@@ -2029,7 +1960,6 @@ export default function App() {
                     showSupport={appState.showSupportFolders}
                     refreshing={refreshing}
                     onSelectArea={selectArea}
-                    onSelectPart={openComponent}
                     readingRecord={activeReadingRecord}
                     readingPhase={readingPhase}
                     readingError={readingError}
@@ -2058,40 +1988,6 @@ export default function App() {
               </>
             )}
 
-            {view === 'component' && (
-              <>
-                <main className="stage" aria-label={selectedPartId ? `Component ${selectedPartId}` : 'Component'}>
-                  {territory && selectedPart && componentBoundary ? (
-                    <ComponentZoom
-                      snapshot={snapshot}
-                      model={territory}
-                      part={selectedPart}
-                      boundary={componentBoundary}
-                      onSelectPart={openComponent}
-                      onTraceFlow={traceFlowFromNode}
-                      onOpenFiles={openFile}
-                      onOverview={gotoOverview}
-                    />
-                  ) : (
-                    <div className="stage-scroll">
-                      <div className="panel empty-card">
-                        <div className="empty-icon">
-                          <Icon name="map" size={22} />
-                        </div>
-                        <h2>Component unavailable</h2>
-                        <p>This part has no readable structure in the current code map. Return to the territory or refresh the code map.</p>
-                        <div className="empty-actions">
-                          <button type="button" className="btn primary" onClick={gotoOverview}>
-                            Back to territory
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </main>
-              </>
-            )}
-
             {view === 'flow' && (
               <>
                 <main className="stage" aria-label="Flow">
@@ -2101,7 +1997,6 @@ export default function App() {
                     selectedStepIndex={safeStepIndex}
                     onSelectLens={selectLens}
                     onOpenStop={selectStopStep}
-                    onOpenComponent={openComponent}
                     onOpenOverview={gotoOverview}
                   />
                 </main>

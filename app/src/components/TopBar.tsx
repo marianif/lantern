@@ -7,14 +7,12 @@ import { ThemeButton } from './common';
 interface TopBarProps {
   snapshot: RepoSnapshot;
   view: WorkbenchView;
-  selectedPartId: string | null;
   activeFilePath: string | null;
   activeFlow: FlowProposal | null;
   selectedStepIndex: number;
   refreshing: boolean;
   resolvedTheme: ResolvedTheme;
   onOverview: () => void;
-  onOpenComponent: (partId: string) => void;
   onOpenFlow: () => void;
   onPalette: () => void;
   onCoverage: () => void;
@@ -35,14 +33,12 @@ interface TopBarProps {
 export function TopBar({
   snapshot,
   view,
-  selectedPartId,
   activeFilePath,
   activeFlow,
   selectedStepIndex,
   refreshing,
   resolvedTheme,
   onOverview,
-  onOpenComponent,
   onOpenFlow,
   onPalette,
   onCoverage,
@@ -66,7 +62,6 @@ export function TopBar({
       ? snapshot.codeMap.message ?? 'Code map unavailable'
       : `${formatNumber(snapshot.codeMap.nodes)} nodes · ${formatNumber(snapshot.codeMap.edges)} edges${snapshot.codeMap.graphStamp ? ' · ' + snapshot.codeMap.graphStamp : ''}`;
 
-  const flowPartId = activeFlow?.steps[0]?.partId ?? selectedPartId;
   const flowStart = activeFlow?.steps[0];
   const stopIndex = activeFlow ? Math.max(0, Math.min(selectedStepIndex, activeFlow.steps.length - 1)) : 0;
   const stopStep = activeFlow?.steps[stopIndex];
@@ -123,23 +118,8 @@ export function TopBar({
               {snapshot.repoName}
             </button>
 
-            {view === 'component' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{selectedPartId}</span>
-              </>
-            )}
-
             {view === 'flow' && (
               <>
-                {flowPartId && activeFlow && (
-                  <>
-                    <span className="crumb-sep">›</span>
-                    <button type="button" className="crumb link" onClick={() => onOpenComponent(flowPartId)}>
-                      {flowPartId}
-                    </button>
-                  </>
-                )}
                 <span className="crumb-sep">›</span>
                 <span className="crumb current">{flowStart ? `Flow · ${flowStart.name}` : 'Flow'}</span>
               </>
@@ -147,14 +127,6 @@ export function TopBar({
 
             {view === 'stop' && (
               <>
-                {flowPartId && activeFlow && (
-                  <>
-                    <span className="crumb-sep">›</span>
-                    <button type="button" className="crumb link" onClick={() => onOpenComponent(flowPartId)}>
-                      {flowPartId}
-                    </button>
-                  </>
-                )}
                 {activeFlow && (
                   <>
                     <span className="crumb-sep">›</span>

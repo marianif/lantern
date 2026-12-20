@@ -622,7 +622,7 @@ export function BlastScenarioView({
           <span className="tag dim">{scenario.affectedFlowIds.length} {scenario.affectedFlowIds.length === 1 ? 'flow' : 'flows'}</span>
         </div>
         {radius.flows.length === 0 ? (
-          <div className="panel-empty">No proposed flow passes through this radius. Trace from any symbol in Component zoom to inspect a custom path.</div>
+          <div className="panel-empty">No proposed flow passes through this radius. Open a file in Files and use Open flow from a symbol to inspect a custom path.</div>
         ) : (
           <div className="flow-strip">
             {radius.flows.map((flow) => (
