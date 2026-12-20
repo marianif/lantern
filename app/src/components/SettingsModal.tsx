@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import type { AgentProviderInfo, AppState, RepoSnapshot, ThemePreference } from '../types';
+import type { AgentProviderInfo, AppState, ReadingDigest, ReadingRecord, RepoSnapshot, ThemePreference } from '../types';
 import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
 import { Icon } from './Icon';
+import { ReadingManifest, readingModelLabel, readingTimeAgo, type ReadingPhase } from './ReadingControl';
 
 interface SettingsModalProps {
   appState: AppState;
@@ -15,6 +16,12 @@ interface SettingsModalProps {
   agentReady: boolean;
   onProbe: () => void;
   onDetectAgents: () => Promise<void>;
+  readingRecord: ReadingRecord | null;
+  readingStale: boolean;
+  readingPhase: ReadingPhase;
+  readingError: string | null;
+  readingDigest: ReadingDigest | null;
+  onGenerateReading: () => void;
   onClose: () => void;
 }
 
@@ -59,9 +66,18 @@ export function SettingsModal({
   agentReady,
   onProbe,
   onDetectAgents,
+  readingRecord,
+  readingStale,
+  readingPhase,
+  readingError,
+  readingDigest,
+  onGenerateReading,
   onClose,
 }: SettingsModalProps) {
   const [detecting, setDetecting] = useState(false);
+  const [readingDigestOpen, setReadingDigestOpen] = useState(false);
+  const readingBusy = readingPhase !== 'idle';
+  const readingManifest = readingRecord?.digest ?? readingDigest?.manifest ?? null;
 
   const detect = async () => {
     setDetecting(true);
@@ -152,6 +168,86 @@ export function SettingsModal({
                   onChange={(next) => onPatch({ coverageOverlayOnOpen: next })}
                 />
               </div>
+            </section>
+
+            <section className="st-group st-reading-group">
+              <div className="st-label">System reading</div>
+              <div className="st-row">
+                <div className="st-row-main">
+                  <b>
+                    <span className={`dot ${readingBusy ? 'amber' : readingRecord ? (readingStale ? 'amber' : 'blue') : 'gray'}`} />{' '}
+                    {readingBusy
+                      ? 'Reading the system via OpenCode ACP…'
+                      : readingRecord
+                        ? readingStale
+                          ? 'Reading is stale'
+                          : 'Agent reading ready'
+                        : agentReady
+                          ? 'Derived areas — no agent reading yet'
+                          : 'Derived areas — OpenCode ACP is off'}
+                  </b>
+                  <small>
+                    {readingRecord
+                      ? `${readingModelLabel(readingRecord.model)} · generated ${readingTimeAgo(readingRecord.generatedAt)} · ${readingRecord.reading.areas.length} areas · ${readingRecord.reading.links.length} links`
+                      : readingBusy && readingDigest
+                        ? `Digest ready · ${formatNumber(readingDigest.manifest.chars)} chars · ${formatNumber(readingDigest.manifest.files)} files · ${readingDigest.manifest.summaries} cache outlines`
+                        : readingBusy
+                          ? 'Building the bounded Trail digest first.'
+                          : agentReady
+                            ? 'The Overview uses human-labelled derived areas until you generate a reading.'
+                            : 'The Overview stays deterministic from the local code map.'}
+                  </small>
+                </div>
+                <div className="st-reading-actions">
+                  {readingManifest && (
+                    <button
+                      type="button"
+                      className="btn secondary small"
+                      aria-expanded={readingDigestOpen}
+                      onClick={() => setReadingDigestOpen((value) => !value)}
+                    >
+                      <Icon name="chevronDown" size={12} /> Digest
+                    </button>
+                  )}
+                  {readingRecord ? (
+                    <button
+                      type="button"
+                      className="btn secondary small"
+                      onClick={onGenerateReading}
+                      disabled={!agentReady || readingBusy}
+                      title={agentReady ? 'Ask OpenCode ACP to read the Trail digest again' : 'OpenCode ACP is off'}
+                    >
+                      <Icon name="refresh" size={13} /> Read again
+                    </button>
+                  ) : agentReady ? (
+                    <button type="button" className="btn primary small" onClick={onGenerateReading} disabled={readingBusy}>
+                      <Icon name="book" size={13} /> Read system
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {readingStale && (
+                <p className="st-reading-note amber">
+                  <b>Reading is stale.</b> The code map changed since this reading was generated
+                  {snapshot.codeMap.graphStamp ? ` (${readingRecord?.graphStamp} → ${snapshot.codeMap.graphStamp})` : ''}. Areas and links come from the older reading; graph facts are current. Use Read again to regenerate.
+                </p>
+              )}
+              {readingBusy && (
+                <p className="st-reading-note">
+                  <span className="rb-spinner" aria-hidden="true" /> {readingDigest ? 'Digest ready — drafting the reading with OpenCode ACP…' : 'Building the bounded Trail digest first…'}
+                </p>
+              )}
+              {readingError && (
+                <div className="reading-error" role="alert">
+                  <div>
+                    <b>Anchored reading unavailable.</b> {readingError}
+                  </div>
+                  <button type="button" className="btn small secondary" onClick={onGenerateReading} disabled={!agentReady || readingBusy}>
+                    Try again
+                  </button>
+                </div>
+              )}
+              {readingDigestOpen && readingManifest && <ReadingManifest manifest={readingManifest} />}
             </section>
 
             <section className="st-group">
@@ -251,7 +347,7 @@ export function SettingsModal({
         </div>
 
         <div className="st-foot">
-          <small>Changes apply immediately · Lantern V2.1b · Read-only</small>
+          <small>Changes apply immediately · Lantern V2 · Read-only</small>
           <div className="st-foot-actions">
             <button type="button" className="btn secondary small" onClick={onClose}>
               Cancel

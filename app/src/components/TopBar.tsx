@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
 import type { RepoSnapshot, ResolvedTheme, WorkbenchView } from '../types';
 import type { FlowProposal } from '../model/flow';
 import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
 import { BrandMark, Icon } from './Icon';
 import { ThemeButton } from './common';
+import { LanguageIcons } from './LanguageIcons';
 
 interface TopBarProps {
   snapshot: RepoSnapshot;
@@ -18,6 +20,8 @@ interface TopBarProps {
   onCoverage: () => void;
   onSettings: () => void;
   onToggleTheme: () => void;
+  languages?: string[];
+  readingSlot?: ReactNode;
   onOpenSyllabus?: () => void;
   onOpenChanges?: () => void;
   onOpenHistory?: () => void;
@@ -44,6 +48,8 @@ export function TopBar({
   onCoverage,
   onSettings,
   onToggleTheme,
+  languages = [],
+  readingSlot = null,
   onOpenSyllabus,
   onOpenChanges,
   onOpenHistory,
@@ -73,9 +79,10 @@ export function TopBar({
         <span>Lantern</span>
       </div>
 
-      <div className="repo-pill" title={snapshot.repoPath}>
+      <div className="repo-pill" title={`${snapshot.repoPath}${languages.length ? ' · languages: ' + languages.join(', ') : ''}`}>
         <Icon name="folder" size={13} />
         <span className="repo-name">{snapshot.repoName}</span>
+        <LanguageIcons languages={languages} />
         {snapshot.branch && (
           <>
             <span className="repo-sep">/</span>
@@ -225,6 +232,7 @@ export function TopBar({
       </nav>
 
       <div className="top-actions">
+        {readingSlot}
         <button
           type="button"
           className={`pill-btn ${view === 'coverage' || view === 'syllabus' || view === 'chapter' ? 'active' : ''}`}

@@ -101,6 +101,7 @@ import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
 import { AreaInspector, AskBox, FileInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
+import { ReadingControl } from './components/ReadingControl';
 import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
 import {
   ChapterInspector,
@@ -1799,6 +1800,20 @@ export default function App() {
             selectedStepIndex={safeStepIndex}
             refreshing={refreshing}
             resolvedTheme={resolvedTheme}
+            languages={snapshot.graph?.meta?.languages ?? territory?.languages ?? []}
+            readingSlot={
+              <ReadingControl
+                record={activeReadingRecord}
+                stale={readingStale}
+                phase={readingPhase}
+                error={readingError}
+                digest={readingDigestState}
+                agentReady={agentReady}
+                graphStamp={snapshot.codeMap.graphStamp ?? undefined}
+                onGenerateReading={generateReading}
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+            }
             onOverview={gotoOverview}
             onOpenFlow={backToFlow}
             onPalette={() => {
@@ -1826,7 +1841,6 @@ export default function App() {
               changesCount={snapshot.workingTreeChanges}
               onOverview={gotoOverview}
               onFiles={() => setView('files')}
-              onPalette={() => setPaletteOpen(true)}
               onChanges={openChanges}
               onCoverage={openCoverage}
               onSettings={() => setSettingsOpen(true)}
@@ -1925,12 +1939,6 @@ export default function App() {
                     refreshing={refreshing}
                     onSelectArea={selectArea}
                     readingRecord={activeReadingRecord}
-                    readingPhase={readingPhase}
-                    readingError={readingError}
-                    readingDigest={readingDigestState}
-                    agentReady={agentReady}
-                    onGenerateReading={generateReading}
-                    onOpenSettings={() => setSettingsOpen(true)}
                     orientation={overviewOrientation}
                     onOpenFiles={(filePath) => {
                       if (filePath) {
@@ -1961,12 +1969,6 @@ export default function App() {
                     refreshing={refreshing}
                     onSelectArea={selectArea}
                     readingRecord={activeReadingRecord}
-                    readingPhase={readingPhase}
-                    readingError={readingError}
-                    readingDigest={readingDigestState}
-                    agentReady={agentReady}
-                    onGenerateReading={generateReading}
-                    onOpenSettings={() => setSettingsOpen(true)}
                     orientation={overviewOrientation}
                     onOpenFiles={(filePath) => {
                       if (filePath) {
@@ -2335,6 +2337,12 @@ export default function App() {
               agentReady={agentReady}
               onProbe={() => void refreshAgentProvider()}
               onDetectAgents={refreshLocalAgents}
+              readingRecord={activeReadingRecord}
+              readingStale={readingStale}
+              readingPhase={readingPhase}
+              readingError={readingError}
+              readingDigest={readingDigestState}
+              onGenerateReading={generateReading}
               onClose={() => setSettingsOpen(false)}
             />
           )}

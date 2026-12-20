@@ -6,7 +6,6 @@ interface RailProps {
   changesCount: number;
   onOverview: () => void;
   onFiles: () => void;
-  onPalette: () => void;
   onChanges: () => void;
   onCoverage: () => void;
   onSettings: () => void;
@@ -15,7 +14,7 @@ interface RailProps {
 const CHANGE_VIEWS: WorkbenchView[] = ['changes', 'change-diff'];
 const COVERAGE_VIEWS: WorkbenchView[] = ['coverage', 'syllabus', 'chapter'];
 
-export function Rail({ view, changesCount, onOverview, onFiles, onPalette, onChanges, onCoverage, onSettings }: RailProps) {
+export function Rail({ view, changesCount, onOverview, onFiles, onChanges, onCoverage, onSettings }: RailProps) {
   const filesActive = view === 'files';
   const changesActive = CHANGE_VIEWS.includes(view);
   const coverageActive = COVERAGE_VIEWS.includes(view);
@@ -41,9 +40,6 @@ export function Rail({ view, changesCount, onOverview, onFiles, onPalette, onCha
         title="Files"
       >
         <Icon name="files" size={18} />
-      </button>
-      <button type="button" className="rail-btn" onClick={onPalette} aria-label="Search and commands" title="Search · Jump to… (⌘K)">
-        <Icon name="search" size={18} />
       </button>
       <button
         type="button"

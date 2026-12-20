@@ -6,7 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { ReadingDigest, ReadingDigestManifest, ReadingRecord, RepoSnapshot } from '../types';
+import type { ReadingRecord, RepoSnapshot } from '../types';
 import { formatNumber } from '../model/format';
 import { statusLabel, type CoverageOverview } from '../model/coverage';
 import type { TerritoryModel } from '../model/territory';
@@ -22,8 +22,6 @@ export interface OverviewOrientationItem {
   tone: 'blue' | 'amber' | 'ring';
   onSelect: () => void;
 }
-
-export type ReadingPhase = 'idle' | 'loading' | 'generating';
 
 interface OverviewProps {
   snapshot: RepoSnapshot;
@@ -42,12 +40,6 @@ interface OverviewProps {
   onOpenSyllabus?: () => void;
   onOpenChanges?: () => void;
   readingRecord: ReadingRecord | null;
-  readingPhase: ReadingPhase;
-  readingError: string | null;
-  readingDigest: ReadingDigest | null;
-  agentReady: boolean;
-  onGenerateReading: () => void;
-  onOpenSettings?: () => void;
   orientation: OverviewOrientationItem[];
 }
 
@@ -59,159 +51,6 @@ function iconForKind(kind: AreaKind): 'code' | 'map' | 'fileText' | 'coverage' |
   if (kind === 'data') return 'folder';
   if (kind === 'support') return 'shield';
   return 'folder';
-}
-
-function timeAgo(timestamp: number): string {
-  const diff = Math.max(0, Date.now() - timestamp);
-  const minutes = Math.floor(diff / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return minutes + ' min ago';
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours + ' h ago';
-  const days = Math.floor(hours / 24);
-  if (days < 14) return days + (days === 1 ? ' day ago' : ' days ago');
-  return new Date(timestamp).toLocaleDateString();
-}
-
-function shortModel(model: string): string {
-  const vendor = model.split('/')[0] ?? '';
-  const name = model.split('/').pop() ?? model;
-  const vendorLabel = vendor === 'opencode-go' ? 'OpenCode Go' : vendor === 'opencode' ? 'OpenCode' : vendor;
-  return vendorLabel ? `${vendorLabel} / ${name}` : name;
-}
-
-function ManifestGrid({ manifest }: { manifest: ReadingDigestManifest }) {
-  const tiles: Array<{ value: string; label: string }> = [
-    { value: formatNumber(manifest.files), label: 'files indexed' },
-    { value: String(manifest.parts), label: 'path groups' },
-    { value: String(manifest.dirs), label: 'map dirs' },
-    { value: String(manifest.summaries), label: 'cache outlines' },
-    { value: String(manifest.docs), label: 'repo docs' },
-    { value: String(manifest.learnings), label: 'learnings' },
-    { value: String(manifest.hotspots), label: 'hotspots' },
-    { value: `${formatNumber(manifest.chars)} / ${formatNumber(manifest.limits.maxChars)}`, label: 'chars' },
-  ];
-  return (
-    <div className="digest-manifest" aria-label="Trail digest manifest">
-      {tiles.map((tile) => (
-        <div className="digest-tile" key={tile.label}>
-          <b>{tile.value}</b>
-          <span>{tile.label}</span>
-        </div>
-      ))}
-      <p className="digest-note">
-        Bounded Trail digest: wiring graph facts, <code>trail map</code> clusters/hubs, derived path groups, README/PRODUCT/docs
-        excerpts, Trail learnings, entry candidates, hotspots, ranked cache outlines and a real file index.
-        {manifest.truncated ? ' The digest hit its bounds and was truncated (file index and lower sections cut first).' : ' Nothing was truncated.'}
-      </p>
-    </div>
-  );
-}
-
-interface ReadingBarProps {
-  record: ReadingRecord | null;
-  phase: ReadingPhase;
-  error: string | null;
-  digest: ReadingDigest | null;
-  agentReady: boolean;
-  onGenerateReading: () => void;
-  onOpenSettings?: () => void;
-}
-
-function ReadingBar({ record, phase, error, digest, agentReady, onGenerateReading, onOpenSettings }: ReadingBarProps) {
-  const [digestOpen, setDigestOpen] = useState(false);
-  const busy = phase !== 'idle';
-  const manifest = record?.digest ?? digest?.manifest ?? null;
-  const model = record?.model ?? '';
-  const showRecord = Boolean(record);
-
-  return (
-    <section className={`reading-bar-panel ${record ? 'agent' : 'derived'}`} aria-label="System reading">
-      {busy ? (
-        <div className="reading-bar" role="status" aria-live="polite">
-          <div className="rb-main">
-            <span className="chip prov-chip narrated">
-              <i aria-hidden="true" /> Agent reading
-            </span>
-            <span className="rb-title">Reading the system via OpenCode ACP…</span>
-            <span className="rb-meta">
-              {digest
-                ? `digest ready · ${formatNumber(digest.manifest.chars)} chars · ${formatNumber(digest.manifest.files)} files · ${digest.manifest.summaries} cache outlines · ${digest.manifest.docs} docs`
-                : 'building the bounded Trail digest first — graph, trail map, cache outlines, docs, learnings'}
-            </span>
-          </div>
-          <div className="rb-actions">
-            <span className="rb-spinner" aria-hidden="true" />
-          </div>
-          {manifest && <ManifestGrid manifest={manifest} />}
-        </div>
-      ) : showRecord && record ? (
-        <>
-          <div className="reading-bar">
-            <div className="rb-main">
-              <span className="chip prov-chip narrated">
-                <i aria-hidden="true" /> Agent reading
-              </span>
-              <span className="rb-meta">
-                <span className="mono">{shortModel(model)}</span> · generated {timeAgo(record.generatedAt)} · {record.reading.areas.length} areas · {record.reading.links.length} links
-              </span>
-            </div>
-            <div className="rb-actions">
-              <button
-                type="button"
-                className="btn small secondary"
-                aria-expanded={digestOpen}
-                onClick={() => setDigestOpen((open) => !open)}
-              >
-                <Icon name="chevronDown" size={12} /> Digest
-              </button>
-              <button type="button" className="btn small secondary" onClick={onGenerateReading} disabled={!agentReady} title={agentReady ? 'Ask OpenCode ACP to read the Trail digest again' : 'OpenCode ACP is off'}>
-                <Icon name="refresh" size={12} /> Read again
-              </button>
-            </div>
-            {digestOpen && <ManifestGrid manifest={record.digest} />}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="reading-bar">
-            <div className="rb-main">
-              <span className="chip">Derived areas</span>
-              <span className="rb-meta">
-                {agentReady
-                  ? 'not narrated · human-labelled path groups from the local code map · generate a reading to replace them with agent areas'
-                  : 'OpenCode ACP is off · derived map only · reading stays deterministic'}
-              </span>
-            </div>
-            <div className="rb-actions">
-              {agentReady ? (
-                <button type="button" className="btn small primary" onClick={onGenerateReading}>
-                  <Icon name="book" size={13} /> Read system
-                </button>
-              ) : (
-                onOpenSettings && (
-                  <button type="button" className="btn small secondary" onClick={onOpenSettings}>
-                    <Icon name="settings" size={13} /> Open Settings
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-          {manifest && <ManifestGrid manifest={manifest} />}
-        </>
-      )}
-      {error && (
-        <div className="reading-error" role="alert">
-          <div>
-            <b>Anchored reading unavailable.</b> {error}
-          </div>
-          <button type="button" className="btn small secondary" onClick={onGenerateReading} disabled={!agentReady || busy}>
-            Try again
-          </button>
-        </div>
-      )}
-    </section>
-  );
 }
 
 interface AreaEdge {
@@ -435,12 +274,6 @@ export function Overview({
   onOpenSyllabus,
   onOpenChanges,
   readingRecord,
-  readingPhase,
-  readingError,
-  readingDigest,
-  agentReady,
-  onGenerateReading,
-  onOpenSettings,
   orientation,
 }: OverviewProps) {
   if (!model) {
@@ -488,7 +321,6 @@ export function Overview({
     ? freshRecord.reading.summary
     : `What ${snapshot.repoName} is made of — derived areas from the local Trail code map, grouped by path and never invented.`;
   const hasSupportHidden = !showSupport && model.parts.some((part) => part.kind === 'support');
-  const areaCount = areas ? areas.areas.filter((area) => area.kind !== 'support').length : 0;
 
   return (
     <div className="stage-scroll overview-view">
@@ -531,30 +363,6 @@ export function Overview({
           </div>
         </div>
       )}
-
-      {freshRecord && areas?.status === 'stale' && snapshot.codeMap.graphStamp && (
-        <div className="banner amber reading-stale" role="status">
-          <Icon name="info" size={16} />
-          <div className="banner-main">
-            <b>Reading is stale.</b> The code map changed since this reading was generated (graph {freshRecord.graphStamp} → {snapshot.codeMap.graphStamp}). Areas and links come from the older reading; graph facts and counts are current.
-          </div>
-          <div className="banner-actions">
-            <button type="button" className="btn small primary" onClick={onGenerateReading} disabled={!agentReady || readingPhase !== 'idle'}>
-              <Icon name="refresh" size={13} /> Read again
-            </button>
-          </div>
-        </div>
-      )}
-
-      <ReadingBar
-        record={freshRecord}
-        phase={readingPhase}
-        error={readingError}
-        digest={readingDigest}
-        agentReady={agentReady}
-        onGenerateReading={onGenerateReading}
-        onOpenSettings={onOpenSettings}
-      />
 
       {coverage && onOpenSyllabus && (
         <section className="panel coverage-overlay-banner" aria-label="Coverage overlay">
@@ -621,25 +429,6 @@ export function Overview({
         </section>
       )}
 
-      <div className="stat-row" aria-label="System summary">
-        <div className="stat-tile">
-          <b>{formatNumber(areaCount)}</b>
-          <span>system areas</span>
-        </div>
-        <div className="stat-tile">
-          <b>{formatNumber(model.fileCount)}</b>
-          <span>files in the code map</span>
-        </div>
-        <div className="stat-tile">
-          <b>{formatNumber(model.symbolCount)}</b>
-          <span>symbols · {formatNumber(model.nodeCount)} nodes</span>
-        </div>
-        <div className="stat-tile">
-          <b>{formatNumber(model.edgeCount)}</b>
-          <span>edges · {formatNumber(model.unresolvedEdges)} unresolved</span>
-        </div>
-      </div>
-
       {areas ? (
         <SystemAreaMap
           model={areas}
@@ -684,41 +473,6 @@ export function Overview({
         </>
       )}
 
-      <div className="info-strip">
-        <div className="info-strip-item">
-          <span className="info-icon">
-            <Icon name="info" size={14} />
-          </span>
-          <div>
-            <b>{formatNumber(model.unresolvedEdges)} unresolved or external edges</b>
-            <p>These point to modules or names outside this snapshot and are not drawn as areas or dependencies.</p>
-          </div>
-        </div>
-        <div className="info-strip-item">
-          <span className="info-icon">
-            <Icon name="code" size={14} />
-          </span>
-          <div>
-            <b>Languages in the code map</b>
-            <p className="chip-line">
-              {model.languages.map((language) => (
-                <span className="tag neutral" key={language}>
-                  {language}
-                </span>
-              ))}
-            </p>
-          </div>
-        </div>
-        <div className="info-strip-item">
-          <span className="info-icon">
-            <Icon name="shield" size={14} />
-          </span>
-          <div>
-            <b>No dead-code verdict</b>
-            <p>Dynamic dispatch and unresolved imports stay unknown; this snapshot shows what the graph resolves and nothing more.</p>
-          </div>
-        </div>
-      </div>
       {hasSupportHidden && (
         <p className="panel-note overview-support-note">
           Support folders (tests, scripts) are hidden from the map. Enable them in Settings → Reading to include them.
