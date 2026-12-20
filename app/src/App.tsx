@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  agentAsk,
+  agentProbe,
   detectLocalAgents,
-  guideAsk,
   isTauriRuntime,
   loadAppState,
   lspDefinition,
@@ -20,6 +21,7 @@ import {
 import {
   DEFAULT_APP_STATE,
   normalizeAppState,
+  type AgentProviderInfo,
   type AppState,
   type ChangeSet,
   type CommitDetail,
@@ -33,6 +35,7 @@ import { baseName, codeMapStatusLabel, languageLabel, resolveTheme } from './mod
 import { deriveTerritory, findFileInTerritory, findPart } from './model/territory';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
+import { attachmentFromGuideScope, makeAgentAttachment, type AgentAttachment } from './model/agent';
 import {
   buildNarrative,
   deriveFlowFromNode,
@@ -90,7 +93,8 @@ import { Overview } from './components/Overview';
 import { ComponentZoom } from './components/ComponentZoom';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
-import { AskBox, OverviewInspector } from './components/Inspector';
+import { AskBox, FileInspector, OverviewInspector } from './components/Inspector';
+import { AgentPanel } from './components/AgentPanel';
 import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
 import {
   ChapterInspector,
@@ -188,6 +192,11 @@ export default function App() {
   const [activeScenarioId, setActiveScenarioId] = useState<BlastScenario['id']>('return_shape');
 
   const [localAgents, setLocalAgents] = useState<string[] | null>(null);
+  const [agentProvider, setAgentProvider] = useState<AgentProviderInfo | null>(null);
+  const [agentProbing, setAgentProbing] = useState(false);
+  const [agentModel, setAgentModel] = useState<string | null>(null);
+  const [rightTab, setRightTab] = useState<'inspector' | 'agent'>('inspector');
+  const [agentOpened, setAgentOpened] = useState(false);
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
   const [lspState, setLspState] = useState<LspLoadState>(EMPTY_LSP_STATE);
   const [lspAction, setLspAction] = useState<LspActionState>(null);
@@ -216,6 +225,26 @@ export default function App() {
     }
   };
 
+  const refreshAgentProvider = async (): Promise<void> => {
+    setAgentProbing(true);
+    try {
+      const info = await agentProbe();
+      setAgentProvider(info);
+    } catch (error) {
+      setAgentProvider({
+        id: 'opencode',
+        name: 'OpenCode',
+        available: false,
+        acp: false,
+        binary: null,
+        version: null,
+        error: errorMessage(error),
+      });
+    } finally {
+      setAgentProbing(false);
+    }
+  };
+
   // Load local app state once.
   useEffect(() => {
     let cancelled = false;
@@ -234,9 +263,10 @@ export default function App() {
     };
   }, []);
 
-  // Detect local CLI agents for the optional guide (names only; no agent is launched here).
+  // Detect local CLI agents and probe the primary OpenCode ACP provider (no session is launched here).
   useEffect(() => {
     void refreshLocalAgents();
+    void refreshAgentProvider();
   }, []);
 
   // Persist after user changes or initial hydration.
@@ -589,9 +619,9 @@ export default function App() {
     }
   };
 
-  /* ---------- optional scoped guide scope ---------- */
+  /* ---------- agent scope, scoped Ask and right-dock Agent panel ---------- */
 
-  const guideReady = localAgents?.includes('codex') === true;
+  const agentReady = Boolean(agentProvider?.available && agentProvider?.acp);
 
   const guideScope = useMemo<GuideScope | null>(() => {
     if (!snapshot || !territory) return null;
@@ -633,7 +663,7 @@ export default function App() {
   }, [guideScopeKey, snapshot?.repoPath, snapshot?.codeMap.graphStamp]);
 
   const visibleAskState: GuideAskState = askState && askState.scopeKey === guideScopeKey ? askState.state : null;
-  const canAsk = guideReady && Boolean(guideScope && guideScope.anchors.length > 0);
+  const canAsk = agentReady && Boolean(guideScope && guideScope.anchors.length > 0);
 
   const submitAsk = (question: string) => {
     if (!snapshot || !guideScope || !canAsk) return;
@@ -644,10 +674,10 @@ export default function App() {
     askSeqRef.current = seq;
     setAskState({ scopeKey: scope.key, state: { status: 'loading', question: trimmed } });
     const prompt = buildGuidePrompt(scope, trimmed);
-    void guideAsk(snapshot.repoPath, prompt)
-      .then((raw) => {
+    void agentAsk(snapshot.repoPath, prompt, agentModel)
+      .then((result) => {
         if (askSeqRef.current !== seq) return;
-        const next = toGuideAskState(raw, scope, trimmed);
+        const next = toGuideAskState(result.text, scope, trimmed);
         if (next) setAskState({ scopeKey: scope.key, state: next });
       })
       .catch((error) => {
@@ -659,11 +689,11 @@ export default function App() {
       });
   };
 
-  const askHint = !guideReady
-    ? 'Local guide is off · no supported Codex CLI found. Deterministic graph facts and Flow/Proof stay available.'
+  const askHint = !agentReady
+    ? 'OpenCode ACP is off · no local agent ready. Deterministic graph facts and Flow/Proof stay available.'
     : !guideScope || guideScope.anchors.length === 0
       ? 'No resolvable code anchors are available for this object, so scoped Ask is disabled.'
-      : 'Local guide · Codex CLI read-only sandbox · answers are validated against allowed anchors or dropped.';
+      : 'OpenCode via ACP · read-only plan mode · answers are validated against allowed anchors or dropped.';
 
   const askSlot = (
     <AskBox
@@ -797,6 +827,7 @@ export default function App() {
       commitSeqRef.current += 1;
       setBlastAnchorId(null);
       setActiveScenarioId('return_shape');
+      setAgentModel(null);
       setPhase('workbench');
       void loadChanges(next.repoPath);
       void loadHistory(next.repoPath);
@@ -1271,6 +1302,340 @@ export default function App() {
     />
   ) : null;
 
+  const agentAttachment = useMemo<AgentAttachment | null>(() => {
+    if (!snapshot) return null;
+    if (guideScope) return attachmentFromGuideScope(guideScope);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    if (view === 'coverage' || view === 'syllabus') {
+      const next = coverageOverview.nextChapter;
+      const lines = [
+        'Local coverage progress for ' + snapshot.repoName + '.',
+        'Concepts covered: ' + coverageOverview.coveredConcepts + ' of ' + coverageOverview.totalConcepts + '; stale concepts: ' + coverageOverview.staleConcepts + '.',
+        'Chapters: ' + coverageOverview.coveredChapters + ' covered, ' + coverageOverview.staleChapters + ' stale, ' + coverageOverview.inProgressChapters + ' in progress, ' + coverageOverview.notStartedChapters + ' not started.',
+        next ? 'Next chapter: ' + pad(next.chapter.order) + ' — ' + next.chapter.title + ' (' + next.status + ').' : 'All chapters are covered and fresh.',
+        'Chapters:',
+        ...coverageOverview.chapters.map((item) => pad(item.chapter.order) + '. ' + item.chapter.title + ' — ' + item.coveredCount + '/' + item.chapter.concepts.length + ' covered' + (item.staleCount > 0 ? ', ' + item.staleCount + ' stale' : '') + ' [' + item.status + ']'),
+      ];
+      return makeAgentAttachment(view === 'coverage' ? 'coverage' : 'syllabus', view === 'coverage' ? 'Coverage overlay' : 'Territory syllabus', lines.join('\n'));
+    }
+    if (view === 'chapter' && selectedChapter) {
+      const { chapter } = selectedChapter;
+      const lines = [
+        'Syllabus chapter ' + pad(chapter.order) + ' of ' + coverageOverview.chapters.length + ': ' + chapter.title + '.',
+        'Goal: ' + chapter.goal,
+        'Status: ' + selectedChapter.status + '; covered ' + selectedChapter.coveredCount + ' of ' + chapter.concepts.length + '; stale ' + selectedChapter.staleCount + '.',
+        'Concepts:',
+        ...selectedChapter.concepts.map((item) => pad(item.concept.order) + '. ' + item.concept.title + ' [' + item.status + '] — ' + item.concept.description + ' Anchors: ' + (item.concept.anchors.map((anchor) => anchor.label).join(', ') || 'none') + '.'),
+      ];
+      return makeAgentAttachment('chapter:' + chapter.id, 'Chapter ' + pad(chapter.order) + ' · ' + chapter.title, lines.join('\n'));
+    }
+    if (view === 'changes') {
+      const units = changeEntry.units.map((unit) => pad(unit.order) + '. ' + unit.title + ' [' + unit.kind + '] — ' + unit.files.map((file) => file.path + ' (+' + file.added + ' −' + file.removed + ')').join(', '));
+      const lines = [
+        'Working-tree change entry for ' + snapshot.repoName + ' (' + (changeEntry.branch ?? 'detached HEAD') + ').',
+        'Stats: ' + changeEntry.stats.files + ' files, +' + changeEntry.stats.added + ' −' + changeEntry.stats.removed + ', ' + changeEntry.stats.units + ' derived units, ' + changeEntry.stats.noise + ' safe-to-skim files.',
+        changeEntry.units.length ? 'Derived units:\n' + units.join('\n') : 'No mapped code units; every changed file is Safe to skim.',
+        changeEntry.noiseFiles.length ? 'Safe to skim: ' + changeEntry.noiseFiles.map((file) => file.path + ' (' + (file.reason ?? 'noise') + ')').join(', ') : 'No safe-to-skim files.',
+      ];
+      return makeAgentAttachment('changes', 'Change entry', lines.join('\n'));
+    }
+    if (view === 'change-diff' && selectedChangeFile) {
+      const unit = changeEntry.units.find((item) => item.files.some((file) => file.path === selectedChangeFile.path)) ?? null;
+      const lines = [
+        'Diff proof in ' + snapshot.repoName + '.',
+        'File: ' + selectedChangeFile.path + ' (' + selectedChangeFile.status + ', +' + selectedChangeFile.added + ' −' + selectedChangeFile.removed + ').',
+        unit ? 'Derived unit: ' + unit.title + ' [' + unit.kind + '] in ' + unit.partId + '.' : 'Safe to skim: ' + (selectedChangeFile.reason ?? 'outside derived units') + '.',
+        'Graph span: ' + (selectedChangeFile.graphSpan ?? 'none (not in code map)') + '.',
+        'Read-only diff excerpt:\n' + selectedChangeFile.diff.slice(0, 2400),
+      ];
+      return makeAgentAttachment('change:' + selectedChangeFile.path, 'Diff proof · ' + baseName(selectedChangeFile.path), lines.join('\n'));
+    }
+    if (view === 'history') {
+      const lines = [
+        'Local history evidence for ' + snapshot.repoName + '.',
+        'Decisions: ' + (history?.decisions.length ?? 0) + '; recent commits: ' + (history?.commits.length ?? 0) + '.',
+        history && history.decisions.length > 0 ? 'Decision records: ' + history.decisions.map((item) => item.title + ' (' + item.sourceRef + ')').join('; ') : 'No ADR or decision note exists; no generated story.',
+        history && history.commits.length > 0 ? 'Recent commits: ' + history.commits.slice(0, 8).map((commit) => commit.shortHash + ' ' + commit.subject).join('; ') : 'No commits readable.',
+      ];
+      return makeAgentAttachment('history', 'History & why', lines.join('\n'));
+    }
+    if (view === 'history-decision' && selectedDecision) {
+      const lines = [
+        'Decision record: ' + selectedDecision.title + ' (' + selectedDecision.sourceRef + ').',
+        'Date: ' + (selectedDecision.date ?? 'not recorded') + '; status: ' + selectedDecision.status + '.',
+        'Quote: ' + selectedDecision.quote,
+        selectedDecisionCheck ? 'Current-tree check: ' + selectedDecisionCheck.result + ' — ' + selectedDecisionCheck.text : '',
+      ];
+      return makeAgentAttachment('decision:' + selectedDecision.id, selectedDecision.title, lines.join('\n'));
+    }
+    if (view === 'history-commit' && selectedCommit) {
+      const lines = [
+        'Commit evidence: ' + selectedCommit.shortHash + ' — ' + selectedCommit.subject,
+        'Author: ' + selectedCommit.author + '; date: ' + selectedCommit.date + '.',
+        'Files: ' + (selectedCommit.files.join(', ') || 'none listed') + '.',
+        selectedCommitCheck ? 'Current-tree check: ' + selectedCommitCheck.status + ' — ' + selectedCommitCheck.text : '',
+      ];
+      return makeAgentAttachment('commit:' + selectedCommit.hash, 'Commit ' + selectedCommit.shortHash, lines.join('\n'));
+    }
+    if (view === 'blast-radius' && blastRadius) {
+      const nodeLine = (item: { name: string; path: string; span: string }) => item.name + ' (' + item.path + ' ' + item.span + ')';
+      const lines = [
+        'Blast radius for ' + blastRadius.anchor.name + ' (' + blastRadius.anchor.kind + ') at ' + blastRadius.anchor.path + ' ' + blastRadius.anchor.span + ' in ' + blastRadius.anchor.partId + '.',
+        'Counts: ' + blastRadius.callers.length + ' direct callers, ' + blastRadius.indirectCallers.length + ' indirect callers, ' + blastRadius.callees.length + ' callees, ' + blastRadius.tests.length + ' tests; ' + blastRadius.unresolvedEdges + ' unresolved graph edges.',
+        blastRadius.anchor.signature ? 'Recorded signature: ' + blastRadius.anchor.signature : 'No signature recorded.',
+        'Direct callers: ' + (blastRadius.callers.slice(0, 12).map(nodeLine).join('; ') || 'none') + '.',
+        'Indirect callers: ' + (blastRadius.indirectCallers.slice(0, 12).map(nodeLine).join('; ') || 'none') + '.',
+        'Callees: ' + (blastRadius.callees.slice(0, 12).map(nodeLine).join('; ') || 'none') + '.',
+        'Tests: ' + (blastRadius.tests.map((test) => test.name + ' (' + test.path + ' ' + test.span + ', ' + (test.direct ? 'direct' : 'indirect') + ')').join('; ') || 'none') + '.',
+        'Affected flows: ' + (blastRadius.flows.map((flow) => flow.title + ' (' + flow.stepCount + ' steps)').join('; ') || 'none') + '.',
+        blastLeaf?.isLeaf ? 'Leaf state: zero resolved links; no dead-code verdict.' : 'Derived from resolved graph edges; no runtime simulation and no dead-code verdict.',
+      ];
+      return makeAgentAttachment('blast:' + blastRadius.anchor.nodeId, 'Blast radius · ' + blastRadius.anchor.name, lines.filter(Boolean).join('\n'));
+    }
+    if (view === 'blast-scenario' && blastRadius && activeScenario) {
+      const lines = [
+        'Blast scenario: ' + activeScenario.title + ' for ' + blastRadius.anchor.name + ' (' + blastRadius.anchor.path + ' ' + blastRadius.anchor.span + ').',
+        activeScenario.description,
+        'Rows: ' + activeScenario.rows.slice(0, 24).map((row) => row.severity + ' — ' + row.name + ' (' + row.role + ', ' + row.path + ' ' + row.span + '): ' + row.reason).join('; ') + '.',
+        'Affected flows: ' + (blastRadius.flows.map((flow) => flow.title).join('; ') || 'none') + '.',
+        'No code is executed; no dead-code verdict.',
+      ];
+      return makeAgentAttachment('scenario:' + blastRadius.anchor.nodeId + ':' + activeScenario.id, 'Scenario · ' + activeScenario.kind + ' · ' + blastRadius.anchor.name, lines.join('\n'));
+    }
+    return null;
+  }, [snapshot, guideScope, view, coverageOverview, selectedChapter, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, blastRadius, blastLeaf, activeScenario]);
+
+  const renderInspector = () => {
+    if (!snapshot) return null;
+    if (view === 'overview') {
+      return (
+        <OverviewInspector
+          model={territory}
+          part={selectedPart}
+          onOpenFile={openFile}
+          onSelectPart={openComponent}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenFlow={showOverviewOpenFlow && selectedPart ? () => openFlowFromPart(selectedPart.id) : null}
+          askSlot={askSlot}
+          historySlot={partHistorySlot}
+        />
+      );
+    }
+    if (view === 'coverage') {
+      return (
+        <CoverageInspector
+          syllabus={syllabus}
+          overview={coverageOverview}
+          onOpenSyllabus={openSyllabus}
+          onOpenChapter={openChapter}
+        />
+      );
+    }
+    if (view === 'component') {
+      return (
+        <OverviewInspector
+          model={territory}
+          part={selectedPart}
+          onOpenFile={openFile}
+          onSelectPart={openComponent}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenFlow={selectedPart && proposals.length > 0 ? () => openFlowFromPart(selectedPart.id) : null}
+          askSlot={askSlot}
+          historySlot={partHistorySlot}
+        />
+      );
+    }
+    if (view === 'flow') {
+      return (
+        <FlowInspector
+          flow={activeFlow}
+          lens={flowLens}
+          selectedStepIndex={safeStepIndex}
+          onOpenStop={selectStopStep}
+          onOpenSettings={() => setSettingsOpen(true)}
+          askSlot={askSlot}
+        />
+      );
+    }
+    if (view === 'stop') {
+      return activeFlow && activeStep ? (
+        <StopInspector
+          flow={activeFlow}
+          stepIndex={safeStepIndex}
+          step={activeStep}
+          paragraph={activeParagraph}
+          connections={stopConnections}
+          stale={stopStale}
+          staleReason={stopStaleReason}
+          onSelectStep={selectStopStep}
+          onBackFlow={backToFlow}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenBlastRadius={() => openBlastRadius(activeStep.nodeId)}
+          testsCount={stopBlastTests}
+          askSlot={askSlot}
+          lspSlot={lspSlot}
+        />
+      ) : (
+        <FlowInspector
+          flow={null}
+          lens={flowLens}
+          selectedStepIndex={safeStepIndex}
+          onOpenStop={selectStopStep}
+          onOpenSettings={() => setSettingsOpen(true)}
+          askSlot={askSlot}
+        />
+      );
+    }
+    if (view === 'syllabus') {
+      return (
+        <SyllabusInspector
+          syllabus={syllabus}
+          overview={coverageOverview}
+          onOpenChapter={openChapter}
+        />
+      );
+    }
+    if (view === 'chapter') {
+      return (
+        <ChapterInspector
+          item={selectedChapter}
+          overview={coverageOverview}
+          onMarkChapter={() => {
+            if (selectedChapter) markChapter(selectedChapter.chapter.id);
+          }}
+          onOpenChapter={openChapter}
+          onOpenSyllabus={openSyllabus}
+        />
+      );
+    }
+    if (view === 'changes') {
+      return (
+        <ChangeInspector
+          mode="entry"
+          entry={changeEntry}
+          file={null}
+          parsed={null}
+          canOpenFile={false}
+          onOpenFiles={openFile}
+        />
+      );
+    }
+    if (view === 'change-diff') {
+      return (
+        <ChangeInspector
+          mode="diff"
+          entry={changeEntry}
+          file={selectedChangeFile}
+          parsed={selectedChangeDiff}
+          canOpenFile={selectedChangeCanOpen}
+          onOpenFiles={openFile}
+        />
+      );
+    }
+    if (view === 'history') {
+      return (
+        <HistoryInspector
+          history={history}
+          loading={historyLoading}
+          error={historyError}
+          graph={snapshot.graph}
+          repoFiles={snapshot.repoFiles}
+          onOpenDecision={openDecision}
+          onOpenCommit={openCommit}
+          onOpenHistory={goHistory}
+        />
+      );
+    }
+    if (view === 'history-decision') {
+      return selectedDecision && selectedDecisionCheck ? (
+        <DecisionInspector
+          decision={selectedDecision}
+          check={selectedDecisionCheck}
+          onOpenHistory={goHistory}
+        />
+      ) : (
+        <HistoryInspector
+          history={history}
+          loading={historyLoading}
+          error={historyError}
+          graph={snapshot.graph}
+          repoFiles={snapshot.repoFiles}
+          onOpenDecision={openDecision}
+          onOpenCommit={openCommit}
+          onOpenHistory={goHistory}
+        />
+      );
+    }
+    if (view === 'history-commit') {
+      return selectedCommit ? (
+        <CommitInspector
+          commit={selectedCommit}
+          check={selectedCommitCheck}
+          loading={commitLoading}
+          error={commitError}
+          onOpenHistory={goHistory}
+        />
+      ) : (
+        <HistoryInspector
+          history={history}
+          loading={historyLoading}
+          error={historyError}
+          graph={snapshot.graph}
+          repoFiles={snapshot.repoFiles}
+          onOpenDecision={openDecision}
+          onOpenCommit={openCommit}
+          onOpenHistory={goHistory}
+        />
+      );
+    }
+    if (view === 'blast-radius') {
+      return (
+        <BlastInspector
+          radius={blastRadius}
+          leaf={blastLeaf}
+          scenarios={blastScenarios}
+          mode="radius"
+          activeScenario={null}
+          onOpenScenario={openBlastScenario}
+          onBackRadius={backToBlastRadius}
+          onOpenFile={openFile}
+        />
+      );
+    }
+    if (view === 'blast-scenario') {
+      return (
+        <BlastInspector
+          radius={blastRadius}
+          leaf={blastLeaf}
+          scenarios={blastScenarios}
+          mode="scenario"
+          activeScenario={activeScenario}
+          onOpenScenario={openBlastScenario}
+          onBackRadius={backToBlastRadius}
+          onOpenFile={openFile}
+        />
+      );
+    }
+    if (view === 'files') {
+      return (
+        <FileInspector
+          snapshot={snapshot}
+          model={territory}
+          activePath={files.activePath}
+          file={files.file}
+          loading={files.loading}
+          error={files.error}
+          onShowInMap={showInMap}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenFlow={openFlowFromFile}
+          askSlot={askSlot}
+          lspSlot={lspSlot}
+        />
+      );
+    }
+    return null;
+  };
+
   return (
     <div className="app-root">
       {phase === 'welcome' && (
@@ -1436,16 +1801,6 @@ export default function App() {
                     onOpenChanges={openChanges}
                   />
                 </main>
-                <OverviewInspector
-                  model={territory}
-                  part={selectedPart}
-                  onOpenFile={openFile}
-                  onSelectPart={openComponent}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onOpenFlow={showOverviewOpenFlow && selectedPart ? () => openFlowFromPart(selectedPart.id) : null}
-                  askSlot={askSlot}
-                  historySlot={partHistorySlot}
-                />
               </>
             )}
 
@@ -1476,12 +1831,6 @@ export default function App() {
                     onOpenChanges={openChanges}
                   />
                 </main>
-                <CoverageInspector
-                  syllabus={syllabus}
-                  overview={coverageOverview}
-                  onOpenSyllabus={openSyllabus}
-                  onOpenChapter={openChapter}
-                />
               </>
             )}
 
@@ -1516,16 +1865,6 @@ export default function App() {
                     </div>
                   )}
                 </main>
-                <OverviewInspector
-                  model={territory}
-                  part={selectedPart}
-                  onOpenFile={openFile}
-                  onSelectPart={openComponent}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onOpenFlow={selectedPart && proposals.length > 0 ? () => openFlowFromPart(selectedPart.id) : null}
-                  askSlot={askSlot}
-                  historySlot={partHistorySlot}
-                />
               </>
             )}
 
@@ -1542,14 +1881,6 @@ export default function App() {
                     onOpenOverview={gotoOverview}
                   />
                 </main>
-                <FlowInspector
-                  flow={activeFlow}
-                  lens={flowLens}
-                  selectedStepIndex={safeStepIndex}
-                  onOpenStop={selectStopStep}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  askSlot={askSlot}
-                />
               </>
             )}
 
@@ -1591,33 +1922,6 @@ export default function App() {
                     </div>
                   )}
                 </main>
-                {activeFlow && activeStep ? (
-                  <StopInspector
-                    flow={activeFlow}
-                    stepIndex={safeStepIndex}
-                    step={activeStep}
-                    paragraph={activeParagraph}
-                    connections={stopConnections}
-                    stale={stopStale}
-                    staleReason={stopStaleReason}
-                    onSelectStep={selectStopStep}
-                    onBackFlow={backToFlow}
-                    onOpenSettings={() => setSettingsOpen(true)}
-                    onOpenBlastRadius={() => openBlastRadius(activeStep.nodeId)}
-                    testsCount={stopBlastTests}
-                    askSlot={askSlot}
-                    lspSlot={lspSlot}
-                  />
-                ) : (
-                  <FlowInspector
-                    flow={null}
-                    lens={flowLens}
-                    selectedStepIndex={safeStepIndex}
-                    onOpenStop={selectStopStep}
-                    onOpenSettings={() => setSettingsOpen(true)}
-                    askSlot={askSlot}
-                  />
-                )}
               </>
             )}
 
@@ -1626,11 +1930,6 @@ export default function App() {
                 <main className="stage" aria-label="Territory syllabus">
                   <SyllabusView overview={coverageOverview} onOpenChapter={openChapter} />
                 </main>
-                <SyllabusInspector
-                  syllabus={syllabus}
-                  overview={coverageOverview}
-                  onOpenChapter={openChapter}
-                />
               </>
             )}
 
@@ -1661,15 +1960,6 @@ export default function App() {
                     </div>
                   )}
                 </main>
-                <ChapterInspector
-                  item={selectedChapter}
-                  overview={coverageOverview}
-                  onMarkChapter={() => {
-                    if (selectedChapter) markChapter(selectedChapter.chapter.id);
-                  }}
-                  onOpenChapter={openChapter}
-                  onOpenSyllabus={openSyllabus}
-                />
               </>
             )}
 
@@ -1685,14 +1975,6 @@ export default function App() {
                     onRetry={() => void loadChanges(snapshot.repoPath)}
                   />
                 </main>
-                <ChangeInspector
-                  mode="entry"
-                  entry={changeEntry}
-                  file={null}
-                  parsed={null}
-                  canOpenFile={false}
-                  onOpenFiles={openFile}
-                />
               </>
             )}
 
@@ -1708,14 +1990,6 @@ export default function App() {
                     onOpenFiles={openFile}
                   />
                 </main>
-                <ChangeInspector
-                  mode="diff"
-                  entry={changeEntry}
-                  file={selectedChangeFile}
-                  parsed={selectedChangeDiff}
-                  canOpenFile={selectedChangeCanOpen}
-                  onOpenFiles={openFile}
-                />
               </>
             )}
 
@@ -1733,16 +2007,6 @@ export default function App() {
                     onRetry={() => void loadHistory(snapshot.repoPath)}
                   />
                 </main>
-                <HistoryInspector
-                  history={history}
-                  loading={historyLoading}
-                  error={historyError}
-                  graph={snapshot.graph}
-                  repoFiles={snapshot.repoFiles}
-                  onOpenDecision={openDecision}
-                  onOpenCommit={openCommit}
-                  onOpenHistory={goHistory}
-                />
               </>
             )}
 
@@ -1770,24 +2034,6 @@ export default function App() {
                     </div>
                   )}
                 </main>
-                {selectedDecision && selectedDecisionCheck ? (
-                  <DecisionInspector
-                    decision={selectedDecision}
-                    check={selectedDecisionCheck}
-                    onOpenHistory={goHistory}
-                  />
-                ) : (
-                  <HistoryInspector
-                    history={history}
-                    loading={historyLoading}
-                    error={historyError}
-                    graph={snapshot.graph}
-                    repoFiles={snapshot.repoFiles}
-                    onOpenDecision={openDecision}
-                    onOpenCommit={openCommit}
-                    onOpenHistory={goHistory}
-                  />
-                )}
               </>
             )}
 
@@ -1807,26 +2053,6 @@ export default function App() {
                     }}
                   />
                 </main>
-                {selectedCommit ? (
-                  <CommitInspector
-                    commit={selectedCommit}
-                    check={selectedCommitCheck}
-                    loading={commitLoading}
-                    error={commitError}
-                    onOpenHistory={goHistory}
-                  />
-                ) : (
-                  <HistoryInspector
-                    history={history}
-                    loading={historyLoading}
-                    error={historyError}
-                    graph={snapshot.graph}
-                    repoFiles={snapshot.repoFiles}
-                    onOpenDecision={openDecision}
-                    onOpenCommit={openCommit}
-                    onOpenHistory={goHistory}
-                  />
-                )}
               </>
             )}
 
@@ -1842,16 +2068,6 @@ export default function App() {
                     onOpenFlow={selectFlow}
                   />
                 </main>
-                <BlastInspector
-                  radius={blastRadius}
-                  leaf={blastLeaf}
-                  scenarios={blastScenarios}
-                  mode="radius"
-                  activeScenario={null}
-                  onOpenScenario={openBlastScenario}
-                  onBackRadius={backToBlastRadius}
-                  onOpenFile={openFile}
-                />
               </>
             )}
 
@@ -1869,16 +2085,6 @@ export default function App() {
                     onOpenFlow={selectFlow}
                   />
                 </main>
-                <BlastInspector
-                  radius={blastRadius}
-                  leaf={blastLeaf}
-                  scenarios={blastScenarios}
-                  mode="scenario"
-                  activeScenario={activeScenario}
-                  onOpenScenario={openBlastScenario}
-                  onBackRadius={backToBlastRadius}
-                  onOpenFile={openFile}
-                />
               </>
             )}
 
@@ -1895,7 +2101,6 @@ export default function App() {
               >
                 <FilesView
                   snapshot={snapshot}
-                  model={territory}
                   tabs={files.tabs}
                   activePath={files.activePath}
                   file={files.file}
@@ -1905,17 +2110,75 @@ export default function App() {
                   cursor={cursor}
                   onCursor={setCursor}
                   markers={lspMarkers}
-                  askSlot={askSlot}
-                  lspSlot={lspSlot}
                   onOpenFile={openFile}
                   onCloseTab={closeTab}
-                  onShowInMap={showInMap}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onOpenFlowFromFile={openFlowFromFile}
                   onPlanned={planned}
                 />
               </Suspense>
             )}
+
+            <div className="right-dock">
+              <div className="right-tabs" role="tablist" aria-label="Right dock">
+                <button
+                  type="button"
+                  role="tab"
+                  id="right-tab-inspector"
+                  aria-selected={rightTab === 'inspector'}
+                  aria-controls="right-panel-inspector"
+                  className={`right-tab ${rightTab === 'inspector' ? 'active' : ''}`}
+                  onClick={() => setRightTab('inspector')}
+                >
+                  Inspector
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="right-tab-agent"
+                  aria-selected={rightTab === 'agent'}
+                  aria-controls="right-panel-agent"
+                  className={`right-tab ${rightTab === 'agent' ? 'active' : ''}`}
+                  onClick={() => {
+                    setRightTab('agent');
+                    setAgentOpened(true);
+                  }}
+                  title={agentReady ? 'OpenCode ACP agent session' : 'OpenCode ACP is off'}
+                >
+                  <span className={`agent-tab-dot ${agentReady ? 'ready' : 'off'}`} aria-hidden="true" />
+                  Agent
+                </button>
+              </div>
+              <div
+                className="right-tab-panel"
+                role="tabpanel"
+                id="right-panel-inspector"
+                aria-labelledby="right-tab-inspector"
+                hidden={rightTab !== 'inspector'}
+              >
+                {rightTab === 'inspector' ? renderInspector() : null}
+              </div>
+              {agentOpened && (
+                <div
+                  className="right-tab-panel agent-tab-panel"
+                  role="tabpanel"
+                  id="right-panel-agent"
+                  aria-labelledby="right-tab-agent"
+                  hidden={rightTab !== 'agent'}
+                >
+                  <AgentPanel
+                    repoPath={snapshot.repoPath}
+                    repoFiles={snapshot.repoFiles}
+                    provider={agentProvider}
+                    probing={agentProbing}
+                    attachment={agentAttachment}
+                    model={agentModel}
+                    onModelChange={setAgentModel}
+                    onProbe={() => void refreshAgentProvider()}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onOpenFile={openFile}
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           {bottomPanel && (
@@ -1934,7 +2197,7 @@ export default function App() {
             snapshot={snapshot}
             refreshing={refreshing}
             panel={bottomPanel}
-            guideReady={guideReady}
+            agentReady={agentReady}
             problemsCount={lspProblems.length}
             onTogglePanel={togglePanel}
             onPlanned={planned}
@@ -1948,7 +2211,10 @@ export default function App() {
               onPatch={patchAppState}
               onRefresh={() => void handleRefresh()}
               localAgents={localAgents}
-              guideReady={guideReady}
+              provider={agentProvider}
+              providerProbing={agentProbing}
+              agentReady={agentReady}
+              onProbe={() => void refreshAgentProvider()}
               onDetectAgents={refreshLocalAgents}
               onClose={() => setSettingsOpen(false)}
             />

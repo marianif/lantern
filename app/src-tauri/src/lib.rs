@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
+mod acp;
 mod guide;
 mod lsp;
 mod terminal;
@@ -534,6 +535,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(lsp::LspManager::default())
         .manage(terminal::TerminalManager::default())
+        .manage(acp::AgentManager::default())
         .invoke_handler(tauri::generate_handler![
             open_repo,
             refresh_code_map,
@@ -551,6 +553,16 @@ pub fn run() {
             terminal::terminal_resize,
             terminal::terminal_stop,
             guide::guide_ask,
+            acp::agent_probe,
+            acp::agent_new_session,
+            acp::agent_load_session,
+            acp::agent_set_config,
+            acp::agent_prompt,
+            acp::agent_cancel,
+            acp::agent_close,
+            acp::agent_ask,
+            acp::agent_store_get,
+            acp::agent_store_set,
             vcs::read_change_set,
             vcs::read_history,
             vcs::read_commit_detail
@@ -568,6 +580,7 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             app_handle.state::<terminal::TerminalManager>().stop_session();
             app_handle.state::<lsp::LspManager>().shutdown_all();
+            app_handle.state::<acp::AgentManager>().stop_all();
         }
     });
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AppState, RepoSnapshot, ThemePreference } from '../types';
+import type { AgentProviderInfo, AppState, RepoSnapshot, ThemePreference } from '../types';
 import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
 import { Icon } from './Icon';
 
@@ -10,7 +10,10 @@ interface SettingsModalProps {
   onPatch: (patch: Partial<AppState>) => void;
   onRefresh: () => void;
   localAgents: string[] | null;
-  guideReady: boolean;
+  provider: AgentProviderInfo | null;
+  providerProbing: boolean;
+  agentReady: boolean;
+  onProbe: () => void;
   onDetectAgents: () => Promise<void>;
   onClose: () => void;
 }
@@ -51,7 +54,10 @@ export function SettingsModal({
   onPatch,
   onRefresh,
   localAgents,
-  guideReady,
+  provider,
+  providerProbing,
+  agentReady,
+  onProbe,
   onDetectAgents,
   onClose,
 }: SettingsModalProps) {
@@ -60,11 +66,13 @@ export function SettingsModal({
   const detect = async () => {
     setDetecting(true);
     try {
+      onProbe();
       await onDetectAgents();
     } finally {
       setDetecting(false);
     }
   };
+  const checkingAgent = providerProbing || detecting;
 
   const status = snapshot.codeMap.status;
   const statusText = codeMapStatusLabel(status, refreshing);
@@ -147,28 +155,37 @@ export function SettingsModal({
             </section>
 
             <section className="st-group">
-              <div className="st-label">Local guide</div>
+              <div className="st-label">Agent · OpenCode ACP</div>
               <div className="st-agent">
                 <div className="a-status">
-                  <span className={`dot ${guideReady ? 'blue' : 'gray'}`} />{' '}
-                  {guideReady ? 'Local guide ready · codex' : localAgents === null ? 'Checking local agents…' : 'No local agent connected'}
+                  <span className={`dot ${agentReady ? 'blue' : providerProbing ? 'amber' : 'gray'}`} />{' '}
+                  {agentReady
+                    ? `Agent ready · OpenCode${provider?.version ? ' ' + provider.version : ''}`
+                    : checkingAgent || provider === null
+                      ? 'Checking OpenCode ACP…'
+                      : provider.available && !provider.acp
+                        ? 'OpenCode found · ACP unavailable'
+                        : 'Agent off · OpenCode ACP not found'}
                 </div>
                 <p>
-                  {guideReady
-                    ? 'Scoped answers use Codex CLI in a read-only sandbox (--sandbox read-only). Answers are anchored or dropped. The CLI uses your local configuration; Lantern stores no accounts or provider keys.'
-                    : 'Local guide is off. No supported guide backend (Codex CLI) was found on this machine. The map, Flow and Stop/Proof remain fully deterministic.'}
+                  {agentReady
+                    ? 'OpenCode runs locally through ACP (opencode acp) in plan mode. The Agent tab and scoped Ask are read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. OpenCode uses your local configuration (including OpenCode Go); Lantern stores no accounts or provider keys.'
+                    : provider?.error
+                      ? `${provider.error} The map, Flow, Stop/Proof, Coverage, Change entry, History and Blast radius remain fully deterministic without an agent.`
+                      : 'OpenCode ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, Change entry, History and Blast radius remain fully deterministic without an agent.'}
                 </p>
               </div>
               <div className="st-agent-actions">
-                <button type="button" className="btn secondary small" onClick={detect} disabled={detecting}>
+                <button type="button" className="btn secondary small" onClick={() => void detect()} disabled={checkingAgent}>
                   <Icon name="search" size={13} />
-                  {detecting ? 'Checking PATH…' : 'Detect local agents'}
+                  {checkingAgent ? 'Checking OpenCode ACP…' : 'Check agent'}
                 </button>
                 {localAgents !== null && (
                   <p className="st-detect-result">
                     {localAgents.length > 0
-                      ? `Found on this Mac: ${localAgents.join(', ')}.${guideReady ? ' Codex CLI powers the read-only guide.' : ' Guide needs Codex CLI.'}`
+                      ? `Detected CLI names on this Mac: ${localAgents.join(', ')}. ${agentReady ? 'OpenCode ACP is the primary agent provider.' : 'OpenCode CLI with ACP support is needed for the agent.'}`
                       : 'No local CLI agent found on PATH.'}
+                    {provider?.binary ? ` · ${provider.binary}` : ''}
                   </p>
                 )}
               </div>

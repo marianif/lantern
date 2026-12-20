@@ -1,15 +1,11 @@
-import type { ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot, ResolvedTheme } from '../types';
 import type { LspMarker } from '../model/lsp';
 import { baseName, formatBytes, formatNumber, languageLabel } from '../model/format';
-import type { TerritoryModel } from '../model/territory';
 import { MonacoCode, type CursorPosition } from './MonacoCode';
 import { Icon } from './Icon';
-import { FileInspector } from './Inspector';
 
 interface FilesViewProps {
   snapshot: RepoSnapshot;
-  model: TerritoryModel | null;
   tabs: string[];
   activePath: string | null;
   file: RepoFile | null;
@@ -19,19 +15,13 @@ interface FilesViewProps {
   cursor: CursorPosition;
   onCursor: (position: CursorPosition) => void;
   markers: LspMarker[];
-  askSlot?: ReactNode;
-  lspSlot?: ReactNode;
   onOpenFile: (filePath: string) => void;
   onCloseTab: (filePath: string) => void;
-  onShowInMap: (partId: string) => void;
-  onOpenSettings: () => void;
-  onOpenFlowFromFile: (filePath: string) => void;
   onPlanned: (label: string, version: string) => void;
 }
 
 export function FilesView({
   snapshot,
-  model,
   tabs,
   activePath,
   file,
@@ -41,13 +31,8 @@ export function FilesView({
   cursor,
   onCursor,
   markers,
-  askSlot,
-  lspSlot,
   onOpenFile,
   onCloseTab,
-  onShowInMap,
-  onOpenSettings,
-  onOpenFlowFromFile,
   onPlanned,
 }: FilesViewProps) {
 
@@ -170,20 +155,6 @@ export function FilesView({
           </div>
         )}
       </div>
-
-      <FileInspector
-        snapshot={snapshot}
-        model={model}
-        activePath={activePath}
-        file={file}
-        loading={loading}
-        error={error}
-        onShowInMap={onShowInMap}
-        onOpenSettings={onOpenSettings}
-        onOpenFlow={onOpenFlowFromFile}
-        askSlot={askSlot}
-        lspSlot={lspSlot}
-      />
     </div>
   );
 }

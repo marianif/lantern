@@ -1,11 +1,12 @@
 # Lantern V2 — design reference
 
-Design was produced directly in the local Open Design project **Lantern V2** (flat Notion direction, dark default + light; no backend, static HTML mock with Story Room sample data). The prototype is design-only: no accounts, connections, or repository access. The **app now implements V2.0–V2.2** in `app/` (Tauri + React/Vite + Monaco; see `specs/0023`, `specs/0024`, `specs/0025`, `specs/0026`): Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP language intelligence, PTY terminal/Problems, the optional Codex read-only scoped guide, Coverage overlay + territory syllabus/chapters/staleness, Change entry/diff proof, History & why and Blast radius/scenarios/leaf. The Open Design prototype remains the visual/design reference; `docs/` is implementation truth.
+Design was produced directly in the local Open Design project **Lantern V2** (flat Notion direction, dark default + light; no backend, static HTML mock with Story Room sample data). The prototype is design-only: no accounts, connections, or repository access. The **app now implements V2.0–V2.2c** in `app/` (Tauri + React/Vite + Monaco; see `specs/0023`, `specs/0024`, `specs/0025`, `specs/0026`, `specs/0027`): Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP language intelligence, PTY terminal/Problems, the OpenCode ACP interactive agent and scoped Ask (superseding the V2.1b Codex one-shot guide), Coverage overlay + territory syllabus/chapters/staleness, Change entry/diff proof, History & why and Blast radius/scenarios/leaf. The Open Design prototype remains the visual/design reference; `docs/` is implementation truth.
 
 Prototype files in the Open Design project:
 
 - `brief` → `brand-brief.md` (tone, palette, anti-patterns)
 - `index.html` — integrated clickable walkthrough (Welcome → Syncing → Overview → Component/History → Flow/lenses → Stop/Blast radius → Coverage/Syllabus → Change entry/Diff → Files → Settings; ⌘K palette with all surfaces and edge states)
+- `agent-panel-before-after.html` — V2.2c component study: right dock before (Inspector only) vs after (`Inspector · Agent` tabs + OpenCode ACP panel active with context chip, streaming answer, tool calls, read-only permission denial), plus off/empty/error states and the 264 px compact variant
 - `design-system.html` — tokens, typography, components, do/don't
 - `states.html` — 8 P1 states (syncing, behind, unavailable, no agent, stale claim, loading, failed, scoped answer)
 - `chrome.html` — Welcome, Files free reading, Settings modal

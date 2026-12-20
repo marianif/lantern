@@ -99,14 +99,14 @@ export function AskBox({
           <div className="guide-skel short" />
           <span className="guide-status-line">
             <span className="spinner small" aria-hidden="true" />
-            Drafting anchored answer from the local guide…
+            Drafting anchored answer via OpenCode ACP…
           </span>
         </div>
       )}
 
       {askState?.status === 'failed' && (
         <div className="guide-state failed" role="alert">
-          <b>Narration unavailable.</b> {askState.error}
+          <b>Anchored answer unavailable.</b> {askState.error}
           {askState.dropped > 0 ? ` · ${askState.dropped} unanchored ${askState.dropped === 1 ? 'claim' : 'claims'} dropped` : ''}
           <div className="guide-retry">
             <button
@@ -116,7 +116,7 @@ export function AskBox({
                 if (lastQuestion) onSubmit(lastQuestion);
               }}
             >
-              <Icon name="refresh" size={12} /> Try narration again
+              <Icon name="refresh" size={12} /> Try again
             </button>
           </div>
         </div>
@@ -166,9 +166,9 @@ export function AskBox({
           <button
             type="submit"
             className="ask-send"
-            aria-label="Ask local guide"
+            aria-label="Ask OpenCode via ACP"
             disabled={loading || !value.trim()}
-            title="Ask local guide (anchored claims only)"
+            title="Ask OpenCode via ACP (anchored claims only)"
           >
             <Icon name="arrowRight" size={13} />
           </button>
@@ -252,7 +252,7 @@ export function OverviewInspector({
         {askSlot ?? (
           <AskBox
             label="Ask about this repository"
-            hint="Local guide is off · no supported local agent is available."
+            hint="OpenCode ACP is off · no supported local agent is available."
             onOpenSettings={onOpenSettings}
           />
         )}
@@ -406,7 +406,7 @@ export function OverviewInspector({
       {askSlot ?? (
         <AskBox
           label="Ask about this part"
-          hint="Local guide is off · no supported local agent is connected."
+          hint="OpenCode ACP is off · no supported local agent is connected."
           onOpenSettings={onOpenSettings}
         />
       )}
@@ -578,7 +578,7 @@ export function FileInspector({
       {askSlot ?? (
         <AskBox
           label="Ask about this file"
-          hint="Local guide is off · reading uses deterministic graph facts only."
+          hint="OpenCode ACP is off · reading uses deterministic graph facts only."
           onOpenSettings={onOpenSettings}
         />
       )}

@@ -6,13 +6,13 @@ interface FootBarProps {
   snapshot: RepoSnapshot;
   refreshing: boolean;
   panel: BottomPanelKind | null;
-  guideReady: boolean;
+  agentReady: boolean;
   problemsCount: number;
   onTogglePanel: (panel: BottomPanelKind) => void;
   onPlanned: (label: string, version: string) => void;
 }
 
-export function FootBar({ snapshot, refreshing, panel, guideReady, problemsCount, onTogglePanel, onPlanned }: FootBarProps) {
+export function FootBar({ snapshot, refreshing, panel, agentReady, problemsCount, onTogglePanel, onPlanned }: FootBarProps) {
   const status = snapshot.codeMap.status;
   return (
     <footer className="footbar">
@@ -44,8 +44,8 @@ export function FootBar({ snapshot, refreshing, panel, guideReady, problemsCount
         <span className="foot-item" title={snapshot.codeMap.message ?? 'Local Trail code map'}>
           Code map · {formatNumber(snapshot.codeMap.nodes)} nodes · {codeMapStatusLabel(status, refreshing)}
         </span>
-        <span className="foot-item" title={guideReady ? 'Codex CLI read-only sandbox is available for scoped anchored answers' : 'No supported local guide agent found'}>
-          <span className={`dot ${guideReady ? 'blue' : 'amber'}`} /> Local guide · {guideReady ? 'ready' : 'off'}
+        <span className="foot-item" title={agentReady ? 'OpenCode ACP is available in read-only plan mode for the Agent panel and scoped Ask' : 'OpenCode ACP agent is not available'}>
+          <span className={`dot ${agentReady ? 'blue' : 'amber'}`} /> Agent · {agentReady ? 'OpenCode ready' : 'off'}
         </span>
         <span className="foot-item foot-readonly">Read-only</span>
       </div>

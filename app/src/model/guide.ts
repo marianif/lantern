@@ -265,16 +265,16 @@ function anchorAllowed(anchor: GuideAnchor, allowed: GuideAnchor[]): GuideAnchor
 
 export function validateGuideOutput(raw: string, allowed: GuideAnchor[]): GuideParseResult {
   if (!raw || !raw.trim()) {
-    return { ok: false, claims: [], dropped: 0, error: 'Local guide returned an empty answer.' };
+    return { ok: false, claims: [], dropped: 0, error: 'Agent returned an empty answer.' };
   }
   const parsed = extractJsonObject(raw);
   if (parsed === null) {
-    return { ok: false, claims: [], dropped: 0, error: 'Local guide answer was not valid JSON.' };
+    return { ok: false, claims: [], dropped: 0, error: 'Agent answer was not valid JSON.' };
   }
   const record = parsed as { claims?: unknown };
   const rawClaims = Array.isArray(parsed) ? parsed : record.claims;
   if (!Array.isArray(rawClaims)) {
-    return { ok: false, claims: [], dropped: 0, error: 'Local guide answer did not include a claims list.' };
+    return { ok: false, claims: [], dropped: 0, error: 'Agent answer did not include a claims list.' };
   }
   const claims: GuideClaim[] = [];
   const seenTexts = new Set<string>();
@@ -313,7 +313,7 @@ export function validateGuideOutput(raw: string, allowed: GuideAnchor[]): GuideP
       ok: false,
       claims: [],
       dropped,
-      error: dropped > 0 ? 'No anchored claims survived validation (' + dropped + ' dropped).' : 'Local guide returned no claims.',
+      error: dropped > 0 ? 'No anchored claims survived validation (' + dropped + ' dropped).' : 'Agent returned no claims.',
     };
   }
   return { ok: true, claims, dropped, error: null };

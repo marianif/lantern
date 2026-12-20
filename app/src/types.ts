@@ -260,3 +260,48 @@ export interface CommitDetail {
   files: CommitFileStat[];
   diff: string;
 }
+
+
+/* ---------- V2.2c: OpenCode ACP agent ---------- */
+
+export interface AgentProviderInfo {
+  id: string;
+  name: string;
+  available: boolean;
+  acp: boolean;
+  binary: string | null;
+  version: string | null;
+  error: string | null;
+}
+
+export interface AgentConfigOptionValue {
+  value: string;
+  name?: string;
+  description?: string;
+}
+
+export interface AgentConfigOption {
+  id: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  type?: string;
+  currentValue?: string | boolean | null;
+  options?: AgentConfigOptionValue[];
+}
+
+export interface AgentSessionInfo {
+  provider: string;
+  sessionId: string;
+  cwd: string;
+  configOptions: AgentConfigOption[];
+}
+
+export interface AgentAskResult {
+  text: string;
+  provider: string;
+  model: string | null;
+  durationMs: number;
+  toolCalls: number;
+  deniedPermissions: number;
+}

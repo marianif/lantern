@@ -603,6 +603,630 @@ function lspShutdownDev(): null {
   return null;
 }
 
+/* ---------- ACP interactive agent (dev preview only; mirrors src-tauri/src/acp.rs) ---------- */
+
+interface DevAgentConfigOption {
+  id: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  type?: string;
+  currentValue?: string;
+  options?: Array<{ value: string; name?: string; description?: string }>;
+}
+
+interface DevAcpRuntime {
+  repoPath: string;
+  child: ReturnType<typeof spawn>;
+  nextId: number;
+  pending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>;
+  prompts: Map<number, string>;
+  suppressSession: string | null;
+  events: Array<Record<string, unknown>>;
+  stderrTail: string;
+  alive: boolean;
+  buffer: string;
+}
+
+interface DevAcpOneShot {
+  child: ReturnType<typeof spawn>;
+  pending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>;
+  nextId: number;
+  activeSession: string | null;
+  text: string;
+  toolCalls: number;
+  denied: number;
+  events: Array<Record<string, unknown>>;
+  stderrTail: string;
+  buffer: string;
+}
+
+const devAcpRuntime = new Map<string, DevAcpRuntime>();
+
+function resolveOpencodeBinDev(): string | null {
+  const explicit = process.env.LANTERN_OPENCODE_BIN;
+  if (explicit) return existsSync(explicit) && statSync(explicit).isFile() ? explicit : null;
+  for (const dir of toolSearchDirs()) {
+    const candidate = path.join(dir, 'opencode');
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+const ACP_READ_ONLY_PERMISSIONS = JSON.stringify({
+  permissions: [
+    { action: 'edit', resource: '*', effect: 'deny' },
+    { action: 'shell', resource: '*', effect: 'deny' },
+    { action: 'webfetch', resource: '*', effect: 'deny' },
+    { action: 'websearch', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: '*', effect: 'deny' },
+  ],
+});
+
+function acpEnv(bin: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    NO_COLOR: '1',
+    FORCE_COLOR: '0',
+    PATH: [path.dirname(bin), ...toolSearchDirs()].join(path.delimiter),
+    OPENCODE_CONFIG_CONTENT: ACP_READ_ONLY_PERMISSIONS,
+  };
+}
+
+function acpWrite(child: ReturnType<typeof spawn>, message: unknown): void {
+  if (!child.stdin || child.stdin.destroyed) return;
+  child.stdin.write(JSON.stringify(message) + '\n');
+}
+
+function acpInitializeParams(): Record<string, unknown> {
+  return {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false },
+    clientInfo: { name: 'lantern', version: '0.1.0' },
+  };
+}
+
+function acpConfigOptions(value: unknown): DevAgentConfigOption[] {
+  const raw = value && typeof value === 'object' ? (value as { configOptions?: unknown }).configOptions : null;
+  return Array.isArray(raw) ? (raw as DevAgentConfigOption[]) : [];
+}
+
+function acpConfigValue(options: DevAgentConfigOption[], id: string): string | null {
+  const found = options.find((option) => option.id === id);
+  return found && typeof found.currentValue === 'string' ? found.currentValue : null;
+}
+
+function acpModeSupportsPlan(options: DevAgentConfigOption[]): boolean {
+  const mode = options.find((option) => option.id === 'mode');
+  return Boolean(mode && Array.isArray(mode.options) && mode.options.some((item) => item.value === 'plan'));
+}
+
+function acpPermissionDecision(params: Record<string, unknown>): { outcome: Record<string, unknown>; allowed: boolean; reason: string } {
+  const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
+  const kind = typeof tool.kind === 'string' ? tool.kind : 'other';
+  const allowed = ['read', 'search', 'think'].includes(kind);
+  const options = Array.isArray(params.options) ? (params.options as Array<Record<string, unknown>>) : [];
+  const pick = allowed
+    ? options.find((opt) => opt.kind === 'allow_once') ?? options.find((opt) => opt.kind === 'allow_always')
+    : options.find((opt) => opt.optionId === 'reject') ?? options.find((opt) => opt.kind === 'reject_once') ?? options.find((opt) => opt.kind === 'reject_always');
+  const optionId = pick && typeof pick.optionId === 'string' ? pick.optionId : null;
+  return {
+    outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' },
+    allowed,
+    reason: allowed ? `allowed read-only tool kind: ${kind}` : `read-only phase: ${kind} request rejected`,
+  };
+}
+
+function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<string, unknown>): Record<string, unknown> | null {
+  const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+  if (kind === 'agent_message_chunk') {
+    const content = (update.content && typeof update.content === 'object' ? update.content : {}) as Record<string, unknown>;
+    const text = typeof content.text === 'string' ? content.text : '';
+    if (!text) return null;
+    return { repoPath, sessionId, type: 'message_chunk', messageId: typeof update.messageId === 'string' ? update.messageId : null, text };
+  }
+  if (kind === 'tool_call' || kind === 'tool_call_update') {
+    const toolCallId = typeof update.toolCallId === 'string' ? update.toolCallId : '';
+    if (!toolCallId) return null;
+    const locations = Array.isArray(update.locations) ? update.locations : [];
+    const first = locations[0] && typeof locations[0] === 'object' ? (locations[0] as Record<string, unknown>) : null;
+    const payload: Record<string, unknown> = {
+      repoPath,
+      sessionId,
+      type: kind === 'tool_call' ? 'tool_call' : 'tool_call_update',
+      toolCallId,
+      status: typeof update.status === 'string' ? update.status : kind === 'tool_call' ? 'pending' : 'in_progress',
+    };
+    if (typeof update.title === 'string') payload.title = update.title;
+    if (typeof update.kind === 'string') payload.kind = update.kind;
+    if (first && typeof first.path === 'string') payload.path = first.path;
+    return payload;
+  }
+  return null;
+}
+
+function acpParseResult(response: unknown): unknown {
+  if (!response || typeof response !== 'object') throw new Error('ACP returned an empty response.');
+  const record = response as { error?: { message?: string; data?: unknown }; result?: unknown };
+  if (record.error) {
+    const message = record.error.message || 'ACP request failed.';
+    const data = record.error.data === undefined || record.error.data === null ? '' : ' (' + JSON.stringify(record.error.data) + ')';
+    throw new Error(message + data);
+  }
+  return record.result ?? null;
+}
+
+function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
+  const line = raw.trim();
+  if (!line) return;
+  let message: Record<string, unknown>;
+  try {
+    message = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  const method = typeof message.method === 'string' ? message.method : null;
+  const params = (message.params && typeof message.params === 'object' ? message.params : {}) as Record<string, unknown>;
+  if (method) {
+    const id = message.id;
+    if (method === 'session/request_permission') {
+      const decision = acpPermissionDecision(params);
+      if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
+      const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
+      runtime.events.push({
+        repoPath: runtime.repoPath,
+        sessionId: typeof params.sessionId === 'string' ? params.sessionId : '',
+        type: 'permission',
+        toolCallId: typeof tool.toolCallId === 'string' ? tool.toolCallId : null,
+        title: typeof tool.title === 'string' ? tool.title : 'Tool permission',
+        kind: typeof tool.kind === 'string' ? tool.kind : 'other',
+        allowed: decision.allowed,
+        reason: decision.reason,
+      });
+    } else if (method === 'session/update') {
+      const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+      if (runtime.suppressSession === sessionId) return;
+      const update = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
+      const event = acpNormalizeUpdate(sessionId, runtime.repoPath, update);
+      if (event) runtime.events.push(event);
+    } else if (id !== undefined) {
+      acpWrite(runtime.child, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not supported by Lantern ACP client.' } });
+    }
+    return;
+  }
+  const id = typeof message.id === 'number' ? message.id : null;
+  if (id === null) return;
+  const pending = runtime.pending.get(id);
+  if (pending) {
+    runtime.pending.delete(id);
+    clearTimeout(pending.timer);
+    pending.resolve(message);
+    return;
+  }
+  const promptSession = runtime.prompts.get(id);
+  if (promptSession) {
+    runtime.prompts.delete(id);
+    const result = (message.result && typeof message.result === 'object' ? message.result : {}) as Record<string, unknown>;
+    const error = (message.error && typeof message.error === 'object' ? message.error : null) as { message?: string } | null;
+    runtime.events.push({
+      repoPath: runtime.repoPath,
+      sessionId: promptSession,
+      type: 'turn_finished',
+      stopReason: typeof result.stopReason === 'string' ? result.stopReason : null,
+      error: error?.message ?? null,
+    });
+  }
+}
+
+function acpAcquireRuntime(repoPath: string, bin: string): Promise<DevAcpRuntime> {
+  const existing = devAcpRuntime.get(repoPath);
+  if (existing && existing.alive) return Promise.resolve(existing);
+  if (existing) {
+    existing.child.kill('SIGTERM');
+    devAcpRuntime.delete(repoPath);
+  }
+  return new Promise<DevAcpRuntime>((resolve, reject) => {
+    const child = spawn(bin, ['acp'], { cwd: repoPath, env: acpEnv(bin), stdio: ['pipe', 'pipe', 'pipe'] });
+    const runtime: DevAcpRuntime = {
+      repoPath,
+      child,
+      nextId: 1,
+      pending: new Map(),
+      prompts: new Map(),
+      suppressSession: null,
+      events: [],
+      stderrTail: '',
+      alive: true,
+      buffer: '',
+    };
+    devAcpRuntime.set(repoPath, runtime);
+    let stdoutBuffer = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBuffer += chunk.toString('utf8');
+      let index = stdoutBuffer.indexOf('\n');
+      while (index !== -1) {
+        acpHandleMessage(runtime, stdoutBuffer.slice(0, index));
+        stdoutBuffer = stdoutBuffer.slice(index + 1);
+        index = stdoutBuffer.indexOf('\n');
+      }
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      runtime.stderrTail = (runtime.stderrTail + chunk.toString('utf8')).slice(-4000);
+    });
+    child.on('error', (error) => {
+      runtime.alive = false;
+      for (const pending of runtime.pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error(`OpenCode ACP error: ${error.message}`));
+      }
+      runtime.pending.clear();
+      reject(new Error(`Could not start OpenCode ACP: ${error.message}`));
+    });
+    child.on('close', () => {
+      runtime.alive = false;
+      const tail = runtime.stderrTail.trim() ? ' · ' + runtime.stderrTail.trim().slice(0, 500) : '';
+      for (const pending of runtime.pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error('OpenCode ACP closed the connection.' + tail));
+      }
+      runtime.pending.clear();
+      for (const sessionId of runtime.prompts.values()) {
+        runtime.events.push({ repoPath: runtime.repoPath, sessionId, type: 'turn_finished', stopReason: null, error: 'OpenCode ACP closed the connection.' + tail });
+      }
+      runtime.prompts.clear();
+    });
+    acpRequest(runtime, 'initialize', acpInitializeParams(), 15_000)
+      .then(() => resolve(runtime))
+      .catch((error) => {
+        runtime.alive = false;
+        child.kill('SIGTERM');
+        reject(error instanceof Error ? error : new Error(String(error)));
+      });
+  });
+}
+
+function acpRequest(runtime: DevAcpRuntime, method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    if (!runtime.alive) {
+      reject(new Error('OpenCode ACP is not running.'));
+      return;
+    }
+    const id = runtime.nextId++;
+    const timer = setTimeout(() => {
+      runtime.pending.delete(id);
+      reject(new Error(`OpenCode ACP timed out waiting for ${method}.`));
+    }, timeoutMs);
+    runtime.pending.set(id, {
+      resolve: (value) => resolve(acpParseResult(value)),
+      reject: (error) => reject(error),
+      timer,
+    });
+    try {
+      acpWrite(runtime.child, { jsonrpc: '2.0', id, method, params });
+    } catch (error) {
+      clearTimeout(timer);
+      runtime.pending.delete(id);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
+async function acpApplyModeAndModel(runtime: DevAcpRuntime, sessionId: string, initial: DevAgentConfigOption[], model: string | null): Promise<DevAgentConfigOption[]> {
+  let config = initial;
+  if (model && model.trim() && acpConfigValue(config, 'model') !== model) {
+    try {
+      const result = await acpRequest(runtime, 'session/set_config_option', { sessionId, configId: 'model', value: model }, 20_000);
+      const next = acpConfigOptions(result);
+      if (next.length > 0) config = next;
+    } catch {
+      // Keep the session's current model; the UI reports the fallback.
+    }
+  }
+  if (acpModeSupportsPlan(config) && acpConfigValue(config, 'mode') !== 'plan') {
+    try {
+      await acpRequest(runtime, 'session/set_mode', { sessionId, modeId: 'plan' }, 20_000);
+      config = config.map((option) => (option.id === 'mode' ? { ...option, currentValue: 'plan' } : option));
+    } catch {
+      // Permission policy still rejects write/execute requests; mode stays as advertised.
+    }
+  }
+  return config;
+}
+
+async function agentProbeDev(): Promise<Record<string, unknown>> {
+  const bin = resolveOpencodeBinDev();
+  if (!bin) {
+    return {
+      id: 'opencode', name: 'OpenCode', available: false, acp: false, binary: null, version: null,
+      error: 'OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.',
+    };
+  }
+  let version: string | null = null;
+  try {
+    const result = await execCommand(bin, ['--version'], { env: acpEnv(bin), timeout: 5000 });
+    version = result.stdout.trim().split('\n')[0] || result.stderr.trim().split('\n')[0] || null;
+  } catch {
+    version = null;
+  }
+  let acp = true;
+  let error: string | null = null;
+  try {
+    await execCommand(bin, ['acp', '--help'], { env: acpEnv(bin), timeout: 5000 });
+  } catch (err) {
+    acp = false;
+    error = err instanceof Error ? err.message : 'This OpenCode build does not expose `opencode acp`.';
+  }
+  return { id: 'opencode', name: 'OpenCode', available: true, acp, binary: bin, version, error };
+}
+
+async function agentRuntimeForDev(rawRepo: string): Promise<{ runtime: DevAcpRuntime; repoPath: string }> {
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const bin = resolveOpencodeBinDev();
+  if (!bin) throw new Error('OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.');
+  const runtime = await acpAcquireRuntime(repoPath, bin);
+  return { runtime, repoPath };
+}
+
+async function agentNewSessionDev(rawRepo: string, rawModel: string | null): Promise<Record<string, unknown>> {
+  const { runtime, repoPath } = await agentRuntimeForDev(rawRepo);
+  const result = await acpRequest(runtime, 'session/new', { cwd: repoPath, mcpServers: [] }, 45_000);
+  const record = result as { sessionId?: unknown; configOptions?: unknown };
+  if (typeof record.sessionId !== 'string') throw new Error('OpenCode ACP did not return a session id.');
+  const sessionId = record.sessionId;
+  const config = await acpApplyModeAndModel(runtime, sessionId, acpConfigOptions(result), rawModel || null);
+  return { provider: 'opencode', sessionId, cwd: repoPath, configOptions: config };
+}
+
+async function agentLoadSessionDev(rawRepo: string, rawSessionId: string, rawModel: string | null): Promise<Record<string, unknown>> {
+  const sessionId = String(rawSessionId ?? '').trim();
+  if (!sessionId) throw new Error('A session id is required.');
+  const { runtime, repoPath } = await agentRuntimeForDev(rawRepo);
+  runtime.suppressSession = sessionId;
+  let result: unknown;
+  try {
+    result = await acpRequest(runtime, 'session/load', { cwd: repoPath, sessionId, mcpServers: [] }, 45_000);
+  } finally {
+    runtime.suppressSession = null;
+  }
+  const record = result as { sessionId?: unknown } | null;
+  const loadedId = record && typeof record.sessionId === 'string' ? record.sessionId : sessionId;
+  const config = await acpApplyModeAndModel(runtime, loadedId, acpConfigOptions(result), rawModel || null);
+  return { provider: 'opencode', sessionId: loadedId, cwd: repoPath, configOptions: config };
+}
+
+async function agentSetConfigDev(rawRepo: string, rawSessionId: string, configId: string, value: string): Promise<DevAgentConfigOption[]> {
+  if (!configId.trim()) throw new Error('A config id is required.');
+  const { runtime } = await agentRuntimeForDev(rawRepo);
+  if (configId === 'mode') {
+    await acpRequest(runtime, 'session/set_mode', { sessionId: rawSessionId, modeId: value }, 20_000);
+    return [];
+  }
+  const result = await acpRequest(runtime, 'session/set_config_option', { sessionId: rawSessionId, configId, value }, 20_000);
+  return acpConfigOptions(result);
+}
+
+async function agentPromptDev(rawRepo: string, sessionId: string, text: string): Promise<null> {
+  if (!text.trim()) throw new Error('Ask OpenCode something first.');
+  const { runtime, repoPath } = await agentRuntimeForDev(rawRepo);
+  const id = runtime.nextId++;
+  runtime.prompts.set(id, sessionId);
+  runtime.events.push({ repoPath, sessionId, type: 'turn_started' });
+  acpWrite(runtime.child, {
+    jsonrpc: '2.0', id, method: 'session/prompt',
+    params: { sessionId, prompt: [{ type: 'text', text }] },
+  });
+  return null;
+}
+
+async function agentCancelDev(rawRepo: string, sessionId: string): Promise<null> {
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const runtime = devAcpRuntime.get(repoPath);
+  if (runtime && runtime.alive) acpWrite(runtime.child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
+  return null;
+}
+
+async function agentCloseDev(rawRepo: string | null): Promise<null> {
+  if (!rawRepo) {
+    for (const runtime of devAcpRuntime.values()) runtime.child.kill('SIGTERM');
+    devAcpRuntime.clear();
+    return null;
+  }
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim()))).catch(() => null);
+  if (!repoPath) return null;
+  const runtime = devAcpRuntime.get(repoPath);
+  if (runtime) {
+    runtime.child.kill('SIGTERM');
+    devAcpRuntime.delete(repoPath);
+  }
+  return null;
+}
+
+async function agentPollDev(rawRepo: string): Promise<Array<Record<string, unknown>>> {
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim()))).catch(() => null);
+  if (!repoPath) return [];
+  const runtime = devAcpRuntime.get(repoPath);
+  if (!runtime) return [];
+  return runtime.events.splice(0, runtime.events.length);
+}
+
+function agentStoreKey(repoPath: string): string {
+  return crypto.createHash('sha256').update(repoPath).digest('hex').slice(0, 16);
+}
+
+function agentStoreFile(repoPath: string): string {
+  return path.join(process.cwd(), '.lantern-dev-agent', agentStoreKey(repoPath) + '.json');
+}
+
+async function agentStoreGetDev(rawRepo: string): Promise<unknown | null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  try {
+    const text = await fs.readFile(agentStoreFile(root), 'utf8');
+    if (text.length > 6 * 1024 * 1024) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function agentStoreSetDev(rawRepo: string, thread: unknown): Promise<null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const file = agentStoreFile(root);
+  const payload = JSON.stringify(thread, null, 2) + '\n';
+  if (payload.length > 6 * 1024 * 1024) throw new Error('Agent thread is too large to store locally.');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, payload, 'utf8');
+  return null;
+}
+
+function acpAskHandle(one: DevAcpOneShot, raw: string): void {
+  const line = raw.trim();
+  if (!line) return;
+  let message: Record<string, unknown>;
+  try {
+    message = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  const method = typeof message.method === 'string' ? message.method : null;
+  const params = (message.params && typeof message.params === 'object' ? message.params : {}) as Record<string, unknown>;
+  if (method) {
+    const id = message.id;
+    if (method === 'session/request_permission') {
+      const decision = acpPermissionDecision(params);
+      if (!decision.allowed) one.denied += 1;
+      if (id !== undefined) acpWrite(one.child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
+    } else if (method === 'session/update') {
+      const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+      if (one.activeSession !== sessionId) return;
+      const update = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
+      const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+      if (kind === 'agent_message_chunk') {
+        const content = (update.content && typeof update.content === 'object' ? update.content : {}) as Record<string, unknown>;
+        if (typeof content.text === 'string') one.text += content.text;
+      } else if (kind === 'tool_call') {
+        one.toolCalls += 1;
+      }
+    } else if (id !== undefined) {
+      acpWrite(one.child, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not supported by Lantern ACP client.' } });
+    }
+    return;
+  }
+  const id = typeof message.id === 'number' ? message.id : null;
+  if (id === null) return;
+  const pending = one.pending.get(id);
+  if (pending) {
+    one.pending.delete(id);
+    pending.resolve(message);
+  }
+}
+
+async function agentAskDev(rawRepo: string, rawPrompt: string, rawModel: string | null): Promise<Record<string, unknown>> {
+  const prompt = String(rawPrompt ?? '');
+  if (!prompt.trim()) throw new Error('Ask a question first.');
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const bin = resolveOpencodeBinDev();
+  if (!bin) throw new Error('OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.');
+  const timeoutSeconds = Math.min(600, Math.max(1, Number(process.env.LANTERN_AGENT_TIMEOUT_SECS ?? 120)));
+  const started = Date.now();
+  const child = spawn(bin, ['acp'], { cwd: root, env: acpEnv(bin), stdio: ['pipe', 'pipe', 'pipe'] });
+  const one: DevAcpOneShot = {
+    child, pending: new Map(), nextId: 1, activeSession: null, text: '', toolCalls: 0, denied: 0,
+    events: [], stderrTail: '', buffer: '',
+  };
+  let stdoutBuffer = '';
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdoutBuffer += chunk.toString('utf8');
+    let index = stdoutBuffer.indexOf('\n');
+    while (index !== -1) {
+      acpAskHandle(one, stdoutBuffer.slice(0, index));
+      stdoutBuffer = stdoutBuffer.slice(index + 1);
+      index = stdoutBuffer.indexOf('\n');
+    }
+  });
+  child.stderr?.on('data', (chunk: Buffer) => { one.stderrTail = (one.stderrTail + chunk.toString('utf8')).slice(-4000); });
+  const deadline = started + timeoutSeconds * 1000;
+  const request = (method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> => new Promise((resolve, reject) => {
+    const remaining = Math.min(timeoutMs, deadline - Date.now());
+    if (remaining <= 0) {
+      reject(new Error('OpenCode ACP timed out.'));
+      return;
+    }
+    const id = one.nextId++;
+    const timer = setTimeout(() => {
+      one.pending.delete(id);
+      reject(new Error('OpenCode ACP timed out.'));
+    }, remaining);
+    one.pending.set(id, {
+      resolve: (value) => {
+        clearTimeout(timer);
+        try {
+          resolve(acpParseResult(value));
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
+      reject: (error) => { clearTimeout(timer); reject(error); },
+    });
+    acpWrite(child, { jsonrpc: '2.0', id, method, params });
+  });
+  try {
+    await request('initialize', acpInitializeParams(), 15_000);
+    const created = await request('session/new', { cwd: root, mcpServers: [] }, 30_000);
+    const createdRecord = created as { sessionId?: unknown; configOptions?: unknown };
+    if (typeof createdRecord.sessionId !== 'string') throw new Error('OpenCode ACP did not return a session id.');
+    const sessionId = createdRecord.sessionId;
+    one.activeSession = sessionId;
+    let config = Array.isArray(createdRecord.configOptions) ? (createdRecord.configOptions as DevAgentConfigOption[]) : [];
+    if (rawModel && acpConfigValue(config, 'model') !== rawModel) {
+      try {
+        const updated = await request('session/set_config_option', { sessionId, configId: 'model', value: rawModel }, 15_000);
+        const next = acpConfigOptions(updated);
+        if (next.length > 0) config = next;
+      } catch {
+        // fall back to current model
+      }
+    }
+    if (acpModeSupportsPlan(config) && acpConfigValue(config, 'mode') !== 'plan') {
+      await request('session/set_mode', { sessionId, modeId: 'plan' }, 15_000);
+    }
+    const promptId = one.nextId++;
+    const promptPromise = new Promise<unknown>((resolve, reject) => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        reject(new Error('OpenCode ACP timed out.'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        one.pending.delete(promptId);
+        reject(new Error('OpenCode ACP timed out.'));
+      }, remaining);
+      one.pending.set(promptId, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      });
+    });
+    acpWrite(child, { jsonrpc: '2.0', id: promptId, method: 'session/prompt', params: { sessionId, prompt: [{ type: 'text', text: prompt }] } });
+    const response = await promptPromise;
+    acpParseResult(response);
+    const text = one.text.trim();
+    if (!text) throw new Error('OpenCode ACP returned no answer.');
+    return {
+      text,
+      provider: 'opencode',
+      model: acpConfigValue(config, 'model'),
+      durationMs: Date.now() - started,
+      toolCalls: one.toolCalls,
+      deniedPermissions: one.denied,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const tail = one.stderrTail.trim();
+    throw new Error(tail && message.includes('closed the connection') ? `${message} · ${tail.slice(0, 500)}` : message);
+  } finally {
+    child.kill('SIGTERM');
+  }
+}
+
 /* ---------- scoped guide (dev preview only; mirrors src-tauri/src/guide.rs) ---------- */
 
 const GUIDE_SCHEMA = JSON.stringify({
@@ -986,6 +1610,28 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return lspShutdownDev();
         case 'guide_ask':
           return guideAskDev(String(body.repoPath ?? ''), String(body.prompt ?? ''));
+        case 'agent_probe':
+          return agentProbeDev();
+        case 'agent_new_session':
+          return agentNewSessionDev(String(body.repoPath ?? ''), body.model == null ? null : String(body.model));
+        case 'agent_load_session':
+          return agentLoadSessionDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), body.model == null ? null : String(body.model));
+        case 'agent_set_config':
+          return agentSetConfigDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.configId ?? ''), String(body.value ?? ''));
+        case 'agent_prompt':
+          return agentPromptDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.text ?? ''));
+        case 'agent_cancel':
+          return agentCancelDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''));
+        case 'agent_close':
+          return agentCloseDev(body.repoPath == null ? null : String(body.repoPath));
+        case 'agent_ask':
+          return agentAskDev(String(body.repoPath ?? ''), String(body.prompt ?? ''), body.model == null ? null : String(body.model));
+        case 'agent_poll':
+          return agentPollDev(String(body.repoPath ?? ''));
+        case 'agent_store_get':
+          return agentStoreGetDev(String(body.repoPath ?? ''));
+        case 'agent_store_set':
+          return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null);
         case 'read_change_set':
           return readChangeSetDev(String(body.path ?? ''));
         case 'read_history':

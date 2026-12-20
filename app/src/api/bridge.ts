@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { AppState, RepoFile, RepoSnapshot } from '../types';
 
@@ -159,4 +160,82 @@ export async function readHistory(path: string): Promise<import('../types').Hist
 
 export async function readCommitDetail(path: string, hash: string): Promise<import('../types').CommitDetail> {
   return call('read_commit_detail', { path, hash });
+}
+
+/* ---------- V2.2c: OpenCode ACP agent ---------- */
+
+export async function agentProbe(): Promise<import('../types').AgentProviderInfo> {
+  return call<import('../types').AgentProviderInfo>('agent_probe');
+}
+
+export async function agentNewSession(repoPath: string, model?: string | null): Promise<import('../types').AgentSessionInfo> {
+  return call<import('../types').AgentSessionInfo>('agent_new_session', { repoPath, model: model ?? null });
+}
+
+export async function agentLoadSession(repoPath: string, sessionId: string, model?: string | null): Promise<import('../types').AgentSessionInfo> {
+  return call<import('../types').AgentSessionInfo>('agent_load_session', { repoPath, sessionId, model: model ?? null });
+}
+
+export async function agentSetConfig(repoPath: string, sessionId: string, configId: string, value: string): Promise<import('../types').AgentConfigOption[]> {
+  return call<import('../types').AgentConfigOption[]>('agent_set_config', { repoPath, sessionId, configId, value });
+}
+
+export async function agentPrompt(repoPath: string, sessionId: string, text: string): Promise<void> {
+  await call<void>('agent_prompt', { repoPath, sessionId, text });
+}
+
+export async function agentCancel(repoPath: string, sessionId: string): Promise<void> {
+  await call<void>('agent_cancel', { repoPath, sessionId });
+}
+
+export async function agentClose(repoPath?: string | null): Promise<void> {
+  await call<void>('agent_close', { repoPath: repoPath ?? null });
+}
+
+export async function agentAsk(repoPath: string, prompt: string, model?: string | null): Promise<import('../types').AgentAskResult> {
+  return call<import('../types').AgentAskResult>('agent_ask', { repoPath, prompt, model: model ?? null });
+}
+
+export async function agentStoreGet(repoPath: string): Promise<unknown | null> {
+  return call<unknown | null>('agent_store_get', { repoPath });
+}
+
+export async function agentStoreSet(repoPath: string, thread: unknown): Promise<void> {
+  await call<void>('agent_store_set', { repoPath, thread });
+}
+
+export async function agentPoll(repoPath: string): Promise<import('../model/agent').AgentEvent[]> {
+  return call<import('../model/agent').AgentEvent[]>('agent_poll', { repoPath });
+}
+
+export async function subscribeAgentEvents(
+  repoPath: string,
+  onEvent: (event: import('../model/agent').AgentEvent) => void,
+): Promise<() => void> {
+  if (isTauriRuntime()) {
+    const unlisten = await listen<import('../model/agent').AgentEvent>('agent://event', (event) => {
+      if (!repoPath || event.payload.repoPath === repoPath) onEvent(event.payload);
+    });
+    return unlisten;
+  }
+  let cancelled = false;
+  let timer: number | null = null;
+  const poll = async () => {
+    if (cancelled) return;
+    try {
+      const events = await call<import('../model/agent').AgentEvent[]>('agent_poll', { repoPath });
+      for (const event of events) {
+        if (cancelled) return;
+        onEvent(event);
+      }
+    } catch {
+      // A missing dev bridge or closed ACP process is reported through commands.
+    }
+    if (!cancelled) timer = window.setTimeout(() => { void poll(); }, 160);
+  };
+  void poll();
+  return () => {
+    cancelled = true;
+    if (timer !== null) window.clearTimeout(timer);
+  };
 }

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .lantern-dev-state.json
+.lantern-dev-agent/
 src-tauri/target/
 src-tauri/gen/
 *.log
