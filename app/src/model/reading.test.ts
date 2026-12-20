@@ -78,6 +78,8 @@ describe('system reading contract', () => {
     expect(prompt).toContain('JSON only');
     expect(prompt).toContain('"areas"');
     expect(prompt).toContain('"orientation"');
+    expect(prompt).toContain('"startHere"');
+    expect(prompt).toContain('3–5 sentences');
     expect(prompt).toContain('Never invent files');
   });
 
@@ -166,6 +168,50 @@ describe('system reading contract', () => {
     const failed = parseReadingResult(unanchored, context);
     expect(failed).toMatchObject({ ok: false, error: 'No area cited a real repository file.', droppedAreas: 1 });
     expect(failed.record).toBeNull();
+  });
+
+  it('validates startHere steps and optional goodToKnow, counting dropped steps', () => {
+    const raw = JSON.stringify({
+      title: 'Repo, at a glance',
+      summary: 'A small system.',
+      areas: [
+        {
+          id: 'api',
+          name: 'API',
+          role: 'Journey API',
+          summary: 'HTTP edge.',
+          description: 'A longer human paragraph. It owns routes. It does not render films. It hands state to the store.',
+          goodToKnow: 'It owns the public /api route surface.',
+          anchors: [{ path: 'apps/api/routes.py', span: 'L1-L60' }],
+          startHere: [
+            { title: 'Follow one request in', note: 'Watch a project being created.', target: 'file', path: 'apps/api/routes.py' },
+            { title: 'Read the chapter', note: 'Boundary and symbols.', target: 'chapter' },
+            { title: 'Trace a flow', target: 'flow', path: 'not/real.py' },
+            { title: 'Broken file step', target: 'file', path: 'invented.py' },
+            { title: 'Bad target', target: 'symbol', path: 'apps/api/routes.py' },
+            { title: '  ', target: 'chapter' },
+            'nope',
+          ],
+        },
+      ],
+    });
+    const result = parseReadingResult(raw, context);
+    expect(result.ok).toBe(true);
+    expect(result.droppedSteps).toBe(4);
+    const area = result.record!.reading.areas[0];
+    expect(area.goodToKnow).toBe('It owns the public /api route surface.');
+    expect(area.startHere).toEqual([
+      { title: 'Follow one request in', note: 'Watch a project being created.', target: 'file', path: 'apps/api/routes.py' },
+      { title: 'Read the chapter', note: 'Boundary and symbols.', target: 'chapter' },
+      { title: 'Trace a flow', target: 'flow' },
+    ]);
+    // Legacy stored readings without startHere/goodToKnow still load and normalize to no steps.
+    const legacy = parseReadingResult(JSON.stringify({
+      title: 'x', summary: 'y',
+      areas: [{ id: 'a', name: 'A', role: 'R', summary: 's', description: 'd', anchors: [{ path: 'README.md' }] }],
+    }), context);
+    expect(legacy.record!.reading.areas[0].startHere).toEqual([]);
+    expect(loadReadingRecord(legacy.record)).not.toBeNull();
   });
 
   it('loads only well-formed stored records and detects staleness', () => {

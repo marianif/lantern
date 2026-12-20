@@ -429,12 +429,21 @@ export interface ReadingAnchor {
   verified: boolean;
 }
 
+export interface ReadingStartStep {
+  title: string;
+  note?: string;
+  target: 'file' | 'chapter' | 'flow';
+  path?: string;
+}
+
 export interface ReadingArea {
   id: string;
   name: string;
   role: string;
   summary: string;
   description: string;
+  goodToKnow?: string;
+  startHere?: ReadingStartStep[];
   anchors: ReadingAnchor[];
   directories: string[];
   files: string[];

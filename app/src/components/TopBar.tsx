@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
-import type { RepoSnapshot, ResolvedTheme, WorkbenchView } from '../types';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { RecentRepo, RepoSnapshot, ResolvedTheme, WorkbenchView } from '../types';
 import type { FlowProposal } from '../model/flow';
-import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
+import { codeMapDotClass, codeMapStatusLabel, formatNumber, formatRelativeTime } from '../model/format';
 import { BrandMark, Icon } from './Icon';
 import { ThemeButton } from './common';
 import { LanguageIcons } from './LanguageIcons';
@@ -22,6 +22,11 @@ interface TopBarProps {
   onToggleTheme: () => void;
   languages?: string[];
   readingSlot?: ReactNode;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  recentRepos: RecentRepo[];
+  onSwitchRepo: (path: string) => void;
+  onOpenFolder: () => void;
   onOpenSyllabus?: () => void;
   onOpenChanges?: () => void;
   onOpenHistory?: () => void;
@@ -50,6 +55,11 @@ export function TopBar({
   onToggleTheme,
   languages = [],
   readingSlot = null,
+  sidebarOpen,
+  onToggleSidebar,
+  recentRepos,
+  onSwitchRepo,
+  onOpenFolder,
   onOpenSyllabus,
   onOpenChanges,
   onOpenHistory,
@@ -68,6 +78,26 @@ export function TopBar({
       ? snapshot.codeMap.message ?? 'Code map unavailable'
       : `${formatNumber(snapshot.codeMap.nodes)} nodes · ${formatNumber(snapshot.codeMap.edges)} edges${snapshot.codeMap.graphStamp ? ' · ' + snapshot.codeMap.graphStamp : ''}`;
 
+  const [repoOpen, setRepoOpen] = useState(false);
+  const repoWrapRef = useRef<HTMLDivElement | null>(null);
+  const recent = [...recentRepos].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, 5);
+
+  useEffect(() => {
+    if (!repoOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (repoWrapRef.current && !repoWrapRef.current.contains(event.target as Node)) setRepoOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRepoOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [repoOpen]);
+
   const flowStart = activeFlow?.steps[0];
   const stopIndex = activeFlow ? Math.max(0, Math.min(selectedStepIndex, activeFlow.steps.length - 1)) : 0;
   const stopStep = activeFlow?.steps[stopIndex];
@@ -79,18 +109,96 @@ export function TopBar({
         <span>Lantern</span>
       </div>
 
-      <div className="repo-pill" title={`${snapshot.repoPath}${languages.length ? ' · languages: ' + languages.join(', ') : ''}`}>
-        <Icon name="folder" size={13} />
-        <span className="repo-name">{snapshot.repoName}</span>
-        <LanguageIcons languages={languages} />
-        {snapshot.branch && (
-          <>
-            <span className="repo-sep">/</span>
-            <span className="repo-branch">
-              <Icon name="changes" size={11} />
-              {snapshot.branch}
-            </span>
-          </>
+      <button
+        type="button"
+        className={`icon-btn sidebar-toggle ${sidebarOpen ? 'active' : ''}`}
+        onClick={onToggleSidebar}
+        aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+        aria-pressed={sidebarOpen}
+        title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+      >
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M8 4v12" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      </button>
+
+      <div className="repo-wrap" ref={repoWrapRef}>
+        <button
+          type="button"
+          className="repo-pill"
+          onClick={() => setRepoOpen((value) => !value)}
+          aria-haspopup="menu"
+          aria-expanded={repoOpen}
+          aria-controls="repo-switcher"
+          title={`${snapshot.repoPath}${languages.length ? ' · languages: ' + languages.join(', ') : ''} · switch repository`}
+        >
+          <Icon name="folder" size={13} />
+          <span className="repo-name">{snapshot.repoName}</span>
+          <LanguageIcons languages={languages} />
+          {snapshot.branch && (
+            <>
+              <span className="repo-sep">/</span>
+              <span className="repo-branch">
+                <Icon name="changes" size={11} />
+                {snapshot.branch}
+              </span>
+            </>
+          )}
+          <span className="repo-caret" aria-hidden="true">
+            <Icon name="chevronDown" size={12} />
+          </span>
+        </button>
+        {repoOpen && (
+          <div className="repo-switcher" id="repo-switcher" role="menu" aria-label="Switch repository">
+            <div className="rs-head">
+              <span className="rs-title">Switch repository</span>
+              <span className="rs-meta">recent on this Mac</span>
+            </div>
+            {recent.length === 0 && <p className="rs-empty">No recent repositories yet.</p>}
+            {recent.map((repo) => {
+              const current = repo.path === snapshot.repoPath;
+              return (
+                <button
+                  key={repo.path}
+                  type="button"
+                  role="menuitem"
+                  className={`rs-item ${current ? 'current' : ''}`}
+                  onClick={() => {
+                    setRepoOpen(false);
+                    if (!current) onSwitchRepo(repo.path);
+                  }}
+                >
+                  <span className="rs-main">
+                    <b>{repo.name}</b>
+                    <small>{repo.path}</small>
+                  </span>
+                  {current ? (
+                    <span className="rs-check" aria-label="Current repository">
+                      <Icon name="check" size={13} />
+                    </span>
+                  ) : (
+                    <span className="rs-meta">{formatRelativeTime(repo.lastOpenedAt)}</span>
+                  )}
+                </button>
+              );
+            })}
+            <div className="rs-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              className="rs-open"
+              onClick={() => {
+                setRepoOpen(false);
+                onOpenFolder();
+              }}
+            >
+              <Icon name="folder" size={14} /> Open folder…
+            </button>
+            <p className="rs-note">
+              Native folder picker on desktop; path dialog in browser preview. Choosing a repository reloads snapshot, reading and coverage.
+            </p>
+          </div>
         )}
       </div>
 

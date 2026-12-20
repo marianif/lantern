@@ -1,8 +1,6 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot } from '../types';
-import type { CoverageOverview } from '../model/coverage';
 import type { SystemArea, SystemAreasModel } from '../model/areas';
-import { statusLabel } from '../model/coverage';
 import { baseName, formatBytes, formatNumber, languageLabel } from '../model/format';
 import { anchorLabel, type GuideAskState } from '../model/guide';
 import { findFileInTerritory, type TerritoryModel } from '../model/territory';
@@ -34,6 +32,7 @@ export interface AskBoxProps {
   guideReady?: boolean;
   askState?: GuideAskState;
   onSubmit?: (question: string) => void;
+  focusSignal?: number;
 }
 
 export function AskBox({
@@ -44,14 +43,20 @@ export function AskBox({
   guideReady = false,
   askState = null,
   onSubmit,
+  focusSignal = 0,
 }: AskBoxProps) {
   const [value, setValue] = useState('');
   const [lastQuestion, setLastQuestion] = useState('');
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (askState?.status === 'answer') setValue('');
     if (askState?.question) setLastQuestion(askState.question);
   }, [askState]);
+
+  useEffect(() => {
+    if (focusSignal && inputRef.current && !inputRef.current.disabled) inputRef.current.focus();
+  }, [focusSignal]);
 
   const loading = askState?.status === 'loading';
 
@@ -62,7 +67,7 @@ export function AskBox({
           {label}
         </label>
         <div className="input-wrap disabled" aria-disabled="true">
-          <input id="inspector-ask" type="text" placeholder="Ask stays scoped to this object…" disabled />
+          <input ref={inputRef} id="inspector-ask" type="text" placeholder="Ask stays scoped to this object…" disabled />
           <span className="ask-send" aria-hidden="true">
             <Icon name="arrowRight" size={13} />
           </span>
@@ -151,6 +156,7 @@ export function AskBox({
       <form className="ask-form" onSubmit={submit}>
         <div className="input-wrap">
           <input
+            ref={inputRef}
             id="inspector-ask"
             type="text"
             value={value}
@@ -182,26 +188,22 @@ export function AskBox({
 export function AreaInspector({
   area,
   model,
-  coverage,
-  onOpenChapter,
   onOpenSettings,
   askSlot,
+  focusAskSignal = 0,
 }: {
   area: SystemArea | null;
   model: SystemAreasModel | null;
-  coverage: CoverageOverview | null;
-  onOpenChapter?: (chapterId: string) => void;
   onOpenSettings: () => void;
   askSlot?: ReactNode;
+  focusAskSignal?: number;
 }) {
   if (!model) {
     return placeholderInspector('No readable areas in this code map. Refresh the code map or open Files to read the repository.');
   }
   if (!area) {
-    return placeholderInspector('Select an area on the system map to inspect its reading.');
+    return placeholderInspector('Select an area on the System map to open its Area guide on the left.');
   }
-  const chapterProgress = coverage?.chapters.find((item) => item.chapter.areaId === area.id) ?? null;
-  const status = coverage?.byAreaId[area.id] ?? null;
   const agent = area.source === 'agent';
 
   return (
@@ -217,56 +219,18 @@ export function AreaInspector({
       <div className="insp-path">
         {area.role} · {formatNumber(area.stats.files)} files · {formatNumber(area.stats.nodes)} nodes
       </div>
-
-      <div className="claim">
-        <p>{area.description}</p>
-        <small>
-          {agent
-            ? 'Agent reading anchored to real files. Counts and staleness come from the Trail snapshot.'
-            : 'Derived path group from the local Trail code map — not narrated. Generate a system reading to replace derived areas with agent areas.'}
-        </small>
-      </div>
-
-      <div className="facts-grid">
-        <div className="fact">
-          <span>Files</span>
-          <b>{formatNumber(area.stats.files)}</b>
-        </div>
-        <div className="fact">
-          <span>Symbols</span>
-          <b>{formatNumber(area.stats.symbols)}</b>
-        </div>
-        <div className="fact">
-          <span>Nodes</span>
-          <b>{formatNumber(area.stats.nodes)}</b>
-        </div>
-        <div className="fact">
-          <span>Path groups</span>
-          <b>{area.stats.parts}</b>
-        </div>
-      </div>
-
-      {status && (
-        <section className="insp-section">
-          <div className="insp-section-head">
-            <h3>Coverage</h3>
-            <span className={`status-tag status-${status}`}>{statusLabel(status)}</span>
-          </div>
-          {chapterProgress && onOpenChapter ? (
-            <button type="button" className="btn secondary block" onClick={() => onOpenChapter(chapterProgress.chapter.id)}>
-              <Icon name="book" size={14} /> Open syllabus chapter {String(chapterProgress.chapter.order).padStart(2, '0')}
-            </button>
-          ) : (
-            <p className="minor-empty">No syllabus chapter is keyed to this area yet.</p>
-          )}
-        </section>
-      )}
+      <p className="insp-prov-note">
+        {agent
+          ? 'Agent reading anchored to real files. Counts come from the Trail snapshot. The Area guide on the left holds the full brief, starting points and reading progress.'
+          : 'Derived path group from the local Trail code map. The Area guide on the left holds the code-map facts for this area.'}
+      </p>
 
       {askSlot ?? (
         <AskBox
           label={`Ask about ${area.name}`}
           hint="OpenCode ACP is off · no supported local agent is connected."
           onOpenSettings={onOpenSettings}
+          focusSignal={focusAskSignal}
         />
       )}
     </aside>

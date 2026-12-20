@@ -17,7 +17,11 @@ const LANGUAGE_LABELS: Record<string, string> = {
   plaintext: 'Plain text',
 };
 
-function LanguageGlyph({ language }: { language: string }) {
+export function languageDisplayName(language: string): string {
+  return LANGUAGE_LABELS[language] ?? language;
+}
+
+export function LanguageGlyph({ language }: { language: string }) {
   if (language === 'python') {
     return (
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">

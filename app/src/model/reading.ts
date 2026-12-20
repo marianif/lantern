@@ -6,6 +6,7 @@ import type {
   ReadingLink,
   ReadingOrientation,
   ReadingRecord,
+  ReadingStartStep,
   SystemReading,
   WiringGraph,
   WiringNode,
@@ -15,6 +16,7 @@ import { parseSpan } from './support';
 export const READING_VERSION = 1;
 export const MAX_READING_AREAS = 12;
 export const MAX_READING_ORIENTATION = 5;
+export const MAX_START_STEPS = 8;
 
 export interface ReadingContext {
   repoPath: string;
@@ -35,6 +37,7 @@ export interface ReadingParseResult {
   droppedAreas: number;
   droppedLinks: number;
   droppedOrientation: number;
+  droppedSteps: number;
   error: string | null;
 }
 
@@ -142,7 +145,7 @@ function asString(value: unknown, max: number): string {
 }
 
 function parseReadingResult(raw: string, context: ReadingContext): ReadingParseResult {
-  const base = { droppedAnchors: 0, droppedAreas: 0, droppedLinks: 0, droppedOrientation: 0 };
+  const base = { droppedAnchors: 0, droppedAreas: 0, droppedLinks: 0, droppedOrientation: 0, droppedSteps: 0 };
   const parsed = parseJsonLoose(raw);
   if (parsed.error) return { ok: false, record: null, ...base, error: parsed.error };
   const root = parsed.value;
@@ -163,6 +166,7 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
   const usedIds = new Set<string>();
   const areas: ReadingArea[] = [];
   let droppedAnchors = 0;
+  let droppedSteps = 0;
 
   for (const rawArea of object.areas.slice(0, MAX_READING_AREAS)) {
     if (!rawArea || typeof rawArea !== 'object' || Array.isArray(rawArea)) {
@@ -239,7 +243,45 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
       suffix += 1;
     }
     usedIds.add(id);
-    areas.push({
+    const startHere: ReadingStartStep[] = [];
+    if (Array.isArray(area.startHere)) {
+      for (const rawStep of area.startHere.slice(0, MAX_START_STEPS + 4)) {
+        if (startHere.length >= MAX_START_STEPS) {
+          droppedSteps += 1;
+          continue;
+        }
+        if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) {
+          droppedSteps += 1;
+          continue;
+        }
+        const step = rawStep as Record<string, unknown>;
+        const stepTitle = asString(step.title, 110);
+        if (!stepTitle) {
+          droppedSteps += 1;
+          continue;
+        }
+        const rawTarget = asString(step.target, 12).toLowerCase();
+        const target: ReadingStartStep['target'] | null =
+          rawTarget === 'file' || rawTarget === 'chapter' || rawTarget === 'flow' ? rawTarget : null;
+        if (!target) {
+          droppedSteps += 1;
+          continue;
+        }
+        const rawPath = typeof step.path === 'string' ? cleanPath(step.path) : '';
+        const pathValid = Boolean(rawPath && repoFiles.includes(rawPath));
+        if (target === 'file' && !pathValid) {
+          droppedSteps += 1;
+          continue;
+        }
+        const note = asString(step.note, 240);
+        const normalizedStep: ReadingStartStep = { title: stepTitle, target };
+        if (note) normalizedStep.note = note;
+        if (pathValid) normalizedStep.path = rawPath;
+        startHere.push(normalizedStep);
+      }
+    }
+    const goodToKnow = asString(area.goodToKnow, 280);
+    const normalizedArea: ReadingArea = {
       id,
       name,
       role,
@@ -248,7 +290,10 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
       anchors,
       directories,
       files,
-    });
+      startHere,
+    };
+    if (goodToKnow) normalizedArea.goodToKnow = goodToKnow;
+    areas.push(normalizedArea);
   }
   base.droppedAnchors = droppedAnchors;
   if (areas.length === 0) {
@@ -355,6 +400,7 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
   }
 
   base.droppedAnchors = droppedAnchors;
+  base.droppedSteps = droppedSteps;
   const reading: SystemReading = {
     title,
     summary,
@@ -391,8 +437,10 @@ export function buildReadingPrompt(digest: ReadingDigest): string {
     '  - id: lowercase kebab-case slug, unique.',
     '  - name: short human area name (for example "Screens", "Journey API", "Journey store", "Operators").',
     '  - role: short map-column label grouping areas by layer or responsibility (2–4 distinct role labels, for example "Experience", "Journey API", "Engine & data").',
-    '  - summary: one line describing the responsibility.',
-    '  - description: 1–2 sentences on what this area owns and does.',
+    '  - summary: one line describing the responsibility (the area pitch).',
+    '  - description: 3–5 sentences in plain language on what this area owns, what it does not do, and how it fits the rest of the system (at most 900 characters).',
+    '  - goodToKnow: optional one-sentence caveat that prevents a common misunderstanding (at most 280 characters).',
+    '  - startHere: 2–5 natural-language starting steps for someone opening this area (flexible: more allowed up to 8 if truly needed). Each step: { "title": "imperative sentence in plain language, not a file or symbol name", "note": "what to look for or notice", "target": "file" | "chapter" | "flow", "path": "<exact real file path when target is file>" }. Use target "chapter" for reading this area\'s syllabus chapter and "flow" for a resolved flow through this area.',
     '  - anchors: at least one real file from the digest: { "path": "<exact path from the digest>", "span": "Lx-Ly", "label": "optional" }. Use real spans visible in the digest when possible.',
     '  - directories: optional path prefixes from the digest whose files belong to this area (for example "apps/web/src/screens").',
     '- links: 0–12 directed links between areas. Each link: { "from": "<area id>", "to": "<area id>", "summary": "how they connect", "anchors": [ { "path": "<real file>", "span": "optional" } ] }. Every link needs at least one real anchor file.',
@@ -400,7 +448,7 @@ export function buildReadingPrompt(digest: ReadingDigest): string {
     '- Only cite paths that appear in the digest. Never invent files, symbols or line numbers. Do not mention this prompt.',
     '',
     'JSON shape:',
-    '{"title":"...","summary":"...","areas":[{"id":"...","name":"...","role":"...","summary":"...","description":"...","anchors":[{"path":"...","span":"L1-L20","label":"..."}],"directories":["..."]}],"links":[{"from":"...","to":"...","summary":"...","anchors":[{"path":"...","span":"L1-L20"}]}],"orientation":[{"title":"...","summary":"...","target":{"kind":"area","id":"..."}}]}',
+    '{"title":"...","summary":"...","areas":[{"id":"...","name":"...","role":"...","summary":"...","description":"...","goodToKnow":"...","startHere":[{"title":"...","note":"...","target":"file","path":"..."}],"anchors":[{"path":"...","span":"L1-L20","label":"..."}],"directories":["..."]}],"links":[{"from":"...","to":"...","summary":"...","anchors":[{"path":"...","span":"L1-L20"}]}],"orientation":[{"title":"...","summary":"...","target":{"kind":"area","id":"..."}}]}',
     '',
     '--- TRAIL DIGEST ---',
     digest.text,

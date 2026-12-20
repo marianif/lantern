@@ -95,13 +95,14 @@ import { Welcome } from './components/Welcome';
 import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
 import { Rail } from './components/Rail';
-import { FilesSidebar, FlowSidebar, SystemSidebar } from './components/Sidebar';
+import { FilesSidebar, FlowSidebar } from './components/Sidebar';
 import { Overview, type OverviewOrientationItem } from './components/Overview';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
 import { AreaInspector, AskBox, FileInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
 import { ReadingControl } from './components/ReadingControl';
+import { AreaGuideSidebar } from './components/AreaGuideSidebar';
 import { ChangeDiffView, ChangeEntryView, ChangeInspector, ChangesSidebar } from './components/ChangesViews';
 import {
   ChapterInspector,
@@ -152,6 +153,8 @@ interface StopLoadState {
 
 const EMPTY_FILES: FilesSession = { tabs: [], activePath: null, file: null, loading: false, error: null };
 const EMPTY_STOP: StopLoadState = { key: '', file: null, loading: false, error: null };
+const SIDEBAR_STORAGE_KEY = 'lantern-sidebar-open-v1';
+const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'changes', 'change-diff', 'syllabus', 'chapter', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario'];
 
 function stopCacheKey(repoPath: string, flowId: string, nodeId: string, filePath: string, span: string): string {
   return [repoPath, flowId, nodeId, filePath, span].join('|');
@@ -168,6 +171,14 @@ export default function App() {
   const [view, setView] = useState<WorkbenchView>('overview');
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [askFocusSignal, setAskFocusSignal] = useState(0);
   const [readingRecord, setReadingRecord] = useState<ReadingRecord | null>(null);
   const [readingDigestState, setReadingDigestState] = useState<ReadingDigest | null>(null);
   const [readingPhase, setReadingPhase] = useState<'idle' | 'loading' | 'generating'>('idle');
@@ -207,8 +218,8 @@ export default function App() {
   const [agentProvider, setAgentProvider] = useState<AgentProviderInfo | null>(null);
   const [agentProbing, setAgentProbing] = useState(false);
   const [agentModel, setAgentModel] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'inspector' | 'agent'>('inspector');
-  const [agentOpened, setAgentOpened] = useState(false);
+  const [rightTab, setRightTab] = useState<'inspector' | 'agent'>('agent');
+  const [agentOpened, setAgentOpened] = useState(true);
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
   const [lspState, setLspState] = useState<LspLoadState>(EMPTY_LSP_STATE);
   const [lspAction, setLspAction] = useState<LspActionState>(null);
@@ -368,6 +379,27 @@ export default function App() {
       return visible[0]?.id ?? null;
     });
   }, [areasModel, appState.showSupportFolders]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarOpen ? '1' : '0');
+    } catch {
+      // Local preference is best-effort; the sidebar still works without storage.
+    }
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (CONTEXTUAL_SIDEBAR_VIEWS.includes(view)) setSidebarOpen(true);
+  }, [view]);
+
+  useEffect(() => {
+    if (askFocusSignal === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      const element = document.getElementById('inspector-ask') as HTMLInputElement | null;
+      if (element && !element.disabled) element.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [askFocusSignal, rightTab]);
 
   const proposals = useMemo(
     () => (snapshot ? deriveFlowProposals(snapshot.graph, snapshot.codeMap.graphStamp ?? '') : []),
@@ -1567,8 +1599,6 @@ export default function App() {
         <AreaInspector
           area={selectedArea}
           model={areasModel}
-          coverage={coverageOverview}
-          onOpenChapter={openChapter}
           onOpenSettings={() => setSettingsOpen(true)}
           askSlot={askSlot}
         />
@@ -1801,6 +1831,15 @@ export default function App() {
             refreshing={refreshing}
             resolvedTheme={resolvedTheme}
             languages={snapshot.graph?.meta?.languages ?? territory?.languages ?? []}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={() => setSidebarOpen((open) => !open)}
+            recentRepos={appState.recentRepos}
+            onSwitchRepo={(path) => {
+              void openRepository(path);
+            }}
+            onOpenFolder={() => {
+              void handleOpenFolder();
+            }}
             readingSlot={
               <ReadingControl
                 record={activeReadingRecord}
@@ -1846,6 +1885,7 @@ export default function App() {
               onSettings={() => setSettingsOpen(true)}
             />
 
+            {sidebarOpen && (
             <aside className="sidebar">
               {view === 'files' ? (
                 <FilesSidebar
@@ -1904,14 +1944,23 @@ export default function App() {
                   onSelectStep={selectStopStep}
                 />
               ) : areasModel ? (
-                <SystemSidebar
+                <AreaGuideSidebar
+                  area={selectedArea}
                   model={areasModel}
+                  readingRecord={activeReadingRecord}
+                  coverage={coverageOverview}
+                  proposals={proposals}
                   repoName={snapshot.repoName}
-                  status={snapshot.codeMap.status}
-                  selectedAreaId={selectedAreaId}
-                  showSupport={appState.showSupportFolders}
-                  areaCoverage={coverageOverview.byAreaId}
+                  onOpenSystemPath={() => setSelectedAreaId(null)}
                   onSelectArea={selectArea}
+                  onOpenChapter={openChapter}
+                  onOpenFile={openFile}
+                  onOpenFlow={selectFlow}
+                  onAskArea={() => {
+                    setRightTab('inspector');
+                    setAskFocusSignal((value) => value + 1);
+                  }}
+                  onClose={() => setSidebarOpen(false)}
                 />
               ) : (
                 <div className="sidebar-inner">
@@ -1926,6 +1975,7 @@ export default function App() {
                 </div>
               )}
             </aside>
+            )}
 
             {view === 'overview' && (
               <>
@@ -2243,17 +2293,6 @@ export default function App() {
                 <button
                   type="button"
                   role="tab"
-                  id="right-tab-inspector"
-                  aria-selected={rightTab === 'inspector'}
-                  aria-controls="right-panel-inspector"
-                  className={`right-tab ${rightTab === 'inspector' ? 'active' : ''}`}
-                  onClick={() => setRightTab('inspector')}
-                >
-                  Inspector
-                </button>
-                <button
-                  type="button"
-                  role="tab"
                   id="right-tab-agent"
                   aria-selected={rightTab === 'agent'}
                   aria-controls="right-panel-agent"
@@ -2266,6 +2305,17 @@ export default function App() {
                 >
                   <span className={`agent-tab-dot ${agentReady ? 'ready' : 'off'}`} aria-hidden="true" />
                   Agent
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="right-tab-inspector"
+                  aria-selected={rightTab === 'inspector'}
+                  aria-controls="right-panel-inspector"
+                  className={`right-tab ${rightTab === 'inspector' ? 'active' : ''}`}
+                  onClick={() => setRightTab('inspector')}
+                >
+                  Inspector
                 </button>
               </div>
               <div
