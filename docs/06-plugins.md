@@ -19,7 +19,7 @@ Lantern's surfaces live in one plugin registry. Built-in plugins ship with the a
 
 ## Registry
 
-- **Built-ins** (`BUILTIN_PLUGINS` in `app/src/model/plugins.ts`): `system` (System map: overview, area, flow, stop, blast views), `files` (Files), `git` (changes, history views), `coverage` (Coverage, Syllabus, chapters, tour). Each carries name, icon, role, description, “What it adds” rows, owning view and rail group.
+- **Built-ins** (`BUILTIN_PLUGINS` in `app/src/model/plugins.ts`): `system` (System map: overview, area, flow, stop, blast views), `files` (Files), `git` (changes, history views), `coverage` (one built-in named **Coverage & syllabus** that owns the Coverage dashboard, Syllabus, chapters and tours as a single rail section). Each carries name, icon, role, description, “What it adds” rows, owning view and rail group.
 - **Bundled catalogue** (`BUNDLED_CATALOG`): plugins that ship with the app and can be installed before the online marketplace is connected. Current entry: **Spec visualizer 1.0.0** (Docs, repository read only). The marketplace is labelled **coming soon** in the interface (sidebar chip “Soon”, eyebrow chip “Marketplace · coming soon”) and Discover states plainly that the online marketplace isn’t connected yet.
 - **Local plugins**: installed from a folder containing `plugin.json`. A local plugin is either **declarative** (its `blocks` render natively) or **code-bearing** (its `entry` JavaScript file runs in the extension host process). No plugin code runs inside the WebView.
 
@@ -27,7 +27,7 @@ Lantern's surfaces live in one plugin registry. Built-in plugins ship with the a
 
 - `PluginsState = { builtins: Record<BuiltinPluginId, boolean>; installed: InstalledPlugin[] }` lives in `AppState.plugins` (local app state, per machine, not per repository). Tauri stores it as opaque `plugins` JSON in `state.json` (`#[serde(default)]`); the browser preview keeps it in localStorage. `normalizePluginsState` fills defaults and drops malformed or reserved records on load.
 - `InstalledPlugin`: `{ id, version, enabled, source: 'bundled' | 'local', installedAt, path?, manifest? }`. Bundled records resolve their definition from the catalogue; local records keep the validated manifest snapshot so they work after a restart.
-- Navigation history is part of `NavLocation`: `pluginTab` (`discover` | `installed` | `updates` | `local`), `pluginDetail` (entity id or null) and `activePluginId` (plugin surface). `navKey` keys `plugins|tab|detail` and `plugin|activePluginId`; Back labels name the destination (Marketplace, Installed, Updates, Local plugins, plugin/built-in name).
+- Navigation history is part of `NavLocation` and stored per rail section (`model/navHistory.ts`; spec 0044): `pluginTab` (`discover` | `installed` | `updates` | `local`), `pluginDetail` (entity id or null) and `activePluginId` (plugin surface). `navKey` keys `plugins|tab|detail` and `plugin|activePluginId`; Back labels name the destination inside Plugins & Marketplace (Marketplace, Installed, Updates, Local plugins, plugin/built-in name). Plugins & Marketplace and every plugin surface (`plugin:<id>`) are their own rail sections, so Back never crosses to or from another rail item.
 
 ## Extension host process
 
@@ -55,7 +55,7 @@ Code-bearing local plugins never run in the workbench WebView. Each surface invo
 
 ## Plugin surface (`view === 'plugin'`)
 
-- Opening an enabled installed plugin makes its rail icon active and shows `PluginSurfaceStage` in the stage and `PluginSurfaceSidebar` in the left sidebar. Breadcrumb: `Plugins › <name>`; Back works as everywhere else.
+- Opening an enabled installed plugin makes its rail icon active and shows `PluginSurfaceStage` in the stage and `PluginSurfaceSidebar` in the left sidebar. Breadcrumb root is the plugin name (it is its own rail section); there is no cross-section Back to Marketplace or Plugins & Marketplace.
 - **Spec visualizer** (bundled): reads `specs/*.md` and `docs/adr/*.md` from the current repository snapshot, excluding `README.md` and `TEMPLATE.md` (up to 8 specs, 6 ADRs, newest first), through the existing read-only `read_repo_file` bridge. For each document it extracts the first `# ` heading as title, a `Status:` line (maps verified, accepted, in progress/active, pending/draft/proposed, superseded, rejected; otherwise first words) and the first substantive paragraph as a plain-language summary (max 160 characters), dropping metadata lines and code fences. The surface renders stats (specs, ADRs), sections **In force** and **Decisions**, native rows with status chips and **Open file**, which opens the markdown in the Files view. Empty state: “No specs or ADRs found” (looks in `specs/` and `docs/adr/`); error state when files cannot be read.
 - **Declarative local plugins**: render the `blocks` document from their manifest (title, lede, stats if any, sections and rows) with the same native-blocks renderer; eyebrow shows “Local · unreviewed” and the sidebar note says “Native blocks · rendered by Lantern · local plugin, unreviewed”.
 - **Code-bearing local plugins** (`entry` in the manifest): render whatever the extension host returns through `lang.tern.readFile`, with the loading / error / Try again states described above; the sidebar adds “Runs in the extension host · entry `main.js` · read-only tracked files”.
@@ -136,7 +136,7 @@ module.exports = {
 
 ## Rail, Settings and palette
 
-- **Rail**: built-in icons render only while enabled (System map, Files, Git with working-tree badge on top; Coverage at the bottom); enabled installed plugins follow the top built-ins after a hairline using their icon; the puzzle button opens Plugins & Marketplace; Settings is always last.
+- **Rail**: built-in icons render only while enabled in the top group — System map, Files, Git (working-tree badge) and Coverage & syllabus (one icon for the Coverage dashboard + Syllabus + chapters + tours); enabled installed plugin surfaces follow after a hairline using their icon; the puzzle button opens Plugins & Marketplace (Discover root) at the bottom; Settings is always last. Each rail item is a section with its own history; the Plugins rail click resets to Discover.
 - **Settings › Plugins** (top of the right column, above Code map): third-party rows with source/version/disabled suffix, update chip and Enabled switch; sublabel “Built-in · can be disabled, not uninstalled”; the four built-ins with switches only; actions `Add local plugin…` and `Open Plugins & Marketplace` (closes Settings and opens the page). Empty third-party line: “No third-party plugins yet. Add a local plugin or open Plugins & Marketplace.” No browse, permissions or uninstall in Settings.
 - **Palette**: “Plugins & Marketplace” (`goto-plugins`).
 

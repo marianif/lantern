@@ -96,7 +96,7 @@ import {
   buildStopGuideScope,
   type GuideScope,
 } from './model/guide';
-import { navKey, pushNavLocation, type NavLocation } from './model/navHistory';
+import { navKey, navSection, pushSectionNav, seedSectionNav, topSectionNav, type NavLocation, type NavLocationFields, type NavSection, type NavStacks } from './model/navHistory';
 import {
   AGENT_DOCK_STORAGE_KEY,
   DEFAULT_AGENT_DOCK_PREFS,
@@ -145,7 +145,6 @@ import { AgentPanel } from './components/AgentPanel';
 import { AgentDock } from './components/AgentDock';
 import { ReadingControl } from './components/ReadingControl';
 import { ReadingFlowLayer, type ReadingFlowOutcome, type ReadingFlowProgress } from './components/ReadingFlowLayer';
-import { AreaGuideSidebar } from './components/AreaGuideSidebar';
 import { JourneySidebar } from './components/JourneySidebar';
 import { AreaDetailView } from './components/AreaDetailView';
 import { buildAreaCardModel, buildAreaJourney, buildSystemJourney, type JourneyStep } from './model/journey';
@@ -192,7 +191,32 @@ interface StopLoadState {
 const EMPTY_FILES: FilesSession = { tabs: [], activePath: null, file: null, loading: false, error: null };
 const EMPTY_STOP: StopLoadState = { key: '', file: null, loading: false, error: null };
 const SIDEBAR_STORAGE_KEY = 'lantern-sidebar-open-v1';
-const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'changes', 'change-diff', 'syllabus', 'chapter', 'tour', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario', 'plugins', 'plugin'];
+const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'coverage', 'syllabus', 'chapter', 'tour', 'changes', 'change-diff', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario', 'plugins', 'plugin'];
+
+const EMPTY_NAV_FIELDS: NavLocationFields = {
+  view: 'overview',
+  selectedAreaId: null,
+  selectedPartId: null,
+  activeFlowId: null,
+  userFlowStartId: null,
+  selectedStepIndex: 0,
+  flowLens: 'map',
+  activeChapterId: null,
+  tourStep: 0,
+  tourLens: 'point',
+  tourRef: 0,
+  tourDeep: false,
+  activeFilePath: null,
+  selectedChangePath: null,
+  selectedDecisionId: null,
+  selectedCommitHash: null,
+  selectedCommitFilePath: null,
+  blastAnchorId: null,
+  activeScenarioId: 'return_shape',
+  pluginTab: 'discover',
+  pluginDetail: null,
+  activePluginId: null,
+};
 
 type PluginDialogState = { kind: 'install'; id: string } | { kind: 'uninstall'; id: string } | { kind: 'add-local' };
 
@@ -298,10 +322,10 @@ export default function App() {
   const [agentModel, setAgentModel] = useState<string | null>(null);
   const [agentDockOpen, setAgentDockOpen] = useState<boolean>(() => readAgentDockPrefs().open);
   const [agentDockWidth, setAgentDockWidth] = useState<number>(() => readAgentDockPrefs().width);
-  const [agentFocusSignal, setAgentFocusSignal] = useState(0);
+  const [agentFocusSignal] = useState(0);
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
   const [zoomLevel, setZoomLevel] = useState<number>(() => readStoredZoomLevel());
-  const [navStack, setNavStack] = useState<NavLocation[]>([]);
+  const [navStacks, setNavStacks] = useState<NavStacks>({});
   const lastNavKeyRef = useRef<string | null>(null);
   const lastNavLocRef = useRef<NavLocation | null>(null);
   const restoringNavRef = useRef(false);
@@ -720,17 +744,45 @@ export default function App() {
   };
   const locationKey = navKey(navLocationFields);
   const navLocation: NavLocation = { ...navLocationFields, label: navLocationLabel(navLocationFields) };
+  const currentNavSection = navSection(navLocationFields);
+  const navTarget = topSectionNav(navStacks, currentNavSection);
   const repoPathForNav = snapshot?.repoPath ?? null;
 
-  // Reset history when the repository changes.
+  const navFieldsFor = (view: WorkbenchView, overrides: Partial<NavLocationFields> = {}): NavLocationFields => ({
+    ...EMPTY_NAV_FIELDS,
+    view,
+    ...overrides,
+  });
+  const navLocationFor = (fields: NavLocationFields): NavLocation => ({ ...fields, label: navLocationLabel(fields) });
+  /** Roots inside the destination section when a link jumps there from another rail item. */
+  const sectionRootTrail = (target: NavLocationFields): NavLocation[] => {
+    const section = navSection(target);
+    if (section === 'system') return target.view === 'overview' ? [] : [navLocationFor(navFieldsFor('overview'))];
+    if (section === 'files') return target.activeFilePath ? [navLocationFor(navFieldsFor('files'))] : [];
+    if (section === 'git') return target.view === 'changes' ? [] : [navLocationFor(navFieldsFor('changes'))];
+    if (section === 'coverage') {
+      if (target.view === 'coverage') return [];
+      const coverage = navLocationFor(navFieldsFor('coverage'));
+      const syllabus = navLocationFor(navFieldsFor('syllabus'));
+      if (target.view === 'syllabus') return [coverage];
+      if (target.view === 'chapter') return [coverage, syllabus];
+      return [coverage, syllabus, navLocationFor(navFieldsFor('chapter', { activeChapterId: target.activeChapterId }))];
+    }
+    if (section === 'plugins') {
+      return target.pluginDetail || target.pluginTab !== 'discover' ? [navLocationFor(navFieldsFor('plugins'))] : [];
+    }
+    return [];
+  };
+
+  // Reset every section history when the repository changes.
   useEffect(() => {
-    setNavStack([]);
+    setNavStacks({});
     lastNavKeyRef.current = null;
     lastNavLocRef.current = null;
     restoringNavRef.current = false;
   }, [repoPathForNav]);
 
-  // Record the previous location whenever the place (not its sub-state) changes.
+  // Record the previous location in its own rail section; links across sections seed destination roots instead.
   useEffect(() => {
     if (phase !== 'workbench' || !snapshot) {
       lastNavKeyRef.current = null;
@@ -749,7 +801,14 @@ export default function App() {
     }
     if (locationKey !== lastNavKeyRef.current) {
       const previous = lastNavLocRef.current;
-      if (previous) setNavStack((stack) => pushNavLocation(stack, previous, locationKey));
+      if (previous) {
+        if (navSection(previous) === currentNavSection) {
+          setNavStacks((stacks) => pushSectionNav(stacks, previous, navLocationFields));
+        } else {
+          const trail = sectionRootTrail(navLocationFields);
+          setNavStacks((stacks) => seedSectionNav(stacks, currentNavSection, trail));
+        }
+      }
       lastNavKeyRef.current = locationKey;
     }
     lastNavLocRef.current = navLocation;
@@ -1676,6 +1735,7 @@ export default function App() {
 
   const openPluginsPage = () => {
     closeOverlays();
+    setPluginTab('discover');
     setPluginDetail(null);
     setView('plugins');
   };
@@ -1974,12 +2034,37 @@ export default function App() {
   };
 
   const goBack = () => {
-    const target = navStack[navStack.length - 1];
+    const target = navTarget;
     if (!target) return;
-    setNavStack((stack) => stack.slice(0, -1));
+    setNavStacks((stacks) => ({
+      ...stacks,
+      [currentNavSection]: (stacks[currentNavSection] ?? []).slice(0, -1),
+    }));
     applyNavLocation(target);
   };
   goBackRef.current = goBack;
+
+  /** A rail click selects that section: same section returns to its root and clears its stack; other sections keep theirs. */
+  const railJump = (section: NavSection, target: NavLocationFields, go: () => void) => {
+    const targetKey = navKey(target);
+    setNavStacks((stacks) => {
+      if (currentNavSection === section) return { ...stacks, [section]: [] };
+      const stack = stacks[section] ?? [];
+      let end = stack.length;
+      while (end > 0 && navKey(stack[end - 1]) === targetKey) end -= 1;
+      return end === stack.length ? stacks : { ...stacks, [section]: stack.slice(0, end) };
+    });
+    if (targetKey === locationKey) {
+      go();
+      return;
+    }
+    restoringNavRef.current = true;
+    go();
+  };
+  const openRailPlugin = (id: string) => {
+    const section = ('plugin:' + id) as NavSection;
+    railJump(section, navFieldsFor('plugin', { activePluginId: id }), () => openPluginSurface(id));
+  };
 
   // Global shortcuts.
   useEffect(() => {
@@ -2326,31 +2411,31 @@ export default function App() {
               builtinsEnabled={appState.plugins.builtins}
               plugins={railPlugins}
               activePluginId={activePluginId}
-              onOverview={gotoOverview}
-              onFiles={() => setView('files')}
-              onChanges={openChanges}
-              onCoverage={openCoverage}
-              onPlugins={openPluginsPage}
-              onOpenPlugin={openPluginSurface}
+              onOverview={() => railJump('system', navFieldsFor('overview'), gotoOverview)}
+              onFiles={() => railJump('files', navFieldsFor('files', { activeFilePath: files.activePath }), () => setView('files'))}
+              onChanges={() => railJump('git', navFieldsFor('changes'), openChanges)}
+              onCoverage={() => railJump('coverage', navFieldsFor('coverage'), openCoverage)}
+              onPlugins={() => railJump('plugins', navFieldsFor('plugins', { pluginTab: 'discover' }), openPluginsPage)}
+              onOpenPlugin={openRailPlugin}
               onSettings={() => setSettingsOpen(true)}
             />
 
             {sidebarOpen && (
-            <aside className={(view === 'tour' ? 'sidebar tour-sidebar' : 'sidebar') + (navStack.length > 0 ? ' has-back' : '')}>
-              {navStack.length > 0 && (
+            <aside className={(view === 'tour' ? 'sidebar tour-sidebar' : 'sidebar') + (navTarget ? ' has-back' : '')}>
+              {navTarget && (
                 <div className="side-back-row">
                   <button
                     type="button"
                     className="side-back-btn"
                     onClick={goBack}
-                    title={navStack[navStack.length - 1].label ? `Back to ${navStack[navStack.length - 1].label}` : 'Back'}
-                    aria-label={navStack[navStack.length - 1].label ? `Back to ${navStack[navStack.length - 1].label}` : 'Back'}
+                    title={navTarget.label ? `Back to ${navTarget.label}` : 'Back'}
+                    aria-label={navTarget.label ? `Back to ${navTarget.label}` : 'Back'}
                   >
                     <Icon name="arrowLeft" size={13} />
                     <span>Back</span>
                   </button>
-                  {navStack[navStack.length - 1].label && (
-                    <span className="side-back-label">{navStack[navStack.length - 1].label}</span>
+                  {navTarget.label && (
+                    <span className="side-back-label">{navTarget.label}</span>
                   )}
                 </div>
               )}
@@ -2398,18 +2483,20 @@ export default function App() {
                   onOpenDecision={openDecision}
                   onClose={() => setSidebarOpen(false)}
                 />
-              ) : view === 'syllabus' || view === 'chapter' ? (
+              ) : view === 'coverage' || view === 'syllabus' || view === 'chapter' ? (
                 syllabusOverview ? (
                   <SyllabusSidebar
                     overview={syllabusOverview}
                     activeChapterId={view === 'chapter' ? selectedChapter?.chapter.id ?? null : null}
                     mode={programmeMode}
+                    view={view === 'coverage' ? 'coverage' : view === 'chapter' ? 'chapter' : 'syllabus'}
+                    onOpenCoverage={openCoverage}
                     onOpenIndex={openSyllabus}
                     onOpenChapter={openChapter}
                   />
                 ) : (
                   <div className="sidebar-inner">
-                    <div className="side-head"><span className="side-title">Syllabus</span></div>
+                    <div className="side-head"><span className="side-title">Coverage &amp; syllabus</span></div>
                     <div className="side-empty">No code map structure is loaded.</div>
                   </div>
                 )
@@ -2461,26 +2548,6 @@ export default function App() {
                   journey={compassJourney}
                   onOpenArea={openAreaCard}
                   onFollowStep={followJourneyStep}
-                  onClose={() => setSidebarOpen(false)}
-                />
-              ) : areasModel ? (
-                <AreaGuideSidebar
-                  area={selectedArea}
-                  model={areasModel}
-                  readingRecord={activeReadingRecord}
-                  overview={syllabusOverview}
-                  mode={programmeMode}
-                  repoName={snapshot.repoName}
-                  onOpenSystemPath={() => setSelectedAreaId(null)}
-                  onSelectArea={selectArea}
-                  onOpenChapter={openChapter}
-                  onStartTour={(chapterId) => openTour(chapterId)}
-                  onReadAgain={readFromProgramme}
-                  onReadAgent={readFromProgramme}
-                  onAskArea={() => {
-                    setAgentDockOpen(true);
-                    setAgentFocusSignal((value) => value + 1);
-                  }}
                   onClose={() => setSidebarOpen(false)}
                 />
               ) : (

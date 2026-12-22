@@ -46,7 +46,7 @@ export function Rail({
   const coverageActive = COVERAGE_VIEWS.includes(view);
   const pluginsPageActive = view === 'plugins';
   const systemActive = !filesActive && !gitActive && !coverageActive && !pluginsPageActive && view !== 'plugin';
-  const topBuiltins = builtinsEnabled.system || builtinsEnabled.files || builtinsEnabled.git;
+  const topBuiltins = builtinsEnabled.system || builtinsEnabled.files || builtinsEnabled.git || builtinsEnabled.coverage;
   return (
     <nav className="rail" aria-label="Primary">
       {builtinsEnabled.system && (
@@ -89,6 +89,19 @@ export function Rail({
           {changesCount > 0 && <span className="rail-badge">{changesCount > 99 ? '99+' : changesCount}</span>}
         </button>
       )}
+      {builtinsEnabled.coverage && (
+        <button
+          type="button"
+          className={`rail-btn ${coverageActive ? 'active' : ''}`}
+          data-rail="coverage"
+          onClick={onCoverage}
+          aria-label="Coverage & syllabus"
+          aria-current={coverageActive ? 'page' : undefined}
+          title="Coverage & syllabus"
+        >
+          <Icon name="coverage" size={18} />
+        </button>
+      )}
       {topBuiltins && plugins.length > 0 && <div className="rail-sep" role="separator" />}
       {plugins.map((plugin) => {
         const active = view === 'plugin' && activePluginId === plugin.id;
@@ -108,19 +121,6 @@ export function Rail({
         );
       })}
       <div className="rail-spacer" />
-      {builtinsEnabled.coverage && (
-        <button
-          type="button"
-          className={`rail-btn ${coverageActive ? 'active' : ''}`}
-          data-rail="coverage"
-          onClick={onCoverage}
-          aria-label="Coverage"
-          aria-current={coverageActive ? 'page' : undefined}
-          title="Coverage & syllabus"
-        >
-          <Icon name="coverage" size={18} />
-        </button>
-      )}
       <button
         type="button"
         className={`rail-btn ${pluginsPageActive ? 'active' : ''}`}

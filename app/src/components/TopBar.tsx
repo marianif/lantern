@@ -113,6 +113,146 @@ export function TopBar({
   const stopIndex = activeFlow ? Math.max(0, Math.min(selectedStepIndex, activeFlow.steps.length - 1)) : 0;
   const stopStep = activeFlow?.steps[stopIndex];
 
+  const sep = <span className="crumb-sep">›</span>;
+  const renderBreadcrumbs = () => {
+    if (view === 'files') {
+      return (
+        <>
+          <span className={activeFilePath ? 'crumb' : 'crumb current'}>Files</span>
+          {activeFilePath && (
+            <>
+              {sep}
+              <span className="crumb current" title={activeFilePath}>{activeFilePath}</span>
+            </>
+          )}
+        </>
+      );
+    }
+    if (view === 'plugin') {
+      return <span className="crumb current" title={pluginTitle ?? undefined}>{pluginTitle ?? 'Plugin'}</span>;
+    }
+    if (view === 'plugins') {
+      return pluginTitle ? (
+        <>
+          <button type="button" className="crumb link" onClick={onOpenPlugins}>Plugins &amp; Marketplace</button>
+          {sep}
+          <span className="crumb current" title={pluginTitle}>{pluginTitle}</span>
+        </>
+      ) : (
+        <span className="crumb current">Plugins &amp; Marketplace</span>
+      );
+    }
+    if (view === 'coverage' || view === 'syllabus' || view === 'chapter' || view === 'tour') {
+      return (
+        <>
+          <button type="button" className="crumb link" onClick={onCoverage}>Coverage &amp; syllabus</button>
+          {sep}
+          {view === 'coverage' && <span className="crumb current">Coverage</span>}
+          {view === 'syllabus' && <span className="crumb current">Syllabus</span>}
+          {view === 'chapter' && (
+            <>
+              <button type="button" className="crumb link" onClick={onOpenSyllabus}>Syllabus</button>
+              {sep}
+              <span className="crumb current">{chapterLabel ?? 'Chapter'}</span>
+            </>
+          )}
+          {view === 'tour' && (
+            <>
+              <button type="button" className="crumb link" onClick={onOpenSyllabus}>Syllabus</button>
+              {sep}
+              <button type="button" className="crumb link" onClick={onOpenChapter}>{chapterLabel ?? 'Chapter'}</button>
+              {sep}
+              <span className="crumb current">Tour</span>
+            </>
+          )}
+        </>
+      );
+    }
+    if (view === 'changes' || view === 'change-diff' || view === 'history' || view === 'history-commit' || view === 'history-decision') {
+      return (
+        <>
+          <button type="button" className="crumb link" onClick={onOpenChanges}>Git</button>
+          {sep}
+          {view === 'changes' && <span className="crumb current">Changes</span>}
+          {view === 'change-diff' && (
+            <>
+              <button type="button" className="crumb link" onClick={onOpenChanges}>Changes</button>
+              {sep}
+              <span className="crumb current" title={changePath ?? undefined}>{changePath ?? 'Diff proof'}</span>
+            </>
+          )}
+          {view === 'history' && <span className="crumb current">Commits</span>}
+          {view === 'history-commit' && (
+            <>
+              <span className="crumb">Commits</span>
+              {sep}
+              <span className="crumb current">{commitLabel ?? 'Commit'}</span>
+            </>
+          )}
+          {view === 'history-decision' && (
+            <>
+              <span className="crumb">Decisions</span>
+              {sep}
+              <span className="crumb current">{decisionLabel ?? 'Decision'}</span>
+            </>
+          )}
+        </>
+      );
+    }
+    return (
+      <>
+        <button type="button" className="crumb link" onClick={onOverview}>System map</button>
+        {sep}
+        <button type="button" className="crumb link" onClick={onOverview}>{snapshot.repoName}</button>
+        {view === 'flow' && (
+          <>
+            {sep}
+            <span className="crumb current">{flowStart ? `Flow · ${flowStart.name}` : 'Flow'}</span>
+          </>
+        )}
+        {view === 'stop' && (
+          <>
+            {activeFlow && (
+              <>
+                {sep}
+                <button type="button" className="crumb link" onClick={onOpenFlow} title={activeFlow.title}>
+                  Flow · {flowStart?.name}
+                </button>
+              </>
+            )}
+            {sep}
+            <span className="crumb current">
+              {stopStep ? `Stop ${stopStep.order} of ${activeFlow?.steps.length}` : 'Stop'}
+            </span>
+          </>
+        )}
+        {view === 'area' && (
+          <>
+            {sep}
+            <span className="crumb current" title={areaLabel ?? undefined}>{areaLabel ?? 'Area'}</span>
+          </>
+        )}
+        {view === 'blast-radius' && (
+          <>
+            {sep}
+            <span className="crumb current">Blast radius{blastAnchorName ? ' · ' + blastAnchorName : ''}</span>
+          </>
+        )}
+        {view === 'blast-scenario' && (
+          <>
+            {sep}
+            <button type="button" className="crumb link" onClick={onOpenBlastRadius}>
+              Blast radius{blastAnchorName ? ' · ' + blastAnchorName : ''}
+            </button>
+            {sep}
+            <span className="crumb current">{scenarioLabel ?? 'Scenario'}</span>
+          </>
+        )}
+        {view === 'overview' && <span className="crumb current">{snapshot.repoName}</span>}
+      </>
+    );
+  };
+
   return (
     <header className="topbar">
       <div className="brand">
@@ -218,188 +358,7 @@ export function TopBar({
       </div>
 
       <nav className="breadcrumb" aria-label="Breadcrumb">
-        <button type="button" className="crumb link" onClick={onOverview}>
-          System
-        </button>
-        <span className="crumb-sep">›</span>
-
-        {view === 'files' ? (
-          <>
-            <span className={activeFilePath ? 'crumb' : 'crumb current'}>Files</span>
-            {activeFilePath && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current" title={activeFilePath}>
-                  {activeFilePath}
-                </span>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <button type="button" className="crumb link" onClick={onOverview}>
-              {snapshot.repoName}
-            </button>
-
-            {view === 'flow' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{flowStart ? `Flow · ${flowStart.name}` : 'Flow'}</span>
-              </>
-            )}
-
-            {view === 'stop' && (
-              <>
-                {activeFlow && (
-                  <>
-                    <span className="crumb-sep">›</span>
-                    <button type="button" className="crumb link" onClick={onOpenFlow} title={activeFlow.title}>
-                      Flow · {flowStart?.name}
-                    </button>
-                  </>
-                )}
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">
-                  {stopStep ? `Stop ${stopStep.order} of ${activeFlow?.steps.length}` : 'Stop'}
-                </span>
-              </>
-            )}
-
-            {view === 'coverage' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">Coverage overlay</span>
-              </>
-            )}
-
-            {view === 'area' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current" title={areaLabel ?? undefined}>
-                  {areaLabel ?? 'Area'}
-                </span>
-              </>
-            )}
-
-            {view === 'syllabus' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">Syllabus</span>
-              </>
-            )}
-
-            {view === 'chapter' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenSyllabus}>
-                  Syllabus
-                </button>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{chapterLabel ?? 'Chapter'}</span>
-              </>
-            )}
-
-            {view === 'tour' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenSyllabus}>
-                  Syllabus
-                </button>
-                <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenChapter}>
-                  {chapterLabel ?? 'Chapter'}
-                </button>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">Tour</span>
-              </>
-            )}
-
-            {view === 'changes' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">Git · Changes</span>
-              </>
-            )}
-
-            {view === 'change-diff' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenChanges}>
-                  Git · Changes
-                </button>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current" title={changePath ?? undefined}>{changePath ?? 'Diff proof'}</span>
-              </>
-            )}
-
-            {view === 'history' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">Git · Commits</span>
-              </>
-            )}
-
-            {view === 'history-commit' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb">Git · Commits</span>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{commitLabel ?? 'Commit'}</span>
-              </>
-            )}
-
-            {view === 'history-decision' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb">Git · Decisions</span>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{decisionLabel ?? 'Decision'}</span>
-              </>
-            )}
-
-            {view === 'blast-radius' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">Blast radius{blastAnchorName ? ' · ' + blastAnchorName : ''}</span>
-              </>
-            )}
-
-            {view === 'blast-scenario' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenBlastRadius}>
-                  Blast radius{blastAnchorName ? ' · ' + blastAnchorName : ''}
-                </button>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current">{scenarioLabel ?? 'Scenario'}</span>
-              </>
-            )}
-
-            {view === 'plugins' && (
-              <>
-                <span className="crumb-sep">›</span>
-                {pluginTitle ? (
-                  <>
-                    <button type="button" className="crumb link" onClick={onOpenPlugins}>Plugins</button>
-                    <span className="crumb-sep">›</span>
-                    <span className="crumb current" title={pluginTitle}>{pluginTitle}</span>
-                  </>
-                ) : (
-                  <span className="crumb current">Plugins &amp; Marketplace</span>
-                )}
-              </>
-            )}
-
-            {view === 'plugin' && (
-              <>
-                <span className="crumb-sep">›</span>
-                <button type="button" className="crumb link" onClick={onOpenPlugins}>Plugins</button>
-                <span className="crumb-sep">›</span>
-                <span className="crumb current" title={pluginTitle ?? undefined}>{pluginTitle ?? 'Plugin'}</span>
-              </>
-            )}
-          </>
-        )}
+        {renderBreadcrumbs()}
       </nav>
 
       <div className="top-actions">

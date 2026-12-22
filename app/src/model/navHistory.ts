@@ -71,6 +71,62 @@ export function navKey(location: NavLocationFields | NavLocation): string {
   }
 }
 
+/** A rail entry owns its own navigation history. */
+export type NavSection = 'system' | 'files' | 'git' | 'coverage' | 'plugins' | `plugin:${string}`;
+
+export type NavStacks = Record<string, NavLocation[]>;
+
+export function navSection(location: Pick<NavLocationFields, 'view' | 'activePluginId'>): NavSection {
+  switch (location.view) {
+    case 'overview':
+    case 'area':
+    case 'flow':
+    case 'stop':
+    case 'blast-radius':
+    case 'blast-scenario':
+      return 'system';
+    case 'files':
+      return 'files';
+    case 'changes':
+    case 'change-diff':
+    case 'history':
+    case 'history-decision':
+    case 'history-commit':
+      return 'git';
+    case 'coverage':
+    case 'syllabus':
+    case 'chapter':
+    case 'tour':
+      return 'coverage';
+    case 'plugins':
+      return 'plugins';
+    case 'plugin':
+      return ('plugin:' + (location.activePluginId ?? '')) as NavSection;
+    default:
+      return 'system';
+  }
+}
+
+export function topSectionNav(stacks: NavStacks, section: NavSection): NavLocation | null {
+  const stack = stacks[section] ?? [];
+  return stack.length > 0 ? stack[stack.length - 1] : null;
+}
+
+/** Push the previous location into its own section only; moving between rail items never crosses history. */
+export function pushSectionNav(stacks: NavStacks, previous: NavLocation, next: NavLocationFields): NavStacks {
+  const section = navSection(previous);
+  if (navSection(next) !== section) return stacks;
+  const current = stacks[section] ?? [];
+  const nextStack = pushNavLocation(current, previous, navKey(next));
+  if (nextStack === current) return stacks;
+  return { ...stacks, [section]: nextStack };
+}
+
+/** Entering a section from another rail item starts from its section roots, never from the origin section. */
+export function seedSectionNav(stacks: NavStacks, section: NavSection, trail: NavLocation[]): NavStacks {
+  if (trail.length === 0 || (stacks[section] ?? []).length > 0) return stacks;
+  return { ...stacks, [section]: trail };
+}
 /** Push the previous location when the new one is a different place; keeps the stack bounded. */
 export function pushNavLocation(stack: NavLocation[], previous: NavLocation, nextKey: string): NavLocation[] {
   if (navKey(previous) === nextKey) return stack;

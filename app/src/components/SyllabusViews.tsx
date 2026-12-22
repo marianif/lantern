@@ -127,24 +127,49 @@ export function SyllabusSidebar({
   overview,
   activeChapterId,
   mode,
+  view,
+  onOpenCoverage,
   onOpenIndex,
   onOpenChapter,
 }: {
   overview: SyllabusOverview;
   activeChapterId: string | null;
   mode: ProgrammeMode;
+  view: 'coverage' | 'syllabus' | 'chapter';
+  onOpenCoverage: () => void;
   onOpenIndex: () => void;
   onOpenChapter: (chapterId: string) => void;
 }) {
   const sub = mode === 'fresh' ? 'Orientation + ' + Math.max(0, overview.total - 1) + ' areas' : mode === 'derived' ? 'derived · code-map facts' : 'stale reading · graph facts';
   const foot = overview.read + ' of ' + overview.total + ' read' + (overview.needsLook > 0 ? ' · ' + overview.needsLook + ' needs a look' : '');
+  const inSyllabus = view === 'syllabus' || view === 'chapter';
   return (
-    <div className="sidebar-inner" aria-label="Syllabus chapters">
+    <div className="sidebar-inner sy-section" aria-label="Coverage and syllabus">
       <div className="sy-side-head">
-        <span className="sy-side-title">Syllabus</span>
+        <span className="sy-side-title">Coverage &amp; syllabus</span>
         <span className="sy-side-count">{overview.total} chapters</span>
       </div>
       <div className="sy-side-sub">{sub}</div>
+      <div className="sy-side-nav" role="navigation" aria-label="Coverage and syllabus">
+        <button
+          type="button"
+          className={`sy-side-link ${view === 'coverage' ? 'active' : ''}`}
+          onClick={onOpenCoverage}
+          aria-current={view === 'coverage' ? 'page' : undefined}
+        >
+          <Icon name="coverage" size={14} />
+          <span>Coverage</span>
+        </button>
+        <button
+          type="button"
+          className={`sy-side-link ${inSyllabus ? 'active' : ''}`}
+          onClick={onOpenIndex}
+          aria-current={view === 'syllabus' ? 'page' : undefined}
+        >
+          <Icon name="book" size={14} />
+          <span>Syllabus</span>
+        </button>
+      </div>
       <div className="sy-side-scroll">
         {overview.chapters.map((item) => (
           <button
@@ -169,9 +194,6 @@ export function SyllabusSidebar({
       </div>
       <div className="sy-side-foot">
         <span>{foot}</span>
-        <button type="button" className="sy-link" onClick={onOpenIndex}>
-          Overview
-        </button>
       </div>
     </div>
   );
@@ -447,7 +469,7 @@ export function CoverageDashboard({
   const roles = (areasModel?.roles ?? []).filter((role) => visibleAreas.some((area) => area.role === role));
   const lede =
     mode === 'fresh'
-      ? 'What you have read, what needs another look, and where to go next. The System map stays as it is — each area carries its chapter’s state.'
+      ? 'What you have read, what needs another look, and where to go next. Each area card carries its chapter’s state — open it to read that chapter.'
       : mode === 'derived'
         ? 'The dashboard over the derived programme. No narration is shown; counts and states come from code-map facts and your local progress.'
         : 'The dashboard while the reading is stale. Counts and states come from the graph facts; Read again brings narration back.';
@@ -458,7 +480,7 @@ export function CoverageDashboard({
   const countsLine = overview.read === overview.total && overview.total > 0 ? 'Every chapter read — replay any tour.' : counts.join(' · ');
   const note =
     mode === 'fresh'
-      ? 'The System map is untouched. Each area shows the state of its chapter; select an area to open its guide.'
+      ? 'The System map is untouched. Each area card shows the state of its chapter; select one to open that chapter.'
       : mode === 'derived'
         ? 'Derived areas: summaries come from code-map facts. Read with the agent to get the narrated brief and the full tour.'
         : 'Stale reading: stale briefs are hidden. Read again to restore them; progress and needs-another-look states stay.';
@@ -511,6 +533,7 @@ export function CoverageDashboard({
                     mode={mode}
                     selected={selectedAreaId === area.id}
                     onSelectArea={onSelectArea}
+                    onOpenChapter={onOpenChapter}
                   />
                 ))}
               </div>
@@ -539,12 +562,14 @@ function CoverageAreaCard({
   mode,
   selected,
   onSelectArea,
+  onOpenChapter,
 }: {
   area: SystemArea;
   overview: SyllabusOverview;
   mode: ProgrammeMode;
   selected: boolean;
   onSelectArea: (areaId: string) => void;
+  onOpenChapter: (chapterId: string) => void;
 }) {
   const chapter = overview.chapters.find((item) => item.chapter.areaId === area.id) ?? null;
   const status = chapter?.status ?? 'not_started';
@@ -553,9 +578,9 @@ function CoverageAreaCard({
     <button
       type="button"
       className={`covd-card ${selected ? 'sel' : ''}`}
-      onClick={() => onSelectArea(area.id)}
+      onClick={() => (chapter ? onOpenChapter(chapter.chapter.id) : onSelectArea(area.id))}
       aria-pressed={selected}
-      title={area.name + ' · ' + area.role}
+      title={area.name + ' · ' + area.role + (chapter ? ' · open chapter ' + pad2(chapter.chapter.num) : '')}
     >
       <span className="covd-card-top">
         <span className="covd-ico"><Icon name={areaIcon(area.kind)} size={12} /></span>

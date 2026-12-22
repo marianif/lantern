@@ -142,7 +142,7 @@ export const BUILTIN_PLUGINS: BuiltinPlugin[] = [
       { icon: 'flow', title: 'Syllabus and tours', text: 'Chapters written for reading, with a guided tour through the code behind each one.' },
     ],
     view: 'coverage',
-    railGroup: 'bottom',
+    railGroup: 'top',
   },
 ];
 

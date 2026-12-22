@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_NAV_HISTORY, navKey, pushNavLocation, type NavLocation } from './navHistory';
+import { MAX_NAV_HISTORY, navKey, navSection, pushNavLocation, pushSectionNav, seedSectionNav, topSectionNav, type NavLocation, type NavStacks } from './navHistory';
 
 function make(partial: Partial<NavLocation> = {}): NavLocation {
   return {
@@ -69,5 +69,70 @@ describe('navigation history', () => {
     expect(stack).toHaveLength(MAX_NAV_HISTORY);
     expect(stack[0].label).toBe('Chapter 8');
     expect(stack[stack.length - 1].label).toBe('Chapter ' + (MAX_NAV_HISTORY + 7));
+  });
+});
+
+describe('section-scoped navigation', () => {
+  it('maps every view and plugin surface to its rail section', () => {
+    expect(navSection(make({ view: 'overview' }))).toBe('system');
+    expect(navSection(make({ view: 'area' }))).toBe('system');
+    expect(navSection(make({ view: 'flow' }))).toBe('system');
+    expect(navSection(make({ view: 'blast-scenario' }))).toBe('system');
+    expect(navSection(make({ view: 'files' }))).toBe('files');
+    expect(navSection(make({ view: 'changes' }))).toBe('git');
+    expect(navSection(make({ view: 'history-decision' }))).toBe('git');
+    expect(navSection(make({ view: 'coverage' }))).toBe('coverage');
+    expect(navSection(make({ view: 'syllabus' }))).toBe('coverage');
+    expect(navSection(make({ view: 'chapter', activeChapterId: 'chapter:1' }))).toBe('coverage');
+    expect(navSection(make({ view: 'tour', activeChapterId: 'chapter:1' }))).toBe('coverage');
+    expect(navSection(make({ view: 'plugins', pluginTab: 'installed' }))).toBe('plugins');
+    expect(navSection(make({ view: 'plugin', activePluginId: 'spec-visualizer' }))).toBe('plugin:spec-visualizer');
+    expect(navSection(make({ view: 'plugin', activePluginId: 'course-notes' }))).not.toBe(
+      navSection(make({ view: 'plugin', activePluginId: 'spec-visualizer' })),
+    );
+  });
+
+  it('pushes history only inside the same section and never across rail items', () => {
+    const overview = make({ view: 'overview', label: 'Overview' });
+    const area = make({ view: 'area', selectedAreaId: 'api', label: 'API app' });
+    const flow = make({ view: 'flow', activeFlowId: 'flow:1', label: 'Call path' });
+    let stacks: NavStacks = {};
+    stacks = pushSectionNav(stacks, overview, area);
+    expect(topSectionNav(stacks, 'system')?.label).toBe('Overview');
+    stacks = pushSectionNav(stacks, area, flow);
+    expect((stacks.system ?? []).map((item) => item.label)).toEqual(['Overview', 'API app']);
+
+    // Switching to Files or a plugin surface never writes into the other section.
+    const pluginView = make({ view: 'plugin', activePluginId: 'spec-visualizer', label: 'Spec visualizer' });
+    const unchanged = pushSectionNav(stacks, flow, pluginView);
+    expect(unchanged).toBe(stacks);
+    const filesRoot = make({ view: 'files', activeFilePath: null, label: 'Files' });
+    const filesView = make({ view: 'files', activeFilePath: 'src/App.tsx', label: 'App.tsx' });
+    stacks = pushSectionNav(stacks, filesRoot, filesView);
+    expect(stacks.files?.map((item) => item.label)).toEqual(['Files']);
+    expect(stacks.system?.map((item) => item.label)).toEqual(['Overview', 'API app']);
+  });
+
+  it('keeps one bounded stack per section and seeds destination roots only when empty', () => {
+    const overview = make({ view: 'overview', label: 'Overview' });
+    const area = make({ view: 'area', selectedAreaId: 'api', label: 'API app' });
+    const stacks = pushSectionNav({}, overview, area);
+    const trail = [make({ view: 'coverage', label: 'Coverage' }), make({ view: 'syllabus', label: 'Syllabus' })];
+    const seeded = seedSectionNav(stacks, 'coverage', trail);
+    expect(seeded.coverage?.map((item) => item.label)).toEqual(['Coverage', 'Syllabus']);
+    expect(seeded.system?.map((item) => item.label)).toEqual(['Overview']);
+    expect(seedSectionNav(seeded, 'coverage', [area])).toBe(seeded);
+    expect(seedSectionNav(stacks, 'coverage', [])).toBe(stacks);
+
+    let many: NavStacks = {};
+    let previous = make({ view: 'chapter', activeChapterId: 'chapter:0', label: 'Chapter 0' });
+    for (let index = 0; index < MAX_NAV_HISTORY + 4; index += 1) {
+      const next = make({ view: 'chapter', activeChapterId: 'chapter:' + (index + 1), label: 'Chapter ' + (index + 1) });
+      many = pushSectionNav(many, previous, next);
+      previous = next;
+    }
+    expect(many.coverage).toHaveLength(MAX_NAV_HISTORY);
+    expect(many.coverage?.[0].label).toBe('Chapter 4');
+    expect(many.coverage?.[many.coverage.length - 1].label).toBe('Chapter ' + (MAX_NAV_HISTORY + 3));
   });
 });
