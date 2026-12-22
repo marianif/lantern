@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReadingDigestManifest, ReadingRecord, RepoSnapshot, WiringEdge, WiringGraph, WiringNode } from '../types';
 import { buildSystemAreas, type AreaLink, type SystemArea, type SystemAreasModel } from './areas';
-import { buildSyllabus, deriveCoverage, type CoverageOverview } from './coverage';
+import { buildSyllabusProgram, deriveSyllabusOverview, type SyllabusOverview } from './syllabus';
 import { deriveFlowProposals, type FlowProposal } from './flow';
 import { deriveTerritory } from './territory';
 import { parseReadingResult } from './reading';
@@ -186,6 +186,13 @@ function readingRecord(): ReadingRecord {
       { title: 'See coverage', summary: 'What is fresh.', target: { kind: 'coverage' } },
       { title: 'Open the syllabus', summary: 'Chapters by area.', target: { kind: 'syllabus' } },
     ],
+    syllabus: [
+      { areaId: 'orientation', objective: 'See one request from screen to operator.', intro: 'Start from the web screen.', understand: ['how a story crosses the API'], steps: [{ title: 'Follow a request across the system', ess: 'The screen calls the API through the journey client.', point: { path: 'apps/web/App.tsx', span: 'L3-L20' }, also: [{ path: 'apps/api/routes.py', span: 'L5-L30' }] }] },
+      { areaId: 'web', objective: 'Read the web app surface.', intro: 'The screen shells the workbench.', understand: ['how the screen calls the API'], steps: [{ title: 'Start at the studio home', ess: 'The app shell loads the workbench.', point: { path: 'apps/web/App.tsx', span: 'L3-L20' }, also: [{ path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L4-L30' }] }, { title: 'Open the film desk', ess: 'FilmDesk shows the active film.', point: { path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L4-L30' }, also: [] }] },
+      { areaId: 'api', objective: 'Read the API edge.', intro: 'Routes and handlers for one story.', understand: ['which routes serve a story'], steps: [{ title: 'Two routes for one story', ess: 'Routes load and save the studio journey.', point: { path: 'apps/api/routes.py', span: 'L5-L30' }, also: [] }] },
+      { areaId: 'binder', objective: 'Read the validation core.', intro: 'Ratios and slots.', understand: ['how ratios are computed'], steps: [{ title: 'Start with the contract', ess: 'The validator reads the preset slots.', point: { path: 'packages/binder/core.py', span: 'L4-L30' }, also: [{ path: 'packages/operators/lut.py', span: 'L5-L25' }] }] },
+      { areaId: 'operators', objective: 'Meet the pixel operators.', intro: 'Deterministic pixel work.', understand: ['why operators are pure'], steps: [{ title: 'Trace the operator call', ess: 'Lut apply maps one frame deterministically.', point: { path: 'packages/operators/lut.py', span: 'L5-L25' }, also: [{ path: 'packages/operators/tint.py', span: 'L3-L18' }] }] },
+    ],
   };
   const parsed = parseReadingResult(JSON.stringify(raw), {
     repoPath: '/repo',
@@ -205,7 +212,7 @@ interface Fixture {
   record: ReadingRecord;
   model: SystemAreasModel;
   proposals: FlowProposal[];
-  coverage: CoverageOverview;
+  syllabus: SyllabusOverview;
   area: (id: string) => SystemArea;
 }
 
@@ -214,14 +221,14 @@ function fixture(): Fixture {
   const record = readingRecord();
   const model = buildSystemAreas(territory, record, graph);
   const proposals = deriveFlowProposals(graph, 'stamp');
-  const syllabus = buildSyllabus(territory, graph, '/repo', 'stamp', proposals, model);
-  const coverage = deriveCoverage(syllabus, []);
+  const program = buildSyllabusProgram({ repoPath: '/repo', graphStamp: 'stamp', repoFiles: REPO_FILES, territory, graph, areas: model, reading: record.reading, readingFresh: true, readingStale: false });
+  const overview = deriveSyllabusOverview(program, {});
   return {
     territory,
     record,
     model,
     proposals,
-    coverage,
+    syllabus: overview,
     area: (id: string) => model.areas.find((item) => item.id === id)!,
   };
 }
@@ -308,7 +315,7 @@ describe('system journey compass', () => {
       model: base.model,
       readingRecord: base.record,
       readingFresh: true,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
       showSupport: false,
     });
@@ -322,11 +329,13 @@ describe('system journey compass', () => {
 
   it('falls back to code-map facts when the reading is absent, stale or not usable for stepping', () => {
     const base = fixture();
+    const derivedProgram = buildSyllabusProgram({ repoPath: '/repo', graphStamp: 'stamp', repoFiles: REPO_FILES, territory: base.territory, graph, areas: base.model, reading: null, readingFresh: false, readingStale: false });
+    const derivedSyllabus = deriveSyllabusOverview(derivedProgram, {});
     const derived = buildSystemJourney({
       model: base.model,
       readingRecord: base.record,
       readingFresh: false,
-      coverage: base.coverage,
+      syllabus: derivedSyllabus,
       proposals: base.proposals,
       showSupport: false,
     });
@@ -347,7 +356,7 @@ describe('system journey compass', () => {
       model: base.model,
       readingRecord: noStepRecord,
       readingFresh: true,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
       showSupport: false,
     });
@@ -360,7 +369,7 @@ describe('system journey compass', () => {
       model: null,
       readingRecord: null,
       readingFresh: false,
-      coverage: null,
+      syllabus: null,
       proposals: [],
       showSupport: false,
     });
@@ -371,7 +380,7 @@ describe('system journey compass', () => {
       model: derivedModel,
       readingRecord: null,
       readingFresh: false,
-      coverage: null,
+      syllabus: null,
       proposals: [],
       showSupport: false,
     });
@@ -388,7 +397,7 @@ describe('area journey compass', () => {
       model: base.model,
       readingRecord: base.record,
       readingFresh: true,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
     });
     expect(journey.areaId).toBe('web');
@@ -413,7 +422,7 @@ describe('area journey compass', () => {
       model: base.model,
       readingRecord: base.record,
       readingFresh: true,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
     });
     // Two flow pointers collapse into the one resolved flow this area can anchor; chapter note is absent.
@@ -430,25 +439,27 @@ describe('area journey compass', () => {
       model: base.model,
       readingRecord: base.record,
       readingFresh: true,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
     });
     expect(fresh.source).toBe('reading');
     expect(fresh.steps.map((step) => step.kind)).toEqual(['concept']);
     expect(fresh.steps[0]).toMatchObject({ title: 'Read the binder chapter', actionLabel: 'Open chapter 04' });
 
+    const staleProgram = buildSyllabusProgram({ repoPath: '/repo', graphStamp: 'stamp', repoFiles: REPO_FILES, territory: base.territory, graph, areas: base.model, reading: null, readingFresh: false, readingStale: false });
+    const staleChapter = deriveSyllabusOverview(staleProgram, {});
     const stale = buildAreaJourney({
       area: binder,
       model: base.model,
       readingRecord: base.record,
       readingFresh: false,
-      coverage: base.coverage,
+      syllabus: staleChapter,
       proposals: base.proposals,
     });
     expect(stale.source).toBe('derived');
     expect(stale.steps.map((step) => step.kind)).toEqual(['flow', 'concept', 'area']);
     expect(stale.steps[0]).toMatchObject({ kind: 'flow', flowId: base.proposals[0].id });
-    expect(stale.steps[1]).toMatchObject({ kind: 'concept', title: 'Files and outline', actionLabel: 'Open chapter 04' });
+    expect(stale.steps[1]).toMatchObject({ kind: 'concept', title: 'Files and entry points', actionLabel: 'Open chapter 04' });
     expect(stale.steps[2]).toMatchObject({
       kind: 'area',
       title: 'Meet Image looks',
@@ -465,7 +476,7 @@ describe('area journey compass', () => {
       model: base.model,
       readingRecord: null,
       readingFresh: false,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
     });
     expect(derived.steps.map((step) => step.kind)).toEqual(['flow', 'concept', 'area']);
@@ -484,7 +495,7 @@ describe('area journey compass', () => {
       model: base.model,
       readingRecord: null,
       readingFresh: false,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
       proposals: base.proposals,
     });
     expect(opJourney.steps.length).toBe(MAX_JOURNEY_STEPS);
@@ -499,7 +510,7 @@ describe('area journey compass', () => {
       model: bareModel,
       readingRecord: null,
       readingFresh: false,
-      coverage: null,
+      syllabus: null,
       proposals: [],
     });
     expect(empty.steps).toEqual([]);
@@ -536,7 +547,7 @@ describe('area journey compass', () => {
       model: modelWith,
       readingRecord: null,
       readingFresh: false,
-      coverage: null,
+      syllabus: null,
       proposals: [],
       showSupport: false,
     });
@@ -546,7 +557,7 @@ describe('area journey compass', () => {
       model: modelWith,
       readingRecord: null,
       readingFresh: false,
-      coverage: null,
+      syllabus: null,
       proposals: [],
       showSupport: true,
     });
@@ -566,7 +577,7 @@ describe('area card model', () => {
       readingRecord: base.record,
       readingFresh: true,
       proposals: base.proposals,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
     });
     expect(card.provenance).toBe('agent');
     expect(card.brief).toContain('The React screen that calls the API');
@@ -590,7 +601,7 @@ describe('area card model', () => {
     expect(card.flows.length).toBe(1);
     expect(card.flows[0]).toMatchObject({ id: base.proposals[0].id, title: base.proposals[0].title, steps: base.proposals[0].steps.length, parts: base.proposals[0].partIds.length });
     expect(card.flowsTotal).toBe(1);
-    expect(card.concepts.map((concept) => concept.title)).toEqual(['Files and outline', 'Symbols and call degree']);
+    expect(card.concepts.map((concept) => concept.title)).toEqual(['Start at the studio home', 'Open the film desk']);
     expect(card.concepts[0]).toMatchObject({ chapterId: 'chapter:area:web', chapterOrder: '02', position: 1, total: 2 });
     expect(card.conceptsTotal).toBe(2);
   });
@@ -598,7 +609,8 @@ describe('area card model', () => {
   it('derived areas have no invented brief and put entry files first without reading notes', () => {
     const base = fixture();
     const derivedModel = buildSystemAreas(base.territory, null, graph);
-    const derivedCoverage = deriveCoverage(buildSyllabus(base.territory, graph, '/repo', 'stamp', base.proposals, derivedModel), []);
+    const derivedProgram = buildSyllabusProgram({ repoPath: '/repo', graphStamp: 'stamp', repoFiles: REPO_FILES, territory: base.territory, graph, areas: derivedModel, reading: null, readingFresh: false, readingStale: false });
+    const derivedSyllabus = deriveSyllabusOverview(derivedProgram, {});
     const area = derivedModel.areas.find((item) => item.files.includes('apps/api/routes.py')) ?? derivedModel.areas.find((item) => item.kind !== 'support')!;
     const card = buildAreaCardModel({
       area,
@@ -606,7 +618,7 @@ describe('area card model', () => {
       readingRecord: null,
       readingFresh: false,
       proposals: base.proposals,
-      coverage: derivedCoverage,
+      syllabus: derivedSyllabus,
     });
     expect(card.provenance).toBe('derived');
     expect(card.brief).toBeNull();
@@ -632,7 +644,7 @@ describe('area card model', () => {
       readingRecord: base.record,
       readingFresh: false,
       proposals: base.proposals,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
     });
     expect(card.provenance).toBe('stale');
     expect(card.brief).toBeNull();
@@ -655,7 +667,7 @@ describe('area card model', () => {
       readingRecord: null,
       readingFresh: false,
       proposals: flows,
-      coverage: base.coverage,
+      syllabus: base.syllabus,
     });
     expect(card.flows.length).toBe(4);
     expect(card.flowsTotal).toBe(6);

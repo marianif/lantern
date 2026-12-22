@@ -79,6 +79,8 @@ describe('system reading contract', () => {
     expect(prompt).toContain('"areas"');
     expect(prompt).toContain('"orientation"');
     expect(prompt).toContain('"startHere"');
+    expect(prompt).toContain('"syllabus"');
+    expect(prompt).toContain('guidance only, never a quota');
     expect(prompt).toContain('3–5 sentences');
     expect(prompt).toContain('Never invent files');
   });
@@ -227,5 +229,62 @@ describe('system reading contract', () => {
     expect(isReadingStale(base, '/repo', 'stamp1')).toBe(false);
     expect(isReadingStale(base, '/repo', 'stamp2')).toBe(true);
     expect(isReadingStale(base, '/other', 'stamp1')).toBe(true);
+  });
+
+  it('validates the narrated syllabus: chapter keys, area containment, refs and caps', () => {
+    const raw = JSON.stringify({
+      title: 'Repo, at a glance',
+      summary: 'A small system.',
+      areas: [
+        {
+          id: 'api', name: 'API', role: 'Journey API', summary: 'HTTP edge.', description: 'Routes and handlers.',
+          anchors: [{ path: 'apps/api/routes.py', span: 'L1-L60' }], directories: ['apps/api'],
+        },
+        {
+          id: 'web', name: 'Screens', role: 'Experience', summary: 'What people see.', description: 'Screens.',
+          anchors: [{ path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' }], directories: ['apps/web/src/screens'],
+        },
+      ],
+      syllabus: [
+        {
+          areaId: 'orientation', objective: 'See how one request travels.', intro: 'Start at the screen.',
+          understand: ['one idea'], steps: [
+            { title: 'One request, end to end', ess: 'Screen calls API.', point: { path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' }, also: [{ path: 'apps/web/src/api/journey.ts', span: 'L1-L30' }, { path: 'invented.ts' }] },
+            { title: 'Broken point', ess: 'Missing file.', point: { path: 'invented.py' } },
+            { title: 'Runs through the API', ess: 'The route handles the request.', point: { path: 'apps/api/routes.py', span: 'L5-L20' }, also: [] },
+          ],
+        },
+        {
+          areaId: 'api', objective: 'Read the API edge.', intro: 'Two routes.',
+          understand: ['a', 'b', 'c', 'd', 'e', 'f'], steps: [
+            { title: 'Follow the route', ess: 'Routes call the handler.', deep: 'More detail.', point: { path: 'apps/api/routes.py', span: 'L5-L20' }, also: [{ path: 'apps/web/src/api/journey.ts', span: 'L1-L30' }, { path: 'apps/api/routes.py', span: 'L5-L20' }, { path: 'nope.ts' }, { path: 'apps/api/main.py', span: 'L1-L10' }] },
+            { title: 'Out of area', ess: 'A web file is not part of the API area.', point: { path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' }, also: [] },
+            { title: '', ess: 'No title.', point: { path: 'apps/api/routes.py', span: 'L1-L5' } },
+            { title: 'No ess', ess: '', point: { path: 'apps/api/routes.py', span: 'L1-L5' } },
+          ],
+        },
+        { areaId: 'web', objective: 'Empty chapter.', steps: [{ title: 'Bad point', ess: 'Missing.', point: { path: 'invented.py' } }] },
+        { areaId: 'ghost', objective: 'Unknown area.', steps: [{ title: 'x', ess: 'y', point: { path: 'README.md' } }] },
+        { areaId: 'api', objective: 'Duplicate chapter.', steps: [{ title: 'Dup', ess: 'Dup.', point: { path: 'apps/api/routes.py', span: 'L1-L10' } }] },
+        { areaId: 'orientation', objective: '', steps: [{ title: 'No objective', ess: 'x', point: { path: 'README.md' } }] },
+      ],
+    });
+    const result = parseReadingResult(raw, context);
+    expect(result.ok).toBe(true);
+    const syllabus = result.record!.reading.syllabus;
+    expect(syllabus.map((chapter) => chapter.areaId)).toEqual(['orientation', 'api']);
+    expect(syllabus[0].steps).toHaveLength(2);
+    expect(syllabus[0].steps[0].title).toBe('One request, end to end');
+    expect(syllabus[0].steps[0].also.map((ref) => ref.path)).toEqual(['apps/web/src/api/journey.ts']);
+    expect(syllabus[0].intro).toBe('Start at the screen.');
+    expect(syllabus[1].steps).toHaveLength(1);
+    expect(syllabus[1].steps[0].deep).toBe('More detail.');
+    expect(syllabus[1].steps[0].also.map((ref) => ref.path)).toEqual(['apps/web/src/api/journey.ts', 'apps/api/main.py']);
+    expect(syllabus[1].understand).toEqual(['a', 'b', 'c', 'd']);
+    expect(result.droppedChapters).toBe(4);
+    expect(result.droppedSyllabusSteps).toBe(5);
+    // Legacy stored readings without a syllabus block normalize to an empty list.
+    const legacyRecord = { ...result.record!, reading: { ...result.record!.reading, syllabus: undefined } };
+    expect(loadReadingRecord(JSON.parse(JSON.stringify(legacyRecord)))!.reading.syllabus).toEqual([]);
   });
 });

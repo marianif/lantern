@@ -1,7 +1,7 @@
 import type { ReadingArea, ReadingRecord } from '../types';
 import type { AreaLink, SystemArea, SystemAreasModel } from './areas';
 import { linksForArea, visibleAreas } from './areas';
-import type { ChapterProgress, CoverageOverview } from './coverage';
+import type { SyllabusChapterProgress, SyllabusOverview } from './syllabus';
 import type { FlowProposal } from './flow';
 import { languageForPath } from './support';
 
@@ -85,7 +85,7 @@ export interface AreaJourneyInput {
   model: SystemAreasModel | null;
   readingRecord: ReadingRecord | null;
   readingFresh: boolean;
-  coverage: CoverageOverview | null;
+  syllabus: SyllabusOverview | null;
   proposals: FlowProposal[];
   showSupport?: boolean;
 }
@@ -94,7 +94,7 @@ export interface SystemJourneyInput {
   model: SystemAreasModel | null;
   readingRecord: ReadingRecord | null;
   readingFresh: boolean;
-  coverage: CoverageOverview | null;
+  syllabus: SyllabusOverview | null;
   proposals: FlowProposal[];
   showSupport: boolean;
 }
@@ -167,9 +167,9 @@ export function flowsThroughArea(area: SystemArea, proposals: FlowProposal[]): F
   return proposals.filter((flow) => flow.steps.some((step) => partIds.has(step.partId) || files.has(step.path)));
 }
 
-function areaChapterProgress(area: SystemArea, coverage: CoverageOverview | null): ChapterProgress | null {
-  if (!coverage) return null;
-  return coverage.chapters.find((item) => item.chapter.kind === 'area' && item.chapter.areaId === area.id) ?? null;
+function areaSyllabusChapterProgress(area: SystemArea, syllabus: SyllabusOverview | null): SyllabusChapterProgress | null {
+  if (!syllabus) return null;
+  return syllabus.chapters.find((item) => item.chapter.kind === 'area' && item.chapter.areaId === area.id) ?? null;
 }
 
 function readingAreaFor(area: SystemArea, readingRecord: ReadingRecord | null, readingFresh: boolean): ReadingArea | null {
@@ -207,7 +207,7 @@ function neighborSteps(area: SystemArea, model: SystemAreasModel | null, showSup
 function derivedAreaSteps(
   area: SystemArea,
   model: SystemAreasModel | null,
-  coverage: CoverageOverview | null,
+  syllabus: SyllabusOverview | null,
   proposals: FlowProposal[],
   showSupport: boolean,
 ): JourneyStep[] {
@@ -221,16 +221,16 @@ function derivedAreaSteps(
   }));
 
   const conceptSteps: JourneyStep[] = [];
-  const chapter = areaChapterProgress(area, coverage);
+  const chapter = areaSyllabusChapterProgress(area, syllabus);
   if (chapter) {
-    const order = pad2(chapter.chapter.order);
-    for (const item of chapter.concepts) {
+    const order = pad2(chapter.chapter.num);
+    for (const item of chapter.steps) {
       if (conceptSteps.length >= 2) break;
       conceptSteps.push({
-        id: 'concept:' + item.concept.id,
+        id: 'concept:' + item.step.id,
         kind: 'concept',
-        title: item.concept.title,
-        why: item.concept.description || null,
+        title: item.step.title,
+        why: item.step.ess || item.step.fact || null,
         actionLabel: 'Open chapter ' + order,
         chapterId: chapter.chapter.id,
       });
@@ -263,11 +263,11 @@ function derivedAreaSteps(
 
 /** Compass for a selected or opened area. Fresh agent reading first, code-map facts otherwise. */
 export function buildAreaJourney(input: AreaJourneyInput): JourneyModel {
-  const { area, model, readingRecord, readingFresh, coverage, proposals, showSupport = false } = input;
+  const { area, model, readingRecord, readingFresh, syllabus, proposals, showSupport = false } = input;
   if (!area) return { areaId: null, source: 'derived', steps: [] };
   const readingArea = readingAreaFor(area, readingRecord, readingFresh);
   if (readingArea) {
-    const chapter = areaChapterProgress(area, coverage);
+    const chapter = areaSyllabusChapterProgress(area, syllabus);
     const flow = flowsThroughArea(area, proposals)[0] ?? null;
     const steps: JourneyStep[] = [];
     const seen = new Set<string>();
@@ -285,7 +285,7 @@ export function buildAreaJourney(input: AreaJourneyInput): JourneyModel {
           kind: 'concept',
           title: raw.title,
           why: raw.note?.trim() || null,
-          actionLabel: 'Open chapter ' + pad2(chapter.chapter.order),
+          actionLabel: 'Open chapter ' + pad2(chapter.chapter.num),
           chapterId: chapter.chapter.id,
         });
       } else if (raw.target === 'flow') {
@@ -305,12 +305,12 @@ export function buildAreaJourney(input: AreaJourneyInput): JourneyModel {
     }
     if (steps.length > 0) return { areaId: area.id, source: 'reading', steps };
   }
-  return { areaId: area.id, source: 'derived', steps: derivedAreaSteps(area, model, coverage, proposals, showSupport) };
+  return { areaId: area.id, source: 'derived', steps: derivedAreaSteps(area, model, syllabus, proposals, showSupport) };
 }
 
 function derivedSystemSteps(
   model: SystemAreasModel | null,
-  coverage: CoverageOverview | null,
+  syllabus: SyllabusOverview | null,
   proposals: FlowProposal[],
   showSupport: boolean,
 ): JourneyStep[] {
@@ -338,15 +338,15 @@ function derivedSystemSteps(
       flowId: topFlow.id,
     });
   }
-  const orientation = coverage?.chapters.find((item) => item.chapter.kind === 'orientation') ?? null;
-  const concept = orientation?.concepts[0] ?? null;
-  if (orientation && concept && steps.length < MAX_JOURNEY_STEPS) {
+  const orientation = syllabus?.chapters.find((item) => item.chapter.kind === 'orientation') ?? null;
+  const first = orientation?.steps[0] ?? null;
+  if (orientation && first && steps.length < MAX_JOURNEY_STEPS) {
     steps.push({
       id: 'concept:' + orientation.chapter.id,
       kind: 'concept',
-      title: concept.concept.title,
-      why: concept.concept.description || null,
-      actionLabel: 'Open chapter ' + pad2(orientation.chapter.order),
+      title: first.step.title,
+      why: first.step.ess || first.step.fact || null,
+      actionLabel: 'Open chapter ' + pad2(orientation.chapter.num),
       chapterId: orientation.chapter.id,
     });
   }
@@ -355,7 +355,7 @@ function derivedSystemSteps(
 
 /** Compass when no area is selected: a fresh reading's orientation (area/flow targets only), else code-map facts. */
 export function buildSystemJourney(input: SystemJourneyInput): JourneyModel {
-  const { model, readingRecord, readingFresh, coverage, proposals, showSupport } = input;
+  const { model, readingRecord, readingFresh, syllabus, proposals, showSupport } = input;
   if (model && model.source === 'agent' && readingFresh && readingRecord) {
     const visibleIds = new Set(visibleAreas(model, showSupport).map((area) => area.id));
     const steps: JourneyStep[] = [];
@@ -391,11 +391,11 @@ export function buildSystemJourney(input: SystemJourneyInput): JourneyModel {
           flowId: flow.id,
         });
       }
-      // Coverage / syllabus orientation targets are not part of this compass: no coverage marks.
+      // Coverage / syllabus orientation targets are not part of this compass: no syllabus marks.
     }
     if (steps.length > 0) return { areaId: null, source: 'reading', steps };
   }
-  return { areaId: null, source: 'derived', steps: derivedSystemSteps(model, coverage, proposals, showSupport) };
+  return { areaId: null, source: 'derived', steps: derivedSystemSteps(model, syllabus, proposals, showSupport) };
 }
 
 export interface AreaCardInput {
@@ -404,12 +404,12 @@ export interface AreaCardInput {
   readingRecord: ReadingRecord | null;
   readingFresh: boolean;
   proposals: FlowProposal[];
-  coverage: CoverageOverview | null;
+  syllabus: SyllabusOverview | null;
 }
 
 /** Everything the stage area card shows, derived from the reading (when fresh) and code-map facts. */
 export function buildAreaCardModel(input: AreaCardInput): AreaCardModel {
-  const { area, model, readingRecord, readingFresh, proposals, coverage } = input;
+  const { area, model, readingRecord, readingFresh, proposals, syllabus } = input;
   const readingArea = readingAreaFor(area, readingRecord, readingFresh);
   let provenance: AreaProvenance;
   if (area.source !== 'agent') provenance = 'derived';
@@ -461,17 +461,17 @@ export function buildAreaCardModel(input: AreaCardInput): AreaCardModel {
     parts: flow.partIds.length,
   }));
 
-  const chapter = areaChapterProgress(area, coverage);
-  const chapterOrder = chapter ? pad2(chapter.chapter.order) : '';
+  const chapter = areaSyllabusChapterProgress(area, syllabus);
+  const chapterOrder = chapter ? pad2(chapter.chapter.num) : '';
   const concepts: AreaCardConcept[] = chapter
-    ? chapter.concepts.slice(0, MAX_AREA_CONCEPTS).map((item, index) => ({
-        id: item.concept.id,
-        title: item.concept.title,
-        description: item.concept.description || null,
+    ? chapter.steps.slice(0, MAX_AREA_CONCEPTS).map((item, index) => ({
+        id: item.step.id,
+        title: item.step.title,
+        description: item.step.ess || item.step.fact || null,
         chapterId: chapter.chapter.id,
         chapterOrder,
         position: index + 1,
-        total: chapter.concepts.length,
+        total: chapter.steps.length,
       }))
     : [];
 
@@ -491,6 +491,6 @@ export function buildAreaCardModel(input: AreaCardInput): AreaCardModel {
     flows,
     flowsTotal: areaFlows.length,
     concepts,
-    conceptsTotal: chapter ? chapter.concepts.length : 0,
+    conceptsTotal: chapter ? chapter.steps.length : 0,
   };
 }

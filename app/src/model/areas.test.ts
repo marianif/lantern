@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ReadingRecord, RepoSnapshot, WiringGraph } from '../types';
 import { deriveTerritory } from './territory';
 import { buildSystemAreas, linksForArea, visibleAreas } from './areas';
-import { buildSyllabus, deriveCoverage, markConceptCovered } from './coverage';
+import { buildSyllabusProgram, deriveSyllabusOverview, markSyllabusStepSeen } from './syllabus';
 import { deriveFlowProposals } from './flow';
 import { buildAreaGuideScope } from './guide';
 import { parseReadingResult } from './reading';
@@ -130,23 +130,27 @@ describe('system areas', () => {
     expect(buildSystemAreas(territory, record, graph, { stale: true }).status).toBe('stale');
   });
 
-  it('builds syllabus chapters and coverage by area, and an anchored Ask scope', () => {
+  it('builds syllabus chapters by area with real anchor hashes, progress and an anchored Ask scope', () => {
     const territory = deriveTerritory(snapshot(graph))!;
-    const flows = deriveFlowProposals(graph, 'stamp');
+    const flowList = deriveFlowProposals(graph, 'stamp');
     const model = buildSystemAreas(territory, readingRecord(), graph);
-    const syllabus = buildSyllabus(territory, graph, '/repo', 'stamp', flows, model);
-    const areaChapters = syllabus.chapters.filter((chapter) => chapter.kind === 'area');
+    const record = readingRecord();
+    const program = buildSyllabusProgram({
+      repoPath: '/repo', graphStamp: 'stamp', repoFiles: snapshot(graph).repoFiles, territory, graph, areas: model,
+      reading: record.reading, readingFresh: true, readingStale: false,
+    });
+    const areaChapters = program.chapters.filter((chapter) => chapter.kind === 'area');
     expect(areaChapters.map((chapter) => chapter.areaId)).toEqual(['web', 'api', 'binder']);
-    expect(areaChapters[0]).toMatchObject({ id: 'chapter:area:web', title: 'Web app — system area' });
-    expect(areaChapters.every((chapter) => chapter.concepts.every((concept) => concept.anchorHashes.length > 0))).toBe(true);
-    expect(syllabus.chapters[0].concepts[0].title).toBe('Read the system map');
+    expect(areaChapters[0]).toMatchObject({ id: 'chapter:area:web', title: 'Web app' });
+    expect(program.chapters.every((chapter) => chapter.anchorHashes.length > 0)).toBe(true);
+    expect(program.chapters[0].steps[0].title).toBe('Read the system map');
     const apiChapter = areaChapters.find((chapter) => chapter.areaId === 'api')!;
-    const covered = markConceptCovered([], '/repo', apiChapter, apiChapter.concepts[0], 100);
-    const overview = deriveCoverage(syllabus, covered);
+    const store = markSyllabusStepSeen({}, '/repo', apiChapter, 0, 100);
+    const overview = deriveSyllabusOverview(program, store);
     expect(overview.byAreaId.api).toBe('in_progress');
-    expect(overview.byPartId['apps/api']).toBe('in_progress');
     expect(overview.nextChapter?.chapter.id).toBe('chapter:area:api');
-    expect(deriveCoverage(buildSyllabus(territory, graph, '/repo', 'stamp', flows), []).byAreaId).toEqual({});
+    expect(overview.read).toBe(0);
+    expect(flowList.length).toBeGreaterThan(0);
     const apiArea = model.areas.find((area) => area.id === 'api')!;
     const scope = buildAreaGuideScope(apiArea);
     expect(scope.key).toBe('area:api');

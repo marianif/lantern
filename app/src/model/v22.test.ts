@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangeSet, DecisionRecord, RepoSnapshot, WiringGraph } from '../types';
-import { deriveTerritory } from './territory';
+import type { ChangeSet, DecisionRecord, WiringGraph } from '../types';
 import { deriveFlowProposals } from './flow';
-import { buildSyllabus, deriveCoverage, markChapterCovered, markConceptCovered } from './coverage';
 import { deriveChangeEntry, parseUnifiedDiff } from './changes';
 import { commitsForPart, currentCheckForCommit, decisionsForPart, extractReferencedPaths, reasoningCheckForDecision } from './history';
 import { buildScenarios, deriveBlastRadius, deriveLeaf, listLeafCandidates, pickDefaultBlastAnchor } from './blast';
@@ -35,76 +33,6 @@ const graph: WiringGraph = {
     { source: 'apps/api/routes.py#handler', target: 'missing.module', relation: 'imports' },
   ],
 };
-
-function snapshot(graphValue: WiringGraph): RepoSnapshot {
-  return {
-    repoPath: '/repo',
-    repoName: 'repo',
-    branch: 'main',
-    repoFiles: ['apps/api/routes.py', 'apps/api/main.py', 'apps/web/App.tsx', 'packages/binder/core.py', 'tests/test_api.py', 'docs/adr/0004-x.md'],
-    workingTreeChanges: 1,
-    codeMap: { status: 'in_sync', nodes: graphValue.nodes.length, edges: graphValue.edges.length, inSync: true, graphStamp: 'stamp', message: null, trailAvailable: true },
-    graph: graphValue,
-    fetchedAt: 1,
-  };
-}
-
-describe('coverage and territory syllabus', () => {
-  it('derives ordered chapters with real anchor hashes and tracks progress/staleness', () => {
-    const territory = deriveTerritory(snapshot(graph))!;
-    const flows = deriveFlowProposals(graph, 'stamp');
-    const syllabus = buildSyllabus(territory, graph, '/repo', 'stamp', flows);
-    expect(syllabus.chapters[0].id).toBe('chapter:orientation');
-    expect(syllabus.chapters.map((chapter) => chapter.order)).toEqual(syllabus.chapters.map((_, index) => index + 1));
-    expect(syllabus.chapters.some((chapter) => chapter.id === 'chapter:part:apps/api')).toBe(true);
-    expect(syllabus.chapters.some((chapter) => chapter.kind === 'flow')).toBe(true);
-    expect(syllabus.chapters.every((chapter) => chapter.concepts.every((concept) => concept.anchorHashes.length > 0))).toBe(true);
-
-    const partChapter = syllabus.chapters.find((chapter) => chapter.id === 'chapter:part:apps/api')!;
-    const initial = deriveCoverage(syllabus, []);
-    expect(initial.chapters.every((chapter) => chapter.status === 'not_started')).toBe(true);
-    expect(initial.nextChapter?.chapter.id).toBe('chapter:orientation');
-
-    const oneConcept = markConceptCovered([], '/repo', partChapter, partChapter.concepts[0], 100);
-    const partial = deriveCoverage(syllabus, oneConcept);
-    const partialChapter = partial.chapters.find((item) => item.chapter.id === partChapter.id)!;
-    expect(partialChapter.status).toBe('in_progress');
-    expect(partialChapter.coveredCount).toBe(1);
-
-    const full = markChapterCovered(oneConcept, '/repo', partialChapter, 200);
-    const covered = deriveCoverage(syllabus, full);
-    expect(covered.chapters.find((item) => item.chapter.id === partChapter.id)?.status).toBe('covered');
-    expect(covered.coveredChapters).toBeGreaterThan(0);
-
-    const changedGraph: WiringGraph = {
-      ...graph,
-      nodes: graph.nodes.map((node) => (node.id === partChapter.concepts[0].anchors[0].nodeId ? { ...node, body_hash: 'changed' } : node)),
-    };
-    const stale = deriveCoverage(syllabus, full);
-    expect(stale.staleChapters).toBe(0);
-    // Same graph hash yields fresh; mutate syllabus anchors to simulate changed code hash.
-    const changedSyllabus = {
-      ...syllabus,
-      chapters: syllabus.chapters.map((chapter) =>
-        chapter.id === partChapter.id
-          ? { ...chapter, concepts: chapter.concepts.map((concept, idx) => (idx === 0 ? { ...concept, anchorHashes: concept.anchorHashes.map((hash, hidx) => (hidx === 0 ? 'different' : hash)) } : concept)) }
-          : chapter,
-      ),
-    };
-    const staleOverview = deriveCoverage(changedSyllabus, full);
-    const staleChapter = staleOverview.chapters.find((item) => item.chapter.id === partChapter.id)!;
-    expect(staleChapter.status).toBe('stale');
-    expect(staleChapter.staleCount).toBe(1);
-    expect(staleChapter.coveredCount).toBe(1);
-    expect(staleOverview.nextChapter?.chapter.id).toBe(partChapter.id);
-    expect(staleOverview.nextChapter?.status).toBe('stale');
-    expect(staleOverview.staleChapters).toBe(1);
-    expect(changedGraph.nodes.some((node) => node.body_hash === 'changed')).toBe(true);
-    // Re-marking with fresh hashes clears stale without losing other progress.
-    const refreshed = markChapterCovered(full, '/repo', staleChapter, 300);
-    expect(deriveCoverage(changedSyllabus, refreshed).chapters.find((item) => item.chapter.id === partChapter.id)?.status).toBe('covered');
-  });
-});
 
 describe('change entry and diff proof', () => {
   const set: ChangeSet = {

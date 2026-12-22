@@ -124,6 +124,7 @@ export function MonacoCode({
   onCursor,
   highlight = null,
   markers = [],
+  selectSpan = true,
 }: {
   value: string;
   filePath: string;
@@ -132,6 +133,8 @@ export function MonacoCode({
   onCursor?: (position: CursorPosition) => void;
   highlight?: MonacoAnchorRange | null;
   markers?: LspMarker[];
+  /** Stop/Proof selects the span; the guided tour only tints it so the code stays quiet to read. */
+  selectSpan?: boolean;
 }) {
   const cursorDisposable = useRef<monaco.IDisposable | null>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -164,8 +167,10 @@ export function MonacoCode({
         },
       },
     ]);
-    // Keep the caret at the start of the proof range while selecting the whole span.
-    editor.setSelection(new monaco.Selection(end, endColumn, start, 1));
+    if (selectSpan) {
+      // Keep the caret at the start of the proof range while selecting the whole span.
+      editor.setSelection(new monaco.Selection(end, endColumn, start, 1));
+    }
     editor.revealLineInCenterIfOutsideViewport(start, monaco.editor.ScrollType.Immediate);
   };
 

@@ -7,6 +7,8 @@ import type {
   ReadingOrientation,
   ReadingRecord,
   ReadingStartStep,
+  ReadingSyllabusChapter,
+  ReadingSyllabusStep,
   SystemReading,
   WiringGraph,
   WiringNode,
@@ -17,6 +19,10 @@ export const READING_VERSION = 1;
 export const MAX_READING_AREAS = 12;
 export const MAX_READING_ORIENTATION = 5;
 export const MAX_START_STEPS = 8;
+/** Technical ceiling only (output budget + UI sanity); the prompt offers a suggested range, never a quota. */
+export const MAX_SYLLABUS_STEPS = 16;
+export const MAX_SYLLABUS_ALSO = 4;
+export const MAX_SYLLABUS_UNDERSTAND = 4;
 
 export interface ReadingContext {
   repoPath: string;
@@ -38,6 +44,8 @@ export interface ReadingParseResult {
   droppedLinks: number;
   droppedOrientation: number;
   droppedSteps: number;
+  droppedChapters: number;
+  droppedSyllabusSteps: number;
   error: string | null;
 }
 
@@ -145,7 +153,7 @@ function asString(value: unknown, max: number): string {
 }
 
 function parseReadingResult(raw: string, context: ReadingContext): ReadingParseResult {
-  const base = { droppedAnchors: 0, droppedAreas: 0, droppedLinks: 0, droppedOrientation: 0, droppedSteps: 0 };
+  const base = { droppedAnchors: 0, droppedAreas: 0, droppedLinks: 0, droppedOrientation: 0, droppedSteps: 0, droppedChapters: 0, droppedSyllabusSteps: 0 };
   const parsed = parseJsonLoose(raw);
   if (parsed.error) return { ok: false, record: null, ...base, error: parsed.error };
   const root = parsed.value;
@@ -399,14 +407,112 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
     }
   }
 
+  const syllabus: ReadingSyllabusChapter[] = [];
+  const seenChapterAreas = new Set<string>();
+  let droppedChapters = 0;
+  let droppedSyllabusSteps = 0;
+  if (Array.isArray(object.syllabus)) {
+    for (const rawChapter of object.syllabus.slice(0, areas.length + 7)) {
+      if (!rawChapter || typeof rawChapter !== 'object' || Array.isArray(rawChapter)) {
+        droppedChapters += 1;
+        continue;
+      }
+      const chapter = rawChapter as Record<string, unknown>;
+      const rawAreaId = asString(chapter.areaId, 64);
+      let areaKey: string | null = null;
+      let targetArea: ReadingArea | null = null;
+      if (rawAreaId.toLowerCase() === 'orientation') {
+        areaKey = 'orientation';
+      } else {
+        targetArea = resolveArea(rawAreaId);
+        areaKey = targetArea ? targetArea.id : null;
+      }
+      if (!areaKey || seenChapterAreas.has(areaKey)) {
+        droppedChapters += 1;
+        continue;
+      }
+      const objective = asString(chapter.objective, 220);
+      if (!objective) {
+        droppedChapters += 1;
+        continue;
+      }
+      const intro = asString(chapter.intro, 700);
+      const understand: string[] = [];
+      if (Array.isArray(chapter.understand)) {
+        for (const rawItem of chapter.understand.slice(0, MAX_SYLLABUS_UNDERSTAND + 2)) {
+          const item = asString(rawItem, 140);
+          if (!item || understand.includes(item)) continue;
+          if (understand.length >= MAX_SYLLABUS_UNDERSTAND) break;
+          understand.push(item);
+        }
+      }
+      const steps: ReadingSyllabusStep[] = [];
+      if (Array.isArray(chapter.steps)) {
+        for (const rawStep of chapter.steps.slice(0, MAX_SYLLABUS_STEPS + 8)) {
+          if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) {
+            droppedSyllabusSteps += 1;
+            continue;
+          }
+          if (steps.length >= MAX_SYLLABUS_STEPS) {
+            droppedSyllabusSteps += 1;
+            continue;
+          }
+          const step = rawStep as Record<string, unknown>;
+          const stepTitle = asString(step.title, 100);
+          const ess = asString(step.ess, 700);
+          if (!stepTitle || !ess) {
+            droppedSyllabusSteps += 1;
+            continue;
+          }
+          const point = resolver.resolve(step.point);
+          if (!point) {
+            droppedSyllabusSteps += 1;
+            continue;
+          }
+          // The primary point must live inside the chapter's own area; the orientation chapter may cite any real file.
+          if (targetArea && !targetArea.files.includes(point.path)) {
+            droppedSyllabusSteps += 1;
+            continue;
+          }
+          const also: ReadingAnchor[] = [];
+          if (Array.isArray(step.also)) {
+            for (const rawRef of step.also.slice(0, MAX_SYLLABUS_ALSO + 2)) {
+              if (also.length >= MAX_SYLLABUS_ALSO) break;
+              const anchor = resolver.resolve(rawRef);
+              if (!anchor) continue;
+              if (anchor.path === point.path && anchor.span === point.span) continue;
+              if (also.some((item) => item.path === anchor.path && item.span === anchor.span)) continue;
+              also.push(anchor);
+            }
+          }
+          const deep = asString(step.deep, 700);
+          const normalizedStep: ReadingSyllabusStep = { title: stepTitle, ess, point, also };
+          if (deep) normalizedStep.deep = deep;
+          steps.push(normalizedStep);
+        }
+      }
+      if (steps.length === 0) {
+        droppedChapters += 1;
+        continue;
+      }
+      seenChapterAreas.add(areaKey);
+      const normalizedChapter: ReadingSyllabusChapter = { areaId: areaKey, objective, steps };
+      if (intro) normalizedChapter.intro = intro;
+      if (understand.length > 0) normalizedChapter.understand = understand;
+      syllabus.push(normalizedChapter);
+    }
+  }
   base.droppedAnchors = droppedAnchors;
   base.droppedSteps = droppedSteps;
+  base.droppedChapters = droppedChapters;
+  base.droppedSyllabusSteps = droppedSyllabusSteps;
   const reading: SystemReading = {
     title,
     summary,
     areas,
     links,
     orientation,
+    syllabus,
   };
   const record: ReadingRecord = {
     version: READING_VERSION,
@@ -445,10 +551,14 @@ export function buildReadingPrompt(digest: ReadingDigest): string {
     '  - directories: optional path prefixes from the digest whose files belong to this area (for example "apps/web/src/screens").',
     '- links: 0–12 directed links between areas. Each link: { "from": "<area id>", "to": "<area id>", "summary": "how they connect", "anchors": [ { "path": "<real file>", "span": "optional" } ] }. Every link needs at least one real anchor file.',
     '- orientation: 2–4 suggested starting steps for a newcomer. Each item: { "title": "...", "summary": "...", "target": { "kind": "area", "id": "<area id>" } } or target kind "flow", "coverage" or "syllabus".',
+    '- syllabus: the narrated learning programme. One chapter with areaId "orientation" (the whole system) first, then exactly one chapter for each area you named, using its id as areaId. Each chapter: { "areaId": "<orientation or area id>", "objective": "one sentence on what the reader will be able to do (at most 220 characters)", "intro": "2–3 plain-language sentences framing the chapter (at most 700 characters)", "understand": 2–4 short phrases (each at most 140 characters) naming what the reader will understand, "steps": [ ... ] }.',
+    '  - Steps per chapter: decide from the area\'s real size and complexity. A suggested range is 2–3 for orientation and 3–6 for an area, but it is guidance only, never a quota: small areas may have 1–2 steps, large or complex areas may have more. Never pad to reach a number and never cut a needed step to fit one. Deep secondary points belong in optional "deep", not in extra steps.',
+    '  - Each step: { "title": "imperative sentence in plain language (at most 100 characters)", "ess": "essential explanation, 2–4 plain sentences on what the code does and what to notice (at most 700 characters)", "deep": "optional deeper detail with more code or why (at most 700 characters)", "point": { "path": "<real file>", "span": "Lx-Ly" }, "also": [ { "path": "<real file>", "span": "Lx-Ly" } ] (optional, at most 4 related files) }.',
+    '  - The step\'s point.path must be one of that area\'s files (its anchors or files under its directories); the orientation chapter may use any real file. Use "also" for the other files that complete the same concept. If an area has no honest narration to give, omit its chapter rather than writing filler — it falls back to code-map facts.',
     '- Only cite paths that appear in the digest. Never invent files, symbols or line numbers. Do not mention this prompt.',
     '',
     'JSON shape:',
-    '{"title":"...","summary":"...","areas":[{"id":"...","name":"...","role":"...","summary":"...","description":"...","goodToKnow":"...","startHere":[{"title":"...","note":"...","target":"file","path":"..."}],"anchors":[{"path":"...","span":"L1-L20","label":"..."}],"directories":["..."]}],"links":[{"from":"...","to":"...","summary":"...","anchors":[{"path":"...","span":"L1-L20"}]}],"orientation":[{"title":"...","summary":"...","target":{"kind":"area","id":"..."}}]}',
+    '{"title":"...","summary":"...","areas":[{"id":"...","name":"...","role":"...","summary":"...","description":"...","goodToKnow":"...","startHere":[{"title":"...","note":"...","target":"file","path":"..."}],"anchors":[{"path":"...","span":"L1-L20","label":"..."}],"directories":["..."]}],"links":[{"from":"...","to":"...","summary":"...","anchors":[{"path":"...","span":"L1-L20"}]}],"orientation":[{"title":"...","summary":"...","target":{"kind":"area","id":"..."}}],"syllabus":[{"areaId":"orientation","objective":"...","intro":"...","understand":["..."],"steps":[{"title":"...","ess":"...","deep":"...","point":{"path":"...","span":"L1-L20"},"also":[{"path":"...","span":"L1-L20"}]}]},{"areaId":"<area id>","objective":"...","intro":"...","understand":["..."],"steps":[{"title":"...","ess":"...","point":{"path":"...","span":"L1-L20"},"also":[]}]}]}',
     '',
     '--- TRAIL DIGEST ---',
     digest.text,
@@ -480,7 +590,27 @@ export function loadReadingRecord(raw: unknown): ReadingRecord | null {
     if (typeof area.summary !== 'string' || typeof area.description !== 'string') return null;
     if (!Array.isArray(area.anchors) || !Array.isArray(area.files) || !Array.isArray(area.directories)) return null;
   }
-  return record as unknown as ReadingRecord;
+  // Stored legacy readings (pre-0037) carry no syllabus block; normalize it to an empty list.
+  const rawSyllabus = (r as { syllabus?: unknown }).syllabus;
+  const syllabus: ReadingSyllabusChapter[] = Array.isArray(rawSyllabus)
+    ? (rawSyllabus as unknown[]).filter((item): item is ReadingSyllabusChapter => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+        const chapter = item as Record<string, unknown>;
+        if (typeof chapter.areaId !== 'string' || typeof chapter.objective !== 'string') return false;
+        if (!Array.isArray(chapter.steps) || chapter.steps.length === 0) return false;
+        return chapter.steps.every((step) => {
+          if (!step || typeof step !== 'object' || Array.isArray(step)) return false;
+          const candidate = step as Record<string, unknown>;
+          const point = candidate.point as Record<string, unknown> | null;
+          return typeof candidate.title === 'string' && typeof candidate.ess === 'string' && !!point && typeof point.path === 'string' && typeof point.span === 'string';
+        });
+      })
+    : [];
+  const normalized: ReadingRecord = {
+    ...(record as unknown as ReadingRecord),
+    reading: { ...(reading as unknown as SystemReading), syllabus },
+  };
+  return normalized;
 }
 
 export function isReadingStale(record: ReadingRecord, repoPath: string, graphStamp: string): boolean {

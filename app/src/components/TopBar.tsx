@@ -28,6 +28,7 @@ interface TopBarProps {
   onSwitchRepo: (path: string) => void;
   onOpenFolder: () => void;
   onOpenSyllabus?: () => void;
+  onOpenChapter?: () => void;
   onOpenChanges?: () => void;
   onOpenHistory?: () => void;
   onOpenBlastRadius?: () => void;
@@ -62,6 +63,7 @@ export function TopBar({
   onSwitchRepo,
   onOpenFolder,
   onOpenSyllabus,
+  onOpenChapter,
   onOpenChanges,
   onOpenBlastRadius,
   chapterLabel = null,
@@ -277,7 +279,7 @@ export function TopBar({
             {view === 'syllabus' && (
               <>
                 <span className="crumb-sep">›</span>
-                <span className="crumb current">Territory syllabus</span>
+                <span className="crumb current">Syllabus</span>
               </>
             )}
 
@@ -285,10 +287,25 @@ export function TopBar({
               <>
                 <span className="crumb-sep">›</span>
                 <button type="button" className="crumb link" onClick={onOpenSyllabus}>
-                  Territory syllabus
+                  Syllabus
                 </button>
                 <span className="crumb-sep">›</span>
                 <span className="crumb current">{chapterLabel ?? 'Chapter'}</span>
+              </>
+            )}
+
+            {view === 'tour' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenSyllabus}>
+                  Syllabus
+                </button>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenChapter}>
+                  {chapterLabel ?? 'Chapter'}
+                </button>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current">Tour</span>
               </>
             )}
 
@@ -360,9 +377,9 @@ export function TopBar({
         {readingSlot}
         <button
           type="button"
-          className={`pill-btn ${view === 'coverage' || view === 'syllabus' || view === 'chapter' ? 'active' : ''}`}
+          className={`pill-btn ${view === 'coverage' || view === 'syllabus' || view === 'chapter' || view === 'tour' ? 'active' : ''}`}
           onClick={onCoverage}
-          title="Coverage overlay · territory syllabus (⌘3)"
+          title="Coverage dashboard · syllabus (⌘3)"
         >
           <Icon name="coverage" size={14} />
           <span>Coverage</span>

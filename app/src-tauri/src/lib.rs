@@ -26,18 +26,6 @@ struct RecentRepo {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
-struct CoverageEntry {
-    repo_path: String,
-    target_id: String,
-    chapter_id: String,
-    kind: String,
-    status: String,
-    visited_at: u64,
-    anchor_hashes: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
 struct AppState {
     theme: String,
     reduce_motion: bool,
@@ -45,8 +33,9 @@ struct AppState {
     coverage_overlay_on_open: bool,
     refresh_on_open: bool,
     recent_repos: Vec<RecentRepo>,
+    /// Local syllabus progress keyed by repository; opaque JSON owned and validated by the frontend.
     #[serde(default)]
-    coverage: Vec<CoverageEntry>,
+    syllabus_progress: serde_json::Value,
 }
 
 impl Default for AppState {
@@ -58,7 +47,7 @@ impl Default for AppState {
             coverage_overlay_on_open: false,
             refresh_on_open: false,
             recent_repos: Vec::new(),
-            coverage: Vec::new(),
+            syllabus_progress: serde_json::json!({}),
         }
     }
 }

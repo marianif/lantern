@@ -12,7 +12,7 @@ interface RailProps {
 }
 
 const GIT_VIEWS: WorkbenchView[] = ['changes', 'change-diff', 'history', 'history-decision', 'history-commit'];
-const COVERAGE_VIEWS: WorkbenchView[] = ['coverage', 'syllabus', 'chapter'];
+const COVERAGE_VIEWS: WorkbenchView[] = ['coverage', 'syllabus', 'chapter', 'tour'];
 
 export function Rail({ view, changesCount, onOverview, onFiles, onChanges, onCoverage, onSettings }: RailProps) {
   const filesActive = view === 'files';
@@ -59,7 +59,7 @@ export function Rail({ view, changesCount, onOverview, onFiles, onChanges, onCov
         onClick={onCoverage}
         aria-label="Coverage"
         aria-current={coverageActive ? 'page' : undefined}
-        title="Coverage & territory syllabus (⌘3)"
+        title="Coverage & syllabus (⌘3)"
       >
         <Icon name="coverage" size={18} />
       </button>

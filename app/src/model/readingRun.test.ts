@@ -46,6 +46,7 @@ function recordWith(reading: Partial<SystemReading>): ReadingRecord {
       areas: [],
       links: [],
       orientation: [],
+      syllabus: [],
       ...reading,
     },
   };

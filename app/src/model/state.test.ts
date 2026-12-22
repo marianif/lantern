@@ -46,27 +46,29 @@ describe('app state helpers', () => {
     expect(choosePartAfterSnapshot(snapshot, 'gone')).toBe('apps/api');
   });
 
-  it('normalizes older app state without coverage and keeps valid entries', () => {
-    const legacy = normalizeAppState({ theme: 'light', recentRepos: [] });
-    expect(legacy.theme).toBe('light');
-    expect(legacy.coverage).toEqual([]);
-    const withCoverage = normalizeAppState({
-      theme: 'dark',
-      coverage: [
-        {
-          repoPath: '/repo',
-          targetId: 'orient:territory',
-          chapterId: 'chapter:orientation',
-          kind: 'concept',
-          status: 'covered',
-          visitedAt: 123,
-          anchorHashes: ['abc'],
-        },
-        { repoPath: '/repo', targetId: 'broken' },
-      ],
+  it('normalizes older app state without syllabus progress, ignores old coverage marks and keeps valid records', () => {
+    const legacy = normalizeAppState({
+      theme: 'light',
+      recentRepos: [],
+      coverage: [{ repoPath: '/repo', targetId: 'orient:territory', chapterId: 'chapter:orientation', kind: 'concept', status: 'covered', visitedAt: 1, anchorHashes: ['abc'] }],
     });
-    expect(withCoverage.coverage).toHaveLength(1);
-    expect(withCoverage.coverage[0].anchorHashes).toEqual(['abc']);
+    expect(legacy.theme).toBe('light');
+    expect(legacy.syllabusProgress).toEqual({});
+    var withProgress = normalizeAppState({
+      theme: 'dark',
+      syllabusProgress: {
+        '/repo': {
+          'chapter:area:api': { key: 'k1', seen: ['chapter:area:api:0', 7], readAt: 123, recordedAnchors: ['abc', null] },
+          broken: { seen: ['x'] },
+          'chapter:area:web': { key: 'k2', seen: 'nope', readAt: 'later', recordedAnchors: 'nope' },
+        },
+        bad: [],
+      },
+    });
+    expect(Object.keys(withProgress.syllabusProgress)).toEqual(['/repo']);
+    expect(withProgress.syllabusProgress['/repo']['chapter:area:api']).toEqual({ key: 'k1', seen: ['chapter:area:api:0'], readAt: 123, recordedAnchors: ['abc'] });
+    expect(withProgress.syllabusProgress['/repo'].broken).toBeUndefined();
+    expect(withProgress.syllabusProgress['/repo']['chapter:area:web']).toEqual({ key: 'k2', seen: [] });
   });
 
   it('exposes the V2.2 destinations as available palette items', () => {

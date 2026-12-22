@@ -73,6 +73,7 @@ export type WorkbenchView =
   | 'coverage'
   | 'syllabus'
   | 'chapter'
+  | 'tour'
   | 'changes'
   | 'change-diff'
   | 'history'
@@ -91,15 +92,14 @@ export interface RecentRepo {
 }
 
 
-export interface CoverageEntry {
-  repoPath: string;
-  targetId: string;
-  chapterId: string;
-  kind: string;
-  status: string;
-  visitedAt: number;
-  anchorHashes: string[];
+export interface SyllabusChapterRecord {
+  key: string;
+  seen: string[];
+  readAt?: number;
+  recordedAnchors?: string[];
 }
+
+export type SyllabusProgressStore = Record<string, Record<string, SyllabusChapterRecord>>;
 
 export interface AppState {
   theme: ThemePreference;
@@ -108,7 +108,7 @@ export interface AppState {
   coverageOverlayOnOpen: boolean;
   refreshOnOpen: boolean;
   recentRepos: RecentRepo[];
-  coverage: CoverageEntry[];
+  syllabusProgress: SyllabusProgressStore;
 }
 
 export const DEFAULT_APP_STATE: AppState = {
@@ -118,7 +118,7 @@ export const DEFAULT_APP_STATE: AppState = {
   coverageOverlayOnOpen: false,
   refreshOnOpen: false,
   recentRepos: [],
-  coverage: [],
+  syllabusProgress: {},
 };
 
 export function normalizeAppState(value: unknown): AppState {
@@ -133,6 +133,27 @@ export function normalizeAppState(value: unknown): AppState {
           typeof entry.lastOpenedAt === 'number',
       )
     : [];
+  const progress: SyllabusProgressStore = {};
+  const rawProgress = raw.syllabusProgress;
+  if (rawProgress && typeof rawProgress === 'object' && !Array.isArray(rawProgress)) {
+    for (const [repoPath, repoValue] of Object.entries(rawProgress as Record<string, unknown>)) {
+      if (!repoPath || !repoValue || typeof repoValue !== 'object' || Array.isArray(repoValue)) continue;
+      const chapters: Record<string, SyllabusChapterRecord> = {};
+      for (const [chapterId, recordValue] of Object.entries(repoValue as Record<string, unknown>)) {
+        if (!chapterId || !recordValue || typeof recordValue !== 'object' || Array.isArray(recordValue)) continue;
+        const record = recordValue as Record<string, unknown>;
+        if (typeof record.key !== 'string') continue;
+        const seen = Array.isArray(record.seen) ? record.seen.filter((id): id is string => typeof id === 'string') : [];
+        const normalized: SyllabusChapterRecord = { key: record.key, seen };
+        if (typeof record.readAt === 'number' && Number.isFinite(record.readAt)) normalized.readAt = record.readAt;
+        if (Array.isArray(record.recordedAnchors)) {
+          normalized.recordedAnchors = record.recordedAnchors.filter((hash): hash is string => typeof hash === 'string');
+        }
+        chapters[chapterId] = normalized;
+      }
+      if (Object.keys(chapters).length > 0) progress[repoPath] = chapters;
+    }
+  }
   return {
     theme,
     reduceMotion: raw.reduceMotion === true,
@@ -140,19 +161,7 @@ export function normalizeAppState(value: unknown): AppState {
     coverageOverlayOnOpen: raw.coverageOverlayOnOpen === true,
     refreshOnOpen: raw.refreshOnOpen === true,
     recentRepos: recent,
-    coverage: Array.isArray(raw.coverage)
-      ? raw.coverage.filter(
-          (entry): entry is CoverageEntry =>
-            !!entry &&
-            typeof entry.repoPath === 'string' &&
-            typeof entry.targetId === 'string' &&
-            typeof entry.chapterId === 'string' &&
-            typeof entry.kind === 'string' &&
-            typeof entry.status === 'string' &&
-            typeof entry.visitedAt === 'number' &&
-            Array.isArray(entry.anchorHashes),
-        )
-      : [],
+    syllabusProgress: progress,
   };
 }
 
@@ -474,12 +483,29 @@ export interface ReadingOrientation {
   target: { kind: 'area' | 'flow' | 'coverage' | 'syllabus'; id?: string };
 }
 
+export interface ReadingSyllabusStep {
+  title: string;
+  ess: string;
+  deep?: string;
+  point: ReadingAnchor;
+  also: ReadingAnchor[];
+}
+
+export interface ReadingSyllabusChapter {
+  areaId: string;
+  objective: string;
+  intro?: string;
+  understand?: string[];
+  steps: ReadingSyllabusStep[];
+}
+
 export interface SystemReading {
   title: string;
   summary: string;
   areas: ReadingArea[];
   links: ReadingLink[];
   orientation: ReadingOrientation[];
+  syllabus: ReadingSyllabusChapter[];
 }
 
 export interface ReadingRecord {

@@ -8,7 +8,6 @@ import {
 } from 'react';
 import type { ReadingRecord, RepoSnapshot } from '../types';
 import { formatNumber } from '../model/format';
-import { statusLabel, type CoverageOverview } from '../model/coverage';
 import type { TerritoryModel } from '../model/territory';
 import type { AreaKind, AreaLink, SystemAreasModel } from '../model/areas';
 import { Icon } from './Icon';
@@ -25,10 +24,7 @@ interface OverviewProps {
   onOpenFiles: (filePath?: string) => void;
   onRefresh: () => void;
   onRetry: () => void;
-  coverage?: CoverageOverview | null;
   changeSummary?: { files: number; added: number; removed: number; units: number } | null;
-  onOpenChapter?: (chapterId: string) => void;
-  onOpenSyllabus?: () => void;
   onOpenChanges?: () => void;
   readingRecord: ReadingRecord | null;
 }
@@ -121,13 +117,11 @@ function SystemAreaMap({
   model,
   selectedAreaId,
   showSupport,
-  coverage,
   onSelectArea,
 }: {
   model: SystemAreasModel;
   selectedAreaId: string | null;
   showSupport: boolean;
-  coverage: CoverageOverview | null;
   onSelectArea: (areaId: string) => void;
 }) {
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -186,7 +180,6 @@ function SystemAreaMap({
             <div className="area-col-label">{role}</div>
             {areas.map((area) => {
               const selected = selectedAreaId === area.id;
-              const covStatus = coverage?.byAreaId[area.id] ?? null;
               const outCount = edgeByArea.get(area.id) ?? 0;
               const pathHint = area.directories[0] ?? area.anchors[0]?.path ?? '';
               return (
@@ -207,11 +200,6 @@ function SystemAreaMap({
                   <span className="area-top">
                     <span className="area-ico"><Icon name={iconForKind(area.kind)} size={13} /></span>
                     <span className="area-name">{area.name}</span>
-                    {covStatus && (
-                      <span className={`part-cov-tag cov-${covStatus}`}>
-                        <i /> {statusLabel(covStatus)}
-                      </span>
-                    )}
                   </span>
                   <span className="area-summary">{area.summary}</span>
                   {pathHint && <span className="area-path">{pathHint}</span>}
@@ -258,10 +246,7 @@ export function Overview({
   onOpenFiles,
   onRefresh,
   onRetry,
-  coverage = null,
   changeSummary = null,
-  onOpenChapter,
-  onOpenSyllabus,
   onOpenChanges,
   readingRecord,
 }: OverviewProps) {
@@ -353,39 +338,6 @@ export function Overview({
         </div>
       )}
 
-      {coverage && onOpenSyllabus && (
-        <section className="panel coverage-overlay-banner" aria-label="Coverage overlay">
-          <div className="cov-overlay-main">
-            <div className="eyebrow"><span className="dot blue" /> Coverage overlay · Local progress</div>
-            <b>
-              {coverage.coveredConcepts} of {coverage.totalConcepts} concepts covered
-              {coverage.staleChapters > 0 ? ' · ' + coverage.staleChapters + ' stale' : ''}
-            </b>
-            <p>
-              {coverage.nextChapter
-                ? (coverage.nextChapter.status === 'stale' ? 'Needs revalidation: ' : coverage.nextChapter.status === 'in_progress' ? 'Continue: ' : 'Next: ') + 'chapter ' + String(coverage.nextChapter.chapter.order).padStart(2, '0') + ' — ' + coverage.nextChapter.chapter.title
-                : 'All chapters are covered and their anchors are fresh. Revisit any chapter from the syllabus.'}
-            </p>
-          </div>
-          <div className="cov-overlay-stats">
-            <div><b>{coverage.coveredChapters}</b><span>chapters covered</span></div>
-            <div><b>{coverage.staleChapters}</b><span>stale</span></div>
-            <div><b>{coverage.inProgressChapters}</b><span>in progress</span></div>
-            <div><b>{coverage.notStartedChapters}</b><span>to go</span></div>
-          </div>
-          <div className="cov-overlay-actions">
-            {coverage.nextChapter && onOpenChapter && (
-              <button type="button" className="btn primary small" onClick={() => onOpenChapter(coverage.nextChapter!.chapter.id)}>
-                <Icon name="book" size={13} /> {coverage.nextChapter.status === 'stale' ? 'Revisit chapter' : coverage.nextChapter.status === 'in_progress' ? 'Continue chapter' : 'Open chapter'} {String(coverage.nextChapter.chapter.order).padStart(2, '0')}
-              </button>
-            )}
-            <button type="button" className="btn secondary small" onClick={onOpenSyllabus}>
-              Open territory syllabus <Icon name="arrowRight" size={12} />
-            </button>
-          </div>
-        </section>
-      )}
-
       {changeSummary && onOpenChanges && (
         <section className={`panel change-callout ${changeSummary.files === 0 ? 'clean' : ''}`} aria-label="Working tree changes">
           <div className="change-callout-main">
@@ -423,7 +375,6 @@ export function Overview({
           model={areas}
           selectedAreaId={selectedAreaId}
           showSupport={showSupport}
-          coverage={coverage}
           onSelectArea={onSelectArea}
         />
       ) : (

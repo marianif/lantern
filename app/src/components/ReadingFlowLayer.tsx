@@ -22,13 +22,14 @@ import {
   type ReadingTimelineBlock,
 } from '../model/readingRun';
 import { buildReadingPrompt, parseReadingResult } from '../model/reading';
+import { narratedSyllabusStats } from '../model/syllabus';
 import { readingDigest, readingModels, readingRunCancel, readingRunPoll, readingRunStart, readingStoreSet } from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { codeMapStatusLabel, formatBytes, formatNumber } from '../model/format';
 import { BrandMark, Icon } from './Icon';
 import { LanguageIcons } from './LanguageIcons';
 
-export type ReadingFlowOutcome = 'overview' | 'close';
+export type ReadingFlowOutcome = 'overview' | 'syllabus' | 'close';
 
 export interface ReadingFlowProgress {
   phase: 'idle' | 'loading' | 'generating';
@@ -935,6 +936,7 @@ export function ReadingFlowLayer({
     if (!record) return null;
     const reading = record.reading;
     const facts = readingResultFacts(record);
+    const syllabusStats = narratedSyllabusStats(reading);
     return (
       <div className="rf-wrap rf-wrap-wide">
         <div className="rf-head">
@@ -947,6 +949,9 @@ export function ReadingFlowLayer({
             <div className="rf-actions">
               <button type="button" className="btn primary rf-btn-lg" onClick={() => onClose('overview')} id="rf-open-overview">
                 Open overview <Icon name="arrowRight" size={13} />
+              </button>
+              <button type="button" className="btn secondary rf-btn-lg" onClick={() => onClose('syllabus')} id="rf-open-syllabus">
+                Open syllabus <Icon name="arrowRight" size={13} />
               </button>
             </div>
           </div>
@@ -965,6 +970,11 @@ export function ReadingFlowLayer({
                 {facts.map((fact) => (
                   <span className="rf-soft-tag" key={fact}>{fact}</span>
                 ))}
+                {syllabusStats && (
+                  <span className="rf-soft-tag blue" id="rf-syllabus-tag">
+                    {syllabusStats.chapters} {syllabusStats.chapters === 1 ? 'chapter' : 'chapters'} · {syllabusStats.steps} {syllabusStats.steps === 1 ? 'step' : 'steps'} in the syllabus
+                  </span>
+                )}
               </div>
               {reading.areas.length > 0 && (
                 <div className="rf-result-section">

@@ -56,13 +56,13 @@ import {
 } from './model/flow';
 import { deriveNodeConnections } from './model/component';
 import {
-  buildSyllabus,
-  chapterForId,
-  deriveCoverage,
-  markChapterCovered,
-  markConceptCovered,
-  type SyllabusConcept,
-} from './model/coverage';
+  buildSyllabusProgram,
+  chapterProgressForId,
+  deriveSyllabusOverview,
+  markSyllabusChapterRead,
+  markSyllabusStepSeen,
+  type TourLens,
+} from './model/syllabus';
 import { deriveChangeEntry, parseUnifiedDiff } from './model/changes';
 import {
   applyChangeNarration,
@@ -121,13 +121,14 @@ import { buildAreaCardModel, buildAreaJourney, buildSystemJourney, type JourneyS
 import { ChangeInspector } from './components/ChangesViews';
 import { ChangeDiffView, ChangeEntryView, CommitInspector, CommitView, GitSidebar, type GitTab } from './components/GitViews';
 import {
-  ChapterInspector,
+  ChapterEmptyState,
   ChapterView,
-  CoverageInspector,
-  SyllabusInspector,
+  CoverageDashboard,
   SyllabusSidebar,
   SyllabusView,
-} from './components/CoverageViews';
+  TourGuide,
+  TourStage,
+} from './components/SyllabusViews';
 import { DecisionInspector, DecisionView } from './components/HistoryViews';
 import { BlastInspector, BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/BlastViews';
 import { LspSection } from './components/LspSection';
@@ -162,7 +163,7 @@ interface StopLoadState {
 const EMPTY_FILES: FilesSession = { tabs: [], activePath: null, file: null, loading: false, error: null };
 const EMPTY_STOP: StopLoadState = { key: '', file: null, loading: false, error: null };
 const SIDEBAR_STORAGE_KEY = 'lantern-sidebar-open-v1';
-const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'changes', 'change-diff', 'syllabus', 'chapter', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario'];
+const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'changes', 'change-diff', 'syllabus', 'chapter', 'tour', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario'];
 
 function stopCacheKey(repoPath: string, flowId: string, nodeId: string, filePath: string, span: string): string {
   return [repoPath, flowId, nodeId, filePath, span].join('|');
@@ -206,6 +207,10 @@ export default function App() {
   const [stopReloadTick, setStopReloadTick] = useState(0);
 
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
+  const [tourStep, setTourStep] = useState(0);
+  const [tourLens, setTourLens] = useState<TourLens>('point');
+  const [tourRef, setTourRef] = useState(0);
+  const [tourDeep, setTourDeep] = useState(false);
   const [changeSet, setChangeSet] = useState<ChangeSet | null>(null);
   const [changeLoading, setChangeLoading] = useState(false);
   const [changeError, setChangeError] = useState<string | null>(null);
@@ -441,36 +446,47 @@ export default function App() {
   const safeStepIndex = activeFlow ? Math.max(0, Math.min(selectedStepIndex, activeFlow.steps.length - 1)) : 0;
   const activeStep = activeFlow?.steps[safeStepIndex] ?? null;
 
-  const syllabus = useMemo(
-    () =>
-      territory && snapshot?.graph
-        ? buildSyllabus(territory, snapshot.graph, snapshot.repoPath, snapshot.codeMap.graphStamp ?? '', proposals, areasModel)
-        : null,
-    [territory, snapshot?.graph, snapshot?.repoPath, snapshot?.codeMap.graphStamp, proposals, areasModel],
-  );
-  const coverageOverview = useMemo(
-    () => deriveCoverage(syllabus, appState.coverage),
-    [syllabus, appState.coverage],
-  );
-  const selectedChapter = useMemo(() => {
-    const item = chapterForId(coverageOverview, activeChapterId);
-    return item ?? coverageOverview.nextChapter ?? coverageOverview.chapters[0] ?? null;
-  }, [coverageOverview, activeChapterId]);
-
   const readingIsFresh = Boolean(
     activeReadingRecord && areasModel && areasModel.source === 'agent' && areasModel.status === 'fresh',
   );
+  const syllabusProgram = useMemo(
+    () =>
+      territory && snapshot?.graph && areasModel
+        ? buildSyllabusProgram({
+            repoPath: snapshot.repoPath,
+            graphStamp: snapshot.codeMap.graphStamp ?? '',
+            repoFiles: snapshot.repoFiles,
+            territory,
+            graph: snapshot.graph,
+            areas: areasModel,
+            reading: activeReadingRecord?.reading ?? null,
+            readingFresh: readingIsFresh,
+            readingStale,
+          })
+        : null,
+    [territory, snapshot, areasModel, activeReadingRecord, readingIsFresh, readingStale],
+  );
+  const syllabusOverview = useMemo(
+    () => (syllabusProgram ? deriveSyllabusOverview(syllabusProgram, appState.syllabusProgress) : null),
+    [syllabusProgram, appState.syllabusProgress],
+  );
+  const selectedChapter = useMemo(() => {
+    const item = chapterProgressForId(syllabusOverview, activeChapterId);
+    return item ?? syllabusOverview?.nextChapter ?? syllabusOverview?.chapters[0] ?? null;
+  }, [syllabusOverview, activeChapterId]);
+  const programmeMode: 'fresh' | 'derived' | 'stale' = readingStale ? 'stale' : readingIsFresh ? 'fresh' : 'derived';
+  const missingNarration = Boolean(programmeMode === 'fresh' && syllabusProgram && syllabusProgram.derivedChapters > 0);
   const systemJourney = useMemo(
     () =>
       buildSystemJourney({
         model: areasModel,
         readingRecord: activeReadingRecord,
         readingFresh: readingIsFresh,
-        coverage: coverageOverview,
+        syllabus: syllabusOverview,
         proposals,
         showSupport: appState.showSupportFolders,
       }),
-    [areasModel, activeReadingRecord, readingIsFresh, coverageOverview, proposals, appState.showSupportFolders],
+    [areasModel, activeReadingRecord, readingIsFresh, syllabusOverview, proposals, appState.showSupportFolders],
   );
   const areaJourney = useMemo(
     () =>
@@ -479,11 +495,11 @@ export default function App() {
         model: areasModel,
         readingRecord: activeReadingRecord,
         readingFresh: readingIsFresh,
-        coverage: coverageOverview,
+        syllabus: syllabusOverview,
         proposals,
         showSupport: appState.showSupportFolders,
       }),
-    [selectedArea, areasModel, activeReadingRecord, readingIsFresh, coverageOverview, proposals, appState.showSupportFolders],
+    [selectedArea, areasModel, activeReadingRecord, readingIsFresh, syllabusOverview, proposals, appState.showSupportFolders],
   );
   const areaCard = useMemo(
     () =>
@@ -494,12 +510,27 @@ export default function App() {
             readingRecord: activeReadingRecord,
             readingFresh: readingIsFresh,
             proposals,
-            coverage: coverageOverview,
+            syllabus: syllabusOverview,
           })
         : null,
-    [selectedArea, areasModel, activeReadingRecord, readingIsFresh, proposals, coverageOverview],
+    [selectedArea, areasModel, activeReadingRecord, readingIsFresh, proposals, syllabusOverview],
   );
   const compassJourney = view === 'overview' && !selectedArea ? systemJourney : areaJourney;
+
+  // A step counts as seen the moment its code appears in the tour; finishing all steps marks the chapter read.
+  useEffect(() => {
+    if (view !== 'tour' || !snapshot || !selectedChapter) return;
+    const chapter = selectedChapter.chapter;
+    const stepIndex = Math.max(0, Math.min(tourStep, chapter.steps.length - 1));
+    const step = chapter.steps[stepIndex];
+    if (!step) return;
+    setAppState((prev) => {
+      const record = prev.syllabusProgress[snapshot.repoPath]?.[chapter.id];
+      if (record && record.key === chapter.key && record.seen.includes(step.id)) return prev;
+      const next = markSyllabusStepSeen(prev.syllabusProgress, snapshot.repoPath, chapter, stepIndex, Date.now());
+      return next === prev.syllabusProgress ? prev : { ...prev, syllabusProgress: next };
+    });
+  }, [view, snapshot, selectedChapter, tourStep]);
 
   const changeEntry = useMemo(
     () => deriveChangeEntry(changeSet, snapshot?.graph ?? null),
@@ -889,6 +920,10 @@ export default function App() {
       setSelectedAreaId(null);
       if (snapshot && !selectedPartId) setSelectedPartId(choosePartAfterSnapshot(snapshot, null));
     }
+    if (outcome === 'syllabus') {
+      closeOverlays();
+      setView('syllabus');
+    }
   };
 
   const handleReadingProgress = (progress: ReadingFlowProgress) => {
@@ -1134,6 +1169,10 @@ export default function App() {
       setStopReloadTick(0);
       setBottomPanel(null);
       setActiveChapterId(null);
+      setTourStep(0);
+      setTourLens('point');
+      setTourRef(0);
+      setTourDeep(false);
       setChangeSet(null);
       setChangeError(null);
       setSelectedChangePath(null);
@@ -1398,7 +1437,78 @@ export default function App() {
   const openChapter = (chapterId: string) => {
     setActiveChapterId(chapterId);
     setView('chapter');
+    setTourStep(0);
+    setTourLens('point');
+    setTourRef(0);
+    setTourDeep(false);
     closeOverlays();
+  };
+
+  const openTour = (chapterId: string, stepIndex?: number) => {
+    const item = chapterProgressForId(syllabusOverview, chapterId);
+    if (!item || item.chapter.steps.length === 0) return;
+    let index = stepIndex ?? 0;
+    if (stepIndex === undefined && item.status === 'in_progress') {
+      const firstUnseen = item.steps.findIndex((entry) => !entry.seen);
+      if (firstUnseen >= 0) index = firstUnseen;
+    }
+    index = Math.max(0, Math.min(index, item.chapter.steps.length - 1));
+    setActiveChapterId(chapterId);
+    setTourStep(index);
+    setTourLens('point');
+    setTourRef(0);
+    setTourDeep(false);
+    setView('tour');
+    closeOverlays();
+  };
+
+  const exitTour = () => {
+    setView('chapter');
+  };
+
+  const tourPrev = () => {
+    if (!selectedChapter) return;
+    setTourStep((current) => Math.max(0, Math.min(current, selectedChapter.chapter.steps.length - 1) - 1));
+    setTourRef(0);
+    setTourDeep(false);
+  };
+
+  const tourNext = () => {
+    if (!selectedChapter) return;
+    const total = selectedChapter.chapter.steps.length;
+    const current = Math.max(0, Math.min(tourStep, total - 1));
+    if (current >= total - 1) {
+      setView('chapter');
+      return;
+    }
+    setTourStep(current + 1);
+    setTourRef(0);
+    setTourDeep(false);
+  };
+
+  const chooseTourLens = (lens: TourLens) => {
+    setTourLens(lens);
+    if (lens === 'point') setTourRef(0);
+  };
+
+  const readFromProgramme = () => {
+    if (!snapshot) return;
+    if (!agentReady) {
+      showToast('OpenCode ACP is off — open Settings to enable the agent reading.');
+      return;
+    }
+    openReadingFlow('setup');
+  };
+
+  const markChapterRead = (chapterId: string) => {
+    if (!snapshot) return;
+    const item = chapterProgressForId(syllabusOverview, chapterId);
+    if (!item) return;
+    setAppState((prev) => ({
+      ...prev,
+      syllabusProgress: markSyllabusChapterRead(prev.syllabusProgress, snapshot.repoPath, item.chapter, Date.now()),
+    }));
+    showToast('Chapter ' + String(item.chapter.num).padStart(2, '0') + ' marked read');
   };
 
   const followJourneyStep = (step: JourneyStep) => {
@@ -1416,31 +1526,6 @@ export default function App() {
     if (step.kind === 'concept' && step.chapterId) {
       openChapter(step.chapterId);
     }
-  };
-
-  const markConcept = (chapterId: string, concept: SyllabusConcept) => {
-    if (!syllabus) return;
-    const item = chapterForId(coverageOverview, chapterId);
-    const chapter = item?.chapter ?? syllabus.chapters.find((candidate) => candidate.id === chapterId);
-    if (!chapter) return;
-    const now = Date.now();
-    setAppState((prev) => ({
-      ...prev,
-      coverage: markConceptCovered(prev.coverage, syllabus.repoPath, chapter, concept, now),
-    }));
-    showToast('Marked covered · ' + concept.title + ' (anchor hashes saved locally)');
-  };
-
-  const markChapter = (chapterId: string) => {
-    if (!syllabus) return;
-    const item = chapterForId(coverageOverview, chapterId);
-    if (!item) return;
-    const now = Date.now();
-    setAppState((prev) => ({
-      ...prev,
-      coverage: markChapterCovered(prev.coverage, syllabus.repoPath, item, now),
-    }));
-    showToast(item.status === 'stale' ? 'Chapter refreshed · stale anchors re-recorded' : 'Chapter marked covered · progress saved locally');
   };
 
   const goChanges = () => {
@@ -1700,28 +1785,43 @@ export default function App() {
     if (!snapshot) return null;
     if (guideScope) return attachmentFromGuideScope(guideScope);
     const pad = (value: number) => String(value).padStart(2, '0');
-    if (view === 'coverage' || view === 'syllabus') {
-      const next = coverageOverview.nextChapter;
+    if ((view === 'coverage' || view === 'syllabus') && syllabusOverview) {
+      const next = syllabusOverview.nextChapter;
       const lines = [
-        'Local coverage progress for ' + snapshot.repoName + '.',
-        'Concepts covered: ' + coverageOverview.coveredConcepts + ' of ' + coverageOverview.totalConcepts + '; stale concepts: ' + coverageOverview.staleConcepts + '.',
-        'Chapters: ' + coverageOverview.coveredChapters + ' covered, ' + coverageOverview.staleChapters + ' stale, ' + coverageOverview.inProgressChapters + ' in progress, ' + coverageOverview.notStartedChapters + ' not started.',
-        next ? 'Next chapter: ' + pad(next.chapter.order) + ' — ' + next.chapter.title + ' (' + next.status + ').' : 'All chapters are covered and fresh.',
+        'Local syllabus progress for ' + snapshot.repoName + '.',
+        'Chapters read: ' + syllabusOverview.read + ' of ' + syllabusOverview.total + '; in progress: ' + syllabusOverview.inProgress + '; need another look: ' + syllabusOverview.needsLook + '; not started: ' + syllabusOverview.notStarted + '.',
+        next ? 'Next chapter: ' + pad(next.chapter.num) + ' — ' + next.chapter.title + ' (' + next.status + ').' : 'No chapters are available.',
         'Chapters:',
-        ...coverageOverview.chapters.map((item) => pad(item.chapter.order) + '. ' + item.chapter.title + ' — ' + item.coveredCount + '/' + item.chapter.concepts.length + ' covered' + (item.staleCount > 0 ? ', ' + item.staleCount + ' stale' : '') + ' [' + item.status + ']'),
+        ...syllabusOverview.chapters.map((item) => pad(item.chapter.num) + '. ' + item.chapter.title + ' — ' + item.total + ' ' + (item.total === 1 ? 'step' : 'steps') + ' [' + item.status + ']' + (item.chapter.provenance === 'derived' ? ' (derived)' : '')),
       ];
-      return makeAgentAttachment(view === 'coverage' ? 'coverage' : 'syllabus', view === 'coverage' ? 'Coverage overlay' : 'Territory syllabus', lines.join('\n'));
+      return makeAgentAttachment(view === 'coverage' ? 'coverage' : 'syllabus', view === 'coverage' ? 'Coverage dashboard' : 'Syllabus', lines.join('\n'));
     }
     if (view === 'chapter' && selectedChapter) {
       const { chapter } = selectedChapter;
       const lines = [
-        'Syllabus chapter ' + pad(chapter.order) + ' of ' + coverageOverview.chapters.length + ': ' + chapter.title + '.',
-        'Goal: ' + chapter.goal,
-        'Status: ' + selectedChapter.status + '; covered ' + selectedChapter.coveredCount + ' of ' + chapter.concepts.length + '; stale ' + selectedChapter.staleCount + '.',
-        'Concepts:',
-        ...selectedChapter.concepts.map((item) => pad(item.concept.order) + '. ' + item.concept.title + ' [' + item.status + '] — ' + item.concept.description + ' Anchors: ' + (item.concept.anchors.map((anchor) => anchor.label).join(', ') || 'none') + '.'),
+        'Syllabus chapter ' + pad(chapter.num) + ' of ' + (syllabusOverview?.total ?? 0) + ': ' + chapter.title + '.',
+        'Objective: ' + chapter.objective,
+        'Status: ' + selectedChapter.status + '; seen ' + selectedChapter.seenCount + ' of ' + selectedChapter.total + '; provenance: ' + chapter.provenance + '.',
+        'Steps:',
+        ...selectedChapter.steps.map((entry) => pad(entry.step.index + 1) + '. ' + entry.step.title + ' [' + (entry.seen ? 'seen' : 'not seen') + ']' + (entry.step.ess ? ' — ' + entry.step.ess : entry.step.fact ? ' — ' + entry.step.fact : '') + ' Refs: ' + entry.step.refs.map((ref) => ref.path + ' ' + ref.span).join(', ') + '.'),
       ];
-      return makeAgentAttachment('chapter:' + chapter.id, 'Chapter ' + pad(chapter.order) + ' · ' + chapter.title, lines.join('\n'));
+      return makeAgentAttachment('chapter:' + chapter.id, 'Chapter ' + pad(chapter.num) + ' · ' + chapter.title, lines.join('\n'));
+    }
+    if (view === 'tour' && selectedChapter) {
+      const { chapter } = selectedChapter;
+      const stepIndex = Math.max(0, Math.min(tourStep, chapter.steps.length - 1));
+      const step = chapter.steps[stepIndex];
+      if (step) {
+        const lines = [
+          'Guided tour: Chapter ' + pad(chapter.num) + ' — ' + chapter.title + ', step ' + (stepIndex + 1) + ' of ' + chapter.steps.length + '.',
+          'Objective: ' + chapter.objective,
+          'Step: ' + step.title,
+          step.ess ? 'Explanation: ' + step.ess : 'Code-map fact: ' + (step.fact ?? 'none'),
+          step.deep ? 'Go deeper: ' + step.deep : '',
+          'Files: ' + step.refs.map((ref, index) => (index === 0 ? 'point ' : 'also ') + ref.path + ' ' + ref.span).join('; ') + '.',
+        ].filter(Boolean);
+        return makeAgentAttachment('tour:' + chapter.id + ':' + step.id, 'Tour · Chapter ' + pad(chapter.num) + ' · ' + step.title, lines.join('\n'));
+      }
     }
     if (view === 'changes') {
       const units = changeEntry.units.map((unit) => pad(unit.order) + '. ' + unit.title + ' [' + unit.kind + '] — ' + unit.files.map((file) => file.path + ' (+' + file.added + ' −' + file.removed + ')').join(', '));
@@ -1803,7 +1903,7 @@ export default function App() {
       return makeAgentAttachment('scenario:' + blastRadius.anchor.nodeId + ':' + activeScenario.id, 'Scenario · ' + activeScenario.kind + ' · ' + blastRadius.anchor.name, lines.join('\n'));
     }
     return null;
-  }, [snapshot, guideScope, view, coverageOverview, selectedChapter, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
+  }, [snapshot, guideScope, view, syllabusOverview, selectedChapter, tourStep, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
 
   const renderInspector = () => {
     if (!snapshot) return null;
@@ -1817,13 +1917,18 @@ export default function App() {
         />
       );
     }
-    if (view === 'coverage') {
+    if (view === 'coverage' || view === 'syllabus' || view === 'chapter' || view === 'tour') {
+      const chapterArea = selectedChapter?.chapter.areaId
+        ? areasModel?.areas.find((area) => area.id === selectedChapter.chapter.areaId) ?? null
+        : view === 'coverage' || view === 'syllabus'
+          ? selectedArea
+          : null;
       return (
-        <CoverageInspector
-          syllabus={syllabus}
-          overview={coverageOverview}
-          onOpenSyllabus={openSyllabus}
-          onOpenChapter={openChapter}
+        <AreaAskInspector
+          area={chapterArea}
+          hasAreas={Boolean(areasModel)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          askSlot={askSlot}
         />
       );
     }
@@ -1868,28 +1973,7 @@ export default function App() {
         />
       );
     }
-    if (view === 'syllabus') {
-      return (
-        <SyllabusInspector
-          syllabus={syllabus}
-          overview={coverageOverview}
-          onOpenChapter={openChapter}
-        />
-      );
-    }
-    if (view === 'chapter') {
-      return (
-        <ChapterInspector
-          item={selectedChapter}
-          overview={coverageOverview}
-          onMarkChapter={() => {
-            if (selectedChapter) markChapter(selectedChapter.chapter.id);
-          }}
-          onOpenChapter={openChapter}
-          onOpenSyllabus={openSyllabus}
-        />
-      );
-    }
+
     if (view === 'changes') {
       return (
         <ChangeInspector
@@ -2047,9 +2131,10 @@ export default function App() {
             onSettings={() => setSettingsOpen(true)}
             onToggleTheme={toggleTheme}
             onOpenSyllabus={openSyllabus}
+            onOpenChapter={() => exitTour()}
             onOpenChanges={goChanges}
             onOpenBlastRadius={backToBlastRadius}
-            chapterLabel={selectedChapter ? String(selectedChapter.chapter.order).padStart(2, '0') + ' · ' + selectedChapter.chapter.title : null}
+            chapterLabel={selectedChapter ? 'Chapter ' + String(selectedChapter.chapter.num).padStart(2, '0') : null}
             areaLabel={view === 'area' ? selectedArea?.name ?? null : null}
             changePath={selectedChangeFile?.path ?? null}
             decisionLabel={selectedDecision?.title ?? null}
@@ -2070,7 +2155,7 @@ export default function App() {
             />
 
             {sidebarOpen && (
-            <aside className="sidebar">
+            <aside className={view === 'tour' ? 'sidebar tour-sidebar' : 'sidebar'}>
               {view === 'files' ? (
                 <FilesSidebar
                   repoFiles={snapshot.repoFiles}
@@ -2104,12 +2189,40 @@ export default function App() {
                   onClose={() => setSidebarOpen(false)}
                 />
               ) : view === 'syllabus' || view === 'chapter' ? (
-                <SyllabusSidebar
-                  overview={coverageOverview}
-                  activeChapterId={selectedChapter?.chapter.id ?? null}
-                  onOpenSyllabus={openSyllabus}
-                  onOpenChapter={openChapter}
-                />
+                syllabusOverview ? (
+                  <SyllabusSidebar
+                    overview={syllabusOverview}
+                    activeChapterId={view === 'chapter' ? selectedChapter?.chapter.id ?? null : null}
+                    mode={programmeMode}
+                    onOpenIndex={openSyllabus}
+                    onOpenChapter={openChapter}
+                  />
+                ) : (
+                  <div className="sidebar-inner">
+                    <div className="side-head"><span className="side-title">Syllabus</span></div>
+                    <div className="side-empty">No code map structure is loaded.</div>
+                  </div>
+                )
+              ) : view === 'tour' ? (
+                syllabusOverview && selectedChapter ? (
+                  <TourGuide
+                    item={selectedChapter}
+                    stepIndex={tourStep}
+                    lens={tourLens}
+                    activeRef={tourRef}
+                    deepOpen={tourDeep}
+                    mode={programmeMode}
+                    missingNarration={missingNarration}
+                    onLens={chooseTourLens}
+                    onRef={setTourRef}
+                    onToggleDeep={() => setTourDeep((open) => !open)}
+                    onPrev={tourPrev}
+                    onNext={tourNext}
+                    onExit={exitTour}
+                    onReadAgain={readFromProgramme}
+                    onReadAgent={readFromProgramme}
+                  />
+                ) : null
               ) : view === 'blast-radius' || view === 'blast-scenario' ? (
                 <BlastSidebar
                   radius={blastRadius}
@@ -2145,14 +2258,15 @@ export default function App() {
                   area={selectedArea}
                   model={areasModel}
                   readingRecord={activeReadingRecord}
-                  coverage={coverageOverview}
-                  proposals={proposals}
+                  overview={syllabusOverview}
+                  mode={programmeMode}
                   repoName={snapshot.repoName}
                   onOpenSystemPath={() => setSelectedAreaId(null)}
                   onSelectArea={selectArea}
                   onOpenChapter={openChapter}
-                  onOpenFile={openFile}
-                  onOpenFlow={selectFlow}
+                  onStartTour={(chapterId) => openTour(chapterId)}
+                  onReadAgain={readFromProgramme}
+                  onReadAgent={readFromProgramme}
                   onAskArea={() => {
                     setRightTab('inspector');
                     setAskFocusSignal((value) => value + 1);
@@ -2204,35 +2318,30 @@ export default function App() {
             )}
 
             {view === 'coverage' && (
-              <>
-                <main className="stage" aria-label="Territory overview with coverage overlay">
-                  <Overview
-                    snapshot={snapshot}
-                    model={territory}
-                    areas={areasModel}
+              <main className="stage" aria-label="Coverage dashboard">
+                {syllabusOverview ? (
+                  <CoverageDashboard
+                    overview={syllabusOverview}
+                    areasModel={areasModel}
                     selectedAreaId={selectedAreaId}
-                    showSupport={appState.showSupportFolders}
-                    refreshing={refreshing}
+                    mode={programmeMode}
+                    missingNarration={missingNarration}
                     onSelectArea={selectArea}
-                    readingRecord={activeReadingRecord}
-                    onOpenFiles={(filePath) => {
-                      if (filePath) {
-                        openFile(filePath);
-                      } else {
-                        closeOverlays();
-                        setView('files');
-                      }
-                    }}
-                    onRefresh={() => void handleRefresh()}
-                    onRetry={handleRetry}
-                    coverage={coverageOverview}
-                    changeSummary={changeSummary}
                     onOpenChapter={openChapter}
                     onOpenSyllabus={openSyllabus}
-                    onOpenChanges={openChanges}
+                    onReadAgain={readFromProgramme}
+                    onReadAgent={readFromProgramme}
                   />
-                </main>
-              </>
+                ) : (
+                  <div className="sy-view">
+                    <div className="sy-empty">
+                      <span className="sy-empty-ico"><Icon name="coverage" size={18} /></span>
+                      <h2>No syllabus yet</h2>
+                      <p>A readable code map with system areas is needed to prepare the dashboard.</p>
+                    </div>
+                  </div>
+                )}
+              </main>
             )}
 
             {view === 'area' && areaCard && (
@@ -2311,41 +2420,87 @@ export default function App() {
             )}
 
             {view === 'syllabus' && (
-              <>
-                <main className="stage" aria-label="Territory syllabus">
-                  <SyllabusView overview={coverageOverview} onOpenChapter={openChapter} />
-                </main>
-              </>
+              <main className="stage" aria-label="Syllabus">
+                {syllabusOverview ? (
+                  <SyllabusView
+                    overview={syllabusOverview}
+                    mode={programmeMode}
+                    missingNarration={missingNarration}
+                    onOpenChapter={openChapter}
+                    onReadAgain={readFromProgramme}
+                    onReadAgent={readFromProgramme}
+                  />
+                ) : (
+                  <div className="sy-view">
+                    <div className="sy-empty">
+                      <span className="sy-empty-ico"><Icon name="book" size={20} /></span>
+                      <h2>No syllabus yet</h2>
+                      <p>A readable code map with system areas is needed to build the syllabus. Refresh the code map or open another repository.</p>
+                    </div>
+                  </div>
+                )}
+              </main>
             )}
 
             {view === 'chapter' && (
-              <>
-                <main className="stage" aria-label="Syllabus chapter">
-                  {selectedChapter ? (
-                    <ChapterView
-                      item={selectedChapter}
-                      overview={coverageOverview}
-                      onOpenSyllabus={openSyllabus}
-                      onOpenChapter={openChapter}
-                      onOpenAnchor={openFile}
-                      onMarkConcept={(concept) => markConcept(selectedChapter.chapter.id, concept)}
-                      onMarkChapter={() => markChapter(selectedChapter.chapter.id)}
+              <main className="stage" aria-label="Syllabus chapter">
+                {selectedChapter && syllabusOverview ? (
+                  <ChapterView
+                    item={selectedChapter}
+                    totalChapters={syllabusOverview.total}
+                    mode={programmeMode}
+                    missingNarration={missingNarration}
+                    overview={syllabusOverview}
+                    onBack={openSyllabus}
+                    onOpenStep={(stepIndex) => openTour(selectedChapter.chapter.id, stepIndex)}
+                    onStartTour={() => openTour(selectedChapter.chapter.id)}
+                    onMarkRead={() => markChapterRead(selectedChapter.chapter.id)}
+                    onReadAgain={readFromProgramme}
+                    onReadAgent={readFromProgramme}
+                  />
+                ) : (
+                  <ChapterEmptyState onOpenSyllabus={openSyllabus} onOverview={gotoOverview} />
+                )}
+              </main>
+            )}
+
+            {view === 'tour' && (
+              <main className="stage" aria-label="Guided tour">
+                {selectedChapter && selectedChapter.chapter.steps.length > 0 ? (() => {
+                  const total = selectedChapter.chapter.steps.length;
+                  const stepIndex = Math.max(0, Math.min(tourStep, total - 1));
+                  const step = selectedChapter.chapter.steps[stepIndex];
+                  return (
+                    <TourStage
+                      repoPath={snapshot.repoPath}
+                      step={step}
+                      lens={tourLens}
+                      activeRef={tourRef}
+                      theme={resolvedTheme}
+                      onSelectRef={(index) => {
+                        if (tourLens === 'concept') {
+                          setTourRef(index);
+                          return;
+                        }
+                        if (index === 0) return;
+                        setTourLens('concept');
+                        setTourRef(index);
+                      }}
                     />
-                  ) : (
-                    <div className="stage-scroll">
-                      <div className="panel empty-card">
-                        <div className="empty-icon"><Icon name="book" size={22} /></div>
-                        <h2>No chapter selected</h2>
-                        <p>The territory syllabus needs a readable code map with areas. Refresh the code map or open another repository.</p>
-                        <div className="empty-actions">
-                          <button type="button" className="btn primary" onClick={openSyllabus}>Open territory syllabus</button>
-                          <button type="button" className="btn secondary" onClick={gotoOverview}>Back to Overview</button>
-                        </div>
+                  );
+                })() : (
+                  <div className="sy-view">
+                    <div className="sy-empty">
+                      <span className="sy-empty-ico"><Icon name="book" size={20} /></span>
+                      <h2>No step selected</h2>
+                      <p>Pick a chapter in the syllabus to start its tour.</p>
+                      <div className="sy-empty-actions">
+                        <button type="button" className="btn primary" onClick={openSyllabus}>Open syllabus</button>
                       </div>
                     </div>
-                  )}
-                </main>
-              </>
+                  </div>
+                )}
+              </main>
             )}
 
             {view === 'changes' && (

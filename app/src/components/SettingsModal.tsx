@@ -159,12 +159,12 @@ export function SettingsModal({
               </div>
               <div className="st-row">
                 <div className="st-row-main">
-                  <b>Coverage overlay on open</b>
-                  <small>Open repositories on the Coverage overlay instead of the plain Overview.</small>
+                  <b>Coverage dashboard on open</b>
+                  <small>Open repositories on the Coverage dashboard instead of the plain Overview.</small>
                 </div>
                 <Switch
                   checked={appState.coverageOverlayOnOpen}
-                  label="Coverage overlay on open"
+                  label="Coverage dashboard on open"
                   onChange={(next) => onPatch({ coverageOverlayOnOpen: next })}
                 />
               </div>

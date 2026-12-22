@@ -1,7 +1,7 @@
 import type { ChangeSet } from '../types';
 import type { ChangeEntryModel } from './changes';
 import { parseUnifiedDiff } from './changes';
-import { stableHash } from './coverage';
+import { stableHash } from './syllabus';
 import { baseName } from './format';
 import { parseJsonLoose } from './reading';
 
