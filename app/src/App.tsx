@@ -109,13 +109,16 @@ import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
 import { Rail } from './components/Rail';
 import { FilesSidebar, FlowSidebar } from './components/Sidebar';
-import { Overview, type OverviewOrientationItem } from './components/Overview';
+import { Overview } from './components/Overview';
 import { FlowInspector, FlowView } from './components/FlowView';
 import { StopInspector, StopStage } from './components/StopView';
-import { AreaInspector, AskBox, FileInspector } from './components/Inspector';
+import { AreaAskInspector, AskBox, FileInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
 import { ReadingControl } from './components/ReadingControl';
 import { AreaGuideSidebar } from './components/AreaGuideSidebar';
+import { JourneySidebar } from './components/JourneySidebar';
+import { AreaDetailView } from './components/AreaDetailView';
+import { buildAreaCardModel, buildAreaJourney, buildSystemJourney, type JourneyStep } from './model/journey';
 import { ChangeInspector } from './components/ChangesViews';
 import { ChangeDiffView, ChangeEntryView, CommitInspector, CommitView, GitSidebar, type GitTab } from './components/GitViews';
 import {
@@ -390,11 +393,12 @@ export default function App() {
 
   useEffect(() => {
     const visible = visibleAreas(areasModel, appState.showSupportFolders);
-    setSelectedAreaId((current) => {
-      if (current && visible.some((area) => area.id === current)) return current;
-      return visible[0]?.id ?? null;
-    });
+    setSelectedAreaId((current) => (current && visible.some((area) => area.id === current) ? current : null));
   }, [areasModel, appState.showSupportFolders]);
+
+  useEffect(() => {
+    if (view === 'area' && !selectedArea) setView('overview');
+  }, [view, selectedArea]);
 
   useEffect(() => {
     try {
@@ -451,6 +455,50 @@ export default function App() {
     const item = chapterForId(coverageOverview, activeChapterId);
     return item ?? coverageOverview.nextChapter ?? coverageOverview.chapters[0] ?? null;
   }, [coverageOverview, activeChapterId]);
+
+  const readingIsFresh = Boolean(
+    activeReadingRecord && areasModel && areasModel.source === 'agent' && areasModel.status === 'fresh',
+  );
+  const systemJourney = useMemo(
+    () =>
+      buildSystemJourney({
+        model: areasModel,
+        readingRecord: activeReadingRecord,
+        readingFresh: readingIsFresh,
+        coverage: coverageOverview,
+        proposals,
+        showSupport: appState.showSupportFolders,
+      }),
+    [areasModel, activeReadingRecord, readingIsFresh, coverageOverview, proposals, appState.showSupportFolders],
+  );
+  const areaJourney = useMemo(
+    () =>
+      buildAreaJourney({
+        area: selectedArea,
+        model: areasModel,
+        readingRecord: activeReadingRecord,
+        readingFresh: readingIsFresh,
+        coverage: coverageOverview,
+        proposals,
+        showSupport: appState.showSupportFolders,
+      }),
+    [selectedArea, areasModel, activeReadingRecord, readingIsFresh, coverageOverview, proposals, appState.showSupportFolders],
+  );
+  const areaCard = useMemo(
+    () =>
+      selectedArea
+        ? buildAreaCardModel({
+            area: selectedArea,
+            model: areasModel,
+            readingRecord: activeReadingRecord,
+            readingFresh: readingIsFresh,
+            proposals,
+            coverage: coverageOverview,
+          })
+        : null,
+    [selectedArea, areasModel, activeReadingRecord, readingIsFresh, proposals, coverageOverview],
+  );
+  const compassJourney = view === 'overview' && !selectedArea ? systemJourney : areaJourney;
 
   const changeEntry = useMemo(
     () => deriveChangeEntry(changeSet, snapshot?.graph ?? null),
@@ -762,7 +810,7 @@ export default function App() {
 
   const guideScope = useMemo<GuideScope | null>(() => {
     if (!snapshot || !territory) return null;
-    if (view === 'overview' && selectedArea) return buildAreaGuideScope(selectedArea);
+    if ((view === 'overview' || view === 'area') && selectedArea) return buildAreaGuideScope(selectedArea);
     if (view === 'flow' && activeFlow) return buildFlowGuideScope(activeFlow, flowLens, safeStepIndex);
     if (view === 'stop' && activeFlow && activeStep) {
       return buildStopGuideScope(activeFlow, safeStepIndex, activeStep, stopFile, stopConnections);
@@ -1201,6 +1249,12 @@ export default function App() {
     closeOverlays();
   };
 
+  const openAreaCard = () => {
+    if (!selectedArea) return;
+    closeOverlays();
+    setView('area');
+  };
+
   const openFlowDefault = () => {
     const target = activeFlow ?? proposals[0] ?? null;
     if (!target) {
@@ -1346,6 +1400,23 @@ export default function App() {
     setActiveChapterId(chapterId);
     setView('chapter');
     closeOverlays();
+  };
+
+  const followJourneyStep = (step: JourneyStep) => {
+    if (step.kind === 'area') {
+      if (!step.areaId) return;
+      setSelectedAreaId(step.areaId);
+      setView('area');
+      closeOverlays();
+      return;
+    }
+    if (step.kind === 'flow') {
+      if (step.flowId) selectFlow(step.flowId);
+      return;
+    }
+    if (step.kind === 'concept' && step.chapterId) {
+      openChapter(step.chapterId);
+    }
   };
 
   const markConcept = (chapterId: string, concept: SyllabusConcept) => {
@@ -1735,96 +1806,13 @@ export default function App() {
     return null;
   }, [snapshot, guideScope, view, coverageOverview, selectedChapter, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
 
-  const overviewOrientation: OverviewOrientationItem[] = (() => {
-    if (!areasModel) return [];
-    const showSupport = appState.showSupportFolders;
-    const visibleIds = new Set(visibleAreas(areasModel, showSupport).map((area) => area.id));
-    const tones: OverviewOrientationItem['tone'][] = ['amber', 'blue', 'ring', 'blue'];
-    if (activeReadingRecord && activeReadingRecord.reading.orientation.length > 0) {
-      const items: OverviewOrientationItem[] = [];
-      activeReadingRecord.reading.orientation.forEach((item) => {
-        const target = item.target;
-        if (target.kind === 'area') {
-          if (!target.id || !visibleIds.has(target.id)) return;
-          const areaId = target.id;
-          items.push({
-            id: 'reading:area:' + areaId + ':' + items.length,
-            title: item.title,
-            summary: item.summary,
-            actionLabel: 'Inspect area',
-            tone: tones[items.length % tones.length],
-            onSelect: () => {
-              setSelectedAreaId(areaId);
-              setView('overview');
-              closeOverlays();
-            },
-          });
-        } else if (target.kind === 'flow') {
-          items.push({ id: 'reading:flow:' + items.length, title: item.title, summary: item.summary, actionLabel: 'Trace the flow', tone: tones[items.length % tones.length], onSelect: openFlowDefault });
-        } else if (target.kind === 'coverage') {
-          items.push({ id: 'reading:coverage:' + items.length, title: item.title, summary: item.summary, actionLabel: 'Open coverage', tone: tones[items.length % tones.length], onSelect: openCoverage });
-        } else if (target.kind === 'syllabus') {
-          items.push({ id: 'reading:syllabus:' + items.length, title: item.title, summary: item.summary, actionLabel: 'Open syllabus', tone: tones[items.length % tones.length], onSelect: openSyllabus });
-        }
-      });
-      if (items.length > 0) return items.slice(0, 4);
-    }
-    const items: OverviewOrientationItem[] = [];
-    const firstArea = visibleAreas(areasModel, showSupport).find((area) => area.kind !== 'support');
-    if (firstArea) {
-      items.push({
-        id: 'derived:area:' + firstArea.id,
-        title: 'Meet ' + firstArea.name,
-        summary: firstArea.summary,
-        actionLabel: 'Inspect area',
-        tone: 'amber',
-        onSelect: () => {
-          setSelectedAreaId(firstArea.id);
-          setView('overview');
-          closeOverlays();
-        },
-      });
-    }
-    const areaChapter = coverageOverview.chapters.find((item) => item.chapter.kind === 'area') ?? null;
-    if (areaChapter) {
-      items.push({
-        id: 'derived:chapter:' + areaChapter.chapter.id,
-        title: 'Read the boundary of ' + areaChapter.chapter.title.replace(/ — system area$/, ''),
-        summary: 'Syllabus chapter ' + String(areaChapter.chapter.order).padStart(2, '0') + ': files and top symbols with anchored coverage.',
-        actionLabel: 'Open chapter',
-        tone: 'blue',
-        onSelect: () => openChapter(areaChapter.chapter.id),
-      });
-    }
-    if (proposals.length > 0) {
-      items.push({
-        id: 'derived:flow',
-        title: 'Follow a resolved path',
-        summary: proposals[0].title + ' — trace the call path step by step in Map, Sequence, Data flow or Narrative.',
-        actionLabel: 'Trace the flow',
-        tone: 'ring',
-        onSelect: openFlowDefault,
-      });
-    } else if (coverageOverview.chapters.length > 0) {
-      items.push({
-        id: 'derived:coverage',
-        title: 'See what you know',
-        summary: 'Coverage over system areas — what is fresh and what went stale.',
-        actionLabel: 'Open coverage',
-        tone: 'ring',
-        onSelect: openCoverage,
-      });
-    }
-    return items.slice(0, 3);
-  })();
-
   const renderInspector = () => {
     if (!snapshot) return null;
-    if (view === 'overview') {
+    if (view === 'overview' || view === 'area') {
       return (
-        <AreaInspector
+        <AreaAskInspector
           area={selectedArea}
-          model={areasModel}
+          hasAreas={Boolean(areasModel)}
           onOpenSettings={() => setSettingsOpen(true)}
           askSlot={askSlot}
         />
@@ -2063,6 +2051,7 @@ export default function App() {
             onOpenChanges={goChanges}
             onOpenBlastRadius={backToBlastRadius}
             chapterLabel={selectedChapter ? String(selectedChapter.chapter.order).padStart(2, '0') + ' · ' + selectedChapter.chapter.title : null}
+            areaLabel={view === 'area' ? selectedArea?.name ?? null : null}
             changePath={selectedChangeFile?.path ?? null}
             decisionLabel={selectedDecision?.title ?? null}
             commitLabel={selectedCommit?.shortHash ?? (selectedCommitHash ? selectedCommitHash.slice(0, 7) : null)}
@@ -2143,6 +2132,15 @@ export default function App() {
                   onSelectFlow={selectFlow}
                   onSelectStep={selectStopStep}
                 />
+              ) : view === 'overview' || view === 'area' ? (
+                <JourneySidebar
+                  area={selectedArea}
+                  inCard={view === 'area'}
+                  journey={compassJourney}
+                  onOpenArea={openAreaCard}
+                  onFollowStep={followJourneyStep}
+                  onClose={() => setSidebarOpen(false)}
+                />
               ) : areasModel ? (
                 <AreaGuideSidebar
                   area={selectedArea}
@@ -2189,7 +2187,6 @@ export default function App() {
                     refreshing={refreshing}
                     onSelectArea={selectArea}
                     readingRecord={activeReadingRecord}
-                    orientation={overviewOrientation}
                     onOpenFiles={(filePath) => {
                       if (filePath) {
                         openFile(filePath);
@@ -2219,7 +2216,6 @@ export default function App() {
                     refreshing={refreshing}
                     onSelectArea={selectArea}
                     readingRecord={activeReadingRecord}
-                    orientation={overviewOrientation}
                     onOpenFiles={(filePath) => {
                       if (filePath) {
                         openFile(filePath);
@@ -2238,6 +2234,25 @@ export default function App() {
                   />
                 </main>
               </>
+            )}
+
+            {view === 'area' && areaCard && (
+              <main className="stage" aria-label={`Area card · ${areaCard.name}`}>
+                <AreaDetailView
+                  card={areaCard}
+                  onOpenFile={openFile}
+                  onOpenMoreFiles={(filePath) => {
+                    if (filePath) {
+                      openFile(filePath);
+                    } else {
+                      closeOverlays();
+                      setView('files');
+                    }
+                  }}
+                  onOpenFlow={selectFlow}
+                  onOpenChapter={openChapter}
+                />
+              </main>
             )}
 
             {view === 'flow' && (

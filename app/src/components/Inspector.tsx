@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { RepoFile, RepoSnapshot } from '../types';
-import type { SystemArea, SystemAreasModel } from '../model/areas';
+import type { SystemArea } from '../model/areas';
 import { baseName, formatBytes, formatNumber, languageLabel } from '../model/format';
 import { anchorLabel, type GuideAskState } from '../model/guide';
 import { findFileInTerritory, type TerritoryModel } from '../model/territory';
@@ -185,46 +185,27 @@ export function AskBox({
   );
 }
 
-export function AreaInspector({
+export function AreaAskInspector({
   area,
-  model,
+  hasAreas,
   onOpenSettings,
   askSlot,
   focusAskSignal = 0,
 }: {
   area: SystemArea | null;
-  model: SystemAreasModel | null;
+  hasAreas: boolean;
   onOpenSettings: () => void;
   askSlot?: ReactNode;
   focusAskSignal?: number;
 }) {
-  if (!model) {
+  if (!hasAreas) {
     return placeholderInspector('No readable areas in this code map. Refresh the code map or open Files to read the repository.');
   }
   if (!area) {
-    return placeholderInspector('Select an area on the System map to open its Area guide on the left.');
+    return placeholderInspector('Select an area on the map to ask about it.');
   }
-  const agent = area.source === 'agent';
-
   return (
-    <aside className="inspector" aria-label={`Inspector for ${area.name}`}>
-      <div className="insp-head">
-        <span className="eyebrow">Object · Area</span>
-        <div className="prov-row">
-          <ProvChip type={agent ? 'narrated' : 'derived'} label={agent ? 'agent reading' : 'derived'} />
-          <ProvChip type="graph" />
-        </div>
-      </div>
-      <h2 className="insp-title">{area.name}</h2>
-      <div className="insp-path">
-        {area.role} · {formatNumber(area.stats.files)} files · {formatNumber(area.stats.nodes)} nodes
-      </div>
-      <p className="insp-prov-note">
-        {agent
-          ? 'Agent reading anchored to real files. Counts come from the Trail snapshot. The Area guide on the left holds the full brief, starting points and reading progress.'
-          : 'Derived path group from the local Trail code map. The Area guide on the left holds the code-map facts for this area.'}
-      </p>
-
+    <aside className="inspector area-ask-inspector" aria-label={`Ask about ${area.name}`}>
       {askSlot ?? (
         <AskBox
           label={`Ask about ${area.name}`}

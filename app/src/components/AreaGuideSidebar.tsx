@@ -2,7 +2,7 @@ import type { ReadingRecord, ReadingStartStep } from '../types';
 import { statusLabel, type ChapterProgress, type CoverageOverview } from '../model/coverage';
 import type { SystemArea, SystemAreasModel } from '../model/areas';
 import type { FlowProposal } from '../model/flow';
-import { languageForPath } from '../model/support';
+import { areaConnectsSentence, areaLanguages } from '../model/journey';
 import { formatNumber } from '../model/format';
 import { Icon } from './Icon';
 import { LanguageGlyph, languageDisplayName } from './LanguageIcons';
@@ -29,48 +29,6 @@ function pad2(value: number): string {
 
 function baseName(filePath: string): string {
   return filePath.split('/').pop() ?? filePath;
-}
-
-function languageKey(filePath: string): string {
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith('.tsx')) return 'tsx';
-  if (lower.endsWith('.jsx')) return 'jsx';
-  if (lower.endsWith('.ts') || lower.endsWith('.mts') || lower.endsWith('.cts')) return 'typescript';
-  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'javascript';
-  return languageForPath(filePath);
-}
-
-function areaLanguages(files: string[]): Array<{ language: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const file of files) {
-    const key = languageKey(file);
-    if (key === 'plaintext') continue;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([language, count]) => ({ language, count }))
-    .sort((a, b) => b.count - a.count || a.language.localeCompare(b.language))
-    .slice(0, 3);
-}
-
-function joinNames(names: string[]): string {
-  if (names.length === 1) return names[0];
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
-function aroundSentence(area: SystemArea, model: SystemAreasModel | null): string | null {
-  const links = model?.links ?? [];
-  const incoming = [...new Set(links.filter((link) => link.to === area.id).map((link) => link.fromName))];
-  const outgoing = [...new Set(links.filter((link) => link.from === area.id).map((link) => link.toName))];
-  if (incoming.length === 0 && outgoing.length === 0) return null;
-  if (incoming.length > 0 && outgoing.length > 0) {
-    return `It connects ${joinNames(incoming)} with ${joinNames(outgoing)}.`;
-  }
-  if (incoming.length > 0) {
-    return `${joinNames(incoming)} ${incoming.length === 1 ? 'builds' : 'build'} on it.`;
-  }
-  return `It builds on ${joinNames(outgoing)}.`;
 }
 
 function readingLine(progress: ChapterProgress | null): { text: string; stale: boolean } | null {
@@ -178,7 +136,7 @@ export function AreaGuideSidebar({
   const chapterProgress = coverage?.chapters.find((item) => item.chapter.areaId === area.id) ?? null;
   const flowForArea = proposals.find((flow) => flow.steps.some((step) => area.partIds.includes(step.partId))) ?? null;
   const languages = areaLanguages(area.files);
-  const around = aroundSentence(area, model);
+  const around = areaConnectsSentence(area, model);
   const reading = readingLine(chapterProgress);
 
   const rawSteps: ReadingStartStep[] = readingArea?.startHere?.length

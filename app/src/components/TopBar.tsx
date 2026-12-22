@@ -32,6 +32,7 @@ interface TopBarProps {
   onOpenHistory?: () => void;
   onOpenBlastRadius?: () => void;
   chapterLabel?: string | null;
+  areaLabel?: string | null;
   changePath?: string | null;
   decisionLabel?: string | null;
   commitLabel?: string | null;
@@ -69,6 +70,7 @@ export function TopBar({
   commitLabel = null,
   scenarioLabel = null,
   blastAnchorName = null,
+  areaLabel = null,
 }: TopBarProps) {
   const status = snapshot.codeMap.status;
   const statusText = codeMapStatusLabel(status, refreshing);
@@ -260,6 +262,15 @@ export function TopBar({
               <>
                 <span className="crumb-sep">›</span>
                 <span className="crumb current">Coverage overlay</span>
+              </>
+            )}
+
+            {view === 'area' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current" title={areaLabel ?? undefined}>
+                  {areaLabel ?? 'Area'}
+                </span>
               </>
             )}
 

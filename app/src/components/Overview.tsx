@@ -14,15 +14,6 @@ import type { AreaKind, AreaLink, SystemAreasModel } from '../model/areas';
 import { Icon } from './Icon';
 import { ProvChip } from './common';
 
-export interface OverviewOrientationItem {
-  id: string;
-  title: string;
-  summary: string;
-  actionLabel: string;
-  tone: 'blue' | 'amber' | 'ring';
-  onSelect: () => void;
-}
-
 interface OverviewProps {
   snapshot: RepoSnapshot;
   model: TerritoryModel | null;
@@ -40,7 +31,6 @@ interface OverviewProps {
   onOpenSyllabus?: () => void;
   onOpenChanges?: () => void;
   readingRecord: ReadingRecord | null;
-  orientation: OverviewOrientationItem[];
 }
 
 function iconForKind(kind: AreaKind): 'code' | 'map' | 'fileText' | 'coverage' | 'folder' | 'shield' {
@@ -274,7 +264,6 @@ export function Overview({
   onOpenSyllabus,
   onOpenChanges,
   readingRecord,
-  orientation,
 }: OverviewProps) {
   if (!model) {
     return (
@@ -447,30 +436,6 @@ export function Overview({
             <ProvChip type="derived" />
           </div>
         </section>
-      )}
-
-      {orientation.length > 0 && (
-        <>
-          <div className="section-head overview-orientation-head">
-            <span className="eyebrow">Orientation</span>
-            <span className="section-meta">
-              {freshRecord && freshRecord.reading.orientation.length > 0 ? 'agent reading · ' + orientation.length + ' steps' : 'derived starting points · ' + orientation.length + ' steps'}
-            </span>
-          </div>
-          <div className="orientation-grid">
-            {orientation.map((item, index) => (
-              <button key={item.id} type="button" className="orientation-card" onClick={item.onSelect}>
-                <span className="orientation-top">
-                  <span className="orientation-num">{String(index + 1).padStart(2, '0')}</span>
-                  <span className={`dot ${item.tone}`} />
-                </span>
-                <b>{item.title}</b>
-                {item.summary && <p>{item.summary}</p>}
-                <span className="orientation-link">{item.actionLabel} <Icon name="arrowRight" size={11} /></span>
-              </button>
-            ))}
-          </div>
-        </>
       )}
 
       {hasSupportHidden && (
