@@ -7541,11 +7541,13 @@ button.pg-side-item:hover { background: var(--surface-2); color: var(--text); }
 .pg-side-item.active { background: var(--surface-3); color: var(--text); font-weight: 550; }
 .pg-side-item.plain { padding-left: 14px; }
 .pg-side-item .ic { flex: none; }
+.pg-side-soon { margin-left: auto; font-size: 8.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-4); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; line-height: 1.25; flex: none; }
 .pg-side-count { margin-left: auto; font-family: var(--mono); font-size: 9.5px; color: var(--text-3); }
 .pg-side-count.amber { color: var(--amber); }
 .pg-side-section { font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-4); padding: 13px 6px 5px; }
 .pg-side-foot { margin-top: auto; padding: 10px 4px 0; border-top: 1px solid var(--line); }
 .pg-side-note { font-size: 10px; line-height: 1.5; color: var(--text-4); margin: 0 0 6px; padding: 0 2px; }
+.pg-side-note code { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); }
 .pg-eyebrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
 .pg-dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; flex: none; background: var(--text-4); }
 .pg-dot.blue { background: var(--blue); }

@@ -2864,6 +2864,7 @@ export default function App() {
               <main className="stage" aria-label={activePluginEntry.definition.name}>
                 <PluginSurfaceStage
                   definition={activePluginEntry.definition}
+                  record={activePluginEntry.record}
                   snapshot={snapshot}
                   onOpenFile={openFile}
                 />

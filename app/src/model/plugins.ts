@@ -52,8 +52,10 @@ export interface PluginDefinition {
   description: string;
   permissions: PluginPermissions;
   adds: PluginAdd[];
-  /** Static native blocks for local plugins; bundled plugins provide their data through code. */
+  /** Static native blocks for declarative local plugins; bundled plugins provide their data through code. */
   surface?: NativeBlockDocument;
+  /** JavaScript entry file for code-bearing local plugins, executed in the extension host process. */
+  entry?: string;
   source: PluginSource;
 }
 
@@ -304,8 +306,18 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
   const tagline = textValue(raw.tagline, 140);
   if (!tagline) return { error: 'The manifest needs a tagline (1–140 characters).' };
   const description = textValue(raw.description, 600) || tagline;
+  const entryRaw = textValue(raw.entry, 80);
+  let entry: string | undefined;
+  if (entryRaw) {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,78}\.(js|mjs|cjs)$/.test(entryRaw)) {
+      return { error: 'The entry must be a file name ending in .js, .mjs or .cjs (no folders).' };
+    }
+    entry = entryRaw;
+  }
   const blocks = normalizeBlocks(raw.blocks);
-  if (!blocks) return { error: 'The manifest needs blocks with at least one section and one row (title and text).' };
+  if (!blocks && !entry) {
+    return { error: 'The manifest needs blocks with at least one section and one row (title and text), or an entry JavaScript file.' };
+  }
   return {
     plugin: {
       id,
@@ -318,7 +330,8 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
       description,
       permissions: normalizePermissions(raw.permissions),
       adds: normalizeAdds(raw.adds),
-      surface: blocks,
+      ...(blocks ? { surface: blocks } : {}),
+      ...(entry ? { entry } : {}),
       source: 'local',
     },
   };
@@ -515,4 +528,62 @@ export function statusLabel(status: PluginStatus): string {
 
 export function isPluginSurfaceAvailable(state: PluginsState, id: string): boolean {
   return pluginStatus(state, id) === 'installed-enabled';
+}
+
+
+function safeRelativeFile(value: string): string | null {
+  const trimmed = value.trim().replace(/\\/g, '/');
+  if (!trimmed || trimmed.startsWith('/')) return null;
+  const parts = trimmed.split('/').filter((part) => part !== '' && part !== '.');
+  if (!parts.length || parts.some((part) => part === '..')) return null;
+  return parts.join('/');
+}
+
+/**
+ * Sanitize a native-block document returned by a plugin running in the extension host.
+ * The host is isolated, but the renderer still caps sizes and shapes before drawing.
+ */
+export function normalizeHostDocument(value: unknown): NativeBlockDocument | null {
+  if (!isRecord(value)) return null;
+  const title = textValue(value.title, 120);
+  const lede = textValue(value.lede, 600);
+  if (!title) return null;
+  const sections: NativeBlockSection[] = [];
+  if (Array.isArray(value.sections)) {
+    for (const rawSection of value.sections.slice(0, 12)) {
+      if (!isRecord(rawSection)) continue;
+      const heading = textValue(rawSection.heading, 80) || 'Rows';
+      const rows: NativeBlockRow[] = [];
+      if (Array.isArray(rawSection.rows)) {
+        for (const rawRow of rawSection.rows.slice(0, 40)) {
+          if (!isRecord(rawRow)) continue;
+          const rowTitle = textValue(rawRow.title, 140);
+          const text = textValue(rawRow.text, 700);
+          if (!rowTitle || !text) continue;
+          const row: NativeBlockRow = { title: rowTitle, text };
+          const ref = textValue(rawRow.ref, 80);
+          const status = textValue(rawRow.status, 30);
+          const file = typeof rawRow.file === 'string' && rawRow.file ? safeRelativeFile(rawRow.file) : null;
+          if (ref) row.ref = ref;
+          if (status) row.status = status;
+          if (file) row.file = file;
+          rows.push(row);
+        }
+      }
+      if (rows.length) sections.push({ heading, rows });
+    }
+  }
+  const stats: Array<[string, string]> = [];
+  if (Array.isArray(value.stats)) {
+    for (const entry of value.stats.slice(0, 6)) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      const statValue = textValue(entry[0], 24);
+      const statLabel = textValue(entry[1], 40);
+      if (statValue && statLabel) stats.push([statValue, statLabel]);
+    }
+  }
+  if (!sections.length && !lede) return null;
+  const doc: NativeBlockDocument = { title, lede, sections };
+  if (stats.length) doc.stats = stats;
+  return doc;
 }

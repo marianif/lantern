@@ -9,6 +9,7 @@ use tauri::Manager;
 mod acp;
 mod guide;
 mod lsp;
+pub mod plugin_host;
 mod reading;
 mod terminal;
 mod vcs;
@@ -502,6 +503,21 @@ fn read_local_plugin_manifest(folder_path: String) -> Result<String, String> {
     fs::read_to_string(&manifest).map_err(|_| "plugin.json is not valid UTF-8 text.".to_string())
 }
 
+#[tauri::command]
+async fn run_local_plugin_surface(
+    plugin_dir: String,
+    entry: String,
+    repo_path: String,
+    repo_files: Vec<String>,
+    repo_name: String,
+) -> Result<plugin_host::HostResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        plugin_host::run_surface_process(&plugin_dir, &entry, &repo_path, &repo_files, &repo_name)
+    })
+    .await
+    .map_err(|error| format!("Could not run the extension host: {error}"))?
+}
+
 fn state_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|error| format!("No app data directory: {error}"))?;
     Ok(dir.join("state.json"))
@@ -554,6 +570,7 @@ pub fn run() {
             refresh_code_map,
             read_repo_file,
             read_local_plugin_manifest,
+            run_local_plugin_surface,
             get_app_state,
             set_app_state,
             detect_local_agents,

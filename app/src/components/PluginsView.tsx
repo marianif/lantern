@@ -11,8 +11,10 @@ import {
   pluginStatus,
   statusLabel,
   updateAvailableFor,
+  normalizeHostDocument,
   type BuiltinPlugin,
   type BuiltinPluginId,
+  type InstalledPlugin,
   type NativeBlockDocument,
   type NativeBlockRow,
   type PluginCategory,
@@ -21,7 +23,7 @@ import {
   type PluginTab,
 } from '../model/plugins';
 import { buildSpecVisualizerDocument, selectGoverningDocs, type GoverningDoc } from '../model/specVisualizer';
-import { readRepoFile } from '../api/bridge';
+import { readRepoFile, runLocalPluginSurface } from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { Icon } from './Icon';
 
@@ -142,8 +144,8 @@ export function PluginsSidebar({ tab, state, category, catalog, onTab, onCategor
         <div className="pg-side-head"><span className="pg-side-title">Plugins</span></div>
         <p className="pg-side-sub">Discover plugins, then manage them in Installed — built-in surfaces included.</p>
         <nav className="pg-side-nav" aria-label="Plugin sections">
-          <button type="button" className={'pg-side-item' + (tab === 'discover' ? ' active' : '')} onClick={() => onTab('discover')}>
-            <Icon name="puzzle" size={15} /><span>{TAB_LABEL.discover}</span>
+          <button type="button" className={'pg-side-item' + (tab === 'discover' ? ' active' : '')} onClick={() => onTab('discover')} title="Marketplace — coming soon">
+            <Icon name="puzzle" size={15} /><span>{TAB_LABEL.discover}</span><span className="pg-side-soon">Soon</span>
           </button>
           <button type="button" className={'pg-side-item' + (tab === 'installed' ? ' active' : '')} onClick={() => onTab('installed')}>
             <Icon name="shield" size={15} /><span>{TAB_LABEL.installed}</span><span className="pg-side-count">{installedCount}</span>
@@ -171,7 +173,7 @@ export function PluginsSidebar({ tab, state, category, catalog, onTab, onCategor
         <div className="pg-side-foot">
           <p className="pg-side-note">
             Built-in plugins can be disabled, not uninstalled. Local plugins are not reviewed by the marketplace.
-            {catalog.length === 1 ? ' The online marketplace is not connected yet.' : ''}
+            {catalog.length === 1 ? ' Marketplace is coming soon.' : ''}
           </p>
           <button type="button" className="btn ghost small" onClick={onAddLocal}>
             <Icon name="folderPlus" size={13} /> Add local plugin…
@@ -211,6 +213,9 @@ export function PluginSurfaceSidebar({ definition, version }: { definition: Plug
           <p className="pg-side-note">
             Native blocks · rendered by Lantern{definition.source === 'local' ? ' · local plugin, unreviewed' : ''}
           </p>
+          {definition.source === 'local' && definition.entry && (
+            <p className="pg-side-note">Runs in the extension host · entry <code>{definition.entry}</code> · read-only tracked files</p>
+          )}
         </div>
       </div>
     </div>
@@ -269,8 +274,79 @@ function NativeDocument({ doc, onOpenFile }: { doc: NativeBlockDocument; onOpenF
 
 interface SurfaceProps {
   definition: PluginDefinition;
+  record: InstalledPlugin | null;
   snapshot: RepoSnapshot;
   onOpenFile: (path: string) => void;
+}
+
+function LocalPluginSurface({ definition, record, snapshot, onOpenFile }: { definition: PluginDefinition; record: InstalledPlugin; snapshot: RepoSnapshot; onOpenFile: (path: string) => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ phase: 'loading' | 'ready' | 'error'; doc: NativeBlockDocument | null; error: string | null }>({ phase: 'loading', doc: null, error: null });
+  const entry = definition.entry ?? '';
+  const pluginDir = record.path ?? '';
+  useEffect(() => {
+    let cancelled = false;
+    if (!entry || !pluginDir) {
+      setState({ phase: 'error', doc: null, error: 'The plugin folder is missing. Add it again from Local plugins.' });
+      return;
+    }
+    setState({ phase: 'loading', doc: null, error: null });
+    void runLocalPluginSurface({
+      pluginDir,
+      entry,
+      repoPath: snapshot.repoPath,
+      repoFiles: snapshot.repoFiles,
+      repoName: snapshot.repoName,
+    })
+      .then((response) => {
+        if (cancelled) return;
+        if (!response.ok) {
+          setState({ phase: 'error', doc: null, error: response.error ?? 'The plugin stopped.' });
+          return;
+        }
+        const doc = normalizeHostDocument(response.document);
+        if (!doc) {
+          setState({ phase: 'error', doc: null, error: 'The plugin returned no valid blocks.' });
+          return;
+        }
+        setState({ phase: 'ready', doc, error: null });
+      })
+      .catch((error) => {
+        if (!cancelled) setState({ phase: 'error', doc: null, error: errorMessage(error) });
+      });
+    return () => { cancelled = true; };
+  }, [definition.id, entry, pluginDir, snapshot.repoPath, snapshot.repoName, snapshot.repoFiles, attempt]);
+  return (
+    <div className="stage-scroll pg-surface">
+      <div className="pg-surface-head">
+        <div className="pg-eyebrow">
+          <span className="pg-dot blue" />Plugin · {definition.category}
+          <span className="pg-chip plain"><Icon name="folder" size={10} />Local · unreviewed</span>
+          <span className="pg-chip plain"><Icon name="code" size={10} />Extension host</span>
+        </div>
+        <h1>{state.doc?.title ?? definition.name}</h1>
+        <p className="stage-lede">{state.doc?.lede ?? definition.tagline}</p>
+      </div>
+      {state.phase === 'loading' && (
+        <div className="pg-surface-state"><span className="spinner" aria-hidden="true" /> Running {definition.entry} in the extension host…</div>
+      )}
+      {state.phase === 'error' && (
+        <div className="pg-empty">
+          <Icon name="alert" size={16} />
+          <div>
+            <b>The plugin stopped</b>
+            {state.error}
+            <div className="pg-btn-row">
+              <button type="button" className="btn secondary small" onClick={() => setAttempt((value) => value + 1)}>
+                <Icon name="refresh" size={12} /> Try again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {state.phase === 'ready' && state.doc && <NativeDocument doc={state.doc} onOpenFile={onOpenFile} />}
+    </div>
+  );
 }
 
 function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot: RepoSnapshot; onOpenFile: (path: string) => void; definition: PluginDefinition }) {
@@ -345,9 +421,22 @@ function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot:
   );
 }
 
-export function PluginSurfaceStage({ definition, snapshot, onOpenFile }: SurfaceProps) {
+export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile }: SurfaceProps) {
   if (definition.id === 'spec-visualizer') {
     return <SpecVisualizerSurface snapshot={snapshot} onOpenFile={onOpenFile} definition={definition} />;
+  }
+  if (definition.source === 'local' && definition.entry) {
+    if (!record?.path) {
+      return (
+        <div className="stage-scroll pg-surface">
+          <div className="pg-empty">
+            <Icon name="alert" size={16} />
+            <div><b>The plugin folder is missing</b>Add the folder again from Local plugins.</div>
+          </div>
+        </div>
+      );
+    }
+    return <LocalPluginSurface definition={definition} record={record} snapshot={snapshot} onOpenFile={onOpenFile} />;
   }
   const doc = definition.surface;
   return (
@@ -449,7 +538,11 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
             <div className="pg-callout">
               <Icon name="info" size={15} />
               <div>
-                <b>Local plugin · unreviewed.</b> Loaded from {record?.path ? <code>{record.path}</code> : 'a folder on this Mac'}. It renders its declared blocks and nothing else; only add folders you trust.
+                <b>Local plugin · unreviewed.</b> Loaded from {record?.path ? <code>{record.path}</code> : 'a folder on this Mac'}.{' '}
+                {definition.entry
+                  ? 'Its ' + definition.entry + ' runs in a separate extension host process with read-only access to tracked repository files.'
+                  : 'It renders its declared blocks and nothing else.'}{' '}
+                Only add folders you trust.
               </div>
             </div>
           )}
@@ -466,7 +559,14 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
           <section className="pg-section">
             <h2>Permissions</h2>
             <PermissionsList definition={definition} />
-            <p className="pg-fine">Plugins can’t edit repository files or run commands.{local ? ' Local plugins are not reviewed by the marketplace.' : ''}</p>
+            <p className="pg-fine">
+              Plugins can’t edit repository files or run commands.
+              {local
+                ? definition.entry
+                  ? ' Local plugins run in the extension host process with read-only repository access and are not reviewed by the marketplace.'
+                  : ' Local plugins are not reviewed by the marketplace.'
+                : ''}
+            </p>
           </section>
         </div>
         <aside className="pg-detail-aside">
@@ -474,6 +574,7 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
             <h3>Details</h3>
             <div className="pg-kv"><span>Version</span><b>{version}{updatable ? ' → ' + definition.version : ''}</b></div>
             <div className="pg-kv"><span>Source</span><b>{local ? 'Local folder' : 'Bundled with Lantern'}</b></div>
+            <div className="pg-kv"><span>Runtime</span><b>{local ? (definition.entry ? 'Extension host' : 'Manifest blocks') : 'Lantern'}</b></div>
             <div className="pg-kv"><span>Plugin ID</span><b className="mono">{definition.id}</b></div>
           </div>
           {installed && (
@@ -521,7 +622,9 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
             <h3>Review</h3>
             <p>
               {local
-                ? 'Local plugins are not reviewed. Their manifest is validated, then its blocks are rendered as native blocks.'
+                ? definition.entry
+                  ? 'Local plugins are not reviewed. The manifest is validated and its entry runs in the extension host with read-only access to tracked repository files.'
+                  : 'Local plugins are not reviewed. Their manifest is validated, then its blocks are rendered as native blocks.'
                 : 'Bundled with Lantern for now. When the online marketplace opens, plugins installed from it will be reviewed the same way.'}
             </p>
           </div>
@@ -908,7 +1011,7 @@ export function PluginsStage(props: PluginsStageProps) {
             <div>
               <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace</div>
               <h1>Local plugins</h1>
-              <p className="stage-lede">Plugins installed from a folder on this Mac. They render the native blocks declared in their <code>plugin.json</code>; nobody reviews them first.</p>
+              <p className="stage-lede">Plugins installed from a folder on this Mac. Declarative plugins render the blocks in their <code>plugin.json</code>; plugins with a JavaScript entry run in the separate extension host process. Nobody reviews them first.</p>
             </div>
             <div className="stage-tools">
               <button type="button" className="btn primary small" onClick={onAddLocal}><Icon name="folderPlus" size={13} /> Add local plugin</button>
@@ -916,7 +1019,7 @@ export function PluginsStage(props: PluginsStageProps) {
           </div>
           <div className="pg-callout">
             <Icon name="info" size={15} />
-            <div><b>Local plugins are not reviewed.</b> Lantern validates the manifest and renders its blocks; it does not execute plugin code yet. Only add folders you trust. Nothing from a repository is ever loaded automatically.</div>
+            <div><b>Local plugins are not reviewed.</b> Their manifest is validated in Lantern. Plugins without an entry render their declared blocks; plugins with a JavaScript entry run in a separate extension host process with read-only access to tracked repository files. Nothing from a repository is ever loaded automatically.</div>
           </div>
           <div className="pg-sec-row"><h2>Installed from folders</h2><span>{localDefinitions.length} local</span></div>
           {localDefinitions.length ? (
@@ -955,7 +1058,7 @@ export function PluginsStage(props: PluginsStageProps) {
       <div className="stage-scroll pg-scroll">
         <div className="stage-header">
           <div>
-            <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace</div>
+            <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace <span className="pg-chip plain">Marketplace · coming soon</span></div>
             <h1>Discover plugins</h1>
             <p className="stage-lede">Extra surfaces that read your code map and explain it in Lantern’s native blocks. The online marketplace isn’t connected yet; the plugins below ship with Lantern and install the same way.</p>
           </div>
@@ -1078,7 +1181,7 @@ export function PluginsStage(props: PluginsStageProps) {
             <div className="pg-callout pg-catalog-note">
               <Icon name="info" size={15} />
               <div>
-                <b>Preview catalog.</b> The online marketplace isn’t connected yet — {catalog.length === 1 ? 'Spec visualizer ships' : 'these plugins ship'} with Lantern for now and install{rest.length === 0 && catalog.length === 1 ? 's' : ''} like a marketplace plugin will. Local plugins can be added from a folder in <a className="pg-inline-link" href="#" onClick={(event) => { event.preventDefault(); onTab('local'); }}>Local plugins</a>.
+                <b>Marketplace · coming soon.</b> The online marketplace isn’t connected yet — {catalog.length === 1 ? 'Spec visualizer ships' : 'these plugins ship'} with Lantern for now and install{rest.length === 0 && catalog.length === 1 ? 's' : ''} like a marketplace plugin will. Local plugins can be added from a folder in <a className="pg-inline-link" href="#" onClick={(event) => { event.preventDefault(); onTab('local'); }}>Local plugins</a>.
               </div>
             </div>
           </>

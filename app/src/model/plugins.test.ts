@@ -11,6 +11,7 @@ import {
   installedDefinition,
   installedRecord,
   isBuiltinId,
+  normalizeHostDocument,
   normalizePluginsState,
   parseLocalPluginManifest,
   permissionSummary,
@@ -143,6 +144,47 @@ describe('local plugin manifest validation', () => {
       JSON.stringify(localManifest({ blocks: { title: 'x', sections: [{ heading: 'Notes', rows: [{ title: 'Only title' }] }] } })),
     );
     expect(rowsDropped.error).toContain('blocks');
+  });
+});
+
+describe('code-bearing local plugins and host documents', () => {
+  it('accepts an entry file instead of inline blocks', () => {
+    const withoutBlocks = localManifest();
+    delete (withoutBlocks as Record<string, unknown>).blocks;
+    const parsed = parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: 'main.js' }));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.plugin?.entry).toBe('main.js');
+    expect(parsed.plugin?.surface).toBeUndefined();
+    const both = parseLocalPluginManifest(JSON.stringify({ ...localManifest(), entry: 'main.js' }));
+    expect(both.plugin?.surface?.sections).toHaveLength(1);
+    expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: '../evil.js' })).error).toContain('entry');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: 'lib/main.js' })).error).toContain('entry');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: 'main.ts' })).error).toContain('entry');
+    expect(parseLocalPluginManifest(JSON.stringify(withoutBlocks)).error).toContain('blocks');
+  });
+
+  it('sanitizes documents returned by the extension host', () => {
+    const doc = normalizeHostDocument({
+      title: 'Host doc',
+      lede: 'From a plugin',
+      stats: [['2', 'specs'], ['too'], ['', 'drop'], ['3', 'rows']],
+      sections: [
+        { heading: '', rows: [{ title: 'Row', text: 'Text', status: 'Verified', ref: 'specs/a.md', file: 'specs/a.md' }, { title: 'No text' }] },
+        { heading: 'Bad file', rows: [{ title: 'Row 2', text: 'Text 2', file: '../../secret' }] },
+        { heading: 'Empty', rows: [] },
+      ],
+    });
+    expect(doc).not.toBeNull();
+    expect(doc?.stats).toEqual([['2', 'specs'], ['3', 'rows']]);
+    expect(doc?.sections).toHaveLength(2);
+    expect(doc?.sections[0].heading).toBe('Rows');
+    expect(doc?.sections[0].rows).toHaveLength(1);
+    expect(doc?.sections[1].rows[0].file).toBeUndefined();
+    expect(normalizeHostDocument(null)).toBeNull();
+    expect(normalizeHostDocument({ title: '', lede: 'x', sections: [] })).toBeNull();
+    expect(normalizeHostDocument({ title: 'Only title' })).toBeNull();
+    const ledeOnly = normalizeHostDocument({ title: 'Title', lede: 'Only a lede' });
+    expect(ledeOnly?.sections).toEqual([]);
   });
 });
 

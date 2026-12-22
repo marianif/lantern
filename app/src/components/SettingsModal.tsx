@@ -324,7 +324,7 @@ export function SettingsModal({
                   </div>
                 ))
               ) : (
-                <p className="st-plugins-empty">No third-party plugins yet. Add a local plugin or open the page for the marketplace.</p>
+                <p className="st-plugins-empty">No third-party plugins yet. Add a local plugin or open Plugins & Marketplace.</p>
               )}
               <div className="st-sublabel">Built-in · can be disabled, not uninstalled</div>
               <div className="st-builtin-list">

@@ -65,6 +65,23 @@ export async function pickPluginFolder(): Promise<string | null> {
   return typeof selected === 'string' ? selected : null;
 }
 
+export interface LocalPluginSurfaceResponse {
+  ok: boolean;
+  document?: unknown;
+  error?: string;
+}
+
+/** Run a code-bearing local plugin surface in the extension host process (read-only repo access). */
+export async function runLocalPluginSurface(input: {
+  pluginDir: string;
+  entry: string;
+  repoPath: string;
+  repoFiles: string[];
+  repoName: string;
+}): Promise<LocalPluginSurfaceResponse> {
+  return call<LocalPluginSurfaceResponse>('run_local_plugin_surface', input);
+}
+
 export async function loadAppState(): Promise<AppState | null> {
   try {
     const state = await call<AppState>('get_app_state');

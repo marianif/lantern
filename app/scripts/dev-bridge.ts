@@ -1,5 +1,6 @@
 import type { Plugin, Connect } from 'vite';
-import { promises as fs, existsSync, readdirSync, statSync } from 'node:fs';
+import { promises as fs, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -268,6 +269,89 @@ async function readLocalPluginManifestDev(folderPath: string): Promise<string> {
   if (!meta || !meta.isFile()) throw new Error('No plugin.json found in that folder.');
   if (meta.size > 64 * 1024) throw new Error('plugin.json is larger than 64 KB.');
   return fs.readFile(manifest, 'utf8');
+}
+
+const DEV_PLUGIN_MAX_FILE_BYTES = 1_000_000;
+const DEV_PLUGIN_MAX_SCRIPT_BYTES = 256 * 1024;
+
+function normalizeDevRelPath(input: string): string | null {
+  const trimmed = String(input ?? '').trim().replace(/\\/g, '/');
+  if (!trimmed || trimmed.startsWith('/')) return null;
+  const parts: string[] = [];
+  for (const part of trimmed.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') return null;
+    parts.push(part);
+  }
+  return parts.length ? parts.join('/') : null;
+}
+
+function isSafeDevEntry(entry: string): boolean {
+  return /^[A-Za-z0-9_][A-Za-z0-9._-]{0,78}\.(js|mjs|cjs)$/.test(entry);
+}
+
+async function runLocalPluginSurfaceDev(body: Record<string, unknown>): Promise<{ ok: boolean; document?: unknown; error?: string }> {
+  const pluginDirRaw = String(body.pluginDir ?? '').trim();
+  const entry = String(body.entry ?? '').trim();
+  if (!isSafeDevEntry(entry)) return { ok: false, error: 'The plugin entry must be a single file name ending in .js.' };
+  let pluginRoot: string;
+  try {
+    pluginRoot = await fs.realpath(path.resolve(expandHome(pluginDirRaw)));
+  } catch {
+    return { ok: false, error: 'Plugin folder not found: ' + pluginDirRaw };
+  }
+  let repoRoot: string;
+  try {
+    repoRoot = await fs.realpath(path.resolve(expandHome(String(body.repoPath ?? '').trim())));
+  } catch {
+    return { ok: false, error: 'The repository folder for this plugin is no longer available.' };
+  }
+  const entryPath = path.join(pluginRoot, entry);
+  const entryStat = await fs.stat(entryPath).catch(() => null);
+  if (!entryStat || !entryStat.isFile()) return { ok: false, error: 'The plugin entry ' + entry + ' was not found in its folder.' };
+  if (entryStat.size > DEV_PLUGIN_MAX_SCRIPT_BYTES) return { ok: false, error: 'The plugin entry is larger than 256 KB.' };
+  const code = await fs.readFile(entryPath, 'utf8').catch(() => null);
+  if (code === null) return { ok: false, error: 'The plugin entry is not readable UTF-8 text.' };
+  const files: string[] = [];
+  const allowed = new Set<string>();
+  const rawFiles = Array.isArray(body.repoFiles) ? body.repoFiles : [];
+  for (const raw of rawFiles.slice(0, 20_000)) {
+    const rel = normalizeDevRelPath(String(raw ?? ''));
+    if (rel && !allowed.has(rel)) {
+      allowed.add(rel);
+      files.push(rel);
+    }
+  }
+  const repoName = String(body.repoName ?? '').trim() || path.basename(repoRoot);
+  const readTracked = (rawPath: unknown): string => {
+    const rel = normalizeDevRelPath(String(rawPath ?? ''));
+    if (!rel) throw new Error('Only tracked repository files can be read.');
+    if (!allowed.has(rel)) throw new Error('Not a tracked repository file: ' + rel);
+    let real: string;
+    try {
+      real = realpathSync(path.join(repoRoot, rel));
+    } catch {
+      throw new Error('File not found: ' + rel);
+    }
+    if (!real.startsWith(repoRoot + path.sep)) throw new Error('File is outside the repository.');
+    const stat = statSync(real);
+    if (!stat.isFile()) throw new Error('Not a file: ' + rel);
+    if (stat.size > DEV_PLUGIN_MAX_FILE_BYTES) throw new Error('File is larger than 1 MB: ' + rel);
+    const buffer = readFileSync(real);
+    if (buffer.includes(0)) throw new Error('Binary file cannot be read: ' + rel);
+    return buffer.toString('utf8');
+  };
+  const contextJson = JSON.stringify({ repoName, files });
+  const script = '(function () {\nvar module = { exports: {} };\nvar exports = module.exports;\n' + code + '\n;var handler = module.exports && module.exports.surface;\nif (typeof handler !== "function") { return JSON.stringify({ ok: false, error: "The plugin entry must export module.exports = { surface(context) { ... } }." }); }\nvar context = JSON.parse(' + JSON.stringify(contextJson) + ');\nvar result;\ntry { result = handler(context); } catch (error) { return JSON.stringify({ ok: false, error: error && error.message ? String(error.message) : String(error) }); }\nvar json;\ntry { json = JSON.stringify(result); } catch (error) { return JSON.stringify({ ok: false, error: "The plugin returned a value that cannot be serialized to JSON." }); }\nif (typeof json !== "string") { return JSON.stringify({ ok: false, error: "The plugin surface returned no document." }); }\nreturn JSON.stringify({ ok: true, document: JSON.parse(json) });\n})()';
+  const timeoutMs = Math.min(10_000, Math.max(50, Number(body.timeoutMs) || 2_500));
+  try {
+    const result = vm.runInNewContext(script, { lang: { tern: { readFile: readTracked } } }, { timeout: timeoutMs });
+    if (typeof result !== 'string') return { ok: false, error: 'The plugin host returned an unreadable result.' };
+    return JSON.parse(result) as { ok: boolean; document?: unknown; error?: string };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: /timed out/i.test(message) ? 'The plugin took too long and was stopped.' : message };
+  }
 }
 
 const STATE_FILE = '.lantern-dev-state.json';
@@ -2683,6 +2767,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return readRepoFileDev(String(body.repoPath ?? ''), String(body.relPath ?? ''));
         case 'read_local_plugin_manifest':
           return readLocalPluginManifestDev(String(body.folderPath ?? ''));
+        case 'run_local_plugin_surface':
+          return runLocalPluginSurfaceDev(body);
         case 'get_app_state':
           return (await getStateDev()) ?? null;
         case 'set_app_state':
