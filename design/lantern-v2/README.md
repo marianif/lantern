@@ -24,3 +24,8 @@ Implementation truth is `docs/03-editor.md` (tokens, workbench frame, surfaces, 
 ## Git area study (20 Dec 2026)
 
 - `git-area.html` (Open Design project `lantern-v2-22c4`, **Version 1**) — approved interactive study implemented in the app as spec 0033: rail `Git` with working-tree badge, collapsible sidebar (`Changes · Commits · Decisions`), local commit tree with lanes/branch/HEAD/tag chips/merge curves, commit stage with two-pane changed files + per-file diff (merge first-parent, rename, binary, clean tree), slim commit/working-tree/decision inspectors, light/dark and 1440/1280/1024 behavior. The implemented app is the truth; the study remains the visual reference.
+
+
+## Change entry v2 (21 Dec 2026)
+
+- `git-area.html` **Version 2** (Open Design project `lantern-v2-22c4`) — approved interactive study implemented as spec 0034: Git › Changes sidebar as the single file list with `A/M/D/R` status badges; human Change entry overview (`What of storyroom changed`, four stats files/diff size/parts touched/safe to skim, `What you need to understand` unit rows with agent-narrated titles/descriptions and meta, Safe to skim summary with `show N files` focusing the sidebar group); single-pane full-width Diff proof; explicit `Narrate changes` states (`derived`, `Narrating…`, `narrated`, stale, error, agent off) with deterministic fallback; no coverage-impact tiles, no right-side Guide panel (recorded as possible future evolution). The implemented app is the truth; the study remains the visual reference.

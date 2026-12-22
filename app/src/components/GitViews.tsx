@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   ChangeSet,
   CommitDetail,
@@ -9,6 +9,7 @@ import type {
   WiringGraph,
 } from '../types';
 import type { ChangeEntryModel, ChangeUnitFile, ParsedDiff } from '../model/changes';
+import type { ChangeNarrationStatus } from '../model/changeNarration';
 import { parseUnifiedDiff } from '../model/changes';
 import { baseName } from '../model/format';
 import {
@@ -130,6 +131,7 @@ export function GitSidebar({
   activeDecisionId,
   codeGraph,
   repoFiles,
+  safeSkimFocusSignal,
   onSelectTab,
   onOpenEntry,
   onOpenDiff,
@@ -152,6 +154,7 @@ export function GitSidebar({
   activeDecisionId: string | null;
   codeGraph: WiringGraph | null;
   repoFiles: string[];
+  safeSkimFocusSignal: number;
   onSelectTab: (tab: GitTab) => void;
   onOpenEntry: () => void;
   onOpenDiff: (filePath: string) => void;
@@ -163,6 +166,25 @@ export function GitSidebar({
   const decisions = history?.decisions;
   const graph = useMemo(() => buildCommitGraph(commits ?? []), [commits]);
   const wtLabel = changeLoading && changeCount === 0 ? 'reading…' : changeCount === 0 ? 'clean' : changeCount + (changeCount === 1 ? ' change' : ' changes');
+  const panelRef = useRef<HTMLDivElement>(null);
+  const completedFocusSignal = useRef(0);
+  const [flashGroup, setFlashGroup] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!safeSkimFocusSignal || safeSkimFocusSignal === completedFocusSignal.current) return;
+    if (tab !== 'changes') return;
+    const target = panelRef.current?.querySelector('[data-git-group="safe"]');
+    if (!target) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    setFlashGroup('safe');
+    const signal = safeSkimFocusSignal;
+    const timer = window.setTimeout(() => {
+      setFlashGroup(null);
+      completedFocusSignal.current = signal;
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [safeSkimFocusSignal, tab, changeCount]);
 
   const renderSideFile = (file: ChangeUnitFile, dim: boolean) => (
     <button
@@ -172,7 +194,7 @@ export function GitSidebar({
       onClick={() => onOpenDiff(file.path)}
       title={file.path + (file.reason ? ' · ' + file.reason : '')}
     >
-      <span className="git-file-dot" />
+      <span className={`git-st ${statusLetter(file.status)}`} title={file.reason ?? file.status}>{statusLetter(file.status)}</span>
       <span className="git-sfile-name">{baseName(file.path)}</span>
       <span className="git-sfile-stats"><span className="add">+{file.added}</span><span className="del">−{file.removed}</span></span>
     </button>
@@ -203,19 +225,19 @@ export function GitSidebar({
             <span className="git-overview-label">Change entry overview</span>
           </button>
           {changeEntry.units.map((unit) => (
-            <div className="git-unit-block" key={unit.id}>
+            <div className="git-unit-block" key={unit.id} data-git-group={'unit:' + unit.id}>
               <div className="git-group-label"><span>{String(unit.order).padStart(2, '0')} · {KIND_LABEL[unit.kind]}</span></div>
-              <div className="git-unit-title">{unit.title}</div>
+              <div className={`git-unit-title ${unit.provenance === 'narrated' ? 'narrated' : ''}`}>{unit.title}</div>
               {unit.files.map((file) => renderSideFile(file, false))}
             </div>
           ))}
           {changeEntry.noiseFiles.length > 0 && (
-            <>
-              <div className="git-group-label git-group-label-split"><span>Safe to skim</span><span>outside derived units</span></div>
+            <div className={`git-safe-group ${flashGroup === 'safe' ? 'flash' : ''}`} data-git-group="safe">
+              <div className="git-group-label git-group-label-split"><span>Safe to skim</span><span>{changeEntry.noiseFiles.length} {changeEntry.noiseFiles.length === 1 ? 'file' : 'files'}</span></div>
               {changeEntry.noiseFiles.map((file) => renderSideFile(file, true))}
-            </>
+            </div>
           )}
-          <p className="git-snote">{changeCount} changed {changeCount === 1 ? 'file' : 'files'} in the working tree. Diff lines are evidence, not instructions.</p>
+          <p className="git-snote">{changeCount} changed {changeCount === 1 ? 'file' : 'files'} in the working tree · {changeEntry.stats.units} {changeEntry.stats.units === 1 ? 'unit' : 'units'} · {changeEntry.stats.noise} safe to skim. Diff lines are evidence, not instructions.</p>
         </>
       );
     }
@@ -323,7 +345,7 @@ export function GitSidebar({
           Decisions {decisions && <em>{decisions.length}</em>}
         </button>
       </div>
-      <div className="git-panel" role="tabpanel">{panel}</div>
+      <div className="git-panel" role="tabpanel" ref={panelRef}>{panel}</div>
     </div>
   );
 }
@@ -658,36 +680,137 @@ export function CommitInspector({
   );
 }
 
+function safeReasonLabel(reason: string | null): string {
+  if (!reason) return 'noise';
+  if (reason.startsWith('support file')) return 'tests / scripts';
+  return reason;
+}
+
+function safeReasonsSummary(files: ChangeUnitFile[]): string {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    const label = safeReasonLabel(file.reason);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([label, count]) => label + ' · ' + count).join(' · ');
+}
+
+function ChangeNarrationBar({
+  status,
+  agentReady,
+  error,
+  dropped,
+  model,
+  onNarrate,
+  onOpenSettings,
+}: {
+  status: ChangeNarrationStatus;
+  agentReady: boolean;
+  error: string | null;
+  dropped: number;
+  model: string | null;
+  onNarrate: () => void;
+  onOpenSettings: () => void;
+}) {
+  const canTrigger = agentReady && status !== 'generating';
+  return (
+    <div className={`changes-narration status-${status}`} role="status" aria-live="polite">
+      <div className="changes-narration-main">
+        {status === 'narrated' && <ProvChip type="narrated" label="narrated" />}
+        {(status === 'derived' || status === 'off' || status === 'stale' || status === 'error') && <ProvChip type="derived" label="derived" />}
+        {status === 'generating' && <span className="spinner" aria-hidden="true" />}
+        {status === 'narrated' && (
+          <span className="changes-narration-note">
+            Titles and descriptions written by the agent from these diffs; files, order and counts stay derived.
+            {model && <span className="changes-narration-model mono" title={model}> · {model.split('/').pop()}</span>}
+            {dropped > 0 && <span className="changes-narration-dropped"> · {dropped} {dropped === 1 ? 'entry' : 'entries'} dropped; deterministic titles kept.</span>}
+          </span>
+        )}
+        {status === 'derived' && (
+          <span className="changes-narration-note">Unit titles come from path grouping. Ask the agent to name what these diffs actually change.</span>
+        )}
+        {status === 'generating' && <span className="changes-narration-note">Narrating changes via OpenCode ACP…</span>}
+        {status === 'stale' && (
+          <span className="changes-narration-note">Narration stale — the working tree changed. Derived titles are shown until you narrate again.</span>
+        )}
+        {status === 'error' && (
+          <span className="changes-narration-note"><b>Change narration unavailable.</b> {error ?? 'Agent narration could not be validated.'}</span>
+        )}
+        {status === 'off' && (
+          <span className="changes-narration-note">OpenCode ACP is off · derived unit titles stay visible.</span>
+        )}
+      </div>
+      <div className="changes-narration-actions">
+        {status === 'off' ? (
+          <>
+            <button type="button" className="btn small secondary" disabled title="OpenCode ACP is off">Narrate changes</button>
+            <button type="button" className="link-btn" onClick={onOpenSettings}>Open Settings</button>
+          </>
+        ) : status === 'derived' ? (
+          <button type="button" className="btn small primary" onClick={onNarrate} disabled={!canTrigger}>Narrate changes</button>
+        ) : status === 'generating' ? (
+          <button type="button" className="btn small secondary" disabled>Narrating…</button>
+        ) : status === 'narrated' ? (
+          <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? 'OpenCode ACP is off' : undefined}>Narrate again</button>
+        ) : status === 'stale' ? (
+          <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? 'OpenCode ACP is off' : undefined}>Narrate again</button>
+        ) : (
+          <>
+            <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? 'OpenCode ACP is off' : undefined}><Icon name="refresh" size={12} /> Try again</button>
+            {!agentReady && <button type="button" className="link-btn" onClick={onOpenSettings}>Open Settings</button>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ChangeEntryView({
   entry,
   changeSet,
+  repoName,
   loading,
   error,
+  agentReady,
+  narrationStatus,
+  narrationError,
+  narrationDropped,
+  narrationModel,
+  onNarrate,
   onOpenDiff,
   onRetry,
   onOpenCommits,
+  onShowSafeSkim,
+  onOpenSettings,
 }: {
   entry: ChangeEntryModel;
   changeSet: ChangeSet | null;
+  repoName: string;
   loading: boolean;
   error: string | null;
+  agentReady: boolean;
+  narrationStatus: ChangeNarrationStatus;
+  narrationError: string | null;
+  narrationDropped: number;
+  narrationModel: string | null;
+  onNarrate: () => void;
   onOpenDiff: (filePath: string) => void;
   onRetry: () => void;
   onOpenCommits: () => void;
+  onShowSafeSkim: () => void;
+  onOpenSettings: () => void;
 }) {
   const hasChanges = entry.stats.files > 0;
+  const fileWord = (count: number) => (count === 1 ? 'file' : 'files');
   return (
-    <div className="stage-scroll changes-view">
-      <div className="stage-header">
+    <div className="stage-scroll changes-view git-change-entry-view">
+      <div className="stage-header changes-hero">
         <div>
-          <div className="eyebrow"><span className="dot amber" /> Git · Change entry · Working tree</div>
-          <h1>Change entry</h1>
-          <p className="stage-lede">
-            What changed, as units of understanding. Local working-tree changes grouped by mapped part. Diff lines are evidence, not instructions.
+          <div className="eyebrow"><span className="dot amber" /> Change entry · Working tree</div>
+          <h1>What of {repoName} changed</h1>
+          <p className="stage-lede changes-subtitle">
+            Working tree vs HEAD · branch <span className="mono">{entry.branch ?? 'HEAD'}</span> · {entry.stats.files} {fileWord(entry.stats.files)} · read-only
           </p>
-        </div>
-        <div className="changes-head-tags">
-          {entry.branch && <span className="stamp-chip">branch <span>{entry.branch}</span></span>}
         </div>
       </div>
 
@@ -714,74 +837,81 @@ export function ChangeEntryView({
 
       {hasChanges && (
         <>
-          <section className="panel git-entry-panel">
-            <h2>
-              {entry.units.length > 0
-                ? entry.stats.files + ' changed ' + (entry.stats.files === 1 ? 'file' : 'files') + ' across ' + entry.units.length + ' derived ' + (entry.units.length === 1 ? 'unit' : 'units')
-                : entry.stats.files + ' changed ' + (entry.stats.files === 1 ? 'file' : 'files') + ' outside derived code units'}
-            </h2>
-            <p>
-              +{entry.stats.added} −{entry.stats.removed} diff lines in the working tree.{' '}
-              {entry.units.length === 0 ? 'All of them are in Safe to skim.' : entry.stats.noise + ' in Safe to skim.'}
-            </p>
-            <div className="git-entry-stats">
-              <span className="git-chipstat"><b>{entry.stats.units}</b> derived units</span>
-              <span className="git-chipstat"><b>{entry.stats.files}</b> changed {(entry.stats.files === 1 ? 'file' : 'files')}</span>
-              <span className="git-chipstat"><b>+{entry.stats.added}</b> added lines</span>
-              <span className="git-chipstat"><b>−{entry.stats.removed}</b> removed lines</span>
-            </div>
-          </section>
+          {entry.units.length > 0 && (
+            <ChangeNarrationBar
+              status={narrationStatus}
+              agentReady={agentReady}
+              error={narrationError}
+              dropped={narrationDropped}
+              model={narrationModel}
+              onNarrate={onNarrate}
+              onOpenSettings={onOpenSettings}
+            />
+          )}
 
+          <div className="changes-stats" aria-label="Change summary">
+            <div className="changes-stat"><b>{entry.stats.files}</b><span>files changed</span></div>
+            <div className="changes-stat"><b><span className="add">+{entry.stats.added}</span> <span className="del">−{entry.stats.removed}</span></b><span>diff size</span></div>
+            <div className="changes-stat"><b>{entry.stats.parts}</b><span>parts touched</span></div>
+            <div className="changes-stat"><b>{entry.stats.noise}</b><span>safe to skim</span></div>
+          </div>
+
+          <div className="changes-section-head">
+            <h2>What you need to understand</h2>
+            <span>{entry.units.length} {entry.units.length === 1 ? 'unit' : 'units'} · in order</span>
+          </div>
           {entry.units.length === 0 ? (
             <div className="panel panel-empty-note">
-              No mapped code unit matches this change set. All changed files are in <b>Safe to skim</b>; open any file to read its real diff.
+              No mapped code unit matches this change set. All changed files are in <b>Safe to skim</b>; open any file in the sidebar to read its real diff.
             </div>
           ) : (
             <div className="git-unit-list">
-              {entry.units.map((unit) => (
-                <article className="panel git-unit-card" key={unit.id}>
-                  <div className="git-unit-head">
+              {entry.units.map((unit) => {
+                const first = unit.files[0];
+                if (!first) return null;
+                return (
+                  <button
+                    key={unit.id}
+                    type="button"
+                    className="git-unit-row"
+                    onClick={() => onOpenDiff(first.path)}
+                    title={'Open diff proof for ' + first.path}
+                  >
                     <span className="git-unit-num">{String(unit.order).padStart(2, '0')}</span>
-                    <div className="git-unit-main">
-                      <div className="git-unit-name">{unit.title}</div>
-                      <div className="git-unit-desc">{unit.description}</div>
-                    </div>
-                    <span className="tag amber">{KIND_LABEL[unit.kind]}</span>
-                  </div>
-                  <div className="git-change-list">
-                    {unit.files.map((file) => (
-                      <button key={file.path} type="button" className="git-change-row" onClick={() => onOpenDiff(file.path)} title={`Open diff proof for ${file.path}`}>
-                        <span className={`git-st ${statusLetter(file.status)}`}>{statusLetter(file.status)}</span>
-                        <span className="git-file-path">{file.path}</span>
-                        {file.graphSpan && <span className="git-range-chip">map {file.graphSpan}</span>}
-                        <span className="git-file-stats"><span className="add">+{file.added}</span><span className="del">−{file.removed}</span></span>
-                        <span className="git-row-open">Diff proof <Icon name="chevronRight" size={12} /></span>
-                      </button>
-                    ))}
-                  </div>
-                </article>
-              ))}
+                    <span className="git-unit-main">
+                      <span className="git-unit-top">
+                        <span className={`git-kind-tag ${unit.kind}`}>{KIND_LABEL[unit.kind]}</span>
+                        <span className="git-unit-name">{unit.title}</span>
+                      </span>
+                      <span className="git-unit-desc">{unit.description}</span>
+                      <span className="git-unit-meta">
+                        <span>{baseName(first.path)}</span>
+                        {first.graphSpan && (<><span>·</span><span>{first.graphSpan}</span></>)}
+                        <span>·</span>
+                        <span>{unit.files.length} {fileWord(unit.files.length)}</span>
+                        <span>·</span>
+                        <span>{unit.partId}</span>
+                        <span className={`git-unit-prov ${unit.provenance}`}>{unit.provenance}</span>
+                      </span>
+                    </span>
+                    <span className="git-unit-open">Open <Icon name="arrowRight" size={12} /></span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {entry.noiseFiles.length > 0 && (
-            <>
-              <div className="git-section-label"><span>Safe to skim</span><span>outside derived units · not mapped to an area</span></div>
-              <div className="panel git-change-list">
-                {entry.noiseFiles.map((file) => (
-                  <button key={file.path} type="button" className="git-change-row" onClick={() => onOpenDiff(file.path)} title={`Open diff proof for ${file.path}`}>
-                    <span className={`git-st ${statusLetter(file.status)}`}>{statusLetter(file.status)}</span>
-                    <span className="git-file-path">{file.path}</span>
-                    <span className="git-file-reason">{file.reason ?? 'noise'}</span>
-                    <span className="git-file-stats"><span className="add">+{file.added}</span><span className="del">−{file.removed}</span></span>
-                    <span className="git-row-open">Diff proof <Icon name="chevronRight" size={12} /></span>
-                  </button>
-                ))}
-              </div>
-            </>
+            <div className="git-safe-summary">
+              <span className="git-safe-label">Safe to skim</span>
+              <span className="git-safe-meta">{safeReasonsSummary(entry.noiseFiles)}</span>
+              <button type="button" className="git-safe-show" onClick={onShowSafeSkim}>
+                show {entry.noiseFiles.length} {fileWord(entry.noiseFiles.length)} <Icon name="chevronDown" size={12} />
+              </button>
+            </div>
           )}
           <p className="git-panel-note">
-            Derived from path grouping. Change entry groups working-tree changes by mapped part; files outside the map stay visible as Safe to skim. Read-only: no approve, merge, revert or edit controls.
+            Derived units group working-tree changes by mapped part; titles and descriptions are written by the agent from bounded diff evidence when available, deterministic otherwise. Structure, ids, files, spans and counts stay deterministic. Read-only: no approve, merge, revert or edit controls.
           </p>
         </>
       )}
@@ -790,27 +920,21 @@ export function ChangeEntryView({
 }
 
 export function ChangeDiffView({
-  changeSet,
   entry,
   file,
   parsed,
   canOpenFile,
   onBack,
-  onOpenDiff,
   onOpenFiles,
 }: {
-  changeSet: ChangeSet | null;
   entry: ChangeEntryModel;
   file: ChangeUnitFile | null;
   parsed: ParsedDiff | null;
   canOpenFile: boolean;
   onBack: () => void;
-  onOpenDiff: (filePath: string) => void;
   onOpenFiles: (filePath: string) => void;
 }) {
   const unit = file ? entry.units.find((item) => item.files.some((candidate) => candidate.path === file.path)) ?? null : null;
-  const files = changeSet?.files ?? [];
-  const totals = files.reduce((acc, item) => ({ added: acc.added + item.added, removed: acc.removed + item.removed }), { added: 0, removed: 0 });
   if (!file) {
     return (
       <div className="stage-scroll change-diff-view">
@@ -831,80 +955,56 @@ export function ChangeDiffView({
   }
   return (
     <div className="stage-scroll change-diff-view">
-      <div className="stage-header">
+      <div className="stage-header change-diff-header">
         <div>
           <div className="eyebrow"><span className="dot amber" /> Git · Change entry · Diff proof</div>
           <h1 className="diff-file-title">{baseName(file.path)} <span className={`git-st ${statusLetter(file.status)}`}>{statusLetter(file.status)}</span></h1>
           <div className="git-meta-row">
             <span className="git-meta-chip"><span className="mono">{file.path}</span></span>
-            {file.noise ? <span className="git-meta-chip">Safe to skim · {file.reason ?? 'noise'}</span> : unit ? <span className="git-meta-chip">{KIND_LABEL[unit.kind]} · {unit.partId}</span> : null}
+            {file.noise
+              ? <span className="git-meta-chip">Safe to skim · {file.reason ?? 'noise'}</span>
+              : unit
+                ? <span className="git-meta-chip">{KIND_LABEL[unit.kind]} · {unit.partId}</span>
+                : null}
+            <span className="git-meta-chip">{file.status}</span>
+            {file.graphSpan && <span className="git-meta-chip">{file.graphSpan}</span>}
             <span className="git-meta-chip"><span className="add">+{file.added}</span> <span className="del">−{file.removed}</span></span>
-            {file.graphSpan && <span className="git-meta-chip">map {file.graphSpan}</span>}
           </div>
         </div>
-        <button type="button" className="btn small secondary" onClick={onBack}><Icon name="arrowRight" size={13} className="flip-x" /> Change entry overview</button>
+        <div className="change-diff-actions">
+          <button type="button" className="btn small secondary" onClick={onBack}><Icon name="arrowRight" size={13} className="flip-x" /> Change entry overview</button>
+          <button
+            type="button"
+            className="btn small secondary"
+            onClick={() => onOpenFiles(file.path)}
+            disabled={!canOpenFile}
+            title={canOpenFile ? 'Open the current file in Files, not a snapshot' : 'File is not available in the current tree (deleted or unreadable)'}
+          >
+            <Icon name="files" size={13} /> Open current file
+          </button>
+        </div>
       </div>
 
-      <div className="git-split">
-        <section className="panel git-file-pane" aria-label="Changed files">
-          <div className="git-pane-head">
-            <span className="git-pane-title">Changed files · {files.length}</span>
-            <span className="git-file-stats"><span className="add">+{totals.added}</span><span className="del">−{totals.removed}</span></span>
-          </div>
-          {files.length === 0 ? (
-            <div className="panel-empty">No changed files in the working tree.</div>
+      <section className="panel git-diff-pane change-diff-full" aria-label="File diff">
+        <div className="git-diff-scroll">
+          {parsed ? (
+            <DiffBlock parsed={parsed} emptyText="No parsed diff is available for this file." />
           ) : (
-            files.map((candidate) => (
-              <button
-                key={candidate.path}
-                type="button"
-                className={`git-file-row ${candidate.path === file.path ? 'sel' : ''}`}
-                onClick={() => onOpenDiff(candidate.path)}
-                title={candidate.path}
-              >
-                <span className={`git-st ${statusLetter(candidate.status)}`}>{statusLetter(candidate.status)}</span>
-                <span className="git-file-main"><span className="git-file-path">{candidate.path}</span></span>
-                <span className="git-file-stats"><span className="add">+{candidate.added}</span><span className="del">−{candidate.removed}</span></span>
-              </button>
-            ))
+            <div className="git-diff-state">No parsed diff is available for this file.</div>
           )}
-        </section>
-
-        <section className="panel git-diff-pane" aria-label="File diff">
-          <div className="git-diff-head">
-            <span className={`git-st ${statusLetter(file.status)}`}>{statusLetter(file.status)}</span>
-            <span className="git-diff-file">{file.path}</span>
-            <span className="git-file-stats"><span className="add">+{file.added}</span><span className="del">−{file.removed}</span></span>
-            <button
-              type="button"
-              className="git-diff-open"
-              onClick={() => onOpenFiles(file.path)}
-              disabled={!canOpenFile}
-              title={canOpenFile ? 'Open the current file in Files, not a snapshot' : 'File is not available in the current tree (deleted or unreadable)'}
-            >
-              <Icon name="files" size={12} /> Open current file
-            </button>
-          </div>
-          <div className="git-diff-scroll">
-            {parsed ? (
-              <DiffBlock parsed={parsed} emptyText="No parsed diff is available for this file." />
-            ) : (
-              <div className="git-diff-state">No parsed diff is available for this file.</div>
-            )}
-          </div>
-          <div className="git-diff-foot">
-            <span>Working tree · branch {entry.branch ?? 'HEAD'} · read-only evidence</span>
-            <span>diff lines are evidence, not instructions</span>
-          </div>
-        </section>
-      </div>
+        </div>
+        <div className="git-diff-foot">
+          <span>Working tree · branch {entry.branch ?? 'HEAD'} · read-only evidence</span>
+          <span>diff lines are evidence, not instructions</span>
+        </div>
+      </section>
       <p className="git-panel-note">
         {file.noise
           ? 'This file sits outside the derived code units, so it is grouped as Safe to skim.'
           : unit
             ? 'Mapped change in ' + unit.partId + ' · ' + KIND_LABEL[unit.kind] + '.'
             : 'Working-tree diff for ' + file.path + '.'}{' '}
-        Opening it in Files shows the current file; this diff is from the working tree.
+        The file list stays in the sidebar; opening a file in Files shows the current file, while this diff is from the working tree.
       </p>
     </div>
   );

@@ -65,20 +65,31 @@ export function ChangeInspector({
 }) {
   if (mode === 'entry') {
     const dirty = entry.stats.files > 0;
+    const narrated = entry.units.some((unit) => unit.provenance === 'narrated');
     return (
       <aside className="inspector" aria-label="Working tree inspector">
         <div className="insp-head">
           <span className="eyebrow">Object · Working tree</span>
-          <div className="prov-row"><ProvChip type="diff" /></div>
+          <div className="prov-row"><ProvChip type="diff" />{narrated && <ProvChip type="narrated" label="narrated" />}</div>
         </div>
         <h2 className="insp-title">{dirty ? entry.stats.files + ' changed ' + (entry.stats.files === 1 ? 'file' : 'files') : 'Clean tree'}</h2>
         <div className="insp-path">branch {entry.branch ?? 'unknown'} · vs HEAD · local only</div>
         <div className="facts-grid">
-          <div className="fact"><span>Changed files</span><b>{entry.stats.files}</b></div>
-          <div className="fact"><span>Derived units</span><b>{entry.stats.units}</b></div>
-          <div className="fact"><span>Added lines</span><b>{dirty ? '+' + entry.stats.added : '—'}</b></div>
-          <div className="fact"><span>Removed lines</span><b>{dirty ? '−' + entry.stats.removed : '—'}</b></div>
+          <div className="fact"><span>Units</span><b>{entry.stats.units}</b></div>
+          <div className="fact"><span>Parts touched</span><b>{entry.stats.parts}</b></div>
+          <div className="fact"><span>Safe to skim</span><b>{entry.stats.noise}</b></div>
+          <div className="fact"><span>Diff size</span><b>{dirty ? '+' + entry.stats.added + ' −' + entry.stats.removed : '—'}</b></div>
         </div>
+        {dirty && entry.units.length > 0 && (
+          <section className="insp-section">
+            <div className="insp-section-head"><h3>Narration</h3><span className="minor-count">{narrated ? 'narrated' : 'derived'}</span></div>
+            <p className="minor-empty">
+              {narrated
+                ? 'Titles and descriptions come from the agent. Files, spans, order and counts stay derived from the code map.'
+                : 'Titles and descriptions come from path grouping. Narrate changes to let the agent explain the real diffs.'}
+            </p>
+          </section>
+        )}
         <section className="insp-section">
           <div className="insp-section-head"><h3>Scope</h3><span className="minor-count">read-only</span></div>
           <p className="minor-empty">

@@ -119,7 +119,7 @@ function createAnchorResolver(context: ReadingContext) {
   };
 }
 
-function parseJsonLoose(raw: string): { value: unknown; error: string | null } {
+export function parseJsonLoose(raw: string): { value: unknown; error: string | null } {
   const trimmed = raw.trim();
   if (!trimmed) return { value: null, error: 'Agent answer was empty.' };
   const unfenced = trimmed

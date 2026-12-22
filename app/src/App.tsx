@@ -66,6 +66,16 @@ import {
   type SyllabusConcept,
 } from './model/coverage';
 import { deriveChangeEntry, parseUnifiedDiff } from './model/changes';
+import {
+  applyChangeNarration,
+  buildChangeDigest,
+  buildChangeNarrationPrompt,
+  changeNarrationStatus,
+  changeSetFingerprint,
+  parseChangeNarrationResult,
+  type ChangeNarrationRecord,
+  type ChangeNarrationState,
+} from './model/changeNarration';
 import { currentCheckForCommit, reasoningCheckForDecision } from './model/history';
 import {
   buildScenarios,
@@ -197,6 +207,10 @@ export default function App() {
   const [changeError, setChangeError] = useState<string | null>(null);
   const [selectedChangePath, setSelectedChangePath] = useState<string | null>(null);
   const changeSeqRef = useRef(0);
+  const [changeNarration, setChangeNarration] = useState<ChangeNarrationState>({ phase: 'idle', record: null, error: null, dropped: 0 });
+  const changeNarrationSeqRef = useRef(0);
+  const changeNarrationCacheRef = useRef<Map<string, ChangeNarrationRecord>>(new Map());
+  const [safeSkimFocusSignal, setSafeSkimFocusSignal] = useState(0);
   const [history, setHistory] = useState<HistoryData | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -441,6 +455,18 @@ export default function App() {
   const changeEntry = useMemo(
     () => deriveChangeEntry(changeSet, snapshot?.graph ?? null),
     [changeSet, snapshot?.graph],
+  );
+  const changeFingerprint = useMemo(() => changeSetFingerprint(changeSet, changeEntry), [changeSet, changeEntry]);
+  const changeNarrationMatches = Boolean(
+    changeNarration.record &&
+      snapshot &&
+      changeNarration.record.repoPath === snapshot.repoPath &&
+      changeFingerprint &&
+      changeNarration.record.fingerprint === changeFingerprint,
+  );
+  const displayChangeEntry = useMemo(
+    () => applyChangeNarration(changeEntry, changeNarrationMatches ? changeNarration.record : null, changeFingerprint),
+    [changeEntry, changeNarration.record, changeNarrationMatches, changeFingerprint],
   );
   const changeSummary = useMemo(
     () =>
@@ -709,6 +735,30 @@ export default function App() {
   /* ---------- agent scope, scoped Ask and right-dock Agent panel ---------- */
 
   const agentReady = Boolean(agentProvider?.available && agentProvider?.acp);
+  const changeNarrationViewStatus = changeNarrationStatus({
+    agentReady,
+    phase: changeNarration.phase,
+    error: changeNarration.error,
+    record: changeNarration.record,
+    fingerprint: changeFingerprint,
+  });
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const repoPath = snapshot.repoPath;
+    const fingerprint = changeFingerprint;
+    changeNarrationSeqRef.current += 1;
+    const cached = fingerprint ? changeNarrationCacheRef.current.get(repoPath + '|' + fingerprint) ?? null : null;
+    setChangeNarration((prev) => {
+      let nextRecord: ChangeNarrationRecord | null;
+      if (!fingerprint) nextRecord = null;
+      else if (cached) nextRecord = cached;
+      else if (prev.record && prev.record.repoPath === repoPath) nextRecord = prev.record;
+      else nextRecord = null;
+      if (nextRecord === prev.record && prev.phase === 'idle' && !prev.error) return prev;
+      return { phase: 'idle', record: nextRecord, error: null, dropped: cached?.dropped ?? 0 };
+    });
+  }, [snapshot?.repoPath, changeFingerprint]);
 
   const guideScope = useMemo<GuideScope | null>(() => {
     if (!snapshot || !territory) return null;
@@ -817,6 +867,51 @@ export default function App() {
         setReadingPhase('idle');
       }
     })();
+  };
+
+  const narrateChanges = () => {
+    if (!snapshot || !changeSet || !agentReady || changeEntry.units.length === 0 || changeNarration.phase !== 'idle') return;
+    const repoPath = snapshot.repoPath;
+    const repoName = snapshot.repoName;
+    const units = changeEntry.units;
+    const fingerprint = changeFingerprint;
+    const model = agentModel;
+    const seq = changeNarrationSeqRef.current + 1;
+    changeNarrationSeqRef.current = seq;
+    setChangeNarration((prev) => ({ ...prev, phase: 'generating', error: null, dropped: 0 }));
+    const digest = buildChangeDigest(changeEntry, changeSet, repoName);
+    void agentAsk(repoPath, buildChangeNarrationPrompt(digest), model)
+      .then((result) => {
+        if (changeNarrationSeqRef.current !== seq) return;
+        const parsed = parseChangeNarrationResult(result.text, {
+          repoPath,
+          fingerprint,
+          units,
+          model: result.model || model || 'opencode',
+          provider: result.provider || 'opencode',
+        });
+        if (!parsed.ok || !parsed.record) {
+          setChangeNarration((prev) => ({ ...prev, phase: 'idle', error: parsed.error ?? 'Agent narration could not be validated.' }));
+          return;
+        }
+        const cache = changeNarrationCacheRef.current;
+        const key = repoPath + '|' + fingerprint;
+        if (cache.size >= 12 && !cache.has(key)) {
+          const oldest = cache.keys().next().value;
+          if (oldest) cache.delete(oldest);
+        }
+        cache.set(key, parsed.record);
+        setChangeNarration({ phase: 'idle', record: parsed.record, error: null, dropped: parsed.dropped });
+      })
+      .catch((error) => {
+        if (changeNarrationSeqRef.current !== seq) return;
+        setChangeNarration((prev) => ({ ...prev, phase: 'idle', error: errorMessage(error) }));
+      });
+  };
+
+  const showSafeSkimInSidebar = () => {
+    setSidebarOpen(true);
+    setSafeSkimFocusSignal((value) => value + 1);
   };
 
   const askHint = !agentReady
@@ -1009,6 +1104,10 @@ export default function App() {
       setChangeSet(null);
       setChangeError(null);
       setSelectedChangePath(null);
+      setChangeNarration({ phase: 'idle', record: null, error: null, dropped: 0 });
+      changeNarrationSeqRef.current += 1;
+      changeNarrationCacheRef.current.clear();
+      setSafeSkimFocusSignal(0);
       setHistory(null);
       setHistoryError(null);
       setSelectedDecisionId(null);
@@ -1808,7 +1907,7 @@ export default function App() {
       return (
         <ChangeInspector
           mode="entry"
-          entry={changeEntry}
+          entry={displayChangeEntry}
           file={null}
           parsed={null}
           canOpenFile={false}
@@ -1820,7 +1919,7 @@ export default function App() {
       return (
         <ChangeInspector
           mode="diff"
-          entry={changeEntry}
+          entry={displayChangeEntry}
           file={selectedChangeFile}
           parsed={selectedChangeDiff}
           canOpenFile={selectedChangeCanOpen}
@@ -1998,7 +2097,8 @@ export default function App() {
                   changeCount={changeSet?.stats.files ?? 0}
                   changeLoading={changeLoading}
                   changeError={changeError}
-                  changeEntry={changeEntry}
+                  changeEntry={displayChangeEntry}
+                  safeSkimFocusSignal={safeSkimFocusSignal}
                   history={history}
                   historyLoading={historyLoading}
                   historyError={historyError}
@@ -2238,13 +2338,22 @@ export default function App() {
               <>
                 <main className="stage" aria-label="Change entry">
                   <ChangeEntryView
-                    entry={changeEntry}
+                    entry={displayChangeEntry}
                     changeSet={changeSet}
+                    repoName={snapshot.repoName}
                     loading={changeLoading}
                     error={changeError}
+                    agentReady={agentReady}
+                    narrationStatus={changeNarrationViewStatus}
+                    narrationError={changeNarration.error}
+                    narrationDropped={changeNarration.dropped}
+                    narrationModel={changeNarrationMatches ? changeNarration.record?.model ?? null : null}
+                    onNarrate={narrateChanges}
                     onOpenDiff={openChangeDiff}
                     onRetry={() => void loadChanges(snapshot.repoPath)}
                     onOpenCommits={() => selectGitTab('commits')}
+                    onShowSafeSkim={showSafeSkimInSidebar}
+                    onOpenSettings={() => setSettingsOpen(true)}
                   />
                 </main>
               </>
@@ -2254,13 +2363,11 @@ export default function App() {
               <>
                 <main className="stage" aria-label="Diff proof">
                   <ChangeDiffView
-                    changeSet={changeSet}
-                    entry={changeEntry}
+                    entry={displayChangeEntry}
                     file={selectedChangeFile}
                     parsed={selectedChangeDiff}
                     canOpenFile={selectedChangeCanOpen}
                     onBack={goChanges}
-                    onOpenDiff={openChangeDiff}
                     onOpenFiles={openFile}
                   />
                 </main>

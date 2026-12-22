@@ -3,6 +3,7 @@ import { baseName } from './format';
 import { isSupportPath, partIdForPath, partKind, parseSpan } from './support';
 
 export type ChangeUnitKind = 'new_boundary' | 'state_shape' | 'consumer' | 'fix';
+export type ChangeUnitProvenance = 'derived' | 'narrated';
 
 export interface ChangeUnitFile extends ChangedFile {
   mapped: boolean;
@@ -22,6 +23,7 @@ export interface ChangeUnit {
   added: number;
   removed: number;
   anchors: Array<{ path: string; label: string }>;
+  provenance: ChangeUnitProvenance;
 }
 
 export interface ChangeEntryModel {
@@ -153,6 +155,7 @@ export function deriveChangeEntry(changeSet: ChangeSet | null, graph: WiringGrap
       added,
       removed,
       anchors,
+      provenance: 'derived',
     };
   });
   units.sort((a, b) => {
