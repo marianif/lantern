@@ -1,13 +1,12 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   agentAsk,
   agentProbe,
   detectLocalAgents,
   isTauriRuntime,
   loadAppState,
-  lspDefinition,
   lspDiagnostics,
-  lspHover,
   lspOpenFile,
   openRepo,
   pickFolder,
@@ -49,7 +48,6 @@ import {
   deriveFlowFromNode,
   deriveFlowProposals,
   findFlowById,
-  pickFlowStartForFile,
   resolveHighlight,
   stepSpanLabel,
   type FlowLens,
@@ -85,41 +83,46 @@ import {
 } from './model/blast';
 import {
   buildLspMarkers,
-  cleanHoverText,
   diagnosticProblems,
   EMPTY_LSP_STATE,
   lspLanguageFor,
-  type LspActionState,
   type LspLoadState,
 } from './model/lsp';
 import {
   buildAreaGuideScope,
   buildFileGuideScope,
   buildFlowGuideScope,
-  buildGuidePrompt,
   buildStopGuideScope,
-  toGuideAskState,
-  type GuideAskState,
   type GuideScope,
 } from './model/guide';
+import { navKey, pushNavLocation, type NavLocation } from './model/navHistory';
+import {
+  AGENT_DOCK_STORAGE_KEY,
+  DEFAULT_AGENT_DOCK_PREFS,
+  clampAgentDockWidth,
+  maxAgentDockWidth,
+  parseAgentDockPrefs,
+  serializeAgentDockPrefs,
+  type AgentDockPrefs,
+} from './model/dock';
+import { ZOOM_STORAGE_KEY, nextZoom, parseStoredZoom, zoomActionFromEvent } from './model/zoom';
 import { Welcome } from './components/Welcome';
 import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
 import { Rail } from './components/Rail';
 import { FilesSidebar, FlowSidebar } from './components/Sidebar';
 import { Overview } from './components/Overview';
-import { FlowInspector, FlowView } from './components/FlowView';
-import { StopInspector, StopStage } from './components/StopView';
-import { AreaAskInspector, AskBox, FileInspector } from './components/Inspector';
+import { FlowView } from './components/FlowView';
+import { StopStage } from './components/StopView';
 import { AgentPanel } from './components/AgentPanel';
+import { AgentDock } from './components/AgentDock';
 import { ReadingControl } from './components/ReadingControl';
 import { ReadingFlowLayer, type ReadingFlowOutcome, type ReadingFlowProgress } from './components/ReadingFlowLayer';
 import { AreaGuideSidebar } from './components/AreaGuideSidebar';
 import { JourneySidebar } from './components/JourneySidebar';
 import { AreaDetailView } from './components/AreaDetailView';
 import { buildAreaCardModel, buildAreaJourney, buildSystemJourney, type JourneyStep } from './model/journey';
-import { ChangeInspector } from './components/ChangesViews';
-import { ChangeDiffView, ChangeEntryView, CommitInspector, CommitView, GitSidebar, type GitTab } from './components/GitViews';
+import { ChangeDiffView, ChangeEntryView, CommitView, GitSidebar, type GitTab } from './components/GitViews';
 import {
   ChapterEmptyState,
   ChapterView,
@@ -129,15 +132,14 @@ import {
   TourGuide,
   TourStage,
 } from './components/SyllabusViews';
-import { DecisionInspector, DecisionView } from './components/HistoryViews';
-import { BlastInspector, BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/BlastViews';
-import { LspSection } from './components/LspSection';
+import { DecisionView } from './components/HistoryViews';
+import { BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/BlastViews';
 import { FootBar } from './components/FootBar';
 import { BottomPanel, type BottomPanelKind } from './components/BottomPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { Palette } from './components/Palette';
 import { OpenFolderDialog } from './components/OpenFolderDialog';
-import { ProvChip, Toast } from './components/common';
+import { Toast } from './components/common';
 import { Icon } from './components/Icon';
 import type { CursorPosition } from './components/MonacoCode';
 
@@ -169,6 +171,22 @@ function stopCacheKey(repoPath: string, flowId: string, nodeId: string, filePath
   return [repoPath, flowId, nodeId, filePath, span].join('|');
 }
 
+function readAgentDockPrefs(): AgentDockPrefs {
+  try {
+    return parseAgentDockPrefs(window.localStorage.getItem(AGENT_DOCK_STORAGE_KEY));
+  } catch {
+    return { ...DEFAULT_AGENT_DOCK_PREFS };
+  }
+}
+
+function readStoredZoomLevel(): number {
+  try {
+    return parseStoredZoom(window.localStorage.getItem(ZOOM_STORAGE_KEY));
+  } catch {
+    return 1;
+  }
+}
+
 export default function App() {
   const [appState, setAppState] = useState<AppState>(DEFAULT_APP_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
@@ -187,7 +205,6 @@ export default function App() {
       return false;
     }
   });
-  const [askFocusSignal, setAskFocusSignal] = useState(0);
   const [readingRecord, setReadingRecord] = useState<ReadingRecord | null>(null);
   const [readingDigestState, setReadingDigestState] = useState<ReadingDigest | null>(null);
   const [readingPhase, setReadingPhase] = useState<'idle' | 'loading' | 'generating'>('idle');
@@ -243,13 +260,18 @@ export default function App() {
   const [agentProvider, setAgentProvider] = useState<AgentProviderInfo | null>(null);
   const [agentProbing, setAgentProbing] = useState(false);
   const [agentModel, setAgentModel] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'inspector' | 'agent'>('agent');
-  const [agentOpened, setAgentOpened] = useState(true);
+  const [agentDockOpen, setAgentDockOpen] = useState<boolean>(() => readAgentDockPrefs().open);
+  const [agentDockWidth, setAgentDockWidth] = useState<number>(() => readAgentDockPrefs().width);
+  const [agentFocusSignal, setAgentFocusSignal] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
+  const [zoomLevel, setZoomLevel] = useState<number>(() => readStoredZoomLevel());
+  const [navStack, setNavStack] = useState<NavLocation[]>([]);
+  const lastNavKeyRef = useRef<string | null>(null);
+  const lastNavLocRef = useRef<NavLocation | null>(null);
+  const restoringNavRef = useRef(false);
+  const goBackRef = useRef<() => void>(() => undefined);
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, column: 1 });
   const [lspState, setLspState] = useState<LspLoadState>(EMPTY_LSP_STATE);
-  const [lspAction, setLspAction] = useState<LspActionState>(null);
-  const [askState, setAskState] = useState<{ scopeKey: string; state: NonNullable<GuideAskState> } | null>(null);
-  const askSeqRef = useRef(0);
   const [bottomPanel, setBottomPanel] = useState<BottomPanelKind | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -344,6 +366,48 @@ export default function App() {
     document.documentElement.dataset.reduceMotion = appState.reduceMotion ? 'true' : 'false';
   }, [appState.reduceMotion]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ZOOM_STORAGE_KEY, String(zoomLevel));
+    } catch {
+      // Local preference is best-effort.
+    }
+    if (!isTauriRuntime()) return;
+    void getCurrentWebview().setZoom(zoomLevel).catch(() => undefined);
+  }, [zoomLevel]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return undefined;
+    const isMac = navigator.userAgent.includes('Mac');
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = zoomActionFromEvent(event, isMac);
+      if (!action) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setZoomLevel((current) => nextZoom(current, action));
+    };
+    // Capture phase so Cmd+= / Cmd+- / Cmd+0 work even when Monaco or the terminal has focus.
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        AGENT_DOCK_STORAGE_KEY,
+        serializeAgentDockPrefs({ open: agentDockOpen, width: agentDockWidth }),
+      );
+    } catch {
+      // Local preference is best-effort.
+    }
+  }, [agentDockOpen, agentDockWidth]);
+
   // Toast auto-dismiss.
   useEffect(() => {
     if (!toast) return;
@@ -417,15 +481,6 @@ export default function App() {
   useEffect(() => {
     if (CONTEXTUAL_SIDEBAR_VIEWS.includes(view)) setSidebarOpen(true);
   }, [view]);
-
-  useEffect(() => {
-    if (askFocusSignal === 0) return;
-    const frame = window.requestAnimationFrame(() => {
-      const element = document.getElementById('inspector-ask') as HTMLInputElement | null;
-      if (element && !element.disabled) element.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [askFocusSignal, rightTab]);
 
   const proposals = useMemo(
     () => (snapshot ? deriveFlowProposals(snapshot.graph, snapshot.codeMap.graphStamp ?? '') : []),
@@ -516,6 +571,117 @@ export default function App() {
     [selectedArea, areasModel, activeReadingRecord, readingIsFresh, proposals, syllabusOverview],
   );
   const compassJourney = view === 'overview' && !selectedArea ? systemJourney : areaJourney;
+
+  const navLocationLabel = (loc: Omit<NavLocation, 'label'>): string => {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    switch (loc.view) {
+      case 'overview':
+        return 'Overview';
+      case 'area':
+        return areasModel?.areas.find((area) => area.id === loc.selectedAreaId)?.name ?? 'Area';
+      case 'flow':
+        return (loc.activeFlowId ? findFlowById(allFlows, loc.activeFlowId)?.title : null) ?? 'Flow';
+      case 'stop': {
+        const flow = loc.activeFlowId ? findFlowById(allFlows, loc.activeFlowId) : null;
+        return flow ? 'Stop ' + Math.min(loc.selectedStepIndex + 1, flow.steps.length) + ' of ' + flow.steps.length : 'Stop';
+      }
+      case 'coverage':
+        return 'Coverage';
+      case 'syllabus':
+        return 'Syllabus';
+      case 'chapter': {
+        const item = chapterProgressForId(syllabusOverview, loc.activeChapterId);
+        return item ? 'Chapter ' + pad(item.chapter.num) : 'Chapter';
+      }
+      case 'tour': {
+        const item = chapterProgressForId(syllabusOverview, loc.activeChapterId);
+        return item ? 'Chapter ' + pad(item.chapter.num) + ' tour' : 'Tour';
+      }
+      case 'files':
+        return loc.activeFilePath ? baseName(loc.activeFilePath) : 'Files';
+      case 'changes':
+        return 'Changes';
+      case 'change-diff':
+        return loc.selectedChangePath ? baseName(loc.selectedChangePath) : 'Diff proof';
+      case 'history':
+        return 'History';
+      case 'history-decision':
+        return history?.decisions.find((decision) => decision.id === loc.selectedDecisionId)?.title ?? 'Decision';
+      case 'history-commit':
+        return loc.selectedCommitHash ? loc.selectedCommitHash.slice(0, 7) : 'Commit';
+      case 'blast-radius':
+        return 'Blast radius';
+      case 'blast-scenario':
+        return 'Break scenario';
+      default:
+        return 'Back';
+    }
+  };
+  const navLocationFields = {
+    view,
+    selectedAreaId,
+    selectedPartId,
+    activeFlowId,
+    userFlowStartId,
+    selectedStepIndex,
+    flowLens,
+    activeChapterId,
+    tourStep,
+    tourLens,
+    tourRef,
+    tourDeep,
+    activeFilePath: files.activePath,
+    selectedChangePath,
+    selectedDecisionId,
+    selectedCommitHash,
+    selectedCommitFilePath,
+    blastAnchorId,
+    activeScenarioId,
+  };
+  const locationKey = navKey(navLocationFields);
+  const navLocation: NavLocation = { ...navLocationFields, label: navLocationLabel(navLocationFields) };
+  const repoPathForNav = snapshot?.repoPath ?? null;
+
+  // Reset history when the repository changes.
+  useEffect(() => {
+    setNavStack([]);
+    lastNavKeyRef.current = null;
+    lastNavLocRef.current = null;
+    restoringNavRef.current = false;
+  }, [repoPathForNav]);
+
+  // Record the previous location whenever the place (not its sub-state) changes.
+  useEffect(() => {
+    if (phase !== 'workbench' || !snapshot) {
+      lastNavKeyRef.current = null;
+      return;
+    }
+    if (lastNavKeyRef.current === null) {
+      lastNavKeyRef.current = locationKey;
+      lastNavLocRef.current = navLocation;
+      return;
+    }
+    if (restoringNavRef.current) {
+      restoringNavRef.current = false;
+      lastNavKeyRef.current = locationKey;
+      lastNavLocRef.current = navLocation;
+      return;
+    }
+    if (locationKey !== lastNavKeyRef.current) {
+      const previous = lastNavLocRef.current;
+      if (previous) setNavStack((stack) => pushNavLocation(stack, previous, locationKey));
+      lastNavKeyRef.current = locationKey;
+    }
+    lastNavLocRef.current = navLocation;
+    // locationKey identifies the place; the latest snapshot lives in lastNavLocRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationKey, phase, snapshot?.repoPath]);
+
+  // Keep the latest full location (step, lens, tour position) for the next push.
+  useEffect(() => {
+    if (phase !== 'workbench' || !snapshot) return;
+    if (lastNavKeyRef.current === locationKey) lastNavLocRef.current = navLocation;
+  });
 
   // A step counts as seen the moment its code appears in the tour; finishing all steps marks the chapter read.
   useEffect(() => {
@@ -610,17 +776,6 @@ export default function App() {
   const activeScenario = blastScenarios.find((scenario) => scenario.id === activeScenarioId) ?? blastScenarios[0] ?? null;
   const blastLeaf = useMemo(() => (blastRadius ? deriveLeaf(blastRadius) : null), [blastRadius]);
   const leafCandidates = useMemo(() => listLeafCandidates(snapshot?.graph ?? null, 8), [snapshot?.graph]);
-  const stopBlastTests = useMemo(() => {
-    if (!activeStep || !snapshot?.graph || !activeStep) return 0;
-    const radius = deriveBlastRadius(
-      snapshot.graph,
-      activeStep.nodeId,
-      proposals,
-      snapshot.codeMap.graphStamp ?? '',
-    );
-    return radius ? radius.tests.length : 0;
-  }, [activeStep, snapshot?.graph, proposals, snapshot?.codeMap.graphStamp]);
-
   const stopKey =
     view === 'stop' && snapshot && activeFlow && activeStep
       ? stopCacheKey(snapshot.repoPath, activeFlow.id, activeStep.nodeId, activeStep.path, activeStep.span)
@@ -706,9 +861,6 @@ export default function App() {
 
   useEffect(() => {
     setCursor({ line: 1, column: 1 });
-    setLspAction(null);
-    setAskState(null);
-    askSeqRef.current += 1;
   }, [lspActiveKey]);
 
   useEffect(() => {
@@ -730,7 +882,6 @@ export default function App() {
     if (!snapshot) return undefined;
     let cancelled = false;
     const repoPath = snapshot.repoPath;
-    setLspAction(null);
     setLspState({ key: target.key, status: 'loading', server: null, diagnostics: [], error: null, diagnosticsPublished: false });
     const run = async () => {
       try {
@@ -774,45 +925,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lspActiveKey, snapshot?.repoPath]);
 
-  const runLspHover = async () => {
-    if (!snapshot || !lspTarget) return;
-    const language = lspLanguageFor(lspTarget.language);
-    if (!language) return;
-    setLspAction({ kind: 'hover', status: 'loading' });
-    try {
-      const result = await lspHover(
-        snapshot.repoPath,
-        language,
-        lspTarget.path,
-        Math.max(0, cursor.line - 1),
-        Math.max(0, cursor.column - 1),
-      );
-      setLspAction({ kind: 'hover', status: 'done', text: result.contents ? cleanHoverText(result.contents) : undefined });
-    } catch (error) {
-      setLspAction({ kind: 'hover', status: 'error', error: errorMessage(error) });
-    }
-  };
-
-  const runLspDefinition = async () => {
-    if (!snapshot || !lspTarget) return;
-    const language = lspLanguageFor(lspTarget.language);
-    if (!language) return;
-    setLspAction({ kind: 'definition', status: 'loading' });
-    try {
-      const locations = await lspDefinition(
-        snapshot.repoPath,
-        language,
-        lspTarget.path,
-        Math.max(0, cursor.line - 1),
-        Math.max(0, cursor.column - 1),
-      );
-      setLspAction({ kind: 'definition', status: 'done', locations });
-    } catch (error) {
-      setLspAction({ kind: 'definition', status: 'error', error: errorMessage(error) });
-    }
-  };
-
-  /* ---------- agent scope, scoped Ask and right-dock Agent panel ---------- */
+  /* ---------- agent scope and right-dock Agent panel ---------- */
 
   const agentReady = Boolean(agentProvider?.available && agentProvider?.acp);
   const changeNarrationViewStatus = changeNarrationStatus({
@@ -842,7 +955,7 @@ export default function App() {
 
   const guideScope = useMemo<GuideScope | null>(() => {
     if (!snapshot || !territory) return null;
-    if ((view === 'overview' || view === 'area') && selectedArea) return buildAreaGuideScope(selectedArea);
+    if ((view === 'overview' || view === 'area' || view === 'coverage') && selectedArea) return buildAreaGuideScope(selectedArea);
     if (view === 'flow' && activeFlow) return buildFlowGuideScope(activeFlow, flowLens, safeStepIndex);
     if (view === 'stop' && activeFlow && activeStep) {
       return buildStopGuideScope(activeFlow, safeStepIndex, activeStep, stopFile, stopConnections);
@@ -866,39 +979,6 @@ export default function App() {
     files.activePath,
     files.file,
   ]);
-
-  const guideScopeKey = guideScope?.key ?? '';
-  useEffect(() => {
-    askSeqRef.current += 1;
-    setAskState(null);
-  }, [guideScopeKey, snapshot?.repoPath, snapshot?.codeMap.graphStamp]);
-
-  const visibleAskState: GuideAskState = askState && askState.scopeKey === guideScopeKey ? askState.state : null;
-  const canAsk = agentReady && Boolean(guideScope && guideScope.anchors.length > 0);
-
-  const submitAsk = (question: string) => {
-    if (!snapshot || !guideScope || !canAsk) return;
-    const trimmed = question.trim();
-    if (!trimmed) return;
-    const scope = guideScope;
-    const seq = askSeqRef.current + 1;
-    askSeqRef.current = seq;
-    setAskState({ scopeKey: scope.key, state: { status: 'loading', question: trimmed } });
-    const prompt = buildGuidePrompt(scope, trimmed);
-    void agentAsk(snapshot.repoPath, prompt, agentModel)
-      .then((result) => {
-        if (askSeqRef.current !== seq) return;
-        const next = toGuideAskState(result.text, scope, trimmed);
-        if (next) setAskState({ scopeKey: scope.key, state: next });
-      })
-      .catch((error) => {
-        if (askSeqRef.current !== seq) return;
-        setAskState({
-          scopeKey: scope.key,
-          state: { status: 'failed', question: trimmed, error: errorMessage(error), dropped: 0 },
-        });
-      });
-  };
 
   const openReadingFlow = (stage: 'choice' | 'setup' = 'setup') => {
     if (!snapshot || !agentReady) return;
@@ -981,35 +1061,6 @@ export default function App() {
     setSidebarOpen(true);
     setSafeSkimFocusSignal((value) => value + 1);
   };
-
-  const askHint = !agentReady
-    ? 'OpenCode ACP is off · no local agent ready. Deterministic graph facts and Flow/Proof stay available.'
-    : !guideScope || guideScope.anchors.length === 0
-      ? 'No resolvable code anchors are available for this object, so scoped Ask is disabled.'
-      : 'OpenCode via ACP · read-only plan mode · answers are validated against allowed anchors or dropped.';
-
-  const askSlot = (
-    <AskBox
-      label={guideScope?.label ?? 'Ask about this object'}
-      placeholder={canAsk ? 'Ask about this object…' : 'Ask stays scoped to this object…'}
-      hint={askHint}
-      guideReady={canAsk}
-      askState={canAsk ? visibleAskState : null}
-      onSubmit={submitAsk}
-      onOpenSettings={() => setSettingsOpen(true)}
-    />
-  );
-
-  const lspSlot = lspTarget ? (
-    <LspSection
-      lsp={lspDisplay}
-      languageName={languageLabel(lspTarget.language)}
-      cursor={cursor}
-      action={lspAction}
-      onHover={() => void runLspHover()}
-      onDefinition={() => void runLspDefinition()}
-    />
-  ) : null;
 
   const loadChanges = async (repoPath: string) => {
     const seq = changeSeqRef.current + 1;
@@ -1275,13 +1326,6 @@ export default function App() {
     if (snapshot && !selectedPartId) setSelectedPartId(choosePartAfterSnapshot(snapshot, null));
   };
 
-  const showAreaForPart = (partId: string) => {
-    const area = areasModel?.areas.find((item) => item.partIds.includes(partId));
-    if (area) setSelectedAreaId(area.id);
-    setView('overview');
-    closeOverlays();
-  };
-
   const selectArea = (areaId: string) => {
     setSelectedAreaId(areaId);
     closeOverlays();
@@ -1306,36 +1350,6 @@ export default function App() {
     setStopReloadTick(0);
     setView('flow');
     closeOverlays();
-  };
-
-  const traceFlowFromNode = (nodeId: string) => {
-    if (!snapshot?.graph) return;
-    const flow = deriveFlowFromNode(snapshot.graph, nodeId, snapshot.codeMap.graphStamp ?? '');
-    if (!flow) {
-      showToast('No graph node to trace for this symbol.');
-      return;
-    }
-    setUserFlowStartId(nodeId);
-    setActiveFlowId(flow.id);
-    setFlowLens('map');
-    setSelectedStepIndex(0);
-    setSelectedPartId(flow.steps[0].partId);
-    setStopReloadTick(0);
-    setView('flow');
-    closeOverlays();
-  };
-
-  const openFlowFromFile = (filePath: string) => {
-    if (!snapshot?.graph) {
-      showToast('No code map is loaded for this file.');
-      return;
-    }
-    const nodeId = pickFlowStartForFile(snapshot.graph, filePath);
-    if (!nodeId) {
-      showToast('No callable symbol in this file in the code map.');
-      return;
-    }
-    traceFlowFromNode(nodeId);
   };
 
   const selectFlow = (flowId: string) => {
@@ -1666,6 +1680,67 @@ export default function App() {
     setBottomPanel((current) => (current === panel ? null : panel));
   };
 
+  const agentDockMaxWidth = maxAgentDockWidth(viewportWidth, sidebarOpen);
+  const agentDockRenderWidth = clampAgentDockWidth(agentDockWidth, viewportWidth, sidebarOpen);
+  const resizeAgentDock = (nextWidth: number) => {
+    setAgentDockWidth(clampAgentDockWidth(nextWidth, viewportWidth, sidebarOpen));
+  };
+
+  const applyNavLocation = (target: NavLocation) => {
+    restoringNavRef.current = true;
+    closeOverlays();
+    const chapterStillExists =
+      target.view !== 'chapter' && target.view !== 'tour'
+        ? true
+        : Boolean(chapterProgressForId(syllabusOverview, target.activeChapterId));
+    setView(chapterStillExists ? target.view : 'syllabus');
+    setSelectedAreaId(target.selectedAreaId);
+    setSelectedPartId(target.selectedPartId);
+    setUserFlowStartId(target.userFlowStartId);
+    setActiveFlowId(target.activeFlowId);
+    setSelectedStepIndex(target.selectedStepIndex);
+    setFlowLens(target.flowLens);
+    setActiveChapterId(target.activeChapterId);
+    setTourStep(target.tourStep);
+    setTourLens(target.tourLens);
+    setTourRef(target.tourRef);
+    setTourDeep(target.tourDeep);
+    setSelectedChangePath(target.selectedChangePath);
+    setSelectedDecisionId(target.selectedDecisionId);
+    setSelectedCommitHash(target.selectedCommitHash);
+    setSelectedCommitFilePath(target.selectedCommitFilePath);
+    setBlastAnchorId(target.blastAnchorId);
+    setActiveScenarioId(target.activeScenarioId);
+    if (target.view === 'files') {
+      const targetPath = target.activeFilePath;
+      setFiles((prev) => {
+        if (!targetPath) return { ...prev, activePath: null, file: null, loading: false, error: null };
+        const tabs = prev.tabs.includes(targetPath) ? prev.tabs : [...prev.tabs, targetPath];
+        if (prev.activePath === targetPath) return prev;
+        return { ...prev, tabs, activePath: targetPath, file: null, loading: true, error: null };
+      });
+      setFileReloadTick((tick) => tick + 1);
+    }
+    if (!snapshot) return;
+    if ((target.view === 'changes' || target.view === 'change-diff') && !changeSet) void loadChanges(snapshot.repoPath);
+    if ((target.view === 'history' || target.view === 'history-decision') && !history) void loadHistory(snapshot.repoPath);
+    if (
+      target.view === 'history-commit' &&
+      target.selectedCommitHash &&
+      (!commitDetail || commitDetail.hash !== target.selectedCommitHash)
+    ) {
+      void loadCommitDetail(snapshot.repoPath, target.selectedCommitHash);
+    }
+  };
+
+  const goBack = () => {
+    const target = navStack[navStack.length - 1];
+    if (!target) return;
+    setNavStack((stack) => stack.slice(0, -1));
+    applyNavLocation(target);
+  };
+  goBackRef.current = goBack;
+
   // Global shortcuts.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1685,6 +1760,16 @@ export default function App() {
         return;
       }
       const mod = event.metaKey || event.ctrlKey;
+      if (phase === 'workbench' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key === '[') {
+        event.preventDefault();
+        goBackRef.current();
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && phase === 'workbench' && event.key.toLowerCase() === 'i') {
+        event.preventDefault();
+        setAgentDockOpen((open) => !open);
+        return;
+      }
       if (mod && event.key.toLowerCase() === 'k') {
         if (phase === 'workbench') {
           event.preventDefault();
@@ -1727,6 +1812,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, paletteOpen, settingsOpen, openFolderPromptOpen, view, activeFlow, proposals, safeStepIndex, snapshot]);
+
+  useEffect(() => {
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button === 3 && phase === 'workbench') {
+        event.preventDefault();
+        goBackRef.current();
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    return () => window.removeEventListener('mousedown', onMouseDown);
+  }, [phase]);
 
   const paletteItems: PaletteItem[] = PALETTE_ENTRIES.map((entry) => {
     let run: () => void;
@@ -1905,174 +2001,6 @@ export default function App() {
     return null;
   }, [snapshot, guideScope, view, syllabusOverview, selectedChapter, tourStep, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
 
-  const renderInspector = () => {
-    if (!snapshot) return null;
-    if (view === 'overview' || view === 'area') {
-      return (
-        <AreaAskInspector
-          area={selectedArea}
-          hasAreas={Boolean(areasModel)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          askSlot={askSlot}
-        />
-      );
-    }
-    if (view === 'coverage' || view === 'syllabus' || view === 'chapter' || view === 'tour') {
-      const chapterArea = selectedChapter?.chapter.areaId
-        ? areasModel?.areas.find((area) => area.id === selectedChapter.chapter.areaId) ?? null
-        : view === 'coverage' || view === 'syllabus'
-          ? selectedArea
-          : null;
-      return (
-        <AreaAskInspector
-          area={chapterArea}
-          hasAreas={Boolean(areasModel)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          askSlot={askSlot}
-        />
-      );
-    }
-    if (view === 'flow') {
-      return (
-        <FlowInspector
-          flow={activeFlow}
-          lens={flowLens}
-          selectedStepIndex={safeStepIndex}
-          onOpenStop={selectStopStep}
-          onOpenSettings={() => setSettingsOpen(true)}
-          askSlot={askSlot}
-        />
-      );
-    }
-    if (view === 'stop') {
-      return activeFlow && activeStep ? (
-        <StopInspector
-          flow={activeFlow}
-          stepIndex={safeStepIndex}
-          step={activeStep}
-          paragraph={activeParagraph}
-          connections={stopConnections}
-          stale={stopStale}
-          staleReason={stopStaleReason}
-          onSelectStep={selectStopStep}
-          onBackFlow={backToFlow}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenBlastRadius={() => openBlastRadius(activeStep.nodeId)}
-          testsCount={stopBlastTests}
-          askSlot={askSlot}
-          lspSlot={lspSlot}
-        />
-      ) : (
-        <FlowInspector
-          flow={null}
-          lens={flowLens}
-          selectedStepIndex={safeStepIndex}
-          onOpenStop={selectStopStep}
-          onOpenSettings={() => setSettingsOpen(true)}
-          askSlot={askSlot}
-        />
-      );
-    }
-
-    if (view === 'changes') {
-      return (
-        <ChangeInspector
-          mode="entry"
-          entry={displayChangeEntry}
-          file={null}
-          parsed={null}
-          canOpenFile={false}
-          onOpenFiles={openFile}
-        />
-      );
-    }
-    if (view === 'change-diff') {
-      return (
-        <ChangeInspector
-          mode="diff"
-          entry={displayChangeEntry}
-          file={selectedChangeFile}
-          parsed={selectedChangeDiff}
-          canOpenFile={selectedChangeCanOpen}
-          onOpenFiles={openFile}
-        />
-      );
-    }
-    if (view === 'history-decision') {
-      return selectedDecision && selectedDecisionCheck ? (
-        <DecisionInspector decision={selectedDecision} check={selectedDecisionCheck} />
-      ) : (
-        <aside className="inspector" aria-label="Decision inspector">
-          <div className="insp-head">
-            <span className="eyebrow">Object · Decision</span>
-            <div className="prov-row"><ProvChip type="history" /></div>
-          </div>
-          <h2 className="insp-title">Decision</h2>
-          <div className="insp-path">docs/adr · local record</div>
-          <p className="minor-empty">{historyLoading ? 'Reading local decision records…' : 'No decision record selected. Choose an ADR in the Git sidebar.'}</p>
-        </aside>
-      );
-    }
-    if (view === 'history' || view === 'history-commit') {
-      return (
-        <CommitInspector
-          commit={selectedCommit}
-          detail={commitDetail}
-          check={selectedCommitCheck}
-          loading={commitLoading || historyLoading}
-          error={commitError}
-          selectedPath={selectedCommitFilePath}
-        />
-      );
-    }
-    if (view === 'blast-radius') {
-      return (
-        <BlastInspector
-          radius={blastRadius}
-          leaf={blastLeaf}
-          scenarios={blastScenarios}
-          mode="radius"
-          activeScenario={null}
-          onOpenScenario={openBlastScenario}
-          onBackRadius={backToBlastRadius}
-          onOpenFile={openFile}
-        />
-      );
-    }
-    if (view === 'blast-scenario') {
-      return (
-        <BlastInspector
-          radius={blastRadius}
-          leaf={blastLeaf}
-          scenarios={blastScenarios}
-          mode="scenario"
-          activeScenario={activeScenario}
-          onOpenScenario={openBlastScenario}
-          onBackRadius={backToBlastRadius}
-          onOpenFile={openFile}
-        />
-      );
-    }
-    if (view === 'files') {
-      return (
-        <FileInspector
-          snapshot={snapshot}
-          model={territory}
-          activePath={files.activePath}
-          file={files.file}
-          loading={files.loading}
-          error={files.error}
-          onShowInMap={showAreaForPart}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenFlow={openFlowFromFile}
-          askSlot={askSlot}
-          lspSlot={lspSlot}
-        />
-      );
-    }
-    return null;
-  };
-
   return (
     <div className="app-root">
       {phase === 'welcome' && (
@@ -2101,6 +2029,8 @@ export default function App() {
             languages={snapshot.graph?.meta?.languages ?? territory?.languages ?? []}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((open) => !open)}
+            agentOpen={agentDockOpen}
+            onToggleAgent={() => setAgentDockOpen((open) => !open)}
             recentRepos={appState.recentRepos}
             onSwitchRepo={(path) => {
               void openRepository(path);
@@ -2155,7 +2085,24 @@ export default function App() {
             />
 
             {sidebarOpen && (
-            <aside className={view === 'tour' ? 'sidebar tour-sidebar' : 'sidebar'}>
+            <aside className={(view === 'tour' ? 'sidebar tour-sidebar' : 'sidebar') + (navStack.length > 0 ? ' has-back' : '')}>
+              {navStack.length > 0 && (
+                <div className="side-back-row">
+                  <button
+                    type="button"
+                    className="side-back-btn"
+                    onClick={goBack}
+                    title={navStack[navStack.length - 1].label ? `Back to ${navStack[navStack.length - 1].label}` : 'Back'}
+                    aria-label={navStack[navStack.length - 1].label ? `Back to ${navStack[navStack.length - 1].label}` : 'Back'}
+                  >
+                    <Icon name="arrowLeft" size={13} />
+                    <span>Back</span>
+                  </button>
+                  {navStack[navStack.length - 1].label && (
+                    <span className="side-back-label">{navStack[navStack.length - 1].label}</span>
+                  )}
+                </div>
+              )}
               {view === 'files' ? (
                 <FilesSidebar
                   repoFiles={snapshot.repoFiles}
@@ -2268,8 +2215,8 @@ export default function App() {
                   onReadAgain={readFromProgramme}
                   onReadAgent={readFromProgramme}
                   onAskArea={() => {
-                    setRightTab('inspector');
-                    setAskFocusSignal((value) => value + 1);
+                    setAgentDockOpen(true);
+                    setAgentFocusSignal((value) => value + 1);
                   }}
                   onClose={() => setSidebarOpen(false)}
                 />
@@ -2359,6 +2306,7 @@ export default function App() {
                   }}
                   onOpenFlow={selectFlow}
                   onOpenChapter={openChapter}
+                  onStartTour={(chapterId) => openTour(chapterId)}
                 />
               </main>
             )}
@@ -2657,68 +2605,28 @@ export default function App() {
               </Suspense>
             )}
 
-            <div className="right-dock">
-              <div className="right-tabs" role="tablist" aria-label="Right dock">
-                <button
-                  type="button"
-                  role="tab"
-                  id="right-tab-agent"
-                  aria-selected={rightTab === 'agent'}
-                  aria-controls="right-panel-agent"
-                  className={`right-tab ${rightTab === 'agent' ? 'active' : ''}`}
-                  onClick={() => {
-                    setRightTab('agent');
-                    setAgentOpened(true);
-                  }}
-                  title={agentReady ? 'OpenCode ACP agent session' : 'OpenCode ACP is off'}
-                >
-                  <span className={`agent-tab-dot ${agentReady ? 'ready' : 'off'}`} aria-hidden="true" />
-                  Agent
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="right-tab-inspector"
-                  aria-selected={rightTab === 'inspector'}
-                  aria-controls="right-panel-inspector"
-                  className={`right-tab ${rightTab === 'inspector' ? 'active' : ''}`}
-                  onClick={() => setRightTab('inspector')}
-                >
-                  Inspector
-                </button>
-              </div>
-              <div
-                className="right-tab-panel"
-                role="tabpanel"
-                id="right-panel-inspector"
-                aria-labelledby="right-tab-inspector"
-                hidden={rightTab !== 'inspector'}
-              >
-                {rightTab === 'inspector' ? renderInspector() : null}
-              </div>
-              {agentOpened && (
-                <div
-                  className="right-tab-panel agent-tab-panel"
-                  role="tabpanel"
-                  id="right-panel-agent"
-                  aria-labelledby="right-tab-agent"
-                  hidden={rightTab !== 'agent'}
-                >
-                  <AgentPanel
-                    repoPath={snapshot.repoPath}
-                    repoFiles={snapshot.repoFiles}
-                    provider={agentProvider}
-                    probing={agentProbing}
-                    attachment={agentAttachment}
-                    model={agentModel}
-                    onModelChange={setAgentModel}
-                    onProbe={() => void refreshAgentProvider()}
-                    onOpenSettings={() => setSettingsOpen(true)}
-                    onOpenFile={openFile}
-                  />
-                </div>
-              )}
-            </div>
+            <AgentDock
+              open={agentDockOpen}
+              width={agentDockRenderWidth}
+              maxWidth={agentDockMaxWidth}
+              ready={agentReady}
+              onResize={resizeAgentDock}
+              onClose={() => setAgentDockOpen(false)}
+            >
+              <AgentPanel
+                repoPath={snapshot.repoPath}
+                repoFiles={snapshot.repoFiles}
+                provider={agentProvider}
+                probing={agentProbing}
+                attachment={agentAttachment}
+                model={agentModel}
+                onModelChange={setAgentModel}
+                onProbe={() => void refreshAgentProvider()}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenFile={openFile}
+                focusSignal={agentFocusSignal}
+              />
+            </AgentDock>
           </div>
 
           {bottomPanel && (

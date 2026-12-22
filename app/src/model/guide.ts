@@ -1,7 +1,7 @@
 import type { RepoFile } from '../types';
 import type { ComponentBoundary, NodeConnections } from './component';
 import type { FlowLens, FlowProposal, FlowStep } from './flow';
-import { formatLineRange, stepSpanLabel } from './flow';
+import { stepSpanLabel } from './flow';
 import { parseSpan } from './support';
 import type { EntryPoint, PartNode } from './territory';
 import type { SystemArea } from './areas';
@@ -12,11 +12,6 @@ export interface GuideAnchor {
   endLine: number;
 }
 
-export interface GuideClaim {
-  text: string;
-  anchors: GuideAnchor[];
-}
-
 export interface GuideScope {
   key: string;
   label: string;
@@ -24,21 +19,7 @@ export interface GuideScope {
   anchors: GuideAnchor[];
 }
 
-export type GuideAskState =
-  | { status: 'loading'; question: string }
-  | { status: 'answer'; question: string; claims: GuideClaim[]; dropped: number }
-  | { status: 'failed'; question: string; error: string; dropped: number }
-  | null;
-
-export interface GuideParseResult {
-  ok: boolean;
-  claims: GuideClaim[];
-  dropped: number;
-  error: string | null;
-}
-
 const MAX_ANCHORS = 24;
-const MAX_CLAIMS = 5;
 
 function addAnchor(anchors: GuideAnchor[], path: string, spanOrRange: string | { start: number; end: number } | null): void {
   if (anchors.length >= MAX_ANCHORS) return;
@@ -48,10 +29,6 @@ function addAnchor(anchors: GuideAnchor[], path: string, spanOrRange: string | {
     (anchor) => anchor.path === path && anchor.startLine === range.start && anchor.endLine === range.end,
   );
   if (!exists) anchors.push({ path, startLine: range.start, endLine: range.end });
-}
-
-export function anchorLabel(anchor: GuideAnchor): string {
-  return (anchor.path.split('/').pop() ?? anchor.path) + ' ' + formatLineRange({ start: anchor.startLine, end: anchor.endLine });
 }
 
 function excerptLines(text: string, startLine: number, endLine: number, maxLines = 50): string {
@@ -187,161 +164,4 @@ export function buildFileGuideScope(
   ];
   if (file) lines.push('Code excerpt (lines 1–' + Math.min(file.lineCount, 60) + '):\n' + excerptLines(file.text, 1, Math.min(file.lineCount, 60), 60));
   return { key: 'file:' + filePath, label: 'Ask about ' + (filePath.split('/').pop() ?? filePath), context: lines.join('\n'), anchors };
-}
-
-export function buildGuidePrompt(scope: GuideScope, question: string): string {
-  const anchors = scope.anchors.length
-    ? scope.anchors.map((anchor, index) => (index + 1) + '. ' + anchor.path + ' L' + anchor.startLine + '–L' + anchor.endLine).join('\n')
-    : '(none available — return {"claims":[]})';
-  return [
-    "You are Lantern's optional local reading guide. Answer the QUESTION about the selected object using ONLY the bounded context and the ALLOWED ANCHORS below.",
-    'Do not edit files, do not run commands, do not propose changes, do not use tools to modify anything.',
-    'Return ONLY JSON with this shape: {"claims":[{"text":"one concise explanation","anchors":[{"path":"relative/path","startLine":1,"endLine":2}]}]}.',
-    'Rules:',
-    '- 1 to 5 concise English claims. Each claim MUST have at least one anchor copied EXACTLY from ALLOWED ANCHORS (same path and line range).',
-    '- Never cite a path or line range that is not in ALLOWED ANCHORS.',
-    '- Do not invent components, edges, decisions, rationale, tests or runtime behavior.',
-    '- If the context cannot support an answer, return {"claims":[]} instead of guessing.',
-    '- No markdown fences or commentary around the JSON.',
-    '',
-    'REPOSITORY: ' + scope.label,
-    'CONTEXT:',
-    scope.context,
-    '',
-    'ALLOWED ANCHORS:',
-    anchors,
-    '',
-    'QUESTION: ' + question.trim(),
-  ].join('\n');
-}
-
-function extractJsonObject(raw: string): unknown | null {
-  let text = raw.trim();
-  const fenceChar = String.fromCharCode(96);
-  const fence = new RegExp('^' + fenceChar + '{3}(?:json)?\\s*([\\s\\S]*?)\\s*' + fenceChar + '{3}$', 'i').exec(text);
-  if (fence) text = fence[1].trim();
-  try {
-    return JSON.parse(text);
-  } catch {
-    // Scan for the first balanced object/array.
-  }
-  for (let start = 0; start < text.length; start += 1) {
-    const first = text[start];
-    if (first !== '{' && first !== '[') continue;
-    const open = first;
-    const close = first === '{' ? '}' : ']';
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < text.length; i += 1) {
-      const ch = text[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === '\\') escaped = true;
-        else if (ch === '"') inString = false;
-        continue;
-      }
-      if (ch === '"') inString = true;
-      else if (ch === open) depth += 1;
-      else if (ch === close) {
-        depth -= 1;
-        if (depth === 0) {
-          try {
-            return JSON.parse(text.slice(start, i + 1));
-          } catch {
-            break;
-          }
-        }
-      }
-    }
-  }
-  return null;
-}
-
-function normalizeAnchor(value: unknown): GuideAnchor | null {
-  if (!value || typeof value !== 'object') return null;
-  const raw = value as { path?: unknown; startLine?: unknown; endLine?: unknown };
-  if (typeof raw.path !== 'string' || !raw.path.trim()) return null;
-  if (typeof raw.startLine !== 'number' || typeof raw.endLine !== 'number') return null;
-  if (!Number.isInteger(raw.startLine) || !Number.isInteger(raw.endLine)) return null;
-  if (raw.startLine < 1 || raw.endLine < raw.startLine) return null;
-  return { path: raw.path.trim(), startLine: raw.startLine, endLine: raw.endLine };
-}
-
-function anchorAllowed(anchor: GuideAnchor, allowed: GuideAnchor[]): GuideAnchor | null {
-  for (const item of allowed) {
-    if (
-      item.path === anchor.path &&
-      anchor.startLine >= item.startLine &&
-      anchor.endLine <= item.endLine &&
-      anchor.endLine >= anchor.startLine
-    ) {
-      return anchor;
-    }
-  }
-  return null;
-}
-
-export function validateGuideOutput(raw: string, allowed: GuideAnchor[]): GuideParseResult {
-  if (!raw || !raw.trim()) {
-    return { ok: false, claims: [], dropped: 0, error: 'Agent returned an empty answer.' };
-  }
-  const parsed = extractJsonObject(raw);
-  if (parsed === null) {
-    return { ok: false, claims: [], dropped: 0, error: 'Agent answer was not valid JSON.' };
-  }
-  const record = parsed as { claims?: unknown };
-  const rawClaims = Array.isArray(parsed) ? parsed : record.claims;
-  if (!Array.isArray(rawClaims)) {
-    return { ok: false, claims: [], dropped: 0, error: 'Agent answer did not include a claims list.' };
-  }
-  const claims: GuideClaim[] = [];
-  const seenTexts = new Set<string>();
-  let dropped = 0;
-  for (const item of rawClaims) {
-    if (!item || typeof item !== 'object') {
-      dropped += 1;
-      continue;
-    }
-    const candidate = item as { text?: unknown; anchors?: unknown };
-    const text = typeof candidate.text === 'string' ? candidate.text.trim() : '';
-    const rawAnchors = Array.isArray(candidate.anchors) ? candidate.anchors : [];
-    const validAnchors: GuideAnchor[] = [];
-    for (const rawAnchor of rawAnchors) {
-      const anchor = normalizeAnchor(rawAnchor);
-      const allowedAnchor = anchor ? anchorAllowed(anchor, allowed) : null;
-      if (!allowedAnchor) continue;
-      if (!validAnchors.some((a) => a.path === allowedAnchor.path && a.startLine === allowedAnchor.startLine && a.endLine === allowedAnchor.endLine)) {
-        validAnchors.push(allowedAnchor);
-      }
-    }
-    if (!text || validAnchors.length === 0 || claims.length >= MAX_CLAIMS) {
-      dropped += 1;
-      continue;
-    }
-    const key = text.toLowerCase();
-    if (seenTexts.has(key)) {
-      dropped += 1;
-      continue;
-    }
-    seenTexts.add(key);
-    claims.push({ text, anchors: validAnchors.slice(0, 4) });
-  }
-  if (claims.length === 0) {
-    return {
-      ok: false,
-      claims: [],
-      dropped,
-      error: dropped > 0 ? 'No anchored claims survived validation (' + dropped + ' dropped).' : 'Agent returned no claims.',
-    };
-  }
-  return { ok: true, claims, dropped, error: null };
-}
-
-export function toGuideAskState(raw: string, scope: GuideScope, question: string): GuideAskState {
-  const result = validateGuideOutput(raw, scope.anchors);
-  if (result.ok) {
-    return { status: 'answer', question, claims: result.claims, dropped: result.dropped };
-  }
-  return { status: 'failed', question, error: result.error ?? 'No anchored answer returned.', dropped: result.dropped };
 }

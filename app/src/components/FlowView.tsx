@@ -1,7 +1,5 @@
-import type { ReactNode } from 'react';
 import { FLOW_LENSES, buildNarrative, buildSequenceModel, stepSpanLabel, type FlowLens, type FlowProposal, type FlowStep } from '../model/flow';
 import { Icon } from './Icon';
-import { AskBox } from './Inspector';
 import { ProvChip } from './common';
 
 interface FlowViewProps {
@@ -263,7 +261,7 @@ function NarrativeLens({
       ))}
       <p className="panel-note">
         Deterministic anchored narrative derived from graph facts: one paragraph per step, no sentence without an
-        anchor. AI-backed answers appear in the Flow inspector through the optional local guide.
+        anchor. Ask the Agent panel about this flow for a broader explanation.
       </p>
     </div>
   );
@@ -367,127 +365,5 @@ export function FlowView({
         )}
       </section>
     </div>
-  );
-}
-
-const LENS_NOTES: Record<FlowLens, string> = {
-  map: 'Steps grouped by part along the resolved calls path. Every tile opens its Stop/Proof.',
-  sequence: 'Lifelines are files or parts; messages are the same consecutive calls edges in order.',
-  data: 'Each stage is the signature recorded in the graph. Runtime values are not simulated.',
-  narrative: 'One deterministic anchored paragraph per step, derived from graph facts only.',
-};
-
-export function FlowInspector({
-  flow,
-  lens,
-  selectedStepIndex,
-  onOpenStop,
-  onOpenSettings,
-  askSlot,
-}: {
-  flow: FlowProposal | null;
-  lens: FlowLens;
-  selectedStepIndex: number;
-  onOpenStop: (stepIndex: number) => void;
-  onOpenSettings: () => void;
-  askSlot?: ReactNode;
-}) {
-  if (!flow) {
-    return (
-      <aside className="inspector">
-        <div className="insp-head">
-          <span className="eyebrow">Guide · Flow</span>
-        </div>
-        <div className="insp-empty">
-          <span className="empty-icon small">
-            <Icon name="info" size={16} />
-          </span>
-          <p>No flow is selected. Open a part, then trace a resolved call path from a symbol.</p>
-        </div>
-      </aside>
-    );
-  }
-  const step = flow.steps[Math.max(0, Math.min(selectedStepIndex, flow.steps.length - 1))];
-  const lensLabel = FLOW_LENSES.find((item) => item.id === lens)?.label ?? lens;
-
-  return (
-    <aside className="inspector" aria-label="Flow inspector">
-      <div className="insp-head">
-        <span className="eyebrow">Guide · Flow</span>
-        <div className="prov-row">
-          <ProvChip type="derived" />
-          <ProvChip type="graph" />
-        </div>
-      </div>
-      <h2 className="insp-title">{flow.title}</h2>
-      <div className="insp-path">
-        {flow.source === 'user' ? 'traced from symbol' : 'proposal'} · {flow.steps.length} steps · {flow.partIds.length} parts
-      </div>
-
-      <div className="claim">
-        <p>{flow.goal}</p>
-        <small>{flow.rule}</small>
-      </div>
-
-      <div className="facts-grid">
-        <div className="fact">
-          <span>Lens</span>
-          <b>{lensLabel}</b>
-        </div>
-        <div className="fact">
-          <span>Steps</span>
-          <b>{flow.steps.length}</b>
-        </div>
-        <div className="fact">
-          <span>Start</span>
-          <b>{flow.steps[0].name}</b>
-        </div>
-        <div className="fact">
-          <span>End</span>
-          <b>{flow.steps[flow.steps.length - 1].name}</b>
-        </div>
-      </div>
-
-      <section className="insp-section">
-        <div className="insp-section-head">
-          <h3>What this lens shows</h3>
-          <span className="minor-count">{lensLabel}</span>
-        </div>
-        <div className="claim compact-claim">
-          <p>{LENS_NOTES[lens]}</p>
-          <small>provenance derived · same {flow.steps.length} steps across all four lenses</small>
-        </div>
-      </section>
-
-      <section className="insp-section">
-        <div className="insp-section-head">
-          <h3>Selected step</h3>
-          <span className="minor-count">Stop {step.order} of {flow.steps.length}</span>
-        </div>
-        <div className="evidence-list">
-          <button type="button" className="evidence-row" onClick={() => onOpenStop(step.index)} title={`Open ${stepLabel(step)}`}>
-            <span className="er-main">
-              <span className="er-name">{step.name} · {step.kind}</span>
-              <span className="er-path">{step.path} <em>{stepSpanLabel(step)}</em></span>
-            </span>
-            <Icon name="chevronRight" size={13} />
-          </button>
-        </div>
-        <div className="action-stack" style={{ marginTop: 8 }}>
-          <button type="button" className="btn primary block" onClick={() => onOpenStop(step.index)}>
-            <Icon name="code" size={14} />
-            Open Stop/Proof
-          </button>
-        </div>
-      </section>
-
-      {askSlot ?? (
-        <AskBox
-          label="Ask about this flow"
-          hint="Local guide is off · deterministic graph facts only."
-          onOpenSettings={onOpenSettings}
-        />
-      )}
-    </aside>
   );
 }

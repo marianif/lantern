@@ -1,7 +1,7 @@
 import type { ReadingArea, ReadingRecord } from '../types';
 import type { AreaLink, SystemArea, SystemAreasModel } from './areas';
 import { linksForArea, visibleAreas } from './areas';
-import type { SyllabusChapterProgress, SyllabusOverview } from './syllabus';
+import type { ChapterStatus, SyllabusChapterProgress, SyllabusOverview } from './syllabus';
 import type { FlowProposal } from './flow';
 import { languageForPath } from './support';
 
@@ -61,6 +61,17 @@ export interface AreaCardConcept {
   total: number;
 }
 
+export interface AreaCardChapter {
+  id: string;
+  num: number;
+  order: string;
+  title: string;
+  objective: string;
+  status: ChapterStatus;
+  seenCount: number;
+  total: number;
+}
+
 export interface AreaCardModel {
   areaId: string;
   name: string;
@@ -70,6 +81,7 @@ export interface AreaCardModel {
   goodToKnow: string | null;
   connects: string | null;
   languages: AreaLanguage[];
+  chapter: AreaCardChapter | null;
   files: AreaCardFile[];
   filesTotal: number;
   moreFiles: number;
@@ -238,10 +250,10 @@ function derivedAreaSteps(
   }
 
   const areaSteps = neighborSteps(area, model, showSupport);
-  const groups = [flowSteps, conceptSteps, areaSteps];
+  // Human-readable first: the chapter comes first, then a flow, then a neighbour area.
+  const groups = [conceptSteps, flowSteps, areaSteps];
   const take = [0, 0, 0];
   let total = 0;
-  // One real move of each available kind first (flow, concept, area), then fill the remaining slots in the same priority order.
   for (let index = 0; index < groups.length && total < MAX_JOURNEY_STEPS; index += 1) {
     if (groups[index].length > 0) {
       take[index] = 1;
@@ -255,8 +267,8 @@ function derivedAreaSteps(
     }
   }
   return [
-    ...flowSteps.slice(0, take[0]),
-    ...conceptSteps.slice(0, take[1]),
+    ...conceptSteps.slice(0, take[0]),
+    ...flowSteps.slice(0, take[1]),
     ...areaSteps.slice(0, take[2]),
   ];
 }
@@ -269,18 +281,19 @@ export function buildAreaJourney(input: AreaJourneyInput): JourneyModel {
   if (readingArea) {
     const chapter = areaSyllabusChapterProgress(area, syllabus);
     const flow = flowsThroughArea(area, proposals)[0] ?? null;
-    const steps: JourneyStep[] = [];
+    const conceptSteps: JourneyStep[] = [];
+    const flowSteps: JourneyStep[] = [];
     const seen = new Set<string>();
     for (const raw of readingArea.startHere ?? []) {
-      if (steps.length >= MAX_JOURNEY_STEPS) break;
-      // File steps fold into the area card's Files and entry points.
+      if (conceptSteps.length + flowSteps.length >= MAX_JOURNEY_STEPS) break;
+      // File steps fold into the area card's entry points and files.
       if (raw.target === 'file') continue;
       if (raw.target === 'chapter') {
         if (!chapter) continue;
         const key = 'chapter:' + chapter.chapter.id;
         if (seen.has(key)) continue;
         seen.add(key);
-        steps.push({
+        conceptSteps.push({
           id: key,
           kind: 'concept',
           title: raw.title,
@@ -293,7 +306,7 @@ export function buildAreaJourney(input: AreaJourneyInput): JourneyModel {
         const key = 'flow:' + flow.id;
         if (seen.has(key)) continue;
         seen.add(key);
-        steps.push({
+        flowSteps.push({
           id: key,
           kind: 'flow',
           title: raw.title,
@@ -303,6 +316,8 @@ export function buildAreaJourney(input: AreaJourneyInput): JourneyModel {
         });
       }
     }
+    // Human-readable first: chapter before flow, whatever order the reading listed them in.
+    const steps = [...conceptSteps, ...flowSteps].slice(0, MAX_JOURNEY_STEPS);
     if (steps.length > 0) return { areaId: area.id, source: 'reading', steps };
   }
   return { areaId: area.id, source: 'derived', steps: derivedAreaSteps(area, model, syllabus, proposals, showSupport) };
@@ -315,9 +330,21 @@ function derivedSystemSteps(
   showSupport: boolean,
 ): JourneyStep[] {
   const steps: JourneyStep[] = [];
+  const orientation = syllabus?.chapters.find((item) => item.chapter.kind === 'orientation') ?? null;
+  const first = orientation?.steps[0] ?? null;
+  if (orientation && first) {
+    steps.push({
+      id: 'concept:' + orientation.chapter.id,
+      kind: 'concept',
+      title: first.step.title,
+      why: first.step.ess || first.step.fact || null,
+      actionLabel: 'Open chapter ' + pad2(orientation.chapter.num),
+      chapterId: orientation.chapter.id,
+    });
+  }
   const visible = visibleAreas(model, showSupport);
   const firstArea = visible.find((area) => area.kind !== 'support') ?? visible[0] ?? null;
-  if (firstArea) {
+  if (firstArea && steps.length < MAX_JOURNEY_STEPS) {
     steps.push({
       id: 'area:' + firstArea.id,
       kind: 'area',
@@ -336,18 +363,6 @@ function derivedSystemSteps(
       why: topFlow.goal || null,
       actionLabel: 'Open flow',
       flowId: topFlow.id,
-    });
-  }
-  const orientation = syllabus?.chapters.find((item) => item.chapter.kind === 'orientation') ?? null;
-  const first = orientation?.steps[0] ?? null;
-  if (orientation && first && steps.length < MAX_JOURNEY_STEPS) {
-    steps.push({
-      id: 'concept:' + orientation.chapter.id,
-      kind: 'concept',
-      title: first.step.title,
-      why: first.step.ess || first.step.fact || null,
-      actionLabel: 'Open chapter ' + pad2(orientation.chapter.num),
-      chapterId: orientation.chapter.id,
     });
   }
   return steps.slice(0, MAX_JOURNEY_STEPS);
@@ -463,6 +478,18 @@ export function buildAreaCardModel(input: AreaCardInput): AreaCardModel {
 
   const chapter = areaSyllabusChapterProgress(area, syllabus);
   const chapterOrder = chapter ? pad2(chapter.chapter.num) : '';
+  const chapterModel: AreaCardChapter | null = chapter
+    ? {
+        id: chapter.chapter.id,
+        num: chapter.chapter.num,
+        order: chapterOrder,
+        title: chapter.chapter.title,
+        objective: chapter.chapter.objective,
+        status: chapter.status,
+        seenCount: chapter.seenCount,
+        total: chapter.total,
+      }
+    : null;
   const concepts: AreaCardConcept[] = chapter
     ? chapter.steps.slice(0, MAX_AREA_CONCEPTS).map((item, index) => ({
         id: item.step.id,
@@ -484,6 +511,7 @@ export function buildAreaCardModel(input: AreaCardInput): AreaCardModel {
     goodToKnow,
     connects: areaConnectsSentence(area, model),
     languages: areaLanguages(area.files),
+    chapter: chapterModel,
     files,
     filesTotal,
     moreFiles,

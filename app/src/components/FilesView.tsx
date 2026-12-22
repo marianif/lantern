@@ -145,7 +145,7 @@ export function FilesView({
               <p>
                 Choose a file in the sidebar. Monaco opens it read-only{snapshot.codeMap.status === 'unavailable'
                   ? '; the code map is unavailable, so facts come from the file itself.'
-                  : ' and the inspector shows whether the code map tracks it.'}
+                  : ' and the header shows its language; diagnostics appear in Problems.'}
               </p>
               <button type="button" className="btn secondary" onClick={() => onPlanned('Full-repo search', 'a later milestone')}>
                 <Icon name="search" size={14} />

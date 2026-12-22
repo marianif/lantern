@@ -24,7 +24,8 @@
     "@xterm/xterm": "^6.0.0",
     "monaco-editor": "0.58.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "reicon-react": "1.2.7"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

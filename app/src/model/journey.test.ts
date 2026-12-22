@@ -340,10 +340,11 @@ describe('system journey compass', () => {
       showSupport: false,
     });
     expect(derived.source).toBe('derived');
-    expect(derived.steps.map((step) => step.kind)).toEqual(['area', 'flow', 'concept']);
-    expect(derived.steps[0]).toMatchObject({ title: 'Meet Web app', areaId: 'web' });
-    expect(derived.steps[1]).toMatchObject({ flowId: base.proposals[0].id, actionLabel: 'Open flow' });
-    expect(derived.steps[2]).toMatchObject({ title: 'Read the system map', actionLabel: 'Open chapter 01', chapterId: 'chapter:orientation' });
+    // Human-readable first: orientation chapter, then an area, then a flow.
+    expect(derived.steps.map((step) => step.kind)).toEqual(['concept', 'area', 'flow']);
+    expect(derived.steps[0]).toMatchObject({ title: 'Read the system map', actionLabel: 'Open chapter 01', chapterId: 'chapter:orientation' });
+    expect(derived.steps[1]).toMatchObject({ title: 'Meet Web app', areaId: 'web' });
+    expect(derived.steps[2]).toMatchObject({ flowId: base.proposals[0].id, actionLabel: 'Open flow' });
     // A reading whose orientation only points at coverage produces no reading steps and falls back.
     const noStepRecord: ReadingRecord = {
       ...base.record,
@@ -361,7 +362,7 @@ describe('system journey compass', () => {
       showSupport: false,
     });
     expect(fallback.source).toBe('derived');
-    expect(fallback.steps.map((step) => step.kind)).toEqual(['area', 'flow', 'concept']);
+    expect(fallback.steps.map((step) => step.kind)).toEqual(['concept', 'area', 'flow']);
   });
 
   it('stays honest and short when there is nothing to derive', () => {
@@ -402,18 +403,19 @@ describe('area journey compass', () => {
     });
     expect(journey.areaId).toBe('web');
     expect(journey.source).toBe('reading');
-    expect(journey.steps.map((step) => step.kind)).toEqual(['flow', 'concept']);
+    // Human-readable first: the chapter step leads even when the reading listed the flow first.
+    expect(journey.steps.map((step) => step.kind)).toEqual(['concept', 'flow']);
     expect(journey.steps[0]).toMatchObject({
-      title: 'Trace a request into the API',
-      why: 'It crosses the journey client and routes.py.',
-      actionLabel: 'Open flow',
-      flowId: base.proposals[0].id,
-    });
-    expect(journey.steps[1]).toMatchObject({
       title: 'Read the Web app chapter',
       why: 'Boundary and top symbols in one place.',
       actionLabel: 'Open chapter 02',
       chapterId: 'chapter:area:web',
+    });
+    expect(journey.steps[1]).toMatchObject({
+      title: 'Trace a request into the API',
+      why: 'It crosses the journey client and routes.py.',
+      actionLabel: 'Open flow',
+      flowId: base.proposals[0].id,
     });
     expect(journey.steps.some((step) => step.kind === 'area')).toBe(false);
 
@@ -427,8 +429,8 @@ describe('area journey compass', () => {
     });
     // Two flow pointers collapse into the one resolved flow this area can anchor; chapter note is absent.
     expect(api.source).toBe('reading');
-    expect(api.steps.map((step) => step.kind)).toEqual(['flow', 'concept']);
-    expect(api.steps[1]).toMatchObject({ title: 'Read the API chapter', why: null, actionLabel: 'Open chapter 03' });
+    expect(api.steps.map((step) => step.kind)).toEqual(['concept', 'flow']);
+    expect(api.steps[0]).toMatchObject({ title: 'Read the API chapter', why: null, actionLabel: 'Open chapter 03' });
   });
 
   it('falls back to code-map facts when startHere only points at files or the reading is stale', () => {
@@ -457,9 +459,9 @@ describe('area journey compass', () => {
       proposals: base.proposals,
     });
     expect(stale.source).toBe('derived');
-    expect(stale.steps.map((step) => step.kind)).toEqual(['flow', 'concept', 'area']);
-    expect(stale.steps[0]).toMatchObject({ kind: 'flow', flowId: base.proposals[0].id });
-    expect(stale.steps[1]).toMatchObject({ kind: 'concept', title: 'Files and entry points', actionLabel: 'Open chapter 04' });
+    expect(stale.steps.map((step) => step.kind)).toEqual(['concept', 'flow', 'area']);
+    expect(stale.steps[0]).toMatchObject({ kind: 'concept', title: 'Files and entry points', actionLabel: 'Open chapter 04' });
+    expect(stale.steps[1]).toMatchObject({ kind: 'flow', flowId: base.proposals[0].id });
     expect(stale.steps[2]).toMatchObject({
       kind: 'area',
       title: 'Meet Image looks',
@@ -479,7 +481,7 @@ describe('area journey compass', () => {
       syllabus: base.syllabus,
       proposals: base.proposals,
     });
-    expect(derived.steps.map((step) => step.kind)).toEqual(['flow', 'concept', 'area']);
+    expect(derived.steps.map((step) => step.kind)).toEqual(['concept', 'flow', 'area']);
     expect(derived.steps[2]).toMatchObject({
       title: 'Meet Journey API',
       why: 'Web app builds on Journey API.',
@@ -499,8 +501,8 @@ describe('area journey compass', () => {
       proposals: base.proposals,
     });
     expect(opJourney.steps.length).toBe(MAX_JOURNEY_STEPS);
-    expect(opJourney.steps.map((step) => step.kind)).toEqual(['flow', 'concept', 'area']);
-    expect(opJourney.steps[0].flowId).toBe(base.proposals[0].id);
+    expect(opJourney.steps.map((step) => step.kind)).toEqual(['concept', 'flow', 'area']);
+    expect(opJourney.steps[1].flowId).toBe(base.proposals[0].id);
 
     // With no flows, concepts, or linked areas the compass stays empty instead of inventing steps.
     const bare: SystemArea = { ...web, id: 'bare', name: 'Bare area', files: ['bare/index.py'], partIds: ['bare'], anchors: [] };
@@ -601,6 +603,8 @@ describe('area card model', () => {
     expect(card.flows.length).toBe(1);
     expect(card.flows[0]).toMatchObject({ id: base.proposals[0].id, title: base.proposals[0].title, steps: base.proposals[0].steps.length, parts: base.proposals[0].partIds.length });
     expect(card.flowsTotal).toBe(1);
+    expect(card.chapter).toMatchObject({ id: 'chapter:area:web', num: 2, order: '02', status: 'not_started', seenCount: 0, total: 2 });
+    expect(card.chapter?.objective.length).toBeGreaterThan(0);
     expect(card.concepts.map((concept) => concept.title)).toEqual(['Start at the studio home', 'Open the film desk']);
     expect(card.concepts[0]).toMatchObject({ chapterId: 'chapter:area:web', chapterOrder: '02', position: 1, total: 2 });
     expect(card.conceptsTotal).toBe(2);

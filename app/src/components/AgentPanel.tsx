@@ -46,6 +46,7 @@ export interface AgentPanelProps {
   onProbe: () => void;
   onOpenSettings: () => void;
   onOpenFile: (path: string) => void;
+  focusSignal?: number;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -127,6 +128,7 @@ export function AgentPanel({
   onProbe,
   onOpenSettings,
   onOpenFile,
+  focusSignal = 0,
 }: AgentPanelProps) {
   const ready = Boolean(provider?.available && provider?.acp);
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
@@ -149,6 +151,15 @@ export function AgentPanel({
   const providerReady = ready;
   const groups = useMemo(() => groupModelOptions(modelOptionsFor(session)), [session]);
   const effectiveModel = selectedModel ?? currentModelFor(session, null);
+
+  // Ask about this area: attach the current object and focus the composer.
+  useEffect(() => {
+    if (!focusSignal) return;
+    if (attachment) setAttached(attachment);
+    inputRef.current?.focus();
+    // Only a new request should re-attach and focus; attachment changes alone must not steal focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSignal]);
 
   // Subscribe to normalized ACP events for this repository; ignore events from scoped-Ask sessions.
   useEffect(() => {

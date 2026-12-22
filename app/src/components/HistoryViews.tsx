@@ -19,12 +19,6 @@ function relatedCommits(decision: DecisionRecord, commits: CommitSummary[]): Com
   );
 }
 
-function checkLabel(result: ReasoningCheck['result']): string {
-  if (result === 'agrees') return 'Agrees with current tree';
-  if (result === 'contradicts') return 'Contradicts current tree';
-  return 'Unknown · needs reading';
-}
-
 export function CheckTag({ result }: { result: 'agrees' | 'contradicts' | 'unknown' | 'partial' }) {
   return (
     <span className={`status-tag check-${result}`}>
@@ -146,59 +140,6 @@ export function DecisionView({
         Truth checks compare recorded paths against the current repository file list. They report agrees, contradicts or unknown; they never narrate a reason that was not recorded.
       </p>
     </div>
-  );
-}
-
-export function DecisionInspector({
-  decision,
-  check,
-}: {
-  decision: DecisionRecord;
-  check: ReasoningCheck;
-}) {
-  return (
-    <aside className="inspector" aria-label="Decision inspector">
-      <div className="insp-head">
-        <span className="eyebrow">Object · Decision</span>
-        <div className="prov-row"><ProvChip type="history" /><ProvChip type="graph" /></div>
-      </div>
-      <h2 className="insp-title">{decision.title}</h2>
-      <div className="insp-path">{decision.sourceRef}</div>
-      <div className="claim">
-        <p>
-          <b>Still true?</b> {check.text}
-        </p>
-        <small>{check.result === 'unknown' ? 'Insufficient evidence for a verdict; shown as unknown.' : 'Live check compares referenced paths against the current tree; it does not prove intent.'}</small>
-      </div>
-      <div className="facts-grid">
-        <div className="fact"><span>Live check</span><b>{checkLabel(check.result)}</b></div>
-        <div className="fact"><span>Referenced paths</span><b>{check.referenced.length}</b></div>
-        <div className="fact"><span>Present</span><b>{check.present.length}</b></div>
-        <div className="fact"><span>Missing</span><b>{check.missing.length}</b></div>
-      </div>
-      <section className="insp-section">
-        <div className="insp-section-head"><h3>Truth check</h3><span className="minor-count">live path check</span></div>
-        <p className="minor-empty">
-          A record that names paths still present in the repository is marked <b>agrees</b>. Missing paths mark it <b>contradicts</b> when some remain, or <b>unknown</b> when none resolve. No runtime or semantic proof is claimed.
-        </p>
-        {check.present.length > 0 && (
-          <div className="insp-section" style={{ paddingBottom: 0 }}>
-            <div className="minor-label">Present in current tree</div>
-            <div className="anchor-chips hist-insp-paths">
-              {check.present.map((ref) => <span className="anchor-chip" key={ref}>{ref}</span>)}
-            </div>
-          </div>
-        )}
-        {check.missing.length > 0 && (
-          <div className="insp-section" style={{ paddingBottom: 0 }}>
-            <div className="minor-label">No longer present</div>
-            <div className="anchor-chips hist-insp-paths">
-              {check.missing.map((ref) => <span className="anchor-chip hist-ref-missing" key={ref}>{ref}</span>)}
-            </div>
-          </div>
-        )}
-      </section>
-    </aside>
   );
 }
 

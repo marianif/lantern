@@ -24,6 +24,8 @@ interface TopBarProps {
   readingSlot?: ReactNode;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  agentOpen: boolean;
+  onToggleAgent: () => void;
   recentRepos: RecentRepo[];
   onSwitchRepo: (path: string) => void;
   onOpenFolder: () => void;
@@ -59,6 +61,8 @@ export function TopBar({
   readingSlot = null,
   sidebarOpen,
   onToggleSidebar,
+  agentOpen,
+  onToggleAgent,
   recentRepos,
   onSwitchRepo,
   onOpenFolder,
@@ -120,10 +124,7 @@ export function TopBar({
         aria-pressed={sidebarOpen}
         title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
       >
-        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-          <path d="M8 4v12" stroke="currentColor" strokeWidth="1.4" />
-        </svg>
+        <Icon name="panelLeft" size={16} />
       </button>
 
       <div className="repo-wrap" ref={repoWrapRef}>
@@ -388,6 +389,16 @@ export function TopBar({
           <Icon name="search" size={14} />
           <span>Jump to…</span>
           <kbd className="kbd">⌘K</kbd>
+        </button>
+        <button
+          type="button"
+          className={`icon-btn dock-toggle ${agentOpen ? 'active' : ''}`}
+          onClick={onToggleAgent}
+          aria-label={agentOpen ? 'Close agent panel' : 'Open agent panel'}
+          aria-pressed={agentOpen}
+          title="Agent panel (⌘I)"
+        >
+          <Icon name="panelRight" size={16} />
         </button>
         <ThemeButton resolvedTheme={resolvedTheme} onToggle={onToggleTheme} />
         <button type="button" className="icon-btn" onClick={onSettings} aria-label="Open settings" title="Settings">

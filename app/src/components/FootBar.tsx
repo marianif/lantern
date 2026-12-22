@@ -44,7 +44,7 @@ export function FootBar({ snapshot, refreshing, panel, agentReady, problemsCount
         <span className="foot-item" title={snapshot.codeMap.message ?? 'Local Trail code map'}>
           Code map · {formatNumber(snapshot.codeMap.nodes)} nodes · {codeMapStatusLabel(status, refreshing)}
         </span>
-        <span className="foot-item" title={agentReady ? 'OpenCode ACP is available in read-only plan mode for the Agent panel and scoped Ask' : 'OpenCode ACP agent is not available'}>
+        <span className="foot-item" title={agentReady ? 'OpenCode ACP is available in read-only plan mode for the Agent panel' : 'OpenCode ACP agent is not available'}>
           <span className={`dot ${agentReady ? 'blue' : 'amber'}`} /> Agent · {agentReady ? 'OpenCode ready' : 'off'}
         </span>
         <span className="foot-item foot-readonly">Read-only</span>
