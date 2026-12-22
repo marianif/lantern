@@ -493,3 +493,52 @@ export interface ReadingRecord {
   digest: ReadingDigestManifest;
   reading: SystemReading;
 }
+
+/* ---------- Agent reading run (spec 0036) ---------- */
+
+export interface ReadingModelsInfo {
+  provider: string;
+  model: string | null;
+  configOptions: AgentConfigOption[];
+}
+
+export interface ReadingRunStart {
+  runId: string;
+  model: string | null;
+}
+
+export type ReadingRunStatus = 'running' | 'done' | 'failed' | 'cancelled';
+
+export type ReadingRunEventKind = 'thought' | 'message' | 'tool' | 'permission';
+
+export interface ReadingRunEvent {
+  kind: ReadingRunEventKind;
+  text?: string;
+  toolCallId?: string;
+  title?: string;
+  toolKind?: string;
+  path?: string | null;
+  status?: string;
+  allowed?: boolean;
+  reason?: string;
+}
+
+export interface ReadingRunResult {
+  text: string;
+  provider: string;
+  model: string | null;
+  durationMs: number;
+  toolCalls: number;
+  deniedPermissions: number;
+}
+
+export interface ReadingRunPoll {
+  runId: string;
+  status: ReadingRunStatus;
+  events: ReadingRunEvent[];
+  nextCursor: number;
+  error: string | null;
+  result: ReadingRunResult | null;
+  model: string | null;
+  durationMs: number;
+}

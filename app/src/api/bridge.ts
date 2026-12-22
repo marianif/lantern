@@ -253,6 +253,26 @@ export async function readingDigest(repoPath: string): Promise<import('../types'
   return call<import('../types').ReadingDigest>('reading_digest', { repoPath });
 }
 
+export async function readingModels(repoPath: string): Promise<import('../types').ReadingModelsInfo> {
+  return call<import('../types').ReadingModelsInfo>('reading_models', { repoPath });
+}
+
+export async function readingRunStart(
+  repoPath: string,
+  prompt: string,
+  model: string | null,
+): Promise<import('../types').ReadingRunStart> {
+  return call<import('../types').ReadingRunStart>('reading_run_start', { repoPath, prompt, model: model ?? null });
+}
+
+export async function readingRunPoll(runId: string, since: number): Promise<import('../types').ReadingRunPoll> {
+  return call<import('../types').ReadingRunPoll>('reading_run_poll', { runId, since });
+}
+
+export async function readingRunCancel(runId: string): Promise<void> {
+  await call<void>('reading_run_cancel', { runId });
+}
+
 export async function readingStoreGet(repoPath: string): Promise<unknown | null> {
   return call<unknown | null>('reading_store_get', { repoPath });
 }

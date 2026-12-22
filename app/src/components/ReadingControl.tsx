@@ -81,6 +81,10 @@ export function ReadingControl({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const busy = phase !== 'idle';
   const manifest = record?.digest ?? digest?.manifest ?? null;
+  const triggerGenerate = () => {
+    setOpen(false);
+    onGenerateReading();
+  };
   const pillLabel = busy ? 'Reading…' : record ? (stale ? 'Reading stale' : 'Agent reading') : 'Derived areas';
 
   useEffect(() => {
@@ -153,7 +157,7 @@ export function ReadingControl({
                 <button
                   type="button"
                   className="btn small secondary"
-                  onClick={onGenerateReading}
+                  onClick={triggerGenerate}
                   disabled={!agentReady}
                   title={agentReady ? 'Ask OpenCode ACP to read the Trail digest again' : 'OpenCode ACP is off'}
                 >
@@ -164,7 +168,7 @@ export function ReadingControl({
               {error && (
                 <div className="reading-error" role="alert">
                   <div><b>Anchored reading unavailable.</b> {error}</div>
-                  <button type="button" className="btn small secondary" onClick={onGenerateReading} disabled={!agentReady || busy}>
+                  <button type="button" className="btn small secondary" onClick={triggerGenerate} disabled={!agentReady || busy}>
                     Try again
                   </button>
                 </div>
@@ -184,7 +188,7 @@ export function ReadingControl({
               </p>
               <div className="rp-actions">
                 {agentReady ? (
-                  <button type="button" className="btn small primary" onClick={onGenerateReading} disabled={busy}>
+                  <button type="button" className="btn small primary" onClick={triggerGenerate} disabled={busy}>
                     <Icon name="book" size={13} /> Read system
                   </button>
                 ) : (
@@ -201,7 +205,7 @@ export function ReadingControl({
               {error && (
                 <div className="reading-error" role="alert">
                   <div><b>Anchored reading unavailable.</b> {error}</div>
-                  <button type="button" className="btn small secondary" onClick={onGenerateReading} disabled={!agentReady || busy}>
+                  <button type="button" className="btn small secondary" onClick={triggerGenerate} disabled={!agentReady || busy}>
                     Try again
                   </button>
                 </div>

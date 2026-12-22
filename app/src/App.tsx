@@ -12,9 +12,7 @@ import {
   openRepo,
   pickFolder,
   readChangeSet,
-  readingDigest,
   readingStoreGet,
-  readingStoreSet,
   readCommitDetail,
   readCommitFileDiff,
   readHistory,
@@ -42,7 +40,7 @@ import {
 import { baseName, codeMapStatusLabel, languageLabel, resolveTheme } from './model/format';
 import { deriveTerritory, findFileInTerritory } from './model/territory';
 import { buildSystemAreas, visibleAreas } from './model/areas';
-import { buildReadingPrompt, isReadingStale, loadReadingRecord, parseReadingResult } from './model/reading';
+import { isReadingStale, loadReadingRecord } from './model/reading';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
 import { attachmentFromGuideScope, makeAgentAttachment, type AgentAttachment } from './model/agent';
@@ -115,6 +113,7 @@ import { StopInspector, StopStage } from './components/StopView';
 import { AreaAskInspector, AskBox, FileInspector } from './components/Inspector';
 import { AgentPanel } from './components/AgentPanel';
 import { ReadingControl } from './components/ReadingControl';
+import { ReadingFlowLayer, type ReadingFlowOutcome, type ReadingFlowProgress } from './components/ReadingFlowLayer';
 import { AreaGuideSidebar } from './components/AreaGuideSidebar';
 import { JourneySidebar } from './components/JourneySidebar';
 import { AreaDetailView } from './components/AreaDetailView';
@@ -193,6 +192,8 @@ export default function App() {
   const [readingPhase, setReadingPhase] = useState<'idle' | 'loading' | 'generating'>('idle');
   const [readingError, setReadingError] = useState<string | null>(null);
   const readingSeqRef = useRef(0);
+  const [readingFlow, setReadingFlow] = useState<{ id: number; stage: 'choice' | 'setup'; gateEntry: boolean } | null>(null);
+  const readingFlowIdRef = useRef(0);
   const [files, setFiles] = useState<FilesSession>(EMPTY_FILES);
   const [fileReloadTick, setFileReloadTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -868,53 +869,37 @@ export default function App() {
       });
   };
 
-  const generateReading = () => {
-    if (!snapshot || !territory || !agentReady || readingPhase !== 'idle') return;
-    const repoPath = snapshot.repoPath;
-    const repoName = snapshot.repoName;
-    const graphStamp = snapshot.codeMap.graphStamp ?? '';
-    const repoFiles = snapshot.repoFiles;
-    const graph = snapshot.graph;
-    const seq = readingSeqRef.current + 1;
-    readingSeqRef.current = seq;
+  const openReadingFlow = (stage: 'choice' | 'setup' = 'setup') => {
+    if (!snapshot || !agentReady) return;
+    setSettingsOpen(false);
     setReadingError(null);
     setReadingDigestState(null);
-    setReadingPhase('loading');
-    void (async () => {
-      try {
-        const digest = await readingDigest(repoPath);
-        if (readingSeqRef.current !== seq) return;
-        setReadingDigestState(digest);
-        setReadingPhase('generating');
-        const result = await agentAsk(repoPath, buildReadingPrompt(digest), agentModel);
-        if (readingSeqRef.current !== seq) return;
-        const parsed = parseReadingResult(result.text, {
-          repoPath,
-          repoName,
-          graphStamp: graphStamp || digest.graphStamp,
-          repoFiles,
-          graph,
-          model: result.model || agentModel || 'opencode',
-          digest: digest.manifest,
-        });
-        if (!parsed.ok || !parsed.record) {
-          setReadingError(parsed.error ?? 'Agent reading could not be validated.');
-          setReadingPhase('idle');
-          return;
-        }
-        setReadingRecord(parsed.record);
-        setReadingPhase('idle');
-        try {
-          await readingStoreSet(repoPath, parsed.record);
-        } catch {
-          // Keep the fresh reading in memory if the local store is unavailable.
-        }
-      } catch (error) {
-        if (readingSeqRef.current !== seq) return;
-        setReadingError(errorMessage(error));
-        setReadingPhase('idle');
-      }
-    })();
+    setReadingPhase('idle');
+    readingFlowIdRef.current += 1;
+    setReadingFlow({ id: readingFlowIdRef.current, stage, gateEntry: false });
+  };
+
+  const closeReadingFlow = (outcome: ReadingFlowOutcome) => {
+    setReadingFlow(null);
+    setReadingPhase('idle');
+    setReadingDigestState(null);
+    if (outcome === 'overview') {
+      closeOverlays();
+      setView('overview');
+      setSelectedAreaId(null);
+      if (snapshot && !selectedPartId) setSelectedPartId(choosePartAfterSnapshot(snapshot, null));
+    }
+  };
+
+  const handleReadingProgress = (progress: ReadingFlowProgress) => {
+    setReadingPhase(progress.phase);
+    setReadingDigestState(progress.digest);
+    setReadingError(progress.error);
+  };
+
+  const handleReadingSaved = (record: ReadingRecord) => {
+    readingSeqRef.current += 1;
+    setReadingRecord(record);
   };
 
   const narrateChanges = () => {
@@ -1172,6 +1157,20 @@ export default function App() {
       setBlastAnchorId(null);
       setActiveScenarioId('return_shape');
       setAgentModel(null);
+      let storedReading: ReadingRecord | null = null;
+      try {
+        const loaded = loadReadingRecord(await readingStoreGet(next.repoPath));
+        storedReading = loaded && loaded.repoPath === next.repoPath ? loaded : null;
+      } catch {
+        storedReading = null;
+      }
+      readingSeqRef.current += 1;
+      setReadingRecord(storedReading);
+      setReadingDigestState(null);
+      setReadingError(null);
+      setReadingPhase('idle');
+      readingFlowIdRef.current += 1;
+      setReadingFlow(storedReading ? null : { id: readingFlowIdRef.current, stage: 'choice', gateEntry: true });
       setPhase('workbench');
       void loadChanges(next.repoPath);
       void loadHistory(next.repoPath);
@@ -2034,7 +2033,7 @@ export default function App() {
                 digest={readingDigestState}
                 agentReady={agentReady}
                 graphStamp={snapshot.codeMap.graphStamp ?? undefined}
-                onGenerateReading={generateReading}
+                onGenerateReading={() => openReadingFlow('setup')}
                 onOpenSettings={() => setSettingsOpen(true)}
               />
             }
@@ -2607,13 +2606,29 @@ export default function App() {
               readingPhase={readingPhase}
               readingError={readingError}
               readingDigest={readingDigestState}
-              onGenerateReading={generateReading}
+              onGenerateReading={() => openReadingFlow('setup')}
               onClose={() => setSettingsOpen(false)}
             />
           )}
 
           {paletteOpen && <Palette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
         </div>
+      )}
+
+      {phase === 'workbench' && readingFlow && snapshot && (
+        <ReadingFlowLayer
+          key={readingFlow.id}
+          snapshot={snapshot}
+          languages={snapshot.graph?.meta?.languages ?? territory?.languages ?? []}
+          gateEntry={readingFlow.gateEntry}
+          initialStage={readingFlow.stage}
+          hasPreviousReading={Boolean(activeReadingRecord)}
+          agentReady={agentReady}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onClose={closeReadingFlow}
+          onReadingSaved={handleReadingSaved}
+          onProgress={handleReadingProgress}
+        />
       )}
 
       {openFolderPromptOpen && (

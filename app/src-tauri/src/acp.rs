@@ -1082,9 +1082,854 @@ pub fn agent_ask(repo_path: String, prompt: String, model: Option<String>) -> Re
     result
 }
 
+/* ---------- streaming system reading runs ---------- */
+
+const MAX_READING_RUNS: usize = 6;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingRunStatus {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl ReadingRunStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            ReadingRunStatus::Running => "running",
+            ReadingRunStatus::Done => "done",
+            ReadingRunStatus::Failed => "failed",
+            ReadingRunStatus::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingRunEvent {
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingRunResult {
+    pub text: String,
+    pub provider: String,
+    pub model: Option<String>,
+    pub duration_ms: u64,
+    pub tool_calls: u32,
+    pub denied_permissions: u32,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingModelsInfo {
+    pub provider: String,
+    pub model: Option<String>,
+    pub config_options: Vec<Value>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingRunStart {
+    pub run_id: String,
+    pub model: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingRunPoll {
+    pub run_id: String,
+    pub status: String,
+    pub events: Vec<ReadingRunEvent>,
+    pub next_cursor: usize,
+    pub error: Option<String>,
+    pub result: Option<ReadingRunResult>,
+    pub model: Option<String>,
+    pub duration_ms: u64,
+}
+
+fn spawn_readonly_acp(binary: &Path, root: &Path) -> Result<Child, String> {
+    Command::new(binary)
+        .arg("acp")
+        .current_dir(root)
+        .env("NO_COLOR", "1")
+        .env("FORCE_COLOR", "0")
+        .env("PATH", provider_env_path(binary))
+        .env("OPENCODE_CONFIG_CONTENT", READ_ONLY_PERMISSIONS_JSON)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start OpenCode ACP: {error}"))
+}
+
+fn reading_stderr_reader(mut stderr: impl Read + Send + 'static, tail: Arc<Mutex<String>>) {
+    let mut buffer = [0u8; 2048];
+    loop {
+        match stderr.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                let chunk = String::from_utf8_lossy(&buffer[..count]).to_string();
+                if let Ok(mut value) = tail.lock() {
+                    value.push_str(&chunk);
+                    if value.len() > 4000 {
+                        let mut cut = value.len() - 4000;
+                        while cut < value.len() && !value.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        *value = value[cut..].to_string();
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn reading_stderr_suffix(tail: &Arc<Mutex<String>>) -> String {
+    let text = tail.lock().map(|value| value.clone()).unwrap_or_default();
+    let cleaned: String = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if cleaned.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", cleaned.chars().take(500).collect::<String>())
+    }
+}
+
+fn reading_event_from_update(update: &Value) -> Option<ReadingRunEvent> {
+    let session_update = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
+    match session_update {
+        "agent_thought_chunk" => {
+            let text = update.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
+            if text.is_empty() {
+                return None;
+            }
+            Some(ReadingRunEvent { kind: "thought".into(), text: Some(text.to_string()), ..Default::default() })
+        }
+        "agent_message_chunk" => {
+            let text = update.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
+            if text.is_empty() {
+                return None;
+            }
+            Some(ReadingRunEvent { kind: "message".into(), text: Some(text.to_string()), ..Default::default() })
+        }
+        "tool_call" | "tool_call_update" => {
+            let tool_call_id = update.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+            if tool_call_id.is_empty() {
+                return None;
+            }
+            let path = update
+                .get("locations")
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(|item| item.get("path"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            let status = update
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or(if session_update == "tool_call" { "pending" } else { "in_progress" })
+                .to_string();
+            Some(ReadingRunEvent {
+                kind: "tool".into(),
+                tool_call_id: Some(tool_call_id.to_string()),
+                title: update.get("title").and_then(Value::as_str).map(String::from),
+                tool_kind: update.get("kind").and_then(Value::as_str).map(String::from),
+                path,
+                status: Some(status),
+                ..Default::default()
+            })
+        }
+        _ => None,
+    }
+}
+
+struct ReadingRunState {
+    status: ReadingRunStatus,
+    events: Vec<ReadingRunEvent>,
+    text: String,
+    error: Option<String>,
+    result: Option<ReadingRunResult>,
+    model: Option<String>,
+    started: Instant,
+    duration_ms: u64,
+    tool_calls: u32,
+    denied_permissions: u32,
+    seen_tools: std::collections::HashSet<String>,
+    session_id: Option<String>,
+    prompt_id: Option<u64>,
+    cancel_requested: bool,
+}
+
+impl ReadingRunState {
+    fn new(model: Option<String>) -> Self {
+        Self {
+            status: ReadingRunStatus::Running,
+            events: Vec::new(),
+            text: String::new(),
+            error: None,
+            result: None,
+            model,
+            started: Instant::now(),
+            duration_ms: 0,
+            tool_calls: 0,
+            denied_permissions: 0,
+            seen_tools: std::collections::HashSet::new(),
+            session_id: None,
+            prompt_id: None,
+            cancel_requested: false,
+        }
+    }
+}
+
+struct ReadingRun {
+    id: String,
+    repo_path: String,
+    state: Arc<Mutex<ReadingRunState>>,
+    stdin: Arc<Mutex<ChildStdin>>,
+    child: Arc<Mutex<Child>>,
+}
+
+enum ReadingWorkerOutcome {
+    Completed { text: String, model: Option<String> },
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Default)]
+pub struct ReadingRunManager {
+    runs: Mutex<HashMap<String, Arc<ReadingRun>>>,
+    counter: AtomicU64,
+}
+
+fn reading_run_cancelled(state: &Arc<Mutex<ReadingRunState>>) -> bool {
+    state
+        .lock()
+        .map(|value| value.cancel_requested || value.status == ReadingRunStatus::Cancelled)
+        .unwrap_or(true)
+}
+
+fn reading_handle_update(state: &Arc<Mutex<ReadingRunState>>, update: &Value) {
+    let Some(event) = reading_event_from_update(update) else {
+        return;
+    };
+    let Ok(mut current) = state.lock() else {
+        return;
+    };
+    if current.status != ReadingRunStatus::Running {
+        return;
+    }
+    if event.kind == "message" {
+        if let Some(text) = &event.text {
+            current.text.push_str(text);
+        }
+    }
+    if event.kind == "tool" {
+        if let Some(id) = &event.tool_call_id {
+            if current.seen_tools.insert(id.clone()) {
+                current.tool_calls += 1;
+            }
+        }
+    }
+    current.events.push(event);
+}
+
+fn reading_reader_loop(
+    stdout: impl Read + Send + 'static,
+    stdin: Arc<Mutex<ChildStdin>>,
+    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
+    state: Arc<Mutex<ReadingRunState>>,
+    done_tx: mpsc::Sender<Result<String, String>>,
+) {
+    let mut prompt_settled = false;
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(method) = message.get("method").and_then(Value::as_str) {
+            let id = message.get("id").cloned();
+            let params = message.get("params").cloned().unwrap_or(Value::Null);
+            if method == "session/request_permission" {
+                let (outcome, allowed, reason) = permission_policy(&params);
+                let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
+                let title = tool.get("title").and_then(Value::as_str).unwrap_or("Tool permission").to_string();
+                let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
+                let tool_call_id = tool.get("toolCallId").and_then(Value::as_str).map(String::from);
+                if let Ok(mut current) = state.lock() {
+                    if !allowed {
+                        current.denied_permissions += 1;
+                    }
+                    if current.status == ReadingRunStatus::Running {
+                        current.events.push(ReadingRunEvent {
+                            kind: "permission".into(),
+                            tool_call_id,
+                            title: Some(title),
+                            tool_kind: Some(kind),
+                            allowed: Some(allowed),
+                            reason: Some(reason),
+                            ..Default::default()
+                        });
+                    }
+                }
+                if let Some(id) = id {
+                    let _ = write_json(&stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
+                }
+            } else if method == "session/update" {
+                let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
+                let active = state.lock().ok().and_then(|current| current.session_id.clone());
+                if active.as_deref() == Some(session_id) {
+                    if let Some(update) = params.get("update") {
+                        reading_handle_update(&state, update);
+                    }
+                }
+            } else if let Some(id) = id {
+                let _ = write_json(
+                    &stdin,
+                    &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not supported by Lantern ACP client." } }),
+                );
+            }
+            continue;
+        }
+        let Some(id) = message.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        if let Some(tx) = pending.lock().ok().and_then(|mut map| map.remove(&id)) {
+            let _ = tx.send(message);
+            continue;
+        }
+        let is_prompt = state.lock().ok().map(|current| current.prompt_id == Some(id)).unwrap_or(false);
+        if is_prompt {
+            prompt_settled = true;
+            let stop_reason = message
+                .get("result")
+                .and_then(|result| result.get("stopReason"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            let error = message
+                .get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(Value::as_str)
+                .map(String::from);
+            let payload = if let Some(error) = error {
+                Err(error)
+            } else if stop_reason.as_deref() == Some("cancelled") {
+                Err("OpenCode ACP cancelled the turn before finishing.".into())
+            } else {
+                Ok(stop_reason.unwrap_or_else(|| "end_turn".into()))
+            };
+            let _ = done_tx.send(payload);
+        }
+    }
+    if let Ok(mut map) = pending.lock() {
+        for (_, tx) in map.drain() {
+            let _ = tx.send(json!({ "error": { "message": "OpenCode ACP closed the connection." } }));
+        }
+    }
+    if !prompt_settled {
+        let _ = done_tx.send(Err("OpenCode ACP closed the connection.".into()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reading_worker(
+    root: String,
+    prompt: String,
+    requested_model: Option<String>,
+    state: Arc<Mutex<ReadingRunState>>,
+    stdin: Arc<Mutex<ChildStdin>>,
+    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
+    done_rx: mpsc::Receiver<Result<String, String>>,
+    next_id: Arc<AtomicU64>,
+    stderr_tail: Arc<Mutex<String>>,
+) -> ReadingWorkerOutcome {
+    let request = |method: &str, params: Value, timeout: Duration| -> Result<Value, String> {
+        if reading_run_cancelled(&state) {
+            return Err("cancelled".into());
+        }
+        let id = next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        if let Ok(mut map) = pending.lock() {
+            map.insert(id, tx);
+        }
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        if let Err(error) = write_json(&stdin, &message) {
+            if let Ok(mut map) = pending.lock() {
+                map.remove(&id);
+            }
+            return Err(error);
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(response) => parse_result(response),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(mut map) = pending.lock() {
+                    map.remove(&id);
+                }
+                Err(format!("OpenCode ACP timed out waiting for {method}."))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(format!("OpenCode ACP closed the connection while waiting for {method}.{}", reading_stderr_suffix(&stderr_tail)))
+            }
+        }
+    };
+    let setup = (|| -> Result<(String, Vec<Value>), String> {
+        request("initialize", initialize_params(), RPC_TIMEOUT)?;
+        let created = request("session/new", json!({ "cwd": root, "mcpServers": [] }), SESSION_TIMEOUT)?;
+        let session_id = created
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "OpenCode ACP did not return a session id.".to_string())?
+            .to_string();
+        if let Ok(mut current) = state.lock() {
+            current.session_id = Some(session_id.clone());
+        }
+        let mut config_options = config_options_from(&created);
+        if let Some(model) = requested_model.as_deref() {
+            if config_option_value(&config_options, "model").as_deref() != Some(model) {
+                let updated = request(
+                    "session/set_config_option",
+                    json!({ "sessionId": session_id, "configId": "model", "value": model }),
+                    RPC_TIMEOUT,
+                )
+                .map_err(|error| format!("Could not select {model}: {error}"))?;
+                let next = config_options_from(&updated);
+                if !next.is_empty() {
+                    config_options = next;
+                } else if let Some(option) = config_options.iter_mut().find(|option| option.get("id").and_then(Value::as_str) == Some("model")) {
+                    option["currentValue"] = json!(model);
+                }
+            }
+        }
+        if mode_supports_plan(&config_options) && config_option_value(&config_options, "mode").as_deref() != Some("plan") {
+            request("session/set_mode", json!({ "sessionId": session_id, "modeId": "plan" }), RPC_TIMEOUT)?;
+        }
+        Ok((session_id, config_options))
+    })();
+    let (session_id, config_options) = match setup {
+        Ok(value) => value,
+        Err(error) => {
+            return if reading_run_cancelled(&state) {
+                ReadingWorkerOutcome::Cancelled
+            } else {
+                ReadingWorkerOutcome::Failed(error)
+            };
+        }
+    };
+    if reading_run_cancelled(&state) {
+        return ReadingWorkerOutcome::Cancelled;
+    }
+    let prompt_id = next_id.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut current) = state.lock() {
+        current.prompt_id = Some(prompt_id);
+    }
+    let prompt_message = json!({
+        "jsonrpc": "2.0",
+        "id": prompt_id,
+        "method": "session/prompt",
+        "params": {
+            "sessionId": session_id,
+            "prompt": [{ "type": "text", "text": prompt }]
+        }
+    });
+    if let Err(error) = write_json(&stdin, &prompt_message) {
+        return if reading_run_cancelled(&state) {
+            ReadingWorkerOutcome::Cancelled
+        } else {
+            ReadingWorkerOutcome::Failed(error)
+        };
+    }
+    let deadline = Instant::now() + ask_timeout();
+    let prompt_result = loop {
+        if reading_run_cancelled(&state) {
+            let _ = write_json(&stdin, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } }));
+            let _ = done_rx.recv_timeout(Duration::from_millis(500));
+            return ReadingWorkerOutcome::Cancelled;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return ReadingWorkerOutcome::Failed("OpenCode ACP timed out.".into());
+        }
+        match done_rx.recv_timeout(remaining.min(Duration::from_millis(150))) {
+            Ok(result) => break result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return ReadingWorkerOutcome::Failed("OpenCode ACP closed the connection.".into()),
+        }
+    };
+    if reading_run_cancelled(&state) {
+        return ReadingWorkerOutcome::Cancelled;
+    }
+    match prompt_result {
+        Err(message) => {
+            let suffix = if message.contains("closed the connection") {
+                reading_stderr_suffix(&stderr_tail)
+            } else {
+                String::new()
+            };
+            ReadingWorkerOutcome::Failed(format!("{message}{suffix}"))
+        }
+        Ok(_stop_reason) => {
+            let text = state.lock().map(|current| current.text.trim().to_string()).unwrap_or_default();
+            if text.is_empty() {
+                return ReadingWorkerOutcome::Failed("OpenCode ACP returned no answer.".into());
+            }
+            let model_used = config_option_value(&config_options, "model").or(requested_model);
+            ReadingWorkerOutcome::Completed { text, model: model_used }
+        }
+    }
+}
+
+fn finish_reading_run(state: &Arc<Mutex<ReadingRunState>>, outcome: ReadingWorkerOutcome) {
+    let Ok(mut current) = state.lock() else {
+        return;
+    };
+    if current.status == ReadingRunStatus::Cancelled {
+        return;
+    }
+    current.duration_ms = current.started.elapsed().as_millis() as u64;
+    match outcome {
+        ReadingWorkerOutcome::Cancelled => {
+            current.status = ReadingRunStatus::Cancelled;
+            current.error = None;
+            current.result = None;
+        }
+        ReadingWorkerOutcome::Failed(message) => {
+            current.status = ReadingRunStatus::Failed;
+            current.error = Some(message);
+        }
+        ReadingWorkerOutcome::Completed { text, model } => {
+            current.result = Some(ReadingRunResult {
+                text,
+                provider: PROVIDER_ID.into(),
+                model: model.clone(),
+                duration_ms: current.duration_ms,
+                tool_calls: current.tool_calls,
+                denied_permissions: current.denied_permissions,
+            });
+            current.model = model;
+            current.status = ReadingRunStatus::Done;
+        }
+    }
+}
+
+impl ReadingRunManager {
+    fn insert(&self, run: Arc<ReadingRun>) {
+        let Ok(mut runs) = self.runs.lock() else {
+            return;
+        };
+        while runs.len() >= MAX_READING_RUNS {
+            let finished = runs
+                .iter()
+                .find(|(_, item)| item.state.lock().map(|state| state.status != ReadingRunStatus::Running).unwrap_or(true))
+                .map(|(id, _)| id.clone());
+            if let Some(id) = finished {
+                runs.remove(&id);
+            } else {
+                break;
+            }
+        }
+        runs.insert(run.id.clone(), run);
+    }
+
+    fn get(&self, run_id: &str) -> Result<Arc<ReadingRun>, String> {
+        self.runs
+            .lock()
+            .map_err(|_| "Reading runs lock poisoned".to_string())?
+            .get(run_id)
+            .cloned()
+            .ok_or_else(|| "Reading run not found.".to_string())
+    }
+
+    fn cancel(&self, run_id: &str) -> Result<(), String> {
+        let run = self.get(run_id)?;
+        let (session_id, should_cancel) = {
+            let Ok(mut current) = run.state.lock() else {
+                return Ok(());
+            };
+            if current.status != ReadingRunStatus::Running {
+                (None, false)
+            } else {
+                current.cancel_requested = true;
+                current.status = ReadingRunStatus::Cancelled;
+                current.duration_ms = current.started.elapsed().as_millis() as u64;
+                (current.session_id.clone(), true)
+            }
+        };
+        if !should_cancel {
+            return Ok(());
+        }
+        if let Some(session_id) = session_id {
+            let _ = write_json(&run.stdin, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } }));
+        }
+        if let Ok(mut child) = run.child.lock() {
+            let _ = child.kill();
+        }
+        Ok(())
+    }
+
+    fn start(&self, repo_path: &str, prompt: &str, model: Option<String>) -> Result<ReadingRunStart, String> {
+        if prompt.trim().is_empty() {
+            return Err("A reading prompt is required.".into());
+        }
+        let root = crate::expand_repo_path(repo_path)?;
+        let root_string = root.to_string_lossy().to_string();
+        let binary = resolve_opencode_bin()?;
+        let existing: Vec<String> = self
+            .runs
+            .lock()
+            .map(|runs| runs.values().filter(|run| run.repo_path == root_string).map(|run| run.id.clone()).collect())
+            .unwrap_or_default();
+        for run_id in existing {
+            let _ = self.cancel(&run_id);
+        }
+        let mut child = spawn_readonly_acp(&binary, &root)?;
+        let stdin = Arc::new(Mutex::new(
+            child.stdin.take().ok_or_else(|| "OpenCode ACP stdin unavailable.".to_string())?,
+        ));
+        let stdout = child.stdout.take().ok_or_else(|| "OpenCode ACP stdout unavailable.".to_string())?;
+        let stderr = child.stderr.take();
+        let child = Arc::new(Mutex::new(child));
+        let request_model = model.filter(|value| !value.trim().is_empty());
+        let run_id = format!("reading-{}-{}", std::process::id(), self.counter.fetch_add(1, Ordering::SeqCst) + 1);
+        let state = Arc::new(Mutex::new(ReadingRunState::new(request_model.clone())));
+        let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let (done_tx, done_rx) = mpsc::channel::<Result<String, String>>();
+        let next_id = Arc::new(AtomicU64::new(1));
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = stderr {
+            let tail = stderr_tail.clone();
+            thread::spawn(move || reading_stderr_reader(stderr, tail));
+        }
+        {
+            let stdin = stdin.clone();
+            let pending = pending.clone();
+            let state = state.clone();
+            thread::spawn(move || reading_reader_loop(stdout, stdin, pending, state, done_tx));
+        }
+        {
+            let state = state.clone();
+            let stdin = stdin.clone();
+            let child = child.clone();
+            let pending = pending.clone();
+            let next_id = next_id.clone();
+            let stderr_tail = stderr_tail.clone();
+            let worker_root = root_string.clone();
+            let worker_prompt = prompt.to_string();
+            let worker_model = request_model.clone();
+            thread::spawn(move || {
+                let outcome = reading_worker(
+                    worker_root,
+                    worker_prompt,
+                    worker_model,
+                    state.clone(),
+                    stdin,
+                    pending,
+                    done_rx,
+                    next_id,
+                    stderr_tail,
+                );
+                if let Ok(mut process) = child.lock() {
+                    let _ = process.kill();
+                    let _ = process.wait();
+                }
+                finish_reading_run(&state, outcome);
+            });
+        }
+        let run = Arc::new(ReadingRun {
+            id: run_id.clone(),
+            repo_path: root_string,
+            state,
+            stdin,
+            child,
+        });
+        self.insert(run);
+        Ok(ReadingRunStart { run_id, model: request_model })
+    }
+
+    fn poll(&self, run_id: &str, since: usize) -> Result<ReadingRunPoll, String> {
+        let run = self.get(run_id)?;
+        let current = run.state.lock().map_err(|_| "Reading run lock poisoned".to_string())?;
+        let start = since.min(current.events.len());
+        let running = current.status == ReadingRunStatus::Running;
+        Ok(ReadingRunPoll {
+            run_id: run.id.clone(),
+            status: current.status.as_str().to_string(),
+            events: current.events[start..].to_vec(),
+            next_cursor: current.events.len(),
+            error: if current.status == ReadingRunStatus::Failed { current.error.clone() } else { None },
+            result: if current.status == ReadingRunStatus::Done { current.result.clone() } else { None },
+            model: current.model.clone(),
+            duration_ms: if running { current.started.elapsed().as_millis() as u64 } else { current.duration_ms },
+        })
+    }
+
+    pub fn stop_all(&self) {
+        let ids: Vec<String> = self.runs.lock().map(|runs| runs.keys().cloned().collect()).unwrap_or_default();
+        for run_id in ids {
+            let _ = self.cancel(&run_id);
+        }
+    }
+}
+
+impl Drop for ReadingRunManager {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}
+
+#[tauri::command]
+pub fn reading_models(repo_path: String) -> Result<ReadingModelsInfo, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let binary = resolve_opencode_bin()?;
+    let mut child = spawn_readonly_acp(&binary, &root)?;
+    let stdin = Arc::new(Mutex::new(
+        child.stdin.take().ok_or_else(|| "OpenCode ACP stdin unavailable.".to_string())?,
+    ));
+    let stdout = child.stdout.take().ok_or_else(|| "OpenCode ACP stdout unavailable.".to_string())?;
+    let stderr = child.stderr.take();
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = stderr {
+        let tail = stderr_tail.clone();
+        thread::spawn(move || reading_stderr_reader(stderr, tail));
+    }
+    let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let pending_reader = pending.clone();
+    let stdin_reader = stdin.clone();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(message) = serde_json::from_str::<Value>(trimmed) else {
+                continue;
+            };
+            if let Some(method) = message.get("method").and_then(Value::as_str) {
+                let id = message.get("id").cloned();
+                let params = message.get("params").cloned().unwrap_or(Value::Null);
+                if method == "session/request_permission" {
+                    let (outcome, _, _) = permission_policy(&params);
+                    if let Some(id) = id {
+                        let _ = write_json(&stdin_reader, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
+                    }
+                } else if let Some(id) = id {
+                    let _ = write_json(
+                        &stdin_reader,
+                        &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not supported by Lantern ACP client." } }),
+                    );
+                }
+                continue;
+            }
+            let Some(id) = message.get("id").and_then(Value::as_u64) else {
+                continue;
+            };
+            if let Some(tx) = pending_reader.lock().ok().and_then(|mut map| map.remove(&id)) {
+                let _ = tx.send(message);
+            }
+        }
+        if let Ok(mut map) = pending_reader.lock() {
+            for (_, tx) in map.drain() {
+                let _ = tx.send(json!({ "error": { "message": "OpenCode ACP closed the connection." } }));
+            }
+        }
+    });
+    let next_id = Arc::new(AtomicU64::new(1));
+    let request = |method: &str, params: Value, timeout: Duration| -> Result<Value, String> {
+        let id = next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        if let Ok(mut map) = pending.lock() {
+            map.insert(id, tx);
+        }
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        if let Err(error) = write_json(&stdin, &message) {
+            if let Ok(mut map) = pending.lock() {
+                map.remove(&id);
+            }
+            return Err(error);
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(response) => parse_result(response),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(mut map) = pending.lock() {
+                    map.remove(&id);
+                }
+                Err(format!("OpenCode ACP timed out waiting for {method}."))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(format!("OpenCode ACP closed the connection while waiting for {method}.{}", reading_stderr_suffix(&stderr_tail)))
+            }
+        }
+    };
+    let result = (|| -> Result<ReadingModelsInfo, String> {
+        request("initialize", initialize_params(), RPC_TIMEOUT)?;
+        let created = request(
+            "session/new",
+            json!({ "cwd": root.to_string_lossy(), "mcpServers": [] }),
+            SESSION_TIMEOUT,
+        )?;
+        let config_options = config_options_from(&created);
+        let model = config_option_value(&config_options, "model");
+        Ok(ReadingModelsInfo { provider: PROVIDER_ID.into(), model, config_options })
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+#[tauri::command]
+pub fn reading_run_start(
+    state: State<'_, ReadingRunManager>,
+    repo_path: String,
+    prompt: String,
+    model: Option<String>,
+) -> Result<ReadingRunStart, String> {
+    state.start(&repo_path, &prompt, model)
+}
+
+#[tauri::command]
+pub fn reading_run_poll(state: State<'_, ReadingRunManager>, run_id: String, since: Option<usize>) -> Result<ReadingRunPoll, String> {
+    state.poll(&run_id, since.unwrap_or(0))
+}
+
+#[tauri::command]
+pub fn reading_run_cancel(state: State<'_, ReadingRunManager>, run_id: String) -> Result<(), String> {
+    state.cancel(&run_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Tests that swap LANTERN_OPENCODE_BIN share one process-wide environment.
+    static ACP_TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn permission_policy_allows_read_only_kinds_and_rejects_writes() {
@@ -1183,6 +2028,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn agent_ask_runs_a_fake_acp_session_and_sets_plan_mode() {
+        let _env_guard = ACP_TEST_ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
         let repo = crate::expand_repo_path("~/Developer/lantern").expect("repo");
         let tmp = std::env::temp_dir().join(format!("lantern-acp-test-{}-{}", std::process::id(), crate::now_millis()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1236,4 +2082,146 @@ for line in sys.stdin:
         assert_eq!(answer.model.as_deref(), Some("opencode-go/fake-model"));
         assert_eq!(answer.denied_permissions, 0);
     }
-}
+
+
+    #[cfg(unix)]
+    #[test]
+    fn reading_run_streams_updates_and_cancels_with_fake_acp() {
+        let _env_guard = ACP_TEST_ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let repo = crate::expand_repo_path("~/Developer/lantern").expect("repo");
+        let repo_str = repo.to_string_lossy().to_string();
+        let tmp = std::env::temp_dir().join(format!("lantern-reading-test-{}-{}", std::process::id(), crate::now_millis()));
+        fs::create_dir_all(&tmp).unwrap();
+        let script = write_script(
+            &tmp,
+            "fake-opencode-reading.py",
+            r#"#!/usr/bin/env python3
+import sys, json
+if len(sys.argv) > 1 and sys.argv[1] == '--version':
+    print('opencode 0.0-fake'); sys.exit(0)
+if len(sys.argv) > 1 and sys.argv[1] == 'acp' and '--help' in sys.argv:
+    print('Start an ACP server'); sys.exit(0)
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + '\n'); sys.stdout.flush()
+def configs(current='opencode-go/fake-a', mode='build'):
+    return [
+        {'id': 'model', 'name': 'Model', 'category': 'model', 'type': 'select', 'currentValue': current,
+         'options': [
+             {'value': 'opencode-go/fake-a', 'name': 'OpenCode Go / Fake Model A'},
+             {'value': 'opencode-go/fake-b', 'name': 'OpenCode Go / Fake Model B'},
+         ]},
+        {'id': 'mode', 'type': 'select', 'currentValue': mode, 'options': [{'value': 'build'}, {'value': 'plan'}]},
+    ]
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get('id'); method = msg.get('method'); params = msg.get('params') or {}
+    if method is None:
+        continue
+    if method == 'initialize':
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'protocolVersion': 1, 'agentCapabilities': {}, 'agentInfo': {'name': 'FakeOpenCode', 'version': '0.0'}}})
+    elif method == 'session/new':
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'sessionId': 'ses_read_1', 'configOptions': configs()}})
+    elif method == 'session/set_config_option':
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'configOptions': configs(params.get('value'), 'build')}})
+    elif method == 'session/set_mode':
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {}})
+    elif method == 'session/prompt':
+        sid = params.get('sessionId')
+        text = params.get('prompt', [{}])[0].get('text', '')
+        def upd(update):
+            send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': sid, 'update': update}})
+        if 'CANCEL_ME' in text:
+            upd({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'Thinking before cancel.'}})
+            continue
+        upd({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'Looking at the map. '}})
+        upd({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'Then the routes.'}})
+        upd({'sessionUpdate': 'tool_call', 'toolCallId': 'call_1', 'title': 'Read routes.py', 'kind': 'read', 'status': 'pending', 'locations': [{'path': '/repo/routes.py'}]})
+        upd({'sessionUpdate': 'tool_call_update', 'toolCallId': 'call_1', 'status': 'completed'})
+        send({'jsonrpc': '2.0', 'id': 9001, 'method': 'session/request_permission', 'params': {'sessionId': sid, 'toolCall': {'toolCallId': 'call_edit', 'title': 'Edit store.py', 'kind': 'edit', 'status': 'pending'}, 'options': [{'optionId': 'reject', 'kind': 'reject_once', 'name': 'Reject'}]}})
+        upd({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': '{"title":'}})
+        upd({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': ' "ok"}'}})
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'stopReason': 'end_turn'}})
+    else:
+        if mid is not None:
+            send({'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': 'unknown method'}})
+"#,
+        );
+        unsafe {
+            std::env::set_var("LANTERN_OPENCODE_BIN", &script);
+            std::env::set_var("LANTERN_AGENT_TIMEOUT_SECS", "20");
+        }
+        let manager = ReadingRunManager::default();
+        let models = reading_models(repo_str.clone()).expect("reading models");
+        assert_eq!(models.provider, "opencode");
+        assert_eq!(models.model.as_deref(), Some("opencode-go/fake-a"));
+        assert_eq!(models.config_options.len(), 2);
+
+        let start = manager.start(&repo_str, "READING_PROMPT please", Some("opencode-go/fake-b".into())).expect("start run");
+        assert_eq!(start.model.as_deref(), Some("opencode-go/fake-b"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut cursor = 0usize;
+        let mut events: Vec<ReadingRunEvent> = Vec::new();
+        let final_poll = loop {
+            let poll = manager.poll(&start.run_id, cursor).expect("poll run");
+            events.extend(poll.events.clone());
+            cursor = poll.next_cursor;
+            if poll.status != "running" {
+                break poll;
+            }
+            assert!(Instant::now() < deadline, "reading run did not finish in time");
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(final_poll.status, "done");
+        assert!(final_poll.error.is_none());
+        let result = final_poll.result.expect("reading result");
+        assert_eq!(result.text, "{\"title\": \"ok\"}");
+        assert_eq!(result.model.as_deref(), Some("opencode-go/fake-b"));
+        assert_eq!(result.tool_calls, 1);
+        assert_eq!(result.denied_permissions, 1);
+        assert!(events.iter().any(|event| event.kind == "thought" && event.text.as_deref() == Some("Looking at the map. ")));
+        assert!(events.iter().any(|event| event.kind == "thought" && event.text.as_deref() == Some("Then the routes.")));
+        assert!(events.iter().any(|event| event.kind == "tool"
+            && event.title.as_deref() == Some("Read routes.py")
+            && event.tool_call_id.as_deref() == Some("call_1")
+            && event.status.as_deref() == Some("pending")));
+        assert!(events.iter().any(|event| event.kind == "tool"
+            && event.tool_call_id.as_deref() == Some("call_1")
+            && event.status.as_deref() == Some("completed")));
+        assert!(events.iter().any(|event| event.kind == "permission" && event.allowed == Some(false)));
+        let message_text: String = events
+            .iter()
+            .filter(|event| event.kind == "message")
+            .filter_map(|event| event.text.clone())
+            .collect();
+        assert_eq!(message_text, "{\"title\": \"ok\"}");
+
+        let cancel_start = manager.start(&repo_str, "CANCEL_ME please", None).expect("start cancel run");
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let poll = manager.poll(&cancel_start.run_id, 0).expect("poll cancel run");
+            if poll.events.iter().any(|event| event.kind == "thought") {
+                break;
+            }
+            assert!(Instant::now() < wait_deadline, "no thought before cancel");
+            thread::sleep(Duration::from_millis(25));
+        }
+        manager.cancel(&cancel_start.run_id).expect("cancel run");
+        let cancelled = manager.poll(&cancel_start.run_id, 0).expect("poll cancelled run");
+        assert_eq!(cancelled.status, "cancelled");
+        assert!(cancelled.result.is_none());
+        assert!(cancelled.error.is_none());
+        thread::sleep(Duration::from_millis(120));
+        let after = manager.poll(&cancel_start.run_id, cancelled.next_cursor).expect("poll after cancel");
+        assert_eq!(after.status, "cancelled");
+        assert!(after.events.is_empty());
+        manager.stop_all();
+
+        unsafe {
+            std::env::remove_var("LANTERN_OPENCODE_BIN");
+            std::env::remove_var("LANTERN_AGENT_TIMEOUT_SECS");
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }}

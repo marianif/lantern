@@ -537,6 +537,7 @@ pub fn run() {
         .manage(lsp::LspManager::default())
         .manage(terminal::TerminalManager::default())
         .manage(acp::AgentManager::default())
+        .manage(acp::ReadingRunManager::default())
         .invoke_handler(tauri::generate_handler![
             open_repo,
             refresh_code_map,
@@ -564,6 +565,10 @@ pub fn run() {
             acp::agent_ask,
             acp::agent_store_get,
             acp::agent_store_set,
+            acp::reading_models,
+            acp::reading_run_start,
+            acp::reading_run_poll,
+            acp::reading_run_cancel,
             reading::reading_digest,
             reading::reading_store_get,
             reading::reading_store_set,
@@ -586,6 +591,7 @@ pub fn run() {
             app_handle.state::<terminal::TerminalManager>().stop_session();
             app_handle.state::<lsp::LspManager>().shutdown_all();
             app_handle.state::<acp::AgentManager>().stop_all();
+            app_handle.state::<acp::ReadingRunManager>().stop_all();
         }
     });
 }

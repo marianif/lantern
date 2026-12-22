@@ -1233,6 +1233,459 @@ async function agentAskDev(rawRepo: string, rawPrompt: string, rawModel: string 
   }
 }
 
+/* ---------- streaming system reading runs (dev preview; mirrors src-tauri/src/acp.rs) ---------- */
+
+interface DevReadingResult {
+  text: string;
+  provider: string;
+  model: string | null;
+  durationMs: number;
+  toolCalls: number;
+  deniedPermissions: number;
+}
+
+interface DevReadingRun {
+  runId: string;
+  repoPath: string;
+  status: 'running' | 'done' | 'failed' | 'cancelled';
+  events: Array<Record<string, unknown>>;
+  text: string;
+  error: string | null;
+  result: DevReadingResult | null;
+  model: string | null;
+  startedAt: number;
+  durationMs: number;
+  toolCalls: number;
+  denied: number;
+  seenTools: Set<string>;
+  sessionId: string | null;
+  promptId: number | null;
+  child: ReturnType<typeof spawn>;
+  pending: Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>;
+  nextId: number;
+  promptResolve: ((value: unknown) => void) | null;
+  promptReject: ((error: Error) => void) | null;
+  promptTimer: NodeJS.Timeout | null;
+  cancelRequested: boolean;
+  alive: boolean;
+  stderrTail: string;
+}
+
+const devReadingRuns = new Map<string, DevReadingRun>();
+let devReadingCounter = 0;
+
+function devReadingTimeoutMs(): number {
+  const seconds = Math.min(600, Math.max(1, Number(process.env.LANTERN_AGENT_TIMEOUT_SECS ?? 120)));
+  return seconds * 1000;
+}
+
+function readingEventFromUpdate(update: Record<string, unknown>): Record<string, unknown> | null {
+  const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+  if (kind === 'agent_thought_chunk' || kind === 'agent_message_chunk') {
+    const content = (update.content && typeof update.content === 'object' ? update.content : {}) as Record<string, unknown>;
+    if (typeof content.text !== 'string' || !content.text) return null;
+    return { kind: kind === 'agent_thought_chunk' ? 'thought' : 'message', text: content.text };
+  }
+  if (kind === 'tool_call' || kind === 'tool_call_update') {
+    const toolCallId = typeof update.toolCallId === 'string' ? update.toolCallId : '';
+    if (!toolCallId) return null;
+    const event: Record<string, unknown> = {
+      kind: 'tool',
+      toolCallId,
+      status: typeof update.status === 'string' ? update.status : kind === 'tool_call' ? 'pending' : 'in_progress',
+    };
+    if (typeof update.title === 'string') event.title = update.title;
+    if (typeof update.kind === 'string') event.toolKind = update.kind;
+    if (Array.isArray(update.locations)) {
+      const first = update.locations[0] as { path?: unknown } | undefined;
+      if (first && typeof first.path === 'string') event.path = first.path;
+    }
+    return event;
+  }
+  return null;
+}
+
+function readingHandleRunMessage(run: DevReadingRun, raw: string): void {
+  const line = raw.trim();
+  if (!line) return;
+  let message: Record<string, unknown>;
+  try {
+    message = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  const method = typeof message.method === 'string' ? message.method : null;
+  const params = (message.params && typeof message.params === 'object' ? message.params : {}) as Record<string, unknown>;
+  if (method) {
+    const id = message.id;
+    if (method === 'session/request_permission') {
+      const decision = acpPermissionDecision(params);
+      if (!decision.allowed) run.denied += 1;
+      const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
+      if (run.status === 'running') {
+        const event: Record<string, unknown> = {
+          kind: 'permission',
+          title: typeof tool.title === 'string' ? tool.title : 'Tool permission',
+          toolKind: typeof tool.kind === 'string' ? tool.kind : 'other',
+          allowed: decision.allowed,
+          reason: decision.reason,
+        };
+        if (typeof tool.toolCallId === 'string') event.toolCallId = tool.toolCallId;
+        run.events.push(event);
+      }
+      if (id !== undefined) acpWrite(run.child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
+    } else if (method === 'session/update') {
+      const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+      if (!run.sessionId || run.sessionId !== sessionId || run.status !== 'running') return;
+      const update = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
+      const event = readingEventFromUpdate(update);
+      if (!event) return;
+      if (event.kind === 'message' && typeof event.text === 'string') run.text += event.text;
+      if (event.kind === 'tool' && typeof event.toolCallId === 'string' && !run.seenTools.has(event.toolCallId)) {
+        run.seenTools.add(event.toolCallId);
+        run.toolCalls += 1;
+      }
+      run.events.push(event);
+    } else if (id !== undefined) {
+      acpWrite(run.child, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not supported by Lantern ACP client.' } });
+    }
+    return;
+  }
+  const id = typeof message.id === 'number' ? message.id : null;
+  if (id === null) return;
+  const pending = run.pending.get(id);
+  if (pending) {
+    run.pending.delete(id);
+    clearTimeout(pending.timer);
+    pending.resolve(message);
+    return;
+  }
+  if (run.promptId === id && run.promptResolve) {
+    const resolve = run.promptResolve;
+    run.promptResolve = null;
+    run.promptReject = null;
+    if (run.promptTimer) {
+      clearTimeout(run.promptTimer);
+      run.promptTimer = null;
+    }
+    resolve(message);
+  }
+}
+
+function readingFinishRun(run: DevReadingRun, outcome: { text?: string; model?: string | null; fail?: string }): void {
+  if (run.status !== 'running') return;
+  run.durationMs = Date.now() - run.startedAt;
+  if (outcome.fail !== undefined) {
+    run.status = 'failed';
+    run.error = outcome.fail;
+  } else {
+    run.model = outcome.model ?? run.model;
+    run.result = {
+      text: outcome.text ?? '',
+      provider: 'opencode',
+      model: run.model,
+      durationMs: run.durationMs,
+      toolCalls: run.toolCalls,
+      deniedPermissions: run.denied,
+    };
+    run.status = 'done';
+  }
+  try {
+    run.child.kill('SIGTERM');
+  } catch {
+    // The process may already be gone.
+  }
+}
+
+async function readingModelsDev(rawRepo: string): Promise<Record<string, unknown>> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const bin = resolveOpencodeBinDev();
+  if (!bin) throw new Error('OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.');
+  const child = spawn(bin, ['acp'], { cwd: root, env: acpEnv(bin), stdio: ['pipe', 'pipe', 'pipe'] });
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  let nextId = 1;
+  let stderrTail = '';
+  let buffer = '';
+  child.stdout?.on('data', (chunk: Buffer) => {
+    buffer += chunk.toString('utf8');
+    let index = buffer.indexOf('\n');
+    while (index !== -1) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      index = buffer.indexOf('\n');
+      if (!line) continue;
+      let message: Record<string, unknown>;
+      try {
+        message = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const method = typeof message.method === 'string' ? message.method : null;
+      const params = (message.params && typeof message.params === 'object' ? message.params : {}) as Record<string, unknown>;
+      if (method) {
+        const id = message.id;
+        if (method === 'session/request_permission') {
+          const decision = acpPermissionDecision(params);
+          if (id !== undefined) acpWrite(child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
+        } else if (id !== undefined) {
+          acpWrite(child, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not supported by Lantern ACP client.' } });
+        }
+        continue;
+      }
+      const rid = typeof message.id === 'number' ? message.id : null;
+      if (rid !== null) {
+        const entry = pending.get(rid);
+        if (entry) {
+          pending.delete(rid);
+          entry.resolve(message);
+        }
+      }
+    }
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000);
+  });
+  child.on('close', () => {
+    for (const entry of pending.values()) entry.reject(new Error('OpenCode ACP closed the connection.'));
+    pending.clear();
+  });
+  const request = (method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('OpenCode ACP timed out waiting for ' + method + '.'));
+      }, timeoutMs);
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          try {
+            resolve(acpParseResult(value));
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      acpWrite(child, { jsonrpc: '2.0', id, method, params });
+    });
+  try {
+    await request('initialize', acpInitializeParams(), 15_000);
+    const created = (await request('session/new', { cwd: root, mcpServers: [] }, 30_000)) as { configOptions?: unknown };
+    const configOptions = Array.isArray(created.configOptions) ? (created.configOptions as DevAgentConfigOption[]) : [];
+    return { provider: 'opencode', model: acpConfigValue(configOptions, 'model'), configOptions };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(stderrTail.trim() && message.includes('closed the connection') ? message + ' · ' + stderrTail.trim().slice(0, 500) : message);
+  } finally {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // The process may already be gone.
+    }
+  }
+}
+
+async function readingRunStartDev(rawRepo: string, rawPrompt: string, rawModel: string | null): Promise<Record<string, unknown>> {
+  const prompt = String(rawPrompt ?? '');
+  if (!prompt.trim()) throw new Error('A reading prompt is required.');
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const bin = resolveOpencodeBinDev();
+  if (!bin) throw new Error('OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.');
+  for (const existing of devReadingRuns.values()) {
+    if (existing.repoPath === root && existing.status === 'running') readingRunCancelDev(existing.runId);
+  }
+  const runId = 'reading-' + process.pid + '-' + ++devReadingCounter;
+  const child = spawn(bin, ['acp'], { cwd: root, env: acpEnv(bin), stdio: ['pipe', 'pipe', 'pipe'] });
+  const requestedModel = rawModel && rawModel.trim() ? rawModel : null;
+  const run: DevReadingRun = {
+    runId,
+    repoPath: root,
+    status: 'running',
+    events: [],
+    text: '',
+    error: null,
+    result: null,
+    model: requestedModel,
+    startedAt: Date.now(),
+    durationMs: 0,
+    toolCalls: 0,
+    denied: 0,
+    seenTools: new Set(),
+    sessionId: null,
+    promptId: null,
+    child,
+    pending: new Map(),
+    nextId: 1,
+    promptResolve: null,
+    promptReject: null,
+    promptTimer: null,
+    cancelRequested: false,
+    alive: true,
+    stderrTail: '',
+  };
+  devReadingRuns.set(runId, run);
+  if (devReadingRuns.size > 6) {
+    for (const [id, item] of devReadingRuns) {
+      if (devReadingRuns.size <= 6) break;
+      if (item.status !== 'running' && id !== runId) devReadingRuns.delete(id);
+    }
+  }
+  let stdoutBuffer = '';
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdoutBuffer += chunk.toString('utf8');
+    let index = stdoutBuffer.indexOf('\n');
+    while (index !== -1) {
+      readingHandleRunMessage(run, stdoutBuffer.slice(0, index));
+      stdoutBuffer = stdoutBuffer.slice(index + 1);
+      index = stdoutBuffer.indexOf('\n');
+    }
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    run.stderrTail = (run.stderrTail + chunk.toString('utf8')).slice(-4000);
+  });
+  child.on('error', (error) => {
+    run.alive = false;
+    readingFinishRun(run, { fail: 'Could not start OpenCode ACP: ' + error.message });
+  });
+  child.on('close', () => {
+    run.alive = false;
+    const tail = run.stderrTail.trim() ? ' · ' + run.stderrTail.trim().slice(0, 500) : '';
+    for (const entry of run.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('OpenCode ACP closed the connection.' + tail));
+    }
+    run.pending.clear();
+    if (run.promptReject) {
+      const reject = run.promptReject;
+      run.promptReject = null;
+      run.promptResolve = null;
+      if (run.promptTimer) {
+        clearTimeout(run.promptTimer);
+        run.promptTimer = null;
+      }
+      reject(new Error('OpenCode ACP closed the connection.' + tail));
+    }
+  });
+  const request = (method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const id = run.nextId++;
+      const timer = setTimeout(() => {
+        run.pending.delete(id);
+        reject(new Error('OpenCode ACP timed out waiting for ' + method + '.'));
+      }, timeoutMs);
+      run.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          try {
+            resolve(acpParseResult(value));
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+        timer,
+      });
+      acpWrite(child, { jsonrpc: '2.0', id, method, params });
+    });
+  void (async () => {
+    try {
+      await request('initialize', acpInitializeParams(), 15_000);
+      if (run.cancelRequested) return;
+      const created = (await request('session/new', { cwd: root, mcpServers: [] }, 30_000)) as { sessionId?: unknown; configOptions?: unknown };
+      if (typeof created.sessionId !== 'string') throw new Error('OpenCode ACP did not return a session id.');
+      const sessionId = created.sessionId;
+      run.sessionId = sessionId;
+      let config = Array.isArray(created.configOptions) ? (created.configOptions as DevAgentConfigOption[]) : [];
+      const wanted = run.model;
+      if (wanted && wanted.trim() && acpConfigValue(config, 'model') !== wanted) {
+        try {
+          const updated = await request('session/set_config_option', { sessionId, configId: 'model', value: wanted }, 15_000);
+          const next = acpConfigOptions(updated);
+          if (next.length > 0) config = next;
+        } catch (error) {
+          throw new Error('Could not select ' + wanted + ': ' + (error instanceof Error ? error.message : String(error)));
+        }
+      }
+      if (acpModeSupportsPlan(config) && acpConfigValue(config, 'mode') !== 'plan') {
+        await request('session/set_mode', { sessionId, modeId: 'plan' }, 15_000);
+      }
+      if (run.cancelRequested) return;
+      const promptId = run.nextId++;
+      run.promptId = promptId;
+      const promptResponse = await new Promise<unknown>((resolve, reject) => {
+        run.promptResolve = resolve;
+        run.promptReject = reject;
+        run.promptTimer = setTimeout(() => {
+          run.promptResolve = null;
+          run.promptReject = null;
+          reject(new Error('OpenCode ACP timed out.'));
+        }, devReadingTimeoutMs());
+        acpWrite(child, { jsonrpc: '2.0', id: promptId, method: 'session/prompt', params: { sessionId, prompt: [{ type: 'text', text: prompt }] } });
+      });
+      if (run.cancelRequested) return;
+      acpParseResult(promptResponse);
+      const text = run.text.trim();
+      if (!text) throw new Error('OpenCode ACP returned no answer.');
+      readingFinishRun(run, { text, model: acpConfigValue(config, 'model') ?? wanted ?? null });
+    } catch (error) {
+      if (run.cancelRequested || run.status !== 'running') return;
+      const message = error instanceof Error ? error.message : String(error);
+      readingFinishRun(run, { fail: message });
+    }
+  })();
+  return { runId, model: requestedModel };
+}
+
+function readingRunCancelDev(runId: string): null {
+  const run = devReadingRuns.get(runId);
+  if (run && run.status === 'running') {
+    run.cancelRequested = true;
+    run.status = 'cancelled';
+    run.durationMs = Date.now() - run.startedAt;
+    run.error = null;
+    run.result = null;
+    if (run.sessionId) acpWrite(run.child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: run.sessionId } });
+    try {
+      run.child.kill('SIGTERM');
+    } catch {
+      // The process may already be gone.
+    }
+    if (run.promptReject) {
+      const reject = run.promptReject;
+      run.promptReject = null;
+      run.promptResolve = null;
+      if (run.promptTimer) {
+        clearTimeout(run.promptTimer);
+        run.promptTimer = null;
+      }
+      reject(new Error('cancelled'));
+    }
+  }
+  return null;
+}
+
+function readingRunPollDev(runId: string, since: number): Record<string, unknown> {
+  const run = devReadingRuns.get(runId);
+  if (!run) throw new Error('Reading run not found.');
+  const start = Math.max(0, Math.min(since, run.events.length));
+  return {
+    runId: run.runId,
+    status: run.status,
+    events: run.events.slice(start),
+    nextCursor: run.events.length,
+    error: run.status === 'failed' ? run.error : null,
+    result: run.status === 'done' ? run.result : null,
+    model: run.model,
+    durationMs: run.status === 'running' ? Date.now() - run.startedAt : run.durationMs,
+  };
+}
 /* ---------- scoped guide (dev preview only; mirrors src-tauri/src/guide.rs) ---------- */
 
 const GUIDE_SCHEMA = JSON.stringify({
@@ -2256,6 +2709,14 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentStoreGetDev(String(body.repoPath ?? ''));
         case 'agent_store_set':
           return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null);
+        case 'reading_models':
+          return readingModelsDev(String(body.repoPath ?? ''));
+        case 'reading_run_start':
+          return readingRunStartDev(String(body.repoPath ?? ''), String(body.prompt ?? ''), body.model == null ? null : String(body.model));
+        case 'reading_run_poll':
+          return readingRunPollDev(String(body.runId ?? ''), Number(body.since ?? 0));
+        case 'reading_run_cancel':
+          return readingRunCancelDev(String(body.runId ?? ''));
         case 'reading_digest':
           return readingDigestDev(String(body.repoPath ?? ''));
         case 'reading_store_get':
