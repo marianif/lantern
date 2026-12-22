@@ -2319,6 +2319,7 @@ export default function App() {
           />
 
           <div className="workspace">
+            <div className="side-card">
             <Rail
               view={view}
               changesCount={snapshot.workingTreeChanges}
@@ -2496,6 +2497,7 @@ export default function App() {
               )}
             </aside>
             )}
+            </div>
 
             {view === 'overview' && (
               <>
