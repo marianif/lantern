@@ -3,6 +3,7 @@ export type PaletteActionId =
   | 'goto-files'
   | 'goto-flow'
   | 'goto-coverage'
+  | 'goto-plugins'
   | 'goto-changes'
   | 'goto-history'
   | 'goto-blast-radius'
@@ -35,6 +36,7 @@ export const PALETTE_ENTRIES: PaletteEntry[] = [
   { id: 'files', group: 'Go to', label: 'Files', description: 'Read repository files in Monaco (read-only)', keywords: ['read', 'code', 'editor', 'monaco', 'browse', 'files'], available: true, action: 'goto-files' },
   { id: 'flow', group: 'Go to', label: 'Flow · Map, Sequence, Data flow, Narrative', description: 'Trace a resolved call path and open any stop as proof', keywords: ['paths', 'flow', 'sequence', 'narrative', 'data', 'steps', 'stop', 'proof'], available: true, action: 'goto-flow' },
   { id: 'coverage', group: 'Go to', label: 'Coverage & syllabus', description: 'Reading dashboard, syllabus chapters and guided code tour', keywords: ['coverage', 'syllabus', 'chapters', 'stale', 'progress', 'orientation', 'tour', 'guided', 'steps', 'dashboard'], available: true, action: 'goto-coverage' },
+  { id: 'plugins', group: 'Go to', label: 'Plugins & Marketplace', description: 'Installed plugins, built-in surfaces, local plugins and the bundled marketplace preview', keywords: ['plugins', 'extensions', 'marketplace', 'addons', 'builtin', 'local plugin', 'spec visualizer'], available: true, action: 'goto-plugins' },
   { id: 'changes', group: 'Go to', label: 'Git · Changes', description: 'Working-tree changes as derived units and diff proof', keywords: ['changes', 'change entry', 'diff', 'entry', 'working tree', 'working tree changes', 'git'], available: true, action: 'goto-changes' },
   { id: 'history', group: 'Go to', label: 'Git · Commits & decisions', description: 'Local commit tree, per-file diffs, ADRs and live checks', keywords: ['history', 'history & why', 'adr', 'decision', 'why', 'commit', 'commits', 'evidence', 'rationale', 'git'], available: true, action: 'goto-history' },
   { id: 'blast-radius', group: 'Go to', label: 'Blast radius', description: 'Callers, callees, tests, break scenarios and leaf check', keywords: ['impact', 'callers', 'callees', 'blast', 'radius', 'tests', 'scenarios', 'leaf'], available: true, action: 'goto-blast-radius' },

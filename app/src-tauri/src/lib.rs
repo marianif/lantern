@@ -36,6 +36,9 @@ struct AppState {
     /// Local syllabus progress keyed by repository; opaque JSON owned and validated by the frontend.
     #[serde(default)]
     syllabus_progress: serde_json::Value,
+    /// Installed plugin records and built-in plugin switches; opaque JSON owned and validated by the frontend.
+    #[serde(default)]
+    plugins: serde_json::Value,
 }
 
 impl Default for AppState {
@@ -48,6 +51,7 @@ impl Default for AppState {
             refresh_on_open: false,
             recent_repos: Vec::new(),
             syllabus_progress: serde_json::json!({}),
+            plugins: serde_json::json!({}),
         }
     }
 }
@@ -480,6 +484,24 @@ fn read_repo_file(repo_path: String, rel_path: String) -> Result<RepoFile, Strin
     })
 }
 
+#[tauri::command]
+fn read_local_plugin_manifest(folder_path: String) -> Result<String, String> {
+    let trimmed = folder_path.trim();
+    if trimmed.is_empty() {
+        return Err("A plugin folder path is required.".into());
+    }
+    let root = expand_repo_path(trimmed).map_err(|_| format!("Folder not found: {trimmed}"))?;
+    let manifest = root.join("plugin.json");
+    let meta = fs::metadata(&manifest).map_err(|_| "No plugin.json found in that folder.".to_string())?;
+    if !meta.is_file() {
+        return Err("No plugin.json found in that folder.".into());
+    }
+    if meta.len() > 64 * 1024 {
+        return Err("plugin.json is larger than 64 KB.".into());
+    }
+    fs::read_to_string(&manifest).map_err(|_| "plugin.json is not valid UTF-8 text.".to_string())
+}
+
 fn state_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|error| format!("No app data directory: {error}"))?;
     Ok(dir.join("state.json"))
@@ -531,6 +553,7 @@ pub fn run() {
             open_repo,
             refresh_code_map,
             read_repo_file,
+            read_local_plugin_manifest,
             get_app_state,
             set_app_state,
             detect_local_agents,

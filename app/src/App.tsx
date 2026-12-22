@@ -15,6 +15,7 @@ import {
   readCommitDetail,
   readCommitFileDiff,
   readHistory,
+  readLocalPluginManifest,
   readRepoFile,
   refreshCodeMap,
   saveAppState,
@@ -106,6 +107,32 @@ import {
   type AgentDockPrefs,
 } from './model/dock';
 import { ZOOM_STORAGE_KEY, nextZoom, parseStoredZoom, zoomActionFromEvent } from './model/zoom';
+import {
+  BUILTIN_IDS,
+  BUNDLED_CATALOG,
+  bundledById,
+  builtinById,
+  enabledInstalledPlugins,
+  installBundledPlugin,
+  installLocalPlugin,
+  installedDefinition,
+  installedRecord,
+  isBuiltinId,
+  parseLocalPluginManifest,
+  pluginStatus,
+  reloadLocalPlugin as reloadLocalPluginState,
+  togglePluginEnabled,
+  uninstallPlugin,
+  updateAvailableFor,
+  updateInstalledPlugin,
+  type BuiltinPluginId,
+  type PluginCategory,
+  type PluginDefinition,
+  type PluginTab,
+  type PluginsState,
+} from './model/plugins';
+import { PluginsSidebar, PluginsStage, PluginSurfaceSidebar, PluginSurfaceStage } from './components/PluginsView';
+import { AddLocalPluginModal, PluginInstallModal, PluginUninstallModal } from './components/PluginDialogs';
 import { Welcome } from './components/Welcome';
 import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
@@ -165,7 +192,16 @@ interface StopLoadState {
 const EMPTY_FILES: FilesSession = { tabs: [], activePath: null, file: null, loading: false, error: null };
 const EMPTY_STOP: StopLoadState = { key: '', file: null, loading: false, error: null };
 const SIDEBAR_STORAGE_KEY = 'lantern-sidebar-open-v1';
-const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'changes', 'change-diff', 'syllabus', 'chapter', 'tour', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario'];
+const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'changes', 'change-diff', 'syllabus', 'chapter', 'tour', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario', 'plugins', 'plugin'];
+
+type PluginDialogState = { kind: 'install'; id: string } | { kind: 'uninstall'; id: string } | { kind: 'add-local' };
+
+function viewUsesBuiltin(currentView: WorkbenchView, id: BuiltinPluginId): boolean {
+  if (id === 'system') return ['overview', 'area', 'flow', 'stop', 'blast-radius', 'blast-scenario'].includes(currentView);
+  if (id === 'files') return currentView === 'files';
+  if (id === 'git') return ['changes', 'change-diff', 'history', 'history-decision', 'history-commit'].includes(currentView);
+  return ['coverage', 'syllabus', 'chapter', 'tour'].includes(currentView);
+}
 
 function stopCacheKey(repoPath: string, flowId: string, nodeId: string, filePath: string, span: string): string {
   return [repoPath, flowId, nodeId, filePath, span].join('|');
@@ -278,6 +314,11 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [openFolderPromptOpen, setOpenFolderPromptOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [pluginTab, setPluginTab] = useState<PluginTab>('discover');
+  const [pluginDetail, setPluginDetail] = useState<string | null>(null);
+  const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
+  const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
   const showToast = (message: string) => setToast(message);
   const planned = (label: string, version: string) => setToast(plannedMessage(label, version));
@@ -470,6 +511,25 @@ export default function App() {
     if (view === 'area' && !selectedArea) setView('overview');
   }, [view, selectedArea]);
 
+  // A disabled plugin (or uninstalled surface) cannot stay open: fall back to the plugins page.
+  useEffect(() => {
+    if (phase !== 'workbench') return;
+    if (view === 'plugin') {
+      const stillAvailable = activePluginId !== null && pluginStatus(appState.plugins, activePluginId) === 'installed-enabled';
+      if (!stillAvailable) {
+        setActivePluginId(null);
+        setView('plugins');
+        if (activePluginId) setPluginDetail(activePluginId);
+      }
+      return;
+    }
+    const disabledBuiltin = BUILTIN_IDS.find((id) => appState.plugins.builtins[id] === false && viewUsesBuiltin(view, id));
+    if (disabledBuiltin) {
+      setView('plugins');
+      setPluginDetail(disabledBuiltin);
+    }
+  }, [view, phase, activePluginId, appState.plugins]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarOpen ? '1' : '0');
@@ -613,6 +673,23 @@ export default function App() {
         return 'Blast radius';
       case 'blast-scenario':
         return 'Break scenario';
+      case 'plugins': {
+        if (loc.pluginDetail) {
+          const builtin = builtinById(loc.pluginDetail);
+          if (builtin) return builtin.name;
+          const record = installedRecord(appState.plugins, loc.pluginDetail);
+          const definition = record ? installedDefinition(record) : bundledById(loc.pluginDetail);
+          return definition?.name ?? 'Plugins & Marketplace';
+        }
+        if (loc.pluginTab === 'installed') return 'Installed';
+        if (loc.pluginTab === 'updates') return 'Updates';
+        if (loc.pluginTab === 'local') return 'Local plugins';
+        return 'Marketplace';
+      }
+      case 'plugin': {
+        const record = loc.activePluginId ? installedRecord(appState.plugins, loc.activePluginId) : null;
+        return (record ? installedDefinition(record)?.name : null) ?? 'Plugin';
+      }
       default:
         return 'Back';
     }
@@ -637,6 +714,9 @@ export default function App() {
     selectedCommitFilePath,
     blastAnchorId,
     activeScenarioId,
+    pluginTab,
+    pluginDetail,
+    activePluginId,
   };
   const locationKey = navKey(navLocationFields);
   const navLocation: NavLocation = { ...navLocationFields, label: navLocationLabel(navLocationFields) };
@@ -1554,6 +1634,160 @@ export default function App() {
     void loadChanges(snapshot.repoPath);
   };
 
+  /* ---------- plugins & marketplace ---------- */
+
+  const pluginsState = appState.plugins;
+  const setPluginsState = (next: PluginsState) => {
+    setAppState((prev) => ({ ...prev, plugins: next }));
+  };
+  const enabledPluginEntries = enabledInstalledPlugins(pluginsState);
+  const activePluginEntry = activePluginId
+    ? enabledPluginEntries.find((entry) => entry.record.id === activePluginId) ?? null
+    : null;
+  const railPlugins = enabledPluginEntries.map((entry) => ({
+    id: entry.record.id,
+    name: entry.definition.name,
+    icon: entry.definition.icon,
+  }));
+  const pluginDetailLabel = pluginDetail
+    ? builtinById(pluginDetail)?.name ??
+      (() => {
+        const record = installedRecord(pluginsState, pluginDetail);
+        const definition = record ? installedDefinition(record) : bundledById(pluginDetail);
+        return definition?.name ?? null;
+      })()
+    : null;
+  const pluginSettingsRows = pluginsState.installed.flatMap((record) => {
+    const definition = installedDefinition(record);
+    if (!definition) return [];
+    const updatable = updateAvailableFor(pluginsState, definition);
+    return [{
+      id: definition.id,
+      name: definition.name,
+      icon: definition.icon,
+      sub:
+        (record.source === 'local' ? 'Local folder' : 'Bundled with Lantern') +
+        ' · v' + record.version +
+        (record.enabled ? '' : ' · disabled'),
+      updateLabel: updatable ? 'Update ' + definition.version : null,
+      enabled: record.enabled,
+    }];
+  });
+
+  const openPluginsPage = () => {
+    closeOverlays();
+    setPluginDetail(null);
+    setView('plugins');
+  };
+  const openPluginDetail = (id: string | null) => {
+    setView('plugins');
+    setPluginDetail(id);
+  };
+  const selectPluginTab = (tab: PluginTab) => {
+    setPluginTab(tab);
+    setPluginDetail(null);
+    setView('plugins');
+  };
+  const selectPluginCategory = (category: 'all' | PluginCategory) => {
+    setPluginCategory(category);
+    setPluginTab('discover');
+    setPluginDetail(null);
+    setView('plugins');
+  };
+  const openPluginSurface = (id: string) => {
+    if (pluginStatus(pluginsState, id) !== 'installed-enabled') return;
+    setActivePluginId(id);
+    setView('plugin');
+    closeOverlays();
+  };
+  const openBuiltinSurface = (id: BuiltinPluginId) => {
+    if (pluginsState.builtins[id] === false) return;
+    if (id === 'system') gotoOverview();
+    else if (id === 'files') {
+      closeOverlays();
+      setView('files');
+    } else if (id === 'git') goChanges();
+    else openCoverage();
+  };
+  const togglePlugin = (id: string) => {
+    const previous = pluginsState;
+    const next = togglePluginEnabled(previous, id);
+    if (next === previous) return;
+    setPluginsState(next);
+    const enabledNow = pluginStatus(next, id) === 'installed-enabled';
+    const builtin = builtinById(id);
+    const record = installedRecord(previous, id);
+    const name = builtin?.name ?? (record ? installedDefinition(record)?.name : null) ?? bundledById(id)?.name ?? 'Plugin';
+    showToast(enabledNow ? name + ' enabled' : name + ' disabled · hidden from the rail');
+    if (!enabledNow) {
+      if (isBuiltinId(id) && viewUsesBuiltin(view, id)) {
+        setView('plugins');
+        setPluginDetail(id);
+      } else if (!isBuiltinId(id) && view === 'plugin' && activePluginId === id) {
+        setView('plugins');
+        setPluginDetail(id);
+      }
+    }
+  };
+  const installPluginFromCatalog = (definition: PluginDefinition) => {
+    if (definition.source !== 'bundled') return;
+    const next = installBundledPlugin(pluginsState, definition, Date.now());
+    setPluginDialog(null);
+    if (next === pluginsState) return;
+    setPluginsState(next);
+    showToast(definition.name + ' installed · added to the rail');
+  };
+  const uninstallPluginConfirmed = (definition: PluginDefinition) => {
+    const next = uninstallPlugin(pluginsState, definition.id);
+    setPluginDialog(null);
+    if (next === pluginsState) return;
+    setPluginsState(next);
+    showToast(definition.name + ' uninstalled');
+    if (view === 'plugin' && activePluginId === definition.id) {
+      setActivePluginId(null);
+      setView('plugins');
+      setPluginDetail(definition.source === 'bundled' ? definition.id : null);
+    } else if (pluginDetail === definition.id && definition.source === 'local') {
+      setPluginDetail(null);
+    }
+  };
+  const updatePlugin = (id: string) => {
+    const definition = bundledById(id);
+    if (!definition) return;
+    const next = updateInstalledPlugin(pluginsState, definition);
+    if (next === pluginsState) return;
+    setPluginsState(next);
+    showToast(definition.name + ' updated to ' + definition.version);
+  };
+  const reloadLocalManifest = async (id: string) => {
+    const record = installedRecord(pluginsState, id);
+    if (!record || record.source !== 'local' || !record.path) return;
+    try {
+      const text = await readLocalPluginManifest(record.path);
+      const parsed = parseLocalPluginManifest(text);
+      if (!parsed.plugin) {
+        showToast(parsed.error ?? 'The manifest is not valid.');
+        return;
+      }
+      if (parsed.plugin.id !== id) {
+        showToast('The manifest id changed; add the folder again instead of reloading.');
+        return;
+      }
+      const next = reloadLocalPluginState(pluginsState, id, parsed.plugin, record.path);
+      if (next === pluginsState) return;
+      setPluginsState(next);
+      showToast(parsed.plugin.name + ' reloaded from its folder');
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  };
+  const addLocalPluginAdded = (definition: PluginDefinition, path: string) => {
+    const next = installLocalPlugin(pluginsState, definition, path, Date.now());
+    setPluginsState(next);
+    setPluginDialog(null);
+    showToast(definition.name + ' added as a local plugin · unreviewed');
+  };
+
   const openChangeDiff = (filePath: string) => {
     setSelectedChangePath(filePath);
     setView('change-diff');
@@ -1693,7 +1927,10 @@ export default function App() {
       target.view !== 'chapter' && target.view !== 'tour'
         ? true
         : Boolean(chapterProgressForId(syllabusOverview, target.activeChapterId));
-    setView(chapterStillExists ? target.view : 'syllabus');
+    const pluginStillAvailable =
+      target.view !== 'plugin' ||
+      (target.activePluginId !== null && pluginStatus(appState.plugins, target.activePluginId) === 'installed-enabled');
+    setView(chapterStillExists ? (pluginStillAvailable ? target.view : 'plugins') : 'syllabus');
     setSelectedAreaId(target.selectedAreaId);
     setSelectedPartId(target.selectedPartId);
     setUserFlowStartId(target.userFlowStartId);
@@ -1711,6 +1948,9 @@ export default function App() {
     setSelectedCommitFilePath(target.selectedCommitFilePath);
     setBlastAnchorId(target.blastAnchorId);
     setActiveScenarioId(target.activeScenarioId);
+    setPluginTab(target.pluginTab);
+    setPluginDetail(target.pluginDetail);
+    setActivePluginId(target.activePluginId);
     if (target.view === 'files') {
       const targetPath = target.activeFilePath;
       setFiles((prev) => {
@@ -1843,6 +2083,9 @@ export default function App() {
           break;
         case 'goto-coverage':
           run = openCoverage;
+          break;
+        case 'goto-plugins':
+          run = openPluginsPage;
           break;
         case 'goto-changes':
           run = openChanges;
@@ -2071,16 +2314,23 @@ export default function App() {
             commitLabel={selectedCommit?.shortHash ?? (selectedCommitHash ? selectedCommitHash.slice(0, 7) : null)}
             scenarioLabel={activeScenario?.title ?? null}
             blastAnchorName={blastRadius?.anchor.name ?? null}
+            pluginTitle={view === 'plugin' ? activePluginEntry?.definition.name ?? null : view === 'plugins' ? pluginDetailLabel : null}
+            onOpenPlugins={openPluginsPage}
           />
 
           <div className="workspace">
             <Rail
               view={view}
               changesCount={snapshot.workingTreeChanges}
+              builtinsEnabled={appState.plugins.builtins}
+              plugins={railPlugins}
+              activePluginId={activePluginId}
               onOverview={gotoOverview}
               onFiles={() => setView('files')}
               onChanges={openChanges}
               onCoverage={openCoverage}
+              onPlugins={openPluginsPage}
+              onOpenPlugin={openPluginSurface}
               onSettings={() => setSettingsOpen(true)}
             />
 
@@ -2103,7 +2353,19 @@ export default function App() {
                   )}
                 </div>
               )}
-              {view === 'files' ? (
+              {view === 'plugins' ? (
+                <PluginsSidebar
+                  tab={pluginTab}
+                  state={appState.plugins}
+                  category={pluginCategory}
+                  catalog={BUNDLED_CATALOG}
+                  onTab={selectPluginTab}
+                  onCategory={selectPluginCategory}
+                  onAddLocal={() => setPluginDialog({ kind: 'add-local' })}
+                />
+              ) : view === 'plugin' && activePluginEntry ? (
+                <PluginSurfaceSidebar definition={activePluginEntry.definition} version={activePluginEntry.record.version} />
+              ) : view === 'files' ? (
                 <FilesSidebar
                   repoFiles={snapshot.repoFiles}
                   activePath={files.activePath}
@@ -2576,6 +2838,38 @@ export default function App() {
               </>
             )}
 
+            {view === 'plugins' && (
+              <PluginsStage
+                state={appState.plugins}
+                catalog={BUNDLED_CATALOG}
+                tab={pluginTab}
+                detail={pluginDetail}
+                category={pluginCategory}
+                onTab={selectPluginTab}
+                onDetail={openPluginDetail}
+                onCategory={selectPluginCategory}
+                onInstallRequest={(definition) => setPluginDialog({ kind: 'install', id: definition.id })}
+                onUninstallRequest={(definition) => setPluginDialog({ kind: 'uninstall', id: definition.id })}
+                onToggle={togglePlugin}
+                onUpdate={updatePlugin}
+                onOpenPlugin={openPluginSurface}
+                onOpenBuiltin={openBuiltinSurface}
+                onAddLocal={() => setPluginDialog({ kind: 'add-local' })}
+                onReloadLocal={(id) => { void reloadLocalManifest(id); }}
+                onOpenFile={openFile}
+              />
+            )}
+
+            {view === 'plugin' && activePluginEntry && (
+              <main className="stage" aria-label={activePluginEntry.definition.name}>
+                <PluginSurfaceStage
+                  definition={activePluginEntry.definition}
+                  snapshot={snapshot}
+                  onOpenFile={openFile}
+                />
+              </main>
+            )}
+
             {view === 'files' && (
               <Suspense
                 fallback={
@@ -2670,7 +2964,46 @@ export default function App() {
               readingError={readingError}
               readingDigest={readingDigestState}
               onGenerateReading={() => openReadingFlow('setup')}
+              pluginRows={pluginSettingsRows}
+              builtinsEnabled={appState.plugins.builtins}
+              onTogglePlugin={togglePlugin}
+              onAddLocalPlugin={() => setPluginDialog({ kind: 'add-local' })}
+              onOpenPlugins={() => {
+                setSettingsOpen(false);
+                openPluginsPage();
+              }}
               onClose={() => setSettingsOpen(false)}
+            />
+          )}
+
+          {pluginDialog?.kind === 'install' && (() => {
+            const definition = bundledById(pluginDialog.id);
+            return definition ? (
+              <PluginInstallModal
+                definition={definition}
+                onCancel={() => setPluginDialog(null)}
+                onConfirm={() => installPluginFromCatalog(definition)}
+              />
+            ) : null;
+          })()}
+
+          {pluginDialog?.kind === 'uninstall' && (() => {
+            const record = installedRecord(appState.plugins, pluginDialog.id);
+            const definition = record ? installedDefinition(record) : null;
+            return record && definition ? (
+              <PluginUninstallModal
+                definition={definition}
+                version={record.version}
+                onCancel={() => setPluginDialog(null)}
+                onConfirm={() => uninstallPluginConfirmed(definition)}
+              />
+            ) : null;
+          })()}
+
+          {pluginDialog?.kind === 'add-local' && (
+            <AddLocalPluginModal
+              onCancel={() => setPluginDialog(null)}
+              onAdded={addLocalPluginAdded}
             />
           )}
 

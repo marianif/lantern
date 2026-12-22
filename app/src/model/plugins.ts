@@ -1,0 +1,518 @@
+import type { WorkbenchView } from '../types';
+import type { IconName } from '../components/Icon';
+
+export const PLUGIN_CATEGORIES = ['Reading', 'Visual', 'Docs', 'Study', 'Utility'] as const;
+export type PluginCategory = (typeof PLUGIN_CATEGORIES)[number];
+
+export type BuiltinPluginId = 'system' | 'files' | 'git' | 'coverage';
+export type PluginSource = 'bundled' | 'local';
+export type PluginTab = 'discover' | 'installed' | 'updates' | 'local';
+export type PluginStatus = 'not-installed' | 'installed-enabled' | 'installed-disabled';
+
+export interface PluginPermissions {
+  repository: boolean;
+  storage: boolean;
+  network: string[];
+}
+
+export interface PluginAdd {
+  icon: IconName;
+  title: string;
+  text: string;
+}
+
+export interface NativeBlockRow {
+  ref?: string;
+  title: string;
+  status?: string;
+  text: string;
+  file?: string;
+}
+
+export interface NativeBlockSection {
+  heading: string;
+  rows: NativeBlockRow[];
+}
+
+export interface NativeBlockDocument {
+  title: string;
+  lede: string;
+  stats?: Array<[string, string]>;
+  sections: NativeBlockSection[];
+}
+
+export interface PluginDefinition {
+  id: string;
+  name: string;
+  author: string;
+  version: string;
+  category: PluginCategory;
+  icon: IconName;
+  tagline: string;
+  description: string;
+  permissions: PluginPermissions;
+  adds: PluginAdd[];
+  /** Static native blocks for local plugins; bundled plugins provide their data through code. */
+  surface?: NativeBlockDocument;
+  source: PluginSource;
+}
+
+export interface InstalledPlugin {
+  id: string;
+  version: string;
+  enabled: boolean;
+  source: PluginSource;
+  installedAt: number;
+  path?: string;
+  /** Snapshot of the validated local manifest, kept so the plugin works after a restart. */
+  manifest?: PluginDefinition;
+}
+
+export interface PluginsState {
+  builtins: Record<BuiltinPluginId, boolean>;
+  installed: InstalledPlugin[];
+}
+
+export interface BuiltinPlugin {
+  id: BuiltinPluginId;
+  name: string;
+  icon: IconName;
+  role: string;
+  description: string;
+  adds: PluginAdd[];
+  /** View that opens when the built-in plugin is active. */
+  view: WorkbenchView;
+  railGroup: 'top' | 'bottom';
+}
+
+export const BUILTIN_PLUGINS: BuiltinPlugin[] = [
+  {
+    id: 'system',
+    name: 'System map',
+    icon: 'map',
+    role: 'The map of the system, its areas, flows and proof stops.',
+    description:
+      'The home surface: the map of the system, its areas, the flows through them and the proof stops where each idea is explained in plain language.',
+    adds: [
+      { icon: 'map', title: 'Areas and flows', text: 'The shape of the system, named in human words first and linked to the code underneath.' },
+      { icon: 'flow', title: 'Guided reading', text: 'Where to start and what to read next, from the reading path and the syllabus.' },
+      { icon: 'fileText', title: 'Proof stops', text: 'Each concept lands on the exact lines that prove it, read-only.' },
+    ],
+    view: 'overview',
+    railGroup: 'top',
+  },
+  {
+    id: 'files',
+    name: 'Files',
+    icon: 'files',
+    role: 'Read any file in the repository, read-only.',
+    description:
+      'Read any file in the repository without leaving Lantern. Code is the evidence behind a chapter, never the first destination.',
+    adds: [
+      { icon: 'files', title: 'Read-only file tree', text: 'Every tracked file, with support folders kept quiet at the bottom.' },
+      { icon: 'code', title: 'Monaco viewer', text: 'Syntax, search inside a file and language diagnostics on the exact lines.' },
+    ],
+    view: 'files',
+    railGroup: 'top',
+  },
+  {
+    id: 'git',
+    name: 'Git',
+    icon: 'changes',
+    role: 'Working-tree changes, commits and recorded decisions.',
+    description: 'Changes, commits and recorded decisions. What is different right now, what changed recently, and why it changed.',
+    adds: [
+      { icon: 'changes', title: 'Changes and commits', text: 'The working tree and the commit history, grouped by the story they tell.' },
+      { icon: 'book', title: 'Decisions', text: 'Recorded choices attached to the commits and files they left behind.' },
+    ],
+    view: 'changes',
+    railGroup: 'top',
+  },
+  {
+    id: 'coverage',
+    name: 'Coverage & syllabus',
+    icon: 'coverage',
+    role: 'Reading coverage, chapters and guided tours.',
+    description:
+      'How much of the system you have read, the syllabus chapter by chapter, and guided tours through a chapter step by step.',
+    adds: [
+      { icon: 'coverage', title: 'Coverage dashboard', text: 'What you have read, what is in progress and what still needs another look.' },
+      { icon: 'flow', title: 'Syllabus and tours', text: 'Chapters written for reading, with a guided tour through the code behind each one.' },
+    ],
+    view: 'coverage',
+    railGroup: 'bottom',
+  },
+];
+
+export const BUILTIN_IDS: BuiltinPluginId[] = ['system', 'files', 'git', 'coverage'];
+
+/** Manifest icons a local plugin may ask for. */
+export const PLUGIN_ICON_NAMES: IconName[] = [
+  'map',
+  'files',
+  'folder',
+  'search',
+  'changes',
+  'coverage',
+  'book',
+  'shield',
+  'fileText',
+  'code',
+  'alert',
+  'check',
+  'flow',
+  'puzzle',
+  'play',
+  'download',
+];
+
+/**
+ * The catalog that ships with the app until the online marketplace is connected.
+ * Installing a bundled plugin registers it in local state; no network is used.
+ */
+export const BUNDLED_CATALOG: PluginDefinition[] = [
+  {
+    id: 'spec-visualizer',
+    name: 'Spec visualizer',
+    author: 'Lantern',
+    version: '1.0.0',
+    category: 'Docs',
+    icon: 'fileText',
+    tagline: 'Specs and ADRs, next to the code they govern.',
+    description:
+      'Spec visualizer reads the governing markdown in your repository — specs and ADRs — and shows what is in force, what is still pending and which documents exist. Plain-language summaries come first; the file itself is one click away in Files.',
+    permissions: { repository: true, storage: false, network: [] },
+    adds: [
+      { icon: 'book', title: 'What is in force', text: 'Specs from specs/ and decisions from docs/adr/, newest first, with the status written in the document.' },
+      { icon: 'flow', title: 'Linked to the files', text: 'Every row opens the original markdown in the read-only Files view.' },
+      { icon: 'check', title: 'Reading order kept', text: 'A short summary opens the surface; the raw document never leads.' },
+    ],
+    source: 'bundled',
+  },
+];
+
+export const DEFAULT_PLUGINS_STATE: PluginsState = {
+  builtins: { system: true, files: true, git: true, coverage: true },
+  installed: [],
+};
+
+export function builtinById(id: string): BuiltinPlugin | null {
+  return BUILTIN_PLUGINS.find((plugin) => plugin.id === id) ?? null;
+}
+
+export function isBuiltinId(id: string): id is BuiltinPluginId {
+  return BUILTIN_IDS.includes(id as BuiltinPluginId);
+}
+
+export function bundledById(id: string): PluginDefinition | null {
+  return BUNDLED_CATALOG.find((plugin) => plugin.id === id) ?? null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function textValue(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function normalizeNetwork(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const hosts: string[] = [];
+  for (const entry of value.slice(0, 5)) {
+    const host = textValue(entry, 120).toLowerCase();
+    if (/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) && !hosts.includes(host)) hosts.push(host);
+  }
+  return hosts;
+}
+
+function normalizePermissions(value: unknown): PluginPermissions {
+  const raw = isRecord(value) ? value : {};
+  return {
+    repository: raw.repository !== false,
+    storage: raw.storage === true,
+    network: normalizeNetwork(raw.network),
+  };
+}
+
+function normalizeAdds(value: unknown): PluginAdd[] {
+  if (!Array.isArray(value)) return [];
+  const adds: PluginAdd[] = [];
+  for (const entry of value.slice(0, 4)) {
+    if (!isRecord(entry)) continue;
+    const title = textValue(entry.title, 60);
+    const text = textValue(entry.text, 240);
+    const icon = typeof entry.icon === 'string' && (PLUGIN_ICON_NAMES as string[]).includes(entry.icon) ? (entry.icon as IconName) : 'fileText';
+    if (title && text) adds.push({ icon, title, text });
+  }
+  return adds;
+}
+
+function normalizeBlocks(value: unknown): NativeBlockDocument | null {
+  if (!isRecord(value)) return null;
+  const title = textValue(value.title, 80);
+  const lede = textValue(value.lede, 240);
+  const rawSections = Array.isArray(value.sections) ? value.sections.slice(0, 6) : [];
+  const sections: NativeBlockSection[] = [];
+  for (const rawSection of rawSections) {
+    if (!isRecord(rawSection)) continue;
+    const heading = textValue(rawSection.heading, 60);
+    const rawRows = Array.isArray(rawSection.rows) ? rawSection.rows.slice(0, 12) : [];
+    const rows: NativeBlockRow[] = [];
+    for (const rawRow of rawRows) {
+      if (!isRecord(rawRow)) continue;
+      const rowTitle = textValue(rawRow.title, 120);
+      const text = textValue(rawRow.text, 360);
+      if (!rowTitle || !text) continue;
+      const row: NativeBlockRow = { title: rowTitle, text };
+      const ref = textValue(rawRow.ref, 60);
+      const status = textValue(rawRow.status, 24);
+      const file = textValue(rawRow.file, 200);
+      if (ref) row.ref = ref;
+      if (status) row.status = status;
+      if (file) row.file = file;
+      rows.push(row);
+    }
+    if (heading && rows.length) sections.push({ heading, rows });
+  }
+  if (!sections.length) return null;
+  return { title: title || 'Plugin surface', lede, sections };
+}
+
+/** Validate a local manifest object (already parsed JSON) into a PluginDefinition. */
+export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginDefinition; error?: string } {
+  if (!isRecord(raw)) return { error: 'plugin.json must contain a JSON object.' };
+  const id = textValue(raw.id, 48).toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(id)) {
+    return { error: 'The manifest needs an id of 2–48 lowercase letters, digits or hyphens (for example "course-notes").' };
+  }
+  if (isBuiltinId(id) || bundledById(id)) {
+    return { error: 'The id "' + id + '" is reserved by a built-in or bundled plugin. Choose another id.' };
+  }
+  const name = textValue(raw.name, 60);
+  if (!name) return { error: 'The manifest needs a name (1–60 characters).' };
+  const version = textValue(raw.version, 20) || '0.1.0';
+  if (!/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version)) return { error: 'The version must look like 0.1.0.' };
+  const author = textValue(raw.author, 60) || 'You';
+  const categoryRaw = textValue(raw.category, 20);
+  if (!(PLUGIN_CATEGORIES as readonly string[]).includes(categoryRaw)) {
+    return { error: 'The category must be one of: ' + PLUGIN_CATEGORIES.join(', ') + '.' };
+  }
+  const category = categoryRaw as PluginCategory;
+  const iconRaw = textValue(raw.icon, 20);
+  const icon = (PLUGIN_ICON_NAMES as string[]).includes(iconRaw) ? (iconRaw as IconName) : 'fileText';
+  const tagline = textValue(raw.tagline, 140);
+  if (!tagline) return { error: 'The manifest needs a tagline (1–140 characters).' };
+  const description = textValue(raw.description, 600) || tagline;
+  const blocks = normalizeBlocks(raw.blocks);
+  if (!blocks) return { error: 'The manifest needs blocks with at least one section and one row (title and text).' };
+  return {
+    plugin: {
+      id,
+      name,
+      author,
+      version,
+      category,
+      icon,
+      tagline,
+      description,
+      permissions: normalizePermissions(raw.permissions),
+      adds: normalizeAdds(raw.adds),
+      surface: blocks,
+      source: 'local',
+    },
+  };
+}
+
+/** Validate the raw text of a local plugin.json file. */
+export function parseLocalPluginManifest(text: string): { plugin?: PluginDefinition; error?: string } {
+  if (text.length > 64 * 1024) return { error: 'plugin.json is larger than 64 KB.' };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { error: 'plugin.json is not valid JSON.' };
+  }
+  return parseLocalPluginManifestObject(raw);
+}
+
+function normalizeLocalDefinition(raw: unknown): PluginDefinition | null {
+  if (!isRecord(raw)) return null;
+  const result = parseLocalPluginManifestObject(raw);
+  return result.plugin ?? null;
+}
+
+export function normalizePluginsState(value: unknown): PluginsState {
+  const raw = isRecord(value) ? value : {};
+  const rawBuiltins = isRecord(raw.builtins) ? raw.builtins : {};
+  const builtins = {} as Record<BuiltinPluginId, boolean>;
+  for (const id of BUILTIN_IDS) builtins[id] = rawBuiltins[id] !== false;
+  const installed: InstalledPlugin[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(raw.installed)) {
+    for (const entry of raw.installed) {
+      if (!isRecord(entry)) continue;
+      const id = textValue(entry.id, 48);
+      if (!id || seen.has(id) || isBuiltinId(id)) continue;
+      const source = entry.source === 'local' ? 'local' : entry.source === 'bundled' ? 'bundled' : null;
+      if (!source) continue;
+      const installedAt = typeof entry.installedAt === 'number' && Number.isFinite(entry.installedAt) ? entry.installedAt : Date.now();
+      if (source === 'bundled') {
+        const def = bundledById(id);
+        if (!def) continue;
+        const version = textValue(entry.version, 20) || def.version;
+        installed.push({ id, version, enabled: entry.enabled !== false, source: 'bundled', installedAt });
+        seen.add(id);
+      } else {
+        const definition = normalizeLocalDefinition(entry.manifest);
+        if (!definition) continue;
+        const path = textValue(entry.path, 500);
+        installed.push({
+          id,
+          version: definition.version,
+          enabled: entry.enabled !== false,
+          source: 'local',
+          installedAt,
+          ...(path ? { path } : {}),
+          manifest: definition,
+        });
+        seen.add(id);
+      }
+    }
+  }
+  return { builtins, installed };
+}
+
+/** Effective definition for an installed record, or null when a bundled plugin disappeared from the catalog. */
+export function installedDefinition(record: InstalledPlugin): PluginDefinition | null {
+  if (record.source === 'local') return record.manifest ?? null;
+  return bundledById(record.id);
+}
+
+export function installedRecord(state: PluginsState, id: string): InstalledPlugin | null {
+  return state.installed.find((record) => record.id === id) ?? null;
+}
+
+export function pluginStatus(state: PluginsState, id: string): PluginStatus {
+  if (isBuiltinId(id)) return state.builtins[id] !== false ? 'installed-enabled' : 'installed-disabled';
+  const record = installedRecord(state, id);
+  if (!record) return 'not-installed';
+  return record.enabled ? 'installed-enabled' : 'installed-disabled';
+}
+
+export function enabledBuiltinIds(state: PluginsState): BuiltinPluginId[] {
+  return BUILTIN_IDS.filter((id) => state.builtins[id] !== false);
+}
+
+/** Third-party plugins that are installed and enabled, in install order. */
+export function enabledInstalledPlugins(state: PluginsState): Array<{ record: InstalledPlugin; definition: PluginDefinition }> {
+  const result: Array<{ record: InstalledPlugin; definition: PluginDefinition }> = [];
+  for (const record of state.installed) {
+    if (!record.enabled) continue;
+    const definition = installedDefinition(record);
+    if (definition) result.push({ record, definition });
+  }
+  return result;
+}
+
+export function installBundledPlugin(state: PluginsState, definition: PluginDefinition, now: number): PluginsState {
+  if (installedRecord(state, definition.id)) return state;
+  return {
+    ...state,
+    installed: [
+      ...state.installed,
+      { id: definition.id, version: definition.version, enabled: true, source: 'bundled', installedAt: now },
+    ],
+  };
+}
+
+export function installLocalPlugin(state: PluginsState, definition: PluginDefinition, path: string, now: number): PluginsState {
+  if (definition.source !== 'local') return state;
+  const existing = installedRecord(state, definition.id);
+  if (existing) {
+    return {
+      ...state,
+      installed: state.installed.map((record) =>
+        record.id === definition.id
+          ? { ...record, version: definition.version, enabled: true, source: 'local', path, manifest: definition }
+          : record,
+      ),
+    };
+  }
+  return {
+    ...state,
+    installed: [
+      ...state.installed,
+      { id: definition.id, version: definition.version, enabled: true, source: 'local', installedAt: now, path, manifest: definition },
+    ],
+  };
+}
+
+export function setPluginEnabled(state: PluginsState, id: string, enabled: boolean): PluginsState {
+  if (isBuiltinId(id)) {
+    if (state.builtins[id] === enabled) return state;
+    return { ...state, builtins: { ...state.builtins, [id]: enabled } };
+  }
+  const record = installedRecord(state, id);
+  if (!record || record.enabled === enabled) return state;
+  return {
+    ...state,
+    installed: state.installed.map((entry) => (entry.id === id ? { ...entry, enabled } : entry)),
+  };
+}
+
+export function togglePluginEnabled(state: PluginsState, id: string): PluginsState {
+  return setPluginEnabled(state, id, pluginStatus(state, id) !== 'installed-enabled');
+}
+
+/** Uninstall is only for third-party plugins; built-ins are never removed. */
+export function uninstallPlugin(state: PluginsState, id: string): PluginsState {
+  if (isBuiltinId(id)) return state;
+  const next = state.installed.filter((record) => record.id !== id);
+  return next.length === state.installed.length ? state : { ...state, installed: next };
+}
+
+export function updateAvailableFor(state: PluginsState, definition: PluginDefinition): boolean {
+  if (definition.source !== 'bundled') return false;
+  const record = installedRecord(state, definition.id);
+  return Boolean(record && record.source === 'bundled' && record.version !== definition.version);
+}
+
+export function updateInstalledPlugin(state: PluginsState, definition: PluginDefinition): PluginsState {
+  const record = installedRecord(state, definition.id);
+  if (!record || record.version === definition.version) return state;
+  return {
+    ...state,
+    installed: state.installed.map((entry) => (entry.id === definition.id ? { ...entry, version: definition.version } : entry)),
+  };
+}
+
+export function reloadLocalPlugin(state: PluginsState, id: string, definition: PluginDefinition, path: string): PluginsState {
+  const record = installedRecord(state, id);
+  if (!record || record.source !== 'local' || definition.source !== 'local') return state;
+  return {
+    ...state,
+    installed: state.installed.map((entry) =>
+      entry.id === id ? { ...entry, version: definition.version, path, manifest: definition } : entry,
+    ),
+  };
+}
+
+/** Short permission line for cards and rows. */
+export function permissionSummary(definition: PluginDefinition): string {
+  const parts: string[] = [];
+  if (definition.permissions.repository) parts.push('Reads repo');
+  if (definition.permissions.storage) parts.push('Local data');
+  if (definition.permissions.network.length) parts.push('Network (' + definition.permissions.network.join(', ') + ')');
+  return parts.length ? parts.join(' · ') : 'No permissions requested';
+}
+
+export function statusLabel(status: PluginStatus): string {
+  if (status === 'installed-enabled') return 'Enabled';
+  if (status === 'installed-disabled') return 'Disabled';
+  return 'Not installed';
+}
+
+export function isPluginSurfaceAvailable(state: PluginsState, id: string): boolean {
+  return pluginStatus(state, id) === 'installed-enabled';
+}

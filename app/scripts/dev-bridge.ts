@@ -257,6 +257,19 @@ async function readRepoFileDev(repoPath: string, relPath: string) {
   return { path: rel, text, lineCount: lines, bytes: stat.size, language: languageForPath(rel) };
 }
 
+async function readLocalPluginManifestDev(folderPath: string): Promise<string> {
+  const raw = String(folderPath ?? '').trim();
+  if (!raw) throw new Error('A plugin folder path is required.');
+  const root = await fs.realpath(path.resolve(expandHome(raw)));
+  const stat = await fs.stat(root);
+  if (!stat.isDirectory()) throw new Error('Not a folder: ' + raw);
+  const manifest = path.join(root, 'plugin.json');
+  const meta = await fs.stat(manifest).catch(() => null);
+  if (!meta || !meta.isFile()) throw new Error('No plugin.json found in that folder.');
+  if (meta.size > 64 * 1024) throw new Error('plugin.json is larger than 64 KB.');
+  return fs.readFile(manifest, 'utf8');
+}
+
 const STATE_FILE = '.lantern-dev-state.json';
 
 async function getStateDev(): Promise<unknown | null> {
@@ -2668,6 +2681,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return refreshCodeMapDev(String(body.path ?? ''));
         case 'read_repo_file':
           return readRepoFileDev(String(body.repoPath ?? ''), String(body.relPath ?? ''));
+        case 'read_local_plugin_manifest':
+          return readLocalPluginManifestDev(String(body.folderPath ?? ''));
         case 'get_app_state':
           return (await getStateDev()) ?? null;
         case 'set_app_state':

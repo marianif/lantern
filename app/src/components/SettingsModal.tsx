@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { AgentProviderInfo, AppState, ReadingDigest, ReadingRecord, RepoSnapshot, ThemePreference } from '../types';
 import { codeMapDotClass, codeMapStatusLabel, formatNumber } from '../model/format';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
+import { BUILTIN_PLUGINS, type BuiltinPluginId } from '../model/plugins';
 import { ReadingManifest, readingModelLabel, readingTimeAgo, type ReadingPhase } from './ReadingControl';
 
 interface SettingsModalProps {
@@ -22,6 +23,18 @@ interface SettingsModalProps {
   readingError: string | null;
   readingDigest: ReadingDigest | null;
   onGenerateReading: () => void;
+  pluginRows: Array<{
+    id: string;
+    name: string;
+    icon: IconName;
+    sub: string;
+    updateLabel: string | null;
+    enabled: boolean;
+  }>;
+  builtinsEnabled: Record<BuiltinPluginId, boolean>;
+  onTogglePlugin: (id: string) => void;
+  onAddLocalPlugin: () => void;
+  onOpenPlugins: () => void;
   onClose: () => void;
 }
 
@@ -72,6 +85,11 @@ export function SettingsModal({
   readingError,
   readingDigest,
   onGenerateReading,
+  pluginRows,
+  builtinsEnabled,
+  onTogglePlugin,
+  onAddLocalPlugin,
+  onOpenPlugins,
   onClose,
 }: SettingsModalProps) {
   const [detecting, setDetecting] = useState(false);
@@ -289,6 +307,49 @@ export function SettingsModal({
           </div>
 
           <div>
+            <section className="st-group st-plugin-group">
+              <div className="st-label">Plugins</div>
+              {pluginRows.length > 0 ? (
+                pluginRows.map((row) => (
+                  <div className="st-row st-plugin-row" key={row.id}>
+                    <span className="pg-icon sm"><Icon name={row.icon} size={15} /></span>
+                    <div className="st-row-main">
+                      <b>
+                        {row.name}
+                        {row.updateLabel && <span className="st-update-chip">{row.updateLabel}</span>}
+                      </b>
+                      <small>{row.sub}</small>
+                    </div>
+                    <Switch checked={row.enabled} label={row.name} onChange={() => onTogglePlugin(row.id)} />
+                  </div>
+                ))
+              ) : (
+                <p className="st-plugins-empty">No third-party plugins yet. Add a local plugin or open the page for the marketplace.</p>
+              )}
+              <div className="st-sublabel">Built-in · can be disabled, not uninstalled</div>
+              <div className="st-builtin-list">
+                {BUILTIN_PLUGINS.map((builtin) => (
+                  <div className="st-row st-builtin-row" key={builtin.id}>
+                    <span className="st-builtin-ic"><Icon name={builtin.icon} size={14} /></span>
+                    <div className="st-row-main"><b>{builtin.name}</b></div>
+                    <Switch
+                      checked={builtinsEnabled[builtin.id] !== false}
+                      label={builtin.name}
+                      onChange={() => onTogglePlugin(builtin.id)}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="st-plugins-actions">
+                <button type="button" className="btn secondary small" onClick={onAddLocalPlugin}>
+                  <Icon name="folderPlus" size={13} /> Add local plugin…
+                </button>
+                <button type="button" className="btn secondary small" onClick={onOpenPlugins}>
+                  <Icon name="puzzle" size={13} /> Open Plugins &amp; Marketplace <Icon name="arrowRight" size={12} />
+                </button>
+              </div>
+            </section>
+
             <section className="st-group">
               <div className="st-label">Code map</div>
               <div className="st-row">

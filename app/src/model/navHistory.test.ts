@@ -22,6 +22,9 @@ function make(partial: Partial<NavLocation> = {}): NavLocation {
     selectedCommitFilePath: null,
     blastAnchorId: null,
     activeScenarioId: 'return_shape',
+    pluginTab: 'discover',
+    pluginDetail: null,
+    activePluginId: null,
     label: 'Overview',
     ...partial,
   };
@@ -40,6 +43,9 @@ describe('navigation history', () => {
     expect(navKey(make({ view: 'blast-scenario', blastAnchorId: 'node:1', activeScenarioId: 'remove' }))).toBe('blast-scenario|node:1|remove');
     expect(navKey(make({ view: 'overview', selectedAreaId: 'api' }))).toBe('overview');
     expect(navKey(make({ view: 'coverage', selectedAreaId: 'api' }))).toBe('coverage');
+    expect(navKey(make({ view: 'plugins', pluginTab: 'installed', pluginDetail: null }))).toBe('plugins|installed|');
+    expect(navKey(make({ view: 'plugins', pluginTab: 'installed', pluginDetail: 'spec-visualizer' }))).toBe('plugins|installed|spec-visualizer');
+    expect(navKey(make({ view: 'plugin', activePluginId: 'spec-visualizer' }))).toBe('plugin|spec-visualizer');
   });
 
   it('pushes the previous location only when the key actually changes', () => {

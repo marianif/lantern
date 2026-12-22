@@ -22,6 +22,7 @@ One fact, one file:
 | editor tab layout and UI copy | `docs/03-editor.md` |
 | Trail/OpenCode adapters, context, prompts, validation pipeline | `docs/04-agent.md` |
 | stack, repo layout, manifest, milestones, acceptance | `docs/05-build.md` |
+| plugins: lifecycle, registry, local manifest, page & surface rules | `docs/06-plugins.md` |
 | specs: workflow, index, coverage, active slice | `specs/README.md` |
 
 If a fact changes, update its owning document; the others link to it, never copy it.

@@ -55,6 +55,16 @@ export async function pickFolder(): Promise<string | null> {
   return typeof selected === 'string' ? selected : null;
 }
 
+export async function readLocalPluginManifest(folderPath: string): Promise<string> {
+  return call<string>('read_local_plugin_manifest', { folderPath });
+}
+
+export async function pickPluginFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await openDialog({ directory: true, multiple: false, title: 'Choose a plugin folder' });
+  return typeof selected === 'string' ? selected : null;
+}
+
 export async function loadAppState(): Promise<AppState | null> {
   try {
     const state = await call<AppState>('get_app_state');

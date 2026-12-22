@@ -41,6 +41,8 @@ interface TopBarProps {
   commitLabel?: string | null;
   scenarioLabel?: string | null;
   blastAnchorName?: string | null;
+  pluginTitle?: string | null;
+  onOpenPlugins?: () => void;
 }
 
 export function TopBar({
@@ -77,6 +79,8 @@ export function TopBar({
   scenarioLabel = null,
   blastAnchorName = null,
   areaLabel = null,
+  pluginTitle = null,
+  onOpenPlugins,
 }: TopBarProps) {
   const status = snapshot.codeMap.status;
   const statusText = codeMapStatusLabel(status, refreshing);
@@ -368,6 +372,30 @@ export function TopBar({
                 </button>
                 <span className="crumb-sep">›</span>
                 <span className="crumb current">{scenarioLabel ?? 'Scenario'}</span>
+              </>
+            )}
+
+            {view === 'plugins' && (
+              <>
+                <span className="crumb-sep">›</span>
+                {pluginTitle ? (
+                  <>
+                    <button type="button" className="crumb link" onClick={onOpenPlugins}>Plugins</button>
+                    <span className="crumb-sep">›</span>
+                    <span className="crumb current" title={pluginTitle}>{pluginTitle}</span>
+                  </>
+                ) : (
+                  <span className="crumb current">Plugins &amp; Marketplace</span>
+                )}
+              </>
+            )}
+
+            {view === 'plugin' && (
+              <>
+                <span className="crumb-sep">›</span>
+                <button type="button" className="crumb link" onClick={onOpenPlugins}>Plugins</button>
+                <span className="crumb-sep">›</span>
+                <span className="crumb current" title={pluginTitle ?? undefined}>{pluginTitle ?? 'Plugin'}</span>
               </>
             )}
           </>

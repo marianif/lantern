@@ -1,4 +1,5 @@
 import type { WorkbenchView } from '../types';
+import type { PluginTab } from './plugins';
 import type { BlastScenario } from './blast';
 import type { FlowLens } from './flow';
 import type { TourLens } from './syllabus';
@@ -26,6 +27,9 @@ export interface NavLocation {
   selectedCommitFilePath: string | null;
   blastAnchorId: string | null;
   activeScenarioId: BlastScenario['id'];
+  pluginTab: PluginTab;
+  pluginDetail: string | null;
+  activePluginId: string | null;
   label: string;
 }
 
@@ -58,6 +62,10 @@ export function navKey(location: NavLocationFields | NavLocation): string {
       return ['blast-radius', location.blastAnchorId ?? ''].join('|');
     case 'blast-scenario':
       return ['blast-scenario', location.blastAnchorId ?? '', location.activeScenarioId].join('|');
+    case 'plugins':
+      return ['plugins', location.pluginTab, location.pluginDetail ?? ''].join('|');
+    case 'plugin':
+      return ['plugin', location.activePluginId ?? ''].join('|');
     default:
       return location.view;
   }

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft5,
   ArrowRight5,
+  Ban,
   Book2,
   Book6,
   Check,
@@ -11,11 +12,15 @@ import {
   Code,
   Command3,
   DocumentText,
+  Download,
   Files,
   Folder4,
+  FolderPlus,
   Hierarchy2,
   InfoCircle,
   Magnifier,
+  Play,
+  PuzzlePiece,
   Map,
   Moon3,
   Refresh2,
@@ -25,6 +30,7 @@ import {
   SidebarLeft,
   SidebarRight,
   Sun2,
+  Trash2,
   Xmark,
 } from 'reicon-react';
 import type { IconComponent } from 'reicon-react';
@@ -55,7 +61,13 @@ export type IconName =
   | 'check'
   | 'panelLeft'
   | 'panelRight'
-  | 'flow';
+  | 'flow'
+  | 'puzzle'
+  | 'download'
+  | 'trash'
+  | 'play'
+  | 'folderPlus'
+  | 'ban';
 
 // Reicon Outline icons are drawn at a 1.5 px stroke on a 24x24 grid and in
 // currentColor; 1.5 maps to exactly 1 css px at 16 px, keeping the flat line look.
@@ -88,6 +100,12 @@ const ICONS: Record<IconName, IconComponent> = {
   panelLeft: SidebarLeft,
   panelRight: SidebarRight,
   flow: Route,
+  puzzle: PuzzlePiece,
+  download: Download,
+  trash: Trash2,
+  play: Play,
+  folderPlus: FolderPlus,
+  ban: Ban,
 };
 
 export function Icon({ name, size = 16, className, style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {

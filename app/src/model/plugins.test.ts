@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BUNDLED_CATALOG,
+  DEFAULT_PLUGINS_STATE,
+  builtinById,
+  bundledById,
+  enabledBuiltinIds,
+  enabledInstalledPlugins,
+  installBundledPlugin,
+  installLocalPlugin,
+  installedDefinition,
+  installedRecord,
+  isBuiltinId,
+  normalizePluginsState,
+  parseLocalPluginManifest,
+  permissionSummary,
+  pluginStatus,
+  reloadLocalPlugin,
+  setPluginEnabled,
+  togglePluginEnabled,
+  uninstallPlugin,
+  updateAvailableFor,
+  updateInstalledPlugin,
+  type PluginDefinition,
+} from './plugins';
+
+const spec = bundledById('spec-visualizer') as PluginDefinition;
+
+function localManifest(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'course-notes',
+    name: 'Course notes',
+    version: '0.1.0',
+    author: 'You',
+    category: 'Study',
+    icon: 'book',
+    tagline: 'Private notes pinned to chapters.',
+    description: 'A local plugin with static native blocks.',
+    permissions: { repository: true, storage: true, network: [] },
+    blocks: {
+      title: 'Course notes',
+      lede: 'Your notes, pinned to the pages where you wrote them.',
+      sections: [{ heading: 'Recent notes', rows: [{ ref: 'Chapter 03', title: 'Ready check', text: 'A match waits for every invited player.' }] }],
+    },
+    ...overrides,
+  };
+}
+
+describe('plugin lifecycle', () => {
+  it('keeps installation and enabling as separate states', () => {
+    let state = DEFAULT_PLUGINS_STATE;
+    expect(pluginStatus(state, 'spec-visualizer')).toBe('not-installed');
+    state = installBundledPlugin(state, spec, 1000);
+    expect(pluginStatus(state, 'spec-visualizer')).toBe('installed-enabled');
+    expect(installedRecord(state, 'spec-visualizer')).toMatchObject({ version: '1.0.0', enabled: true, source: 'bundled', installedAt: 1000 });
+    expect(enabledInstalledPlugins(state).map((entry) => entry.definition.id)).toEqual(['spec-visualizer']);
+
+    // Installing again is a no-op.
+    expect(installBundledPlugin(state, spec, 2000)).toBe(state);
+
+    state = togglePluginEnabled(state, 'spec-visualizer');
+    expect(pluginStatus(state, 'spec-visualizer')).toBe('installed-disabled');
+    expect(installedRecord(state, 'spec-visualizer')).not.toBeNull();
+    expect(enabledInstalledPlugins(state)).toEqual([]);
+
+    state = togglePluginEnabled(state, 'spec-visualizer');
+    expect(pluginStatus(state, 'spec-visualizer')).toBe('installed-enabled');
+
+    state = uninstallPlugin(state, 'spec-visualizer');
+    expect(pluginStatus(state, 'spec-visualizer')).toBe('not-installed');
+    expect(state.installed).toEqual([]);
+  });
+
+  it('built-in plugins can be disabled but never uninstalled', () => {
+    let state = DEFAULT_PLUGINS_STATE;
+    expect(enabledBuiltinIds(state)).toEqual(['system', 'files', 'git', 'coverage']);
+    expect(isBuiltinId('git')).toBe(true);
+    expect(builtinById('git')?.name).toBe('Git');
+    state = togglePluginEnabled(state, 'git');
+    expect(pluginStatus(state, 'git')).toBe('installed-disabled');
+    expect(enabledBuiltinIds(state)).toEqual(['system', 'files', 'coverage']);
+    expect(uninstallPlugin(state, 'git')).toBe(state);
+    state = setPluginEnabled(state, 'git', true);
+    expect(enabledBuiltinIds(state)).toEqual(['system', 'files', 'git', 'coverage']);
+    expect(setPluginEnabled(state, 'git', true)).toBe(state);
+  });
+
+  it('handles bundled updates only when the installed version is older', () => {
+    let state = installBundledPlugin(DEFAULT_PLUGINS_STATE, spec, 1000);
+    expect(updateAvailableFor(state, spec)).toBe(false);
+    const newer: PluginDefinition = { ...spec, version: '1.1.0' };
+    expect(updateAvailableFor(state, newer)).toBe(true);
+    state = updateInstalledPlugin(state, newer);
+    expect(installedRecord(state, 'spec-visualizer')?.version).toBe('1.1.0');
+    expect(updateAvailableFor(state, newer)).toBe(false);
+  });
+
+  it('installs, reloads and uninstalls local plugins', () => {
+    const parsed = parseLocalPluginManifest(JSON.stringify(localManifest()));
+    expect(parsed.error).toBeUndefined();
+    const local = parsed.plugin as PluginDefinition;
+    expect(local.source).toBe('local');
+    expect(local.surface?.sections[0].heading).toBe('Recent notes');
+
+    let state = installLocalPlugin(DEFAULT_PLUGINS_STATE, local, '~/Developer/course-notes', 5000);
+    expect(installedRecord(state, 'course-notes')).toMatchObject({ source: 'local', path: '~/Developer/course-notes', enabled: true });
+    expect(installedDefinition(installedRecord(state, 'course-notes')!)).toBe(local);
+    expect(permissionSummary(local)).toBe('Reads repo · Local data');
+
+    const updated = parseLocalPluginManifest(JSON.stringify(localManifest({ version: '0.2.0', name: 'Course notes v2' }))).plugin as PluginDefinition;
+    state = reloadLocalPlugin(state, 'course-notes', updated, '~/Developer/course-notes');
+    expect(installedRecord(state, 'course-notes')?.version).toBe('0.2.0');
+    expect(installedRecord(state, 'course-notes')?.enabled).toBe(true);
+
+    state = uninstallPlugin(state, 'course-notes');
+    expect(installedRecord(state, 'course-notes')).toBeNull();
+  });
+});
+
+describe('local plugin manifest validation', () => {
+  it('rejects invalid JSON and missing core fields with plain messages', () => {
+    expect(parseLocalPluginManifest('{ not json').error).toContain('not valid JSON');
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ name: '' }))).error).toContain('name');
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ category: 'Other' }))).error).toContain('category');
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ tagline: '' }))).error).toContain('tagline');
+  });
+
+  it('protects reserved ids and validates the id format', () => {
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ id: 'spec-visualizer' }))).error).toContain('reserved');
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ id: 'files' }))).error).toContain('reserved');
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ id: 'Bad Id' }))).error).toContain('id');
+  });
+
+  it('normalizes permissions and block rows', () => {
+    const parsed = parseLocalPluginManifest(
+      JSON.stringify(localManifest({ permissions: { repository: true, storage: false, network: ['Example.COM', 'bad host', 'example.com'] } })),
+    );
+    const plugin = parsed.plugin as PluginDefinition;
+    expect(plugin.permissions.network).toEqual(['example.com']);
+    expect(permissionSummary(plugin)).toBe('Reads repo · Network (example.com)');
+    expect(parseLocalPluginManifest(JSON.stringify(localManifest({ blocks: { title: 'x', sections: [] } }))).error).toContain('blocks');
+    const rowsDropped = parseLocalPluginManifest(
+      JSON.stringify(localManifest({ blocks: { title: 'x', sections: [{ heading: 'Notes', rows: [{ title: 'Only title' }] }] } })),
+    );
+    expect(rowsDropped.error).toContain('blocks');
+  });
+});
+
+describe('plugins state normalization', () => {
+  it('fills defaults and survives malformed persisted data', () => {
+    const state = normalizePluginsState(undefined);
+    expect(state.builtins).toEqual({ system: true, files: true, git: true, coverage: true });
+    expect(state.installed).toEqual([]);
+    const raw = {
+      builtins: { files: false, unknown: false },
+      installed: [
+        { id: 'spec-visualizer', version: '1.0.0', enabled: false, source: 'bundled', installedAt: 123 },
+        { id: 'spec-visualizer', version: '9.9.9', enabled: true, source: 'bundled', installedAt: 456 },
+        { id: 'missing-bundled', source: 'bundled' },
+        { id: 'files', source: 'bundled' },
+        { id: 'course-notes', source: 'local', enabled: true, path: '~/notes', installedAt: 789, manifest: localManifest() },
+        { id: 'broken-local', source: 'local', manifest: { id: 'broken-local' } },
+      ],
+    };
+    const normalized = normalizePluginsState(raw);
+    expect(normalized.builtins).toEqual({ system: true, files: false, git: true, coverage: true });
+    expect(normalized.installed.map((record) => record.id)).toEqual(['spec-visualizer', 'course-notes']);
+    expect(normalized.installed[0]).toMatchObject({ enabled: false, version: '1.0.0' });
+    expect(normalized.installed[1]).toMatchObject({ source: 'local', path: '~/notes' });
+    expect(normalized.installed[1].manifest?.surface?.sections).toHaveLength(1);
+  });
+
+  it('only installs known bundled catalog ids', () => {
+    expect(BUNDLED_CATALOG.map((def) => def.id)).toContain('spec-visualizer');
+    expect(bundledById('missing')).toBeNull();
+  });
+});

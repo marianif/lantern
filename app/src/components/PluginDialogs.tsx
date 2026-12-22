@@ -1,0 +1,183 @@
+import { useState } from 'react';
+import { isTauriRuntime, pickPluginFolder, readLocalPluginManifest } from '../api/bridge';
+import { errorMessage } from '../model/state';
+import { parseLocalPluginManifest, type PluginDefinition } from '../model/plugins';
+import { Icon } from './Icon';
+
+export function PluginInstallModal({ definition, onCancel, onConfirm }: { definition: PluginDefinition; onCancel: () => void; onConfirm: () => void }) {
+  const hasNetwork = definition.permissions.network.length > 0;
+  return (
+    <div className="scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+      <div className="pg-modal" role="dialog" aria-modal="true" aria-labelledby="pg-install-title">
+        <div className="pg-modal-head">
+          <h2 id="pg-install-title">Install {definition.name}?</h2>
+          <button type="button" className="pg-ibtn" aria-label="Close" onClick={onCancel}><Icon name="x" size={15} /></button>
+        </div>
+        <div className="pg-modal-body">
+          <div className="pg-modal-id">
+            <span className="pg-icon lg"><Icon name={definition.icon} size={22} /></span>
+            <div>
+              <div className="pg-name">{definition.name}</div>
+              <div className="pg-sub">{definition.category} · by {definition.author} · v{definition.version}</div>
+            </div>
+          </div>
+          <p className="pg-text">{definition.tagline}</p>
+          <div className="pg-modal-label">It will be able to</div>
+          <div className="pg-perm-list">
+            {definition.permissions.repository && (
+              <div className="pg-perm">
+                <span className="pg-perm-ic"><Icon name="files" size={15} /></span>
+                <div><b>Reads repository data</b><span>The snapshot, code map, reading and syllabus Lantern already holds. Read-only.</span></div>
+              </div>
+            )}
+            {definition.permissions.storage && (
+              <div className="pg-perm">
+                <span className="pg-perm-ic"><Icon name="folder" size={15} /></span>
+                <div><b>Keeps local plugin data</b><span>Declared by the manifest. Local plugin data lives on this Mac and is removed with the plugin.</span></div>
+              </div>
+            )}
+            {hasNetwork ? (
+              <div className="pg-perm">
+                <span className="pg-perm-ic"><Icon name="download" size={15} /></span>
+                <div><b>Uses the network</b><span>Only to {definition.permissions.network.join(', ')}, as declared in the manifest.</span></div>
+              </div>
+            ) : (
+              <div className="pg-perm">
+                <span className="pg-perm-ic"><Icon name="ban" size={15} /></span>
+                <div><b>No network access</b><span>It runs entirely on this Mac.</span></div>
+              </div>
+            )}
+          </div>
+          <p className="pg-fine">
+            Installing adds it to your library — you can disable or uninstall it at any time. It cannot edit repository files or run commands.
+          </p>
+        </div>
+        <div className="pg-modal-foot">
+          <button type="button" className="btn secondary small" onClick={onCancel}>Cancel</button>
+          <button type="button" className="btn primary small" onClick={onConfirm}><Icon name="download" size={14} /> Install plugin</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PluginUninstallModal({ definition, version, onCancel, onConfirm }: { definition: PluginDefinition; version: string; onCancel: () => void; onConfirm: () => void }) {
+  const local = definition.source === 'local';
+  return (
+    <div className="scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+      <div className="pg-modal" role="dialog" aria-modal="true" aria-labelledby="pg-uninstall-title">
+        <div className="pg-modal-head">
+          <h2 id="pg-uninstall-title">Uninstall {definition.name}?</h2>
+          <button type="button" className="pg-ibtn" aria-label="Close" onClick={onCancel}><Icon name="x" size={15} /></button>
+        </div>
+        <div className="pg-modal-body">
+          <div className="pg-modal-id">
+            <span className="pg-icon lg"><Icon name={definition.icon} size={22} /></span>
+            <div>
+              <div className="pg-name">{definition.name}</div>
+              <div className="pg-sub">{local ? 'Local folder' : 'Bundled with Lantern'} · v{version}</div>
+            </div>
+          </div>
+          <p className="pg-text">
+            Uninstalling removes it from your library and from the rail. {local ? 'The folder on disk is left where it is; you can add it again later.' : 'You can install it again from the marketplace.'} Repository files are never touched.
+          </p>
+          <p className="pg-fine">
+            If you only want to hide it for now, switch it off instead: a disabled plugin stays installed with its data.
+          </p>
+        </div>
+        <div className="pg-modal-foot">
+          <button type="button" className="btn secondary small" onClick={onCancel}>Cancel</button>
+          <button type="button" className="btn pg-danger small" onClick={onConfirm}><Icon name="trash" size={13} /> Uninstall plugin</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AddLocalPluginModal({ onCancel, onAdded }: { onCancel: () => void; onAdded: (definition: PluginDefinition, path: string) => void }) {
+  const [path, setPath] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const desktop = isTauriRuntime();
+
+  const choose = async () => {
+    try {
+      const chosen = await pickPluginFolder();
+      if (chosen) {
+        setPath(chosen);
+        setError(null);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const confirm = async () => {
+    const raw = path.trim();
+    if (!raw) {
+      setError('Enter a folder path or choose a folder.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const text = await readLocalPluginManifest(raw);
+      const parsed = parseLocalPluginManifest(text);
+      if (!parsed.plugin) {
+        setError(parsed.error ?? 'The manifest is not valid.');
+        return;
+      }
+      onAdded(parsed.plugin, raw.replace(/\/+$/, ''));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+      <div className="pg-modal" role="dialog" aria-modal="true" aria-labelledby="pg-addlocal-title">
+        <div className="pg-modal-head">
+          <h2 id="pg-addlocal-title">Add a local plugin</h2>
+          <button type="button" className="pg-ibtn" aria-label="Close" onClick={onCancel}><Icon name="x" size={15} /></button>
+        </div>
+        <div className="pg-modal-body">
+          <p className="pg-text">
+            Choose a folder with a <code>plugin.json</code> manifest. Lantern validates the manifest and adds the plugin to the rail; no files are copied and no plugin code is executed yet.
+          </p>
+          <div className="pg-modal-label">Folder</div>
+          <div className="pg-field-row">
+            <label className="pg-field">
+              <Icon name="folder" size={14} />
+              <input
+                id="plugin-folder-path"
+                type="text"
+                value={path}
+                onChange={(event) => { setPath(event.target.value); if (error) setError(null); }}
+                placeholder="~/Developer/my-plugin"
+                spellCheck={false}
+                aria-label="Plugin folder path"
+                disabled={busy}
+              />
+            </label>
+            {desktop && (
+              <button type="button" className="btn secondary small" onClick={() => void choose()} disabled={busy}>Choose folder…</button>
+            )}
+          </div>
+          {error && <div className="pg-modal-error" role="alert">{error}</div>}
+          <div className="pg-callout">
+            <Icon name="info" size={15} />
+            <div><b>Local plugins are not reviewed.</b> Their manifest is validated and its declared blocks are rendered natively. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
+          </div>
+        </div>
+        <div className="pg-modal-foot">
+          <button type="button" className="btn secondary small" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button type="button" className="btn primary small" onClick={() => void confirm()} disabled={busy}>
+            <Icon name="folderPlus" size={14} /> {busy ? 'Reading manifest…' : 'Add plugin'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,3 +1,5 @@
+import { DEFAULT_PLUGINS_STATE, normalizePluginsState, type PluginsState } from './model/plugins';
+
 export type CodeMapStatus = 'in_sync' | 'behind' | 'unavailable';
 
 export interface WiringNode {
@@ -80,7 +82,9 @@ export type WorkbenchView =
   | 'history-decision'
   | 'history-commit'
   | 'blast-radius'
-  | 'blast-scenario';
+  | 'blast-scenario'
+  | 'plugins'
+  | 'plugin';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
@@ -109,6 +113,7 @@ export interface AppState {
   refreshOnOpen: boolean;
   recentRepos: RecentRepo[];
   syllabusProgress: SyllabusProgressStore;
+  plugins: PluginsState;
 }
 
 export const DEFAULT_APP_STATE: AppState = {
@@ -119,6 +124,7 @@ export const DEFAULT_APP_STATE: AppState = {
   refreshOnOpen: false,
   recentRepos: [],
   syllabusProgress: {},
+  plugins: DEFAULT_PLUGINS_STATE,
 };
 
 export function normalizeAppState(value: unknown): AppState {
@@ -162,6 +168,7 @@ export function normalizeAppState(value: unknown): AppState {
     refreshOnOpen: raw.refreshOnOpen === true,
     recentRepos: recent,
     syllabusProgress: progress,
+    plugins: normalizePluginsState(raw.plugins),
   };
 }
 
