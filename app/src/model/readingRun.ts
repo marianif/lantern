@@ -139,7 +139,7 @@ export interface ReadingPhasesInput {
   validating: boolean;
   saving: boolean;
   digestFailed?: boolean;
-  failureKind?: 'validation' | 'runtime' | null;
+  failureKind?: 'validation' | 'runtime' | 'save' | null;
   failureMessage?: string | null;
   modelLabel?: string | null;
   record?: ReadingRecord | null;
@@ -226,7 +226,17 @@ export function buildReadingPhases(input: ReadingPhasesInput): ReadingPhase[] {
   }
 
   if (input.stage === 'failed') {
-    if (input.failureKind === 'validation') {
+    if (input.failureKind === 'save') {
+      digestPhase.status = 'done';
+      digestPhase.detail = digestLine ?? 'Digest ready';
+      sessionPhase.status = 'done';
+      agentPhase.status = 'done';
+      agentPhase.detail = 'Reading written';
+      validatePhase.status = 'done';
+      validatePhase.detail = 'All anchors and targets resolve';
+      savePhase.status = 'failed';
+      savePhase.detail = failureMessage || 'Could not store the reading locally';
+    } else if (input.failureKind === 'validation') {
       digestPhase.status = 'done';
       digestPhase.detail = digestLine ?? 'Digest ready';
       sessionPhase.status = 'done';

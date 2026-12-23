@@ -1363,6 +1363,8 @@ interface DevReadingRun {
   promptResolve: ((value: unknown) => void) | null;
   promptReject: ((error: Error) => void) | null;
   promptTimer: NodeJS.Timeout | null;
+  promptStartedAt: number;
+  lastActivityAt: number;
   cancelRequested: boolean;
   alive: boolean;
   stderrTail: string;
@@ -1371,9 +1373,22 @@ interface DevReadingRun {
 const devReadingRuns = new Map<string, DevReadingRun>();
 let devReadingCounter = 0;
 
-function devReadingTimeoutMs(): number {
-  const seconds = Math.min(600, Math.max(1, Number(process.env.LANTERN_AGENT_TIMEOUT_SECS ?? 120)));
+function devReadingInactivityMs(): number {
+  const raw = process.env.LANTERN_READING_TIMEOUT_SECS ?? process.env.LANTERN_AGENT_TIMEOUT_SECS;
+  const seconds = Math.min(600, Math.max(1, Number(raw ?? 120)));
   return seconds * 1000;
+}
+
+function devReadingMaxMs(): number {
+  const seconds = Math.min(3600, Math.max(1, Number(process.env.LANTERN_READING_MAX_SECS ?? 600)));
+  return seconds * 1000;
+}
+
+function devReadingStopWatchdog(run: DevReadingRun): void {
+  if (run.promptTimer) {
+    clearInterval(run.promptTimer);
+    run.promptTimer = null;
+  }
 }
 
 function readingEventFromUpdate(update: Record<string, unknown>): Record<string, unknown> | null {
@@ -1416,6 +1431,7 @@ function readingHandleRunMessage(run: DevReadingRun, raw: string): void {
   if (method) {
     const id = message.id;
     if (method === 'session/request_permission') {
+      run.lastActivityAt = Date.now();
       const decision = acpPermissionDecision(params);
       if (!decision.allowed) run.denied += 1;
       const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
@@ -1434,6 +1450,7 @@ function readingHandleRunMessage(run: DevReadingRun, raw: string): void {
     } else if (method === 'session/update') {
       const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
       if (!run.sessionId || run.sessionId !== sessionId || run.status !== 'running') return;
+      run.lastActivityAt = Date.now();
       const update = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
       const event = readingEventFromUpdate(update);
       if (!event) return;
@@ -1461,16 +1478,14 @@ function readingHandleRunMessage(run: DevReadingRun, raw: string): void {
     const resolve = run.promptResolve;
     run.promptResolve = null;
     run.promptReject = null;
-    if (run.promptTimer) {
-      clearTimeout(run.promptTimer);
-      run.promptTimer = null;
-    }
+    devReadingStopWatchdog(run);
     resolve(message);
   }
 }
 
 function readingFinishRun(run: DevReadingRun, outcome: { text?: string; model?: string | null; fail?: string }): void {
   if (run.status !== 'running') return;
+  devReadingStopWatchdog(run);
   run.durationMs = Date.now() - run.startedAt;
   if (outcome.fail !== undefined) {
     run.status = 'failed';
@@ -1620,6 +1635,8 @@ async function readingRunStartDev(rawRepo: string, rawPrompt: string, rawModel: 
     promptResolve: null,
     promptReject: null,
     promptTimer: null,
+    promptStartedAt: 0,
+    lastActivityAt: 0,
     cancelRequested: false,
     alive: true,
     stderrTail: '',
@@ -1660,10 +1677,7 @@ async function readingRunStartDev(rawRepo: string, rawPrompt: string, rawModel: 
       const reject = run.promptReject;
       run.promptReject = null;
       run.promptResolve = null;
-      if (run.promptTimer) {
-        clearTimeout(run.promptTimer);
-        run.promptTimer = null;
-      }
+      devReadingStopWatchdog(run);
       reject(new Error('OpenCode ACP closed the connection.' + tail));
     }
   });
@@ -1719,11 +1733,25 @@ async function readingRunStartDev(rawRepo: string, rawPrompt: string, rawModel: 
       const promptResponse = await new Promise<unknown>((resolve, reject) => {
         run.promptResolve = resolve;
         run.promptReject = reject;
-        run.promptTimer = setTimeout(() => {
-          run.promptResolve = null;
+        run.promptStartedAt = Date.now();
+        run.lastActivityAt = run.promptStartedAt;
+        run.promptTimer = setInterval(() => {
+          const now = Date.now();
+          const maxMs = devReadingMaxMs();
+          const idleMs = devReadingInactivityMs();
+          let message: string | null = null;
+          if (now - run.promptStartedAt >= maxMs) {
+            message = 'OpenCode ACP timed out after ' + Math.round(maxMs / 1000) + ' s.';
+          } else if (now - run.lastActivityAt >= idleMs) {
+            message = 'OpenCode ACP timed out after ' + Math.round(idleMs / 1000) + ' s with no activity.';
+          }
+          if (!message) return;
+          const rejectPrompt = run.promptReject;
           run.promptReject = null;
-          reject(new Error('OpenCode ACP timed out.'));
-        }, devReadingTimeoutMs());
+          run.promptResolve = null;
+          devReadingStopWatchdog(run);
+          if (rejectPrompt) rejectPrompt(new Error(message));
+        }, 100);
         acpWrite(child, { jsonrpc: '2.0', id: promptId, method: 'session/prompt', params: { sessionId, prompt: [{ type: 'text', text: prompt }] } });
       });
       if (run.cancelRequested) return;
@@ -1758,10 +1786,7 @@ function readingRunCancelDev(runId: string): null {
       const reject = run.promptReject;
       run.promptReject = null;
       run.promptResolve = null;
-      if (run.promptTimer) {
-        clearTimeout(run.promptTimer);
-        run.promptTimer = null;
-      }
+      devReadingStopWatchdog(run);
       reject(new Error('cancelled'));
     }
   }
@@ -2743,7 +2768,46 @@ async function readingStoreSetDev(rawRepo: string, record: unknown): Promise<nul
   const payload = JSON.stringify(record, null, 2) + '\n';
   if (payload.length > READING_MAX_BYTES) throw new Error('Reading record is too large to store locally.');
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, payload, 'utf8');
+  const tmp = file + '.tmp';
+  await fs.writeFile(tmp, payload, 'utf8');
+  await fs.rename(tmp, file);
+  return null;
+}
+
+function readingCheckpointFile(repoPath: string): string {
+  return path.join(process.cwd(), '.lantern-dev-reading', 'checkpoint-' + readingStoreKey(repoPath) + '.json');
+}
+
+async function readingCheckpointGetDev(rawRepo: string): Promise<unknown | null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  try {
+    const text = await fs.readFile(readingCheckpointFile(root), 'utf8');
+    if (text.length > READING_MAX_BYTES) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function readingCheckpointSetDev(rawRepo: string, record: unknown): Promise<null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const file = readingCheckpointFile(root);
+  const payload = JSON.stringify(record);
+  if (payload.length > READING_MAX_BYTES) throw new Error('Reading checkpoint is too large to store locally.');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  await fs.writeFile(tmp, payload, 'utf8');
+  await fs.rename(tmp, file);
+  return null;
+}
+
+async function readingCheckpointClearDev(rawRepo: string): Promise<null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  try {
+    await fs.unlink(readingCheckpointFile(root));
+  } catch {
+    // Already absent.
+  }
   return null;
 }
 
@@ -2824,6 +2888,12 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return readingStoreGetDev(String(body.repoPath ?? ''));
         case 'reading_store_set':
           return readingStoreSetDev(String(body.repoPath ?? ''), body.record ?? null);
+        case 'reading_checkpoint_get':
+          return readingCheckpointGetDev(String(body.repoPath ?? ''));
+        case 'reading_checkpoint_set':
+          return readingCheckpointSetDev(String(body.repoPath ?? ''), body.record ?? null);
+        case 'reading_checkpoint_clear':
+          return readingCheckpointClearDev(String(body.repoPath ?? ''));
         case 'read_change_set':
           return readChangeSetDev(String(body.repoPath ?? body.path ?? ''));
         case 'read_history':

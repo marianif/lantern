@@ -814,13 +814,33 @@ fn store_key(repo_path: &str) -> String {
     digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn store_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf, String> {
-    let dir = app
+fn store_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
         .path()
         .app_data_dir()
         .map_err(|error| format!("No app data directory: {error}"))?
-        .join("readings");
-    Ok(dir.join(format!("{}.json", store_key(repo_path))))
+        .join("readings"))
+}
+
+fn store_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf, String> {
+    Ok(store_dir(app)?.join(format!("{}.json", store_key(repo_path))))
+}
+
+fn checkpoint_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf, String> {
+    Ok(store_dir(app)?.join(format!("checkpoint-{}.json", store_key(repo_path))))
+}
+
+/// Write through a sibling temp file and rename so a crash never leaves half a JSON file.
+fn write_atomic(path: &Path, payload: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("Could not create reading store: {error}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, payload).map_err(|error| format!("Could not write reading: {error}"))?;
+    fs::rename(&tmp, path).map_err(|error| {
+        let _ = fs::remove_file(&tmp);
+        format!("Could not move reading into place: {error}")
+    })
 }
 
 #[tauri::command]
@@ -840,14 +860,46 @@ pub fn reading_store_get(app: AppHandle, repo_path: String) -> Result<Option<Val
 pub fn reading_store_set(app: AppHandle, repo_path: String, record: Value) -> Result<(), String> {
     let root = crate::expand_repo_path(&repo_path)?;
     let path = store_path(&app, &root.to_string_lossy())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("Could not create reading store: {error}"))?;
-    }
     let payload = serde_json::to_string_pretty(&record).map_err(|error| format!("Could not encode reading: {error}"))?;
     if payload.len() > MAX_READING_BYTES {
         return Err("Reading record is too large to store locally.".into());
     }
-    fs::write(&path, payload + "\n").map_err(|error| format!("Could not write reading: {error}"))
+    write_atomic(&path, &(payload + "\n"))
+}
+
+#[tauri::command]
+pub fn reading_checkpoint_get(app: AppHandle, repo_path: String) -> Result<Option<Value>, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let path = checkpoint_path(&app, &root.to_string_lossy())?;
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    if text.len() > MAX_READING_BYTES {
+        return Ok(None);
+    }
+    Ok(serde_json::from_str::<Value>(&text).ok())
+}
+
+#[tauri::command]
+pub fn reading_checkpoint_set(app: AppHandle, repo_path: String, record: Value) -> Result<(), String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let path = checkpoint_path(&app, &root.to_string_lossy())?;
+    let payload = serde_json::to_string(&record).map_err(|error| format!("Could not encode checkpoint: {error}"))?;
+    if payload.len() > MAX_READING_BYTES {
+        return Err("Reading checkpoint is too large to store locally.".into());
+    }
+    write_atomic(&path, &payload)
+}
+
+#[tauri::command]
+pub fn reading_checkpoint_clear(app: AppHandle, repo_path: String) -> Result<(), String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let path = checkpoint_path(&app, &root.to_string_lossy())?;
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not clear reading checkpoint: {error}")),
+    }
 }
 
 #[cfg(test)]
@@ -905,5 +957,16 @@ mod tests {
         assert!(digest.text.contains("apps/api/storyroom_api/journey/routes.py"));
         let parts = digest.parts.as_array().expect("parts array");
         assert!(parts.iter().any(|part| part.get("id").and_then(Value::as_str) == Some("apps/api")));
+    }
+
+    #[test]
+    fn write_atomic_replaces_existing_file_without_leftover_tmp() {
+        let dir = std::env::temp_dir().join(format!("lantern-reading-atomic-{}-{}", std::process::id(), crate::now_millis()));
+        let path = dir.join("record.json");
+        write_atomic(&path, "{\"v\":1}").expect("first write");
+        write_atomic(&path, "{\"v\":2}").expect("replace");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"v\":2}");
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

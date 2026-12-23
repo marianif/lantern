@@ -527,6 +527,18 @@ export interface ReadingRecord {
   reading: SystemReading;
 }
 
+export interface ReadingCheckpoint {
+  version: number;
+  repoPath: string;
+  graphStamp: string;
+  model: string | null;
+  digest: ReadingDigest;
+  text: string;
+  elapsedMs: number;
+  repairAttempted: boolean;
+  updatedAt: number;
+}
+
 /* ---------- Agent reading run (spec 0036) ---------- */
 
 export interface ReadingModelsInfo {

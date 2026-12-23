@@ -288,6 +288,21 @@ describe('reading phases', () => {
     expect(statuses(runtimeNoDigest)).toEqual(['failed', 'skipped', 'skipped', 'skipped', 'skipped']);
   });
 
+  it('marks a save failure after a complete validation without rerunning the agent', () => {
+    const phases = buildReadingPhases({
+      ...base,
+      stage: 'failed',
+      failureKind: 'save',
+      failureMessage: 'The reading validated but could not be saved locally: disk full',
+      digest: DIGEST,
+      hasAgentActivity: true,
+      writingComplete: true,
+    });
+    expect(statuses(phases)).toEqual(['done', 'done', 'done', 'done', 'failed']);
+    expect(phases[3].status).toBe('done');
+    expect(phases[4].detail).toContain('disk full');
+  });
+
   it('marks a saved reading complete with real result counts', () => {
     const record = recordWith({
       areas: [area('api'), area('web')],

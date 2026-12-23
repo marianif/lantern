@@ -853,6 +853,29 @@ fn ask_timeout() -> Duration {
     Duration::from_secs(seconds)
 }
 
+const DEFAULT_READING_INACTIVITY_SECS: u64 = 120;
+const DEFAULT_READING_MAX_SECS: u64 = 600;
+
+fn env_secs(name: &str, min: u64, max: u64) -> Option<u64> {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .map(|value| value.clamp(min, max))
+}
+
+/// Inactivity window for a reading run: activity events reset it.
+fn reading_inactivity_timeout() -> Duration {
+    let secs = env_secs("LANTERN_READING_TIMEOUT_SECS", 1, 600)
+        .or_else(|| env_secs("LANTERN_AGENT_TIMEOUT_SECS", 1, 600))
+        .unwrap_or(DEFAULT_READING_INACTIVITY_SECS);
+    Duration::from_secs(secs)
+}
+
+/// Hard ceiling for a single reading attempt, however active the agent is.
+fn reading_max_timeout() -> Duration {
+    Duration::from_secs(env_secs("LANTERN_READING_MAX_SECS", 1, 3600).unwrap_or(DEFAULT_READING_MAX_SECS))
+}
+
 fn trim_ask_error(input: &str) -> String {
     let cleaned: String = input
         .lines()
@@ -1283,6 +1306,7 @@ struct ReadingRunState {
     session_id: Option<String>,
     prompt_id: Option<u64>,
     cancel_requested: bool,
+    last_activity: Instant,
 }
 
 impl ReadingRunState {
@@ -1302,6 +1326,7 @@ impl ReadingRunState {
             session_id: None,
             prompt_id: None,
             cancel_requested: false,
+            last_activity: Instant::now(),
         }
     }
 }
@@ -1343,6 +1368,7 @@ fn reading_handle_update(state: &Arc<Mutex<ReadingRunState>>, update: &Value) {
     if current.status != ReadingRunStatus::Running {
         return;
     }
+    current.last_activity = Instant::now();
     if event.kind == "message" {
         if let Some(text) = &event.text {
             current.text.push_str(text);
@@ -1385,6 +1411,7 @@ fn reading_reader_loop(
                 let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
                 let tool_call_id = tool.get("toolCallId").and_then(Value::as_str).map(String::from);
                 if let Ok(mut current) = state.lock() {
+                    current.last_activity = Instant::now();
                     if !allowed {
                         current.denied_permissions += 1;
                     }
@@ -1407,6 +1434,9 @@ fn reading_reader_loop(
                 let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
                 let active = state.lock().ok().and_then(|current| current.session_id.clone());
                 if active.as_deref() == Some(session_id) {
+                    if let Ok(mut current) = state.lock() {
+                        current.last_activity = Instant::now();
+                    }
                     if let Some(update) = params.get("update") {
                         reading_handle_update(&state, update);
                     }
@@ -1566,16 +1596,27 @@ fn reading_worker(
             ReadingWorkerOutcome::Failed(error)
         };
     }
-    let deadline = Instant::now() + ask_timeout();
+    let inactivity = reading_inactivity_timeout();
+    let ceiling = reading_max_timeout();
+    let hard_deadline = Instant::now() + ceiling;
     let prompt_result = loop {
         if reading_run_cancelled(&state) {
             let _ = write_json(&stdin, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } }));
             let _ = done_rx.recv_timeout(Duration::from_millis(500));
             return ReadingWorkerOutcome::Cancelled;
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let now = Instant::now();
+        let last_activity = state.lock().map(|current| current.last_activity).unwrap_or(now);
+        let idle_deadline = last_activity + inactivity;
+        let deadline = idle_deadline.min(hard_deadline);
+        let remaining = deadline.saturating_duration_since(now);
         if remaining.is_zero() {
-            return ReadingWorkerOutcome::Failed("OpenCode ACP timed out.".into());
+            let message = if now >= hard_deadline {
+                format!("OpenCode ACP timed out after {} s.", ceiling.as_secs())
+            } else {
+                format!("OpenCode ACP timed out after {} s with no activity.", inactivity.as_secs())
+            };
+            return ReadingWorkerOutcome::Failed(message);
         }
         match done_rx.recv_timeout(remaining.min(Duration::from_millis(150))) {
             Ok(result) => break result,
@@ -2224,4 +2265,107 @@ for line in sys.stdin:
             std::env::remove_var("LANTERN_AGENT_TIMEOUT_SECS");
         }
         let _ = fs::remove_dir_all(&tmp);
-    }}
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reading_run_extends_on_activity_and_times_out_when_stalled() {
+        let _env_guard = ACP_TEST_ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let repo = crate::expand_repo_path("~/Developer/lantern").expect("repo");
+        let repo_str = repo.to_string_lossy().to_string();
+        let tmp = std::env::temp_dir().join(format!("lantern-reading-activity-{}-{}", std::process::id(), crate::now_millis()));
+        fs::create_dir_all(&tmp).unwrap();
+        let script = write_script(
+            &tmp,
+            "fake-opencode-activity.py",
+            r#"#!/usr/bin/env python3
+import sys, json, time
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + '\n'); sys.stdout.flush()
+def configs():
+    return [{'id': 'model', 'currentValue': 'opencode-go/fake-a', 'options': []}]
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get('id'); method = msg.get('method'); params = msg.get('params') or {}
+    if method is None:
+        continue
+    if method == 'initialize':
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'protocolVersion': 1, 'agentCapabilities': {}, 'agentInfo': {'name': 'FakeOpenCode', 'version': '0.0'}}})
+    elif method == 'session/new':
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'sessionId': 'ses_act_1', 'configOptions': configs()}})
+    elif method in ('session/set_mode', 'session/set_config_option'):
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'configOptions': configs()} if method == 'session/set_config_option' else {}})
+    elif method == 'session/prompt':
+        sid = params.get('sessionId')
+        text = params.get('prompt', [{}])[0].get('text', '')
+        def upd(update):
+            send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': sid, 'update': update}})
+        if 'STALL_ME' in text:
+            upd({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'Started, then silent.'}})
+            time.sleep(8)
+            continue
+        if 'CEILING_ME' in text:
+            for i in range(30):
+                upd({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'step %d ' % i}})
+                time.sleep(0.2)
+            continue
+        for i in range(6):
+            upd({'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'step %d ' % i}})
+            time.sleep(0.3)
+        upd({'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': '{"title": "active ok"}'}})
+        send({'jsonrpc': '2.0', 'id': mid, 'result': {'stopReason': 'end_turn'}})
+    else:
+        if mid is not None:
+            send({'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': 'unknown method'}})
+"#,
+        );
+        unsafe {
+            std::env::set_var("LANTERN_OPENCODE_BIN", &script);
+            std::env::set_var("LANTERN_READING_TIMEOUT_SECS", "1");
+            std::env::set_var("LANTERN_READING_MAX_SECS", "30");
+        }
+        let manager = ReadingRunManager::default();
+        let wait = |run_id: &str, limit: Duration| -> (String, Option<String>, Option<String>) {
+            let deadline = Instant::now() + limit;
+            loop {
+                let poll = manager.poll(run_id, 0).expect("poll activity run");
+                if poll.status != "running" {
+                    return (poll.status, poll.error, poll.result.map(|result| result.text));
+                }
+                assert!(Instant::now() < deadline, "run {run_id} did not settle");
+                thread::sleep(Duration::from_millis(30));
+            }
+        };
+        // 1.8 s of steady activity exceeds the 1 s inactivity window but keeps the run alive.
+        let active = manager.start(&repo_str, "ACTIVE_ME please", None).expect("start active run");
+        let (status, error, text) = wait(&active.run_id, Duration::from_secs(8));
+        assert_eq!(status, "done", "active run should finish: {error:?}");
+        assert_eq!(text.as_deref(), Some("{\"title\": \"active ok\"}"));
+
+        // A silent agent is stopped after the inactivity window.
+        let stalled = manager.start(&repo_str, "STALL_ME please", None).expect("start stalled run");
+        let (status, error, _) = wait(&stalled.run_id, Duration::from_secs(5));
+        assert_eq!(status, "failed");
+        assert_eq!(error.as_deref(), Some("OpenCode ACP timed out after 1 s with no activity."));
+
+        // Steady activity cannot outlive the hard ceiling.
+        unsafe {
+            std::env::set_var("LANTERN_READING_TIMEOUT_SECS", "5");
+            std::env::set_var("LANTERN_READING_MAX_SECS", "1");
+        }
+        let ceiling = manager.start(&repo_str, "CEILING_ME please", None).expect("start ceiling run");
+        let (status, error, _) = wait(&ceiling.run_id, Duration::from_secs(5));
+        assert_eq!(status, "failed");
+        assert_eq!(error.as_deref(), Some("OpenCode ACP timed out after 1 s."));
+        manager.stop_all();
+        unsafe {
+            std::env::remove_var("LANTERN_OPENCODE_BIN");
+            std::env::remove_var("LANTERN_READING_TIMEOUT_SECS");
+            std::env::remove_var("LANTERN_READING_MAX_SECS");
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

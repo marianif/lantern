@@ -307,3 +307,15 @@ export async function readingStoreGet(repoPath: string): Promise<unknown | null>
 export async function readingStoreSet(repoPath: string, record: unknown): Promise<void> {
   await call<void>('reading_store_set', { repoPath, record });
 }
+
+export async function readingCheckpointGet(repoPath: string): Promise<unknown | null> {
+  return call<unknown | null>('reading_checkpoint_get', { repoPath });
+}
+
+export async function readingCheckpointSet(repoPath: string, record: unknown): Promise<void> {
+  await call<void>('reading_checkpoint_set', { repoPath, record });
+}
+
+export async function readingCheckpointClear(repoPath: string): Promise<void> {
+  await call<void>('reading_checkpoint_clear', { repoPath });
+}

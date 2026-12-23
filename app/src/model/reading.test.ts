@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { ReadingDigest, ReadingDigestManifest, WiringGraph } from '../types';
 import {
   buildReadingPrompt,
+  buildReadingRepairPrompt,
+  buildReadingResumePrompt,
+  isCheckpointFresh,
   isReadingStale,
+  loadReadingCheckpoint,
   loadReadingRecord,
   parseReadingResult,
   type ReadingContext,
@@ -286,5 +290,72 @@ describe('system reading contract', () => {
     // Legacy stored readings without a syllabus block normalize to an empty list.
     const legacyRecord = { ...result.record!, reading: { ...result.record!.reading, syllabus: undefined } };
     expect(loadReadingRecord(JSON.parse(JSON.stringify(legacyRecord)))!.reading.syllabus).toEqual([]);
+  });
+});
+
+describe('reading repair, resume and checkpoint', () => {
+  const digest: ReadingDigest = {
+    repoPath: '/repo',
+    repoName: 'repo',
+    graphStamp: 'abc123',
+    generatedAt: 1,
+    engine: 'lantern-reading-digest/v1',
+    totals: { files: 1, symbols: 0, edges: 0, languages: [] },
+    parts: [],
+    scopes: [],
+    mapDirs: 0,
+    mapDropped: 0,
+    summaries: [],
+    docs: [],
+    learnings: [],
+    hotspots: [],
+    entryPoints: [],
+    files: ['README.md'],
+    manifest: {
+      files: 1, parts: 0, dirs: 0, summaries: 0, docs: 0, learnings: 0, hotspots: 0, chars: 20, truncated: false,
+      limits: { maxChars: 28000, maxCacheFiles: 24, maxCacheExcerptLines: 14, maxDocs: 4, maxLearnings: 6, maxFileIndex: 300 },
+    },
+    text: '# Trail digest hello world',
+  };
+
+  it('repair prompt keeps the digest and rules, names the issue and clips the previous output', () => {
+    const prompt = buildReadingRepairPrompt(digest, 'x'.repeat(15000), 'Agent answer was not valid JSON.');
+    expect(prompt).toContain('# Trail digest hello world');
+    expect(prompt).toContain('--- REPAIR REQUEST ---');
+    expect(prompt).toContain('Agent answer was not valid JSON.');
+    expect(prompt).toContain('[clipped]');
+    expect(prompt).not.toContain('x'.repeat(13000));
+  });
+
+  it('resume prompt is the normal prompt for empty partials and asks for the complete object otherwise', () => {
+    expect(buildReadingResumePrompt(digest, '   ')).toBe(buildReadingPrompt(digest));
+    const resumed = buildReadingResumePrompt(digest, '{"title":"Half');
+    expect(resumed).toContain('--- RESUME REQUEST ---');
+    expect(resumed).toContain('{"title":"Half');
+    expect(resumed).toContain('# Trail digest hello world');
+  });
+
+  it('loads only well-formed checkpoints and checks freshness against repo and graph stamp', () => {
+    const raw = {
+      version: 1,
+      repoPath: '/repo',
+      graphStamp: 'abc123',
+      model: 'opencode-go/fake',
+      digest,
+      text: '{"title":"Half',
+      elapsedMs: 4200.7,
+      repairAttempted: false,
+      updatedAt: 99,
+    };
+    const checkpoint = loadReadingCheckpoint(raw);
+    expect(checkpoint).not.toBeNull();
+    expect(checkpoint!.elapsedMs).toBe(4200);
+    expect(isCheckpointFresh(checkpoint!, '/repo', 'abc123')).toBe(true);
+    expect(isCheckpointFresh(checkpoint!, '/repo', 'other')).toBe(false);
+    expect(isCheckpointFresh(checkpoint!, '/other', 'abc123')).toBe(false);
+    expect(loadReadingCheckpoint({ ...raw, version: 2 })).toBeNull();
+    expect(loadReadingCheckpoint({ ...raw, digest: { ...digest, text: '' } })).toBeNull();
+    expect(loadReadingCheckpoint({ ...raw, repairAttempted: 'yes' })).toBeNull();
+    expect(loadReadingCheckpoint(null)).toBeNull();
   });
 });

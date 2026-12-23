@@ -1121,6 +1121,7 @@ export default function App() {
 
   const openReadingFlow = (stage: 'choice' | 'setup' = 'setup') => {
     if (!snapshot || !agentReady) return;
+    if (readingFlow && readingPhase !== 'idle') return;
     setSettingsOpen(false);
     setReadingError(null);
     setReadingDigestState(null);
@@ -1326,6 +1327,11 @@ export default function App() {
   };
 
   async function openRepository(rawPath: string) {
+    if (phase === 'workbench' && readingFlow && readingPhase !== 'idle') {
+      setPaletteOpen(false);
+      showToast('A reading is in progress. Stop it or let it finish before opening another repository.');
+      return;
+    }
     const previousSnapshot = snapshot;
     const previousPhase = phase;
     const previousSelection = selectedPartId;
@@ -1424,6 +1430,10 @@ export default function App() {
   }
 
   const handleOpenFolder = async () => {
+    if (phase === 'workbench' && readingFlow && readingPhase !== 'idle') {
+      showToast('A reading is in progress. Stop it or let it finish before opening another repository.');
+      return;
+    }
     if (!isTauriRuntime()) {
       setOpenFolderPromptOpen(true);
       return;

@@ -1,6 +1,7 @@
 import type {
   ReadingAnchor,
   ReadingArea,
+  ReadingCheckpoint,
   ReadingDigest,
   ReadingDigestManifest,
   ReadingLink,
@@ -16,6 +17,8 @@ import type {
 import { parseSpan } from './support';
 
 export const READING_VERSION = 1;
+export const READING_CHECKPOINT_VERSION = 1;
+export const READING_REPAIR_OUTPUT_CHARS = 12_000;
 export const MAX_READING_AREAS = 12;
 export const MAX_READING_ORIENTATION = 5;
 export const MAX_START_STEPS = 8;
@@ -565,6 +568,39 @@ export function buildReadingPrompt(digest: ReadingDigest): string {
   ].join('\n');
 }
 
+function clipForFollowUp(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= READING_REPAIR_OUTPUT_CHARS) return trimmed;
+  return trimmed.slice(0, READING_REPAIR_OUTPUT_CHARS) + '\n…[clipped]';
+}
+
+/** One repair turn after a validation failure: same rules and digest, plus the issue and the clipped answer. */
+export function buildReadingRepairPrompt(digest: ReadingDigest, previousOutput: string, issue: string): string {
+  return [
+    buildReadingPrompt(digest),
+    '',
+    '--- REPAIR REQUEST ---',
+    'Your previous answer did not pass validation: ' + (issue.trim() || 'the output did not match the required JSON shape') + '.',
+    'Fix that and return the complete corrected JSON object only, following the same rules and shape above. No markdown fences, no prose before or after.',
+    'Previous answer (clipped to ' + READING_REPAIR_OUTPUT_CHARS + ' characters):',
+    clipForFollowUp(previousOutput),
+  ].join('\n');
+}
+
+/** A resumed run with partial output asks for the complete object; an empty partial is a normal reading prompt. */
+export function buildReadingResumePrompt(digest: ReadingDigest, partialText: string): string {
+  const partial = partialText.trim();
+  if (!partial) return buildReadingPrompt(digest);
+  return [
+    buildReadingPrompt(digest),
+    '',
+    '--- RESUME REQUEST ---',
+    'You were writing the reading and the run was interrupted before it finished. Continue from the partial answer below and return ONE complete corrected JSON object that follows the rules and shape above (not a diff, not a continuation fragment). If the partial answer is incomplete, complete it; if any part is wrong, fix it.',
+    'Partial answer so far (clipped to ' + READING_REPAIR_OUTPUT_CHARS + ' characters):',
+    clipForFollowUp(partial),
+  ].join('\n');
+}
+
 function isValidManifest(value: unknown): value is ReadingDigestManifest {
   if (!value || typeof value !== 'object') return false;
   const manifest = value as Record<string, unknown>;
@@ -615,4 +651,34 @@ export function loadReadingRecord(raw: unknown): ReadingRecord | null {
 
 export function isReadingStale(record: ReadingRecord, repoPath: string, graphStamp: string): boolean {
   return record.repoPath !== repoPath || record.graphStamp !== graphStamp;
+}
+
+export function loadReadingCheckpoint(raw: unknown): ReadingCheckpoint | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (record.version !== READING_CHECKPOINT_VERSION) return null;
+  if (typeof record.repoPath !== 'string' || typeof record.graphStamp !== 'string') return null;
+  if (record.model !== null && typeof record.model !== 'string') return null;
+  if (typeof record.text !== 'string' || typeof record.elapsedMs !== 'number' || typeof record.updatedAt !== 'number') return null;
+  if (typeof record.repairAttempted !== 'boolean') return null;
+  const digest = record.digest;
+  if (!digest || typeof digest !== 'object' || Array.isArray(digest)) return null;
+  const d = digest as Record<string, unknown>;
+  if (typeof d.repoPath !== 'string' || typeof d.graphStamp !== 'string' || typeof d.text !== 'string' || !d.text.trim()) return null;
+  if (!isValidManifest(d.manifest)) return null;
+  return {
+    version: READING_CHECKPOINT_VERSION,
+    repoPath: record.repoPath,
+    graphStamp: record.graphStamp,
+    model: record.model,
+    digest: digest as ReadingDigest,
+    text: record.text,
+    elapsedMs: Math.max(0, Math.floor(record.elapsedMs)),
+    repairAttempted: record.repairAttempted,
+    updatedAt: record.updatedAt,
+  };
+}
+
+export function isCheckpointFresh(checkpoint: ReadingCheckpoint, repoPath: string, graphStamp: string): boolean {
+  return checkpoint.repoPath === repoPath && checkpoint.graphStamp === graphStamp;
 }

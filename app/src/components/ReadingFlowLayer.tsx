@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type {
+  ReadingCheckpoint,
   ReadingDigest,
   ReadingModelsInfo,
   ReadingRecord,
@@ -21,9 +22,26 @@ import {
   type ReadingPhase,
   type ReadingTimelineBlock,
 } from '../model/readingRun';
-import { buildReadingPrompt, parseReadingResult } from '../model/reading';
+import {
+  buildReadingPrompt,
+  buildReadingRepairPrompt,
+  buildReadingResumePrompt,
+  isCheckpointFresh,
+  loadReadingCheckpoint,
+  parseReadingResult,
+} from '../model/reading';
 import { narratedSyllabusStats } from '../model/syllabus';
-import { readingDigest, readingModels, readingRunCancel, readingRunPoll, readingRunStart, readingStoreSet } from '../api/bridge';
+import {
+  readingCheckpointClear,
+  readingCheckpointGet,
+  readingCheckpointSet,
+  readingDigest,
+  readingModels,
+  readingRunCancel,
+  readingRunPoll,
+  readingRunStart,
+  readingStoreSet,
+} from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { codeMapStatusLabel, formatBytes, formatNumber } from '../model/format';
 import { BrandMark, Icon } from './Icon';
@@ -51,7 +69,7 @@ interface ReadingFlowLayerProps {
 }
 
 interface ReadingFailure {
-  kind: 'validation' | 'runtime';
+  kind: 'validation' | 'runtime' | 'save';
   message: string;
   raw: string | null;
 }
@@ -184,6 +202,9 @@ export function ReadingFlowLayer({
   const [result, setResult] = useState<ReadingRecord | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
+  const [checkpoint, setCheckpoint] = useState<ReadingCheckpoint | null>(null);
+  const [repairNotice, setRepairNotice] = useState(false);
+  const [canSaveAgain, setCanSaveAgain] = useState(false);
 
   const seqRef = useRef(0);
   const pollTimerRef = useRef<number | null>(null);
@@ -202,6 +223,14 @@ export function ReadingFlowLayer({
   stageRef.current = stage;
   const savingRef = useRef(saving);
   savingRef.current = saving;
+  const validatingRef = useRef(false);
+  const answerTextRef = useRef('');
+  const basePartialRef = useRef('');
+  const repairAttemptedRef = useRef(false);
+  const pendingRecordRef = useRef<ReadingRecord | null>(null);
+  const checkpointRef = useRef<ReadingCheckpoint | null>(null);
+  const lastCheckpointAtRef = useRef(0);
+  const selectedModelRef = useRef<string | null>(selectedModel);
 
   const choices = useMemo(
     () => (modelsInfo ? readingModelChoices(modelsInfo.configOptions, modelsInfo.model) : []),
@@ -262,6 +291,8 @@ export function ReadingFlowLayer({
       mountRef.current = false;
       seqRef.current += 1;
       clearTimers();
+      const record = buildCheckpointRecord();
+      if (record) void readingCheckpointSet(snapshot.repoPath, record).catch(() => undefined);
       const runId = runIdRef.current;
       runIdRef.current = null;
       if (runId) void readingRunCancel(runId).catch(() => undefined);
@@ -269,6 +300,33 @@ export function ReadingFlowLayer({
     // Cleanup only: refs are stable for the lifetime of the layer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    selectedModelRef.current = selectedModel;
+  }, [selectedModel]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const stamp = snapshot.codeMap.graphStamp ?? '';
+    void readingCheckpointGet(snapshot.repoPath)
+      .then((raw) => {
+        if (cancelled || !mountRef.current) return;
+        const loaded = loadReadingCheckpoint(raw);
+        const fresh = Boolean(loaded && loaded.repoPath === snapshot.repoPath && (!stamp || isCheckpointFresh(loaded, snapshot.repoPath, stamp)));
+        if (loaded && fresh) {
+          checkpointRef.current = loaded;
+          setCheckpoint(loaded);
+        } else {
+          if (raw) void readingCheckpointClear(snapshot.repoPath).catch(() => undefined);
+          checkpointRef.current = null;
+          setCheckpoint(null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot.repoPath, snapshot.codeMap.graphStamp]);
 
   useEffect(() => {
     if (stage !== 'running') return;
@@ -322,15 +380,123 @@ export function ReadingFlowLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);
 
-  function failRun(seq: number, kind: 'validation' | 'runtime', message: string, raw: string | null) {
+  function buildCheckpointRecord(): ReadingCheckpoint | null {
+    const d = digestRef.current;
+    if (!d) return null;
+    const text = answerTextRef.current || basePartialRef.current;
+    return {
+      version: 1,
+      repoPath: snapshot.repoPath,
+      graphStamp: d.graphStamp,
+      model: selectedModelRef.current,
+      digest: d,
+      text,
+      elapsedMs: Math.max(0, Date.now() - startedAtRef.current),
+      repairAttempted: repairAttemptedRef.current,
+      updatedAt: Date.now(),
+    };
+  }
+
+  function writeCheckpoint(syncState = true) {
+    const record = buildCheckpointRecord();
+    if (!record) return;
+    checkpointRef.current = record;
+    if (syncState) setCheckpoint(record);
+    void readingCheckpointSet(snapshot.repoPath, record).catch(() => undefined);
+  }
+
+  function discardCheckpoint() {
+    checkpointRef.current = null;
+    setCheckpoint(null);
+    void readingCheckpointClear(snapshot.repoPath).catch(() => undefined);
+  }
+
+  function failRun(seq: number, kind: 'validation' | 'runtime' | 'save', message: string, raw: string | null) {
     if (seqRef.current !== seq) return;
     clearTimers();
     runIdRef.current = null;
+    validatingRef.current = false;
+    savingRef.current = false;
     setValidating(false);
     setSaving(false);
+    setRepairNotice(false);
+    setCanSaveAgain(kind === 'save' && Boolean(pendingRecordRef.current));
+    if (kind !== 'save') {
+      if (raw) basePartialRef.current = raw;
+      writeCheckpoint();
+    }
     setFailure({ kind, message, raw });
     setStage('failed');
     onProgress({ phase: 'idle', digest: digestRef.current, error: message });
+  }
+
+  async function persistValidated(seq: number, record: ReadingRecord) {
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await readingStoreSet(snapshot.repoPath, record);
+    } catch (error) {
+      savingRef.current = false;
+      failRun(seq, 'save', 'The reading validated but could not be saved locally: ' + errorMessage(error), null);
+      return;
+    }
+    if (seqRef.current !== seq) return;
+    savingRef.current = false;
+    pendingRecordRef.current = null;
+    setSaving(false);
+    setCanSaveAgain(false);
+    setRepairNotice(false);
+    checkpointRef.current = null;
+    setCheckpoint(null);
+    void readingCheckpointClear(snapshot.repoPath).catch(() => undefined);
+    setResult(record);
+    setStage('ready');
+    onReadingSaved(record);
+    onProgress({ phase: 'idle', digest: digestRef.current, error: null });
+  }
+
+  function saveAgain() {
+    const record = pendingRecordRef.current;
+    if (!record || stageRef.current !== 'failed') return;
+    const seq = seqRef.current;
+    setFailure(null);
+    setValidating(false);
+    validatingRef.current = false;
+    setStage('running');
+    onProgress({ phase: 'generating', digest: digestRef.current, error: null });
+    void persistValidated(seq, record);
+  }
+
+  function startRepair(seq: number, d: ReadingDigest, previousOutput: string, issue: string) {
+    repairAttemptedRef.current = true;
+    setRepairNotice(true);
+    basePartialRef.current = previousOutput;
+    answerTextRef.current = '';
+    validatingRef.current = false;
+    setValidating(false);
+    setWritingComplete(false);
+    setSaving(false);
+    savingRef.current = false;
+    cursorRef.current = 0;
+    runIdRef.current = null;
+    lastCheckpointAtRef.current = Date.now();
+    writeCheckpoint();
+    const prompt = buildReadingRepairPrompt(d, previousOutput, issue);
+    void (async () => {
+      let start: { runId: string };
+      try {
+        start = await readingRunStart(snapshot.repoPath, prompt, selectedModelRef.current);
+      } catch (error) {
+        failRun(seq, 'runtime', errorMessage(error), null);
+        return;
+      }
+      if (seqRef.current !== seq) {
+        void readingRunCancel(start.runId).catch(() => undefined);
+        return;
+      }
+      runIdRef.current = start.runId;
+      schedulePoll(seq, start.runId);
+    })();
   }
 
   function handleDone(seq: number, runResult: ReadingRunResult | null) {
@@ -346,50 +512,52 @@ export function ReadingFlowLayer({
       const parsed = parseReadingResult(runResult.text, {
         repoPath: snapshot.repoPath,
         repoName: snapshot.repoName,
-        graphStamp: snapshot.codeMap.graphStamp ?? d.graphStamp,
+        graphStamp: d.graphStamp,
         repoFiles: snapshot.repoFiles,
         graph: snapshot.graph,
-        model: runResult.model ?? selectedModel ?? 'opencode',
+        model: runResult.model ?? selectedModelRef.current ?? 'opencode',
         provider: runResult.provider || 'opencode',
         digest: d.manifest,
       });
       if (!parsed.ok || !parsed.record) {
-        failRun(seq, 'validation', parsed.error ?? 'Agent reading could not be validated.', runResult.text);
+        const issue = parsed.error ?? 'Agent reading could not be validated.';
+        if (!repairAttemptedRef.current) {
+          startRepair(seq, d, runResult.text, issue);
+          return;
+        }
+        validatingRef.current = false;
+        failRun(seq, 'validation', issue, runResult.text);
         return;
       }
       const record = parsed.record;
+      pendingRecordRef.current = record;
+      validatingRef.current = false;
       setValidating(false);
-      setSaving(true);
-      void (async () => {
-        try {
-          await readingStoreSet(snapshot.repoPath, record);
-        } catch (error) {
-          failRun(seq, 'runtime', 'The reading validated but could not be saved locally: ' + errorMessage(error), null);
-          return;
-        }
-        if (seqRef.current !== seq) return;
-        setSaving(false);
-        setResult(record);
-        setStage('ready');
-        onReadingSaved(record);
-        onProgress({ phase: 'idle', digest: digestRef.current, error: null });
-      })();
+      setCanSaveAgain(false);
+      void persistValidated(seq, record);
     }, 220);
   }
 
   function schedulePoll(seq: number, runId: string) {
-    const tick = () => {
+    const tick = (failures: number) => {
       if (seqRef.current !== seq) return;
       readingRunPoll(runId, cursorRef.current)
         .then((poll) => {
           if (seqRef.current !== seq) return;
           if (poll.events.length > 0) {
             cursorRef.current = poll.nextCursor;
+            for (const event of poll.events) {
+              if (event.kind === 'message' && event.text) answerTextRef.current += event.text;
+            }
             eventsRef.current = [...eventsRef.current, ...poll.events];
             setEvents(eventsRef.current);
+            if (Date.now() - lastCheckpointAtRef.current >= 1000) {
+              lastCheckpointAtRef.current = Date.now();
+              writeCheckpoint();
+            }
           }
           if (poll.status === 'running') {
-            pollTimerRef.current = window.setTimeout(tick, 160);
+            pollTimerRef.current = window.setTimeout(() => tick(0), 160);
             return;
           }
           if (poll.status === 'cancelled') {
@@ -405,6 +573,7 @@ export function ReadingFlowLayer({
             elapsedTimerRef.current = null;
           }
           runIdRef.current = null;
+          validatingRef.current = true;
           setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
           setWritingComplete(true);
           setValidating(true);
@@ -412,39 +581,86 @@ export function ReadingFlowLayer({
         })
         .catch((error) => {
           if (seqRef.current !== seq) return;
+          if (failures < 4) {
+            pollTimerRef.current = window.setTimeout(() => tick(failures + 1), 400 * (failures + 1));
+            return;
+          }
+          void readingRunCancel(runId).catch(() => undefined);
           failRun(seq, 'runtime', errorMessage(error), null);
         });
     };
-    tick();
+    tick(0);
   }
 
-  function beginRun() {
+  function beginRun(options?: { resume?: ReadingCheckpoint }) {
     if (!agentReady) return;
+    const cp = options?.resume ?? null;
     clearTimers();
     const seq = ++seqRef.current;
     runIdRef.current = null;
     cursorRef.current = 0;
+    lastCheckpointAtRef.current = 0;
     eventsRef.current = [];
-    digestRef.current = null;
-    const model = selectedModel;
-    startedAtRef.current = Date.now();
+    answerTextRef.current = '';
+    basePartialRef.current = cp?.text ?? '';
+    digestRef.current = cp?.digest ?? null;
+    pendingRecordRef.current = null;
+    repairAttemptedRef.current = cp?.repairAttempted ?? false;
+    validatingRef.current = false;
+    savingRef.current = false;
+    const model = cp?.model ?? selectedModel;
+    selectedModelRef.current = model;
+    if (cp?.model) setSelectedModel(cp.model);
+    startedAtRef.current = cp ? Date.now() - cp.elapsedMs : Date.now();
+    const seeded: ReadingRunEvent[] = cp && cp.text.trim() ? [{ kind: 'message', text: cp.text }] : [];
+    eventsRef.current = seeded;
     setStage('running');
-    setEvents([]);
-    setDigest(null);
-    setElapsed(0);
+    setEvents(seeded);
+    setDigest(cp?.digest ?? null);
+    setElapsed(cp ? Math.floor(cp.elapsedMs / 1000) : 0);
     setWritingComplete(false);
     setValidating(false);
     setSaving(false);
+    setCanSaveAgain(false);
+    setRepairNotice(false);
     setFailure(null);
     setResult(null);
     setShowRaw(false);
     setShowActivity(false);
     setModelMenuOpen(false);
-    onProgress({ phase: 'loading', digest: null, error: null });
+    onProgress({ phase: cp ? 'generating' : 'loading', digest: cp?.digest ?? null, error: null });
     elapsedTimerRef.current = window.setInterval(() => {
       if (seqRef.current !== seq) return;
       setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
     }, 500);
+
+    const launch = (d: ReadingDigest, prompt: string, runModel: string | null) => {
+      digestRef.current = d;
+      lastCheckpointAtRef.current = Date.now();
+      writeCheckpoint();
+      void (async () => {
+        let start: { runId: string };
+        try {
+          start = await readingRunStart(snapshot.repoPath, prompt, runModel);
+        } catch (error) {
+          failRun(seq, 'runtime', errorMessage(error), null);
+          return;
+        }
+        if (seqRef.current !== seq) {
+          // Stopped or left while the session was starting.
+          void readingRunCancel(start.runId).catch(() => undefined);
+          return;
+        }
+        runIdRef.current = start.runId;
+        schedulePoll(seq, start.runId);
+      })();
+    };
+
+    if (cp) {
+      launch(cp.digest, buildReadingResumePrompt(cp.digest, cp.text), model);
+      return;
+    }
+
     void (async () => {
       let d: ReadingDigest;
       try {
@@ -457,32 +673,26 @@ export function ReadingFlowLayer({
       digestRef.current = d;
       setDigest(d);
       onProgress({ phase: 'generating', digest: d, error: null });
-      let start: { runId: string };
-      try {
-        start = await readingRunStart(snapshot.repoPath, buildReadingPrompt(d), model);
-      } catch (error) {
-        failRun(seq, 'runtime', errorMessage(error), null);
-        return;
-      }
-      if (seqRef.current !== seq) {
-        // Stopped or left while the session was starting.
-        void readingRunCancel(start.runId).catch(() => undefined);
-        return;
-      }
-      runIdRef.current = start.runId;
-      schedulePoll(seq, start.runId);
+      launch(d, buildReadingPrompt(d), model);
     })();
   }
 
+  function startOver() {
+    discardCheckpoint();
+    beginRun();
+  }
+
   function stopRun() {
-    if (stageRef.current !== 'running' || savingRef.current) return;
+    if (stageRef.current !== 'running' || savingRef.current || validatingRef.current) return;
     seqRef.current += 1;
     clearTimers();
     const runId = runIdRef.current;
     runIdRef.current = null;
     if (runId) void readingRunCancel(runId).catch(() => undefined);
+    writeCheckpoint();
     setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
     setValidating(false);
+    setRepairNotice(false);
     setStage('stopped');
     onProgress({ phase: 'idle', digest: digestRef.current, error: null });
   }
@@ -495,7 +705,13 @@ export function ReadingFlowLayer({
     if (runId) void readingRunCancel(runId).catch(() => undefined);
     cursorRef.current = 0;
     eventsRef.current = [];
+    answerTextRef.current = '';
     digestRef.current = null;
+    validatingRef.current = false;
+    savingRef.current = false;
+    pendingRecordRef.current = null;
+    setCanSaveAgain(false);
+    setRepairNotice(false);
     setEvents([]);
     setDigest(null);
     setWritingComplete(false);
@@ -520,6 +736,11 @@ export function ReadingFlowLayer({
   const noModelOptions = modelsInfo !== null && choices.length === 0;
   const modelsPending = modelsLoading || (modelsInfo === null && !modelsError);
   const setupBlocked = !agentReady || modelsPending || Boolean(modelsError) || (!noModelOptions && choices.length === 0);
+  const currentStamp = snapshot.codeMap.graphStamp ?? '';
+  const checkpointFresh = Boolean(
+    checkpoint && checkpoint.repoPath === snapshot.repoPath && (!currentStamp || isCheckpointFresh(checkpoint, snapshot.repoPath, currentStamp)),
+  );
+  const resumeCheckpoint = checkpointFresh ? checkpoint : null;
   const exploreLabel = hasPreviousReading ? 'Back to Overview →' : 'Explore with code-map facts →';
   const stopLede = hasPreviousReading
     ? 'Stopped at ' + formatElapsed(elapsed) + '. Nothing was saved — the previous reading is untouched.'
@@ -642,6 +863,21 @@ export function ReadingFlowLayer({
           </div>
         </div>
         <section className="rf-panel" aria-label="Reading setup">
+          {resumeCheckpoint && (
+            <div className="rf-notice amber rf-checkpoint-notice" id="rf-checkpoint-notice" role="status">
+              <b>Interrupted reading</b>
+              <span>
+                A previous attempt stopped after {formatElapsed(Math.max(0, Math.floor(resumeCheckpoint.elapsedMs / 1000)))} ·{' '}
+                {formatNumber(resumeCheckpoint.text.length)} characters received. Resuming reuses the same digest and keeps what the agent already wrote.
+              </span>
+              <span className="rf-checkpoint-actions">
+                <button type="button" className="btn small primary" onClick={() => beginRun({ resume: resumeCheckpoint })} id="rf-resume">
+                  Resume reading
+                </button>
+                <button type="button" className="btn small" onClick={discardCheckpoint} id="rf-discard">Discard</button>
+              </span>
+            </div>
+          )}
           <div className="rf-setup-block">
             <div className="rf-label-row">
               <span className="block-label" id="rf-model-label">Model</span>
@@ -776,7 +1012,7 @@ export function ReadingFlowLayer({
               <button
                 type="button"
                 className="btn primary rf-btn-lg"
-                onClick={beginRun}
+                onClick={() => beginRun()}
                 disabled={setupBlocked}
                 title={setupBlocked ? (modelsError ? 'Models could not be loaded' : modelsPending ? 'Loading models…' : 'OpenCode ACP is off') : 'Start reading with the selected model'}
                 id="rf-start"
@@ -838,13 +1074,20 @@ export function ReadingFlowLayer({
               <span>elapsed</span>
             </div>
           </div>
-          {!saving && (
+          {!saving && !validating && (
             <button type="button" className="rf-stop-btn" onClick={stopRun} id="rf-stop">
               <span className="rf-stop-square" aria-hidden="true" /> Stop reading
             </button>
           )}
         </div>
-        {renderRunPanel()}
+        {renderRunPanel(
+          repairNotice ? (
+            <div className="rf-notice" id="rf-repair-notice" role="status">
+              <b>Repairing the answer</b>
+              <span>The first answer did not validate — Lantern asked the model once to fix it using the same digest.</span>
+            </div>
+          ) : null,
+        )}
         <p className="rf-footnote">Nothing is saved unless the reading validates. Stop cancels the OpenCode turn and leaves {snapshot.repoName} as it was.</p>
       </div>
     );
@@ -859,7 +1102,18 @@ export function ReadingFlowLayer({
             <h1 className="rf-title">Reading stopped</h1>
             <p className="rf-lede" id="rf-stopped-lede">{stopLede}</p>
             <div className="rf-actions">
-              <button type="button" className="btn primary" onClick={beginRun} id="rf-retry" disabled={!agentReady}>Try again</button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={resumeCheckpoint ? () => beginRun({ resume: resumeCheckpoint }) : () => beginRun()}
+                id="rf-retry"
+                disabled={!agentReady}
+              >
+                {resumeCheckpoint ? 'Resume reading' : 'Try again'}
+              </button>
+              {resumeCheckpoint && (
+                <button type="button" className="btn secondary" onClick={startOver} id="rf-start-over">Start over</button>
+              )}
               <button type="button" className="btn secondary" onClick={changeModel} id="rf-change-model">Change model</button>
               <button type="button" className="link-btn" onClick={() => onClose('close')} id="rf-explore-facts">{exploreLabel}</button>
             </div>
@@ -867,7 +1121,9 @@ export function ReadingFlowLayer({
         </div>
         {renderRunPanel()}
         <p className="rf-footnote">
-          Try again reuses {selectedLabel ?? 'the selected model'}. Change model goes back to setup and keeps your current choice selected.
+          {resumeCheckpoint
+            ? 'Resume reading reuses the digest and continues from what was written; Start over rebuilds the digest. Both use ' + (selectedLabel ?? 'the selected model') + '.'
+            : 'Try again reuses ' + (selectedLabel ?? 'the selected model') + '. Change model goes back to setup and keeps your current choice selected.'}
         </p>
       </div>
     );
@@ -876,18 +1132,21 @@ export function ReadingFlowLayer({
   function renderFailed() {
     if (!failure) return null;
     const validation = failure.kind === 'validation';
+    const saveFailure = failure.kind === 'save';
     const raw = failure.raw ?? '';
-    const preview = raw.length > 4000 ? raw.slice(0, 4000) + '\n…' : raw;
+    const preview = raw.length > 4000 ? raw.slice(0, 4000) + ' ...' : raw;
     const box = (
-      <div className={`rf-outcome-box ${validation ? 'error' : ''}`} id="rf-validation-box" role="alert">
+      <div className={'rf-outcome-box' + (validation || saveFailure ? ' error' : '')} id="rf-validation-box" role="alert">
         <div className="rf-outcome-title">
-          <span aria-hidden="true">{validation ? '×' : '!'}</span>{' '}
-          {validation ? 'Validation failed · ' + failure.message : 'OpenCode ACP failed'}
+          <span aria-hidden="true">{validation || saveFailure ? '×' : '!'}</span>{' '}
+          {saveFailure ? 'Could not save the reading' : validation ? 'Validation failed · ' + failure.message : 'OpenCode ACP failed'}
         </div>
         <p>
-          {validation
-            ? 'The model answered, but the result did not pass Lantern’s anchor check. The reading was not saved and nothing on disk changed.'
-            : failure.message}
+          {saveFailure
+            ? failure.message + ' The validated reading is still in memory — Save again retries the local write without asking the model again.'
+            : validation
+              ? 'The model answered, but the result did not pass Lantern’s anchor check' + (repairAttemptedRef.current ? ' even after one automatic repair attempt' : '') + '. The reading was not saved and nothing on disk changed.'
+              : failure.message}
         </p>
         {validation && raw && (
           <>
@@ -910,14 +1169,33 @@ export function ReadingFlowLayer({
         <div className="rf-head">
           <div>
             <div className="eyebrow"><span className="dot amber" />Agent reading · {snapshot.repoName}</div>
-            <h1 className="rf-title">{validation ? 'The reading could not be validated' : 'The reading could not be completed'}</h1>
+            <h1 className="rf-title">
+              {saveFailure ? 'The reading could not be saved' : validation ? 'The reading could not be validated' : 'The reading could not be completed'}
+            </h1>
             <p className="rf-lede">
-              {validation
-                ? 'The model answered, but the result did not pass validation. Nothing was saved.'
-                : 'OpenCode ACP could not finish the reading. Nothing was saved.'}
+              {saveFailure
+                ? 'The reading is valid and kept in memory. Nothing was written to disk yet.'
+                : validation
+                  ? 'The model answered, but the result did not pass validation. Nothing was saved.'
+                  : 'OpenCode ACP could not finish the reading. Nothing was saved.'}
             </p>
             <div className="rf-actions">
-              <button type="button" className="btn primary" onClick={beginRun} id="rf-retry" disabled={!agentReady}>Try again</button>
+              {saveFailure && canSaveAgain ? (
+                <button type="button" className="btn primary" onClick={saveAgain} id="rf-save-again">Save again</button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={resumeCheckpoint ? () => beginRun({ resume: resumeCheckpoint }) : () => beginRun()}
+                  id="rf-retry"
+                  disabled={!agentReady}
+                >
+                  {resumeCheckpoint ? 'Resume reading' : 'Try again'}
+                </button>
+              )}
+              {!saveFailure && resumeCheckpoint && (
+                <button type="button" className="btn secondary" onClick={startOver} id="rf-start-over">Start over</button>
+              )}
               <button type="button" className="btn secondary" onClick={changeModel} id="rf-change-model">Change model</button>
               <button type="button" className="link-btn" onClick={() => onClose('close')} id="rf-explore-facts">{exploreLabel}</button>
             </div>
@@ -925,7 +1203,9 @@ export function ReadingFlowLayer({
         </div>
         {renderRunPanel(box)}
         <p className="rf-footnote">
-          Trying again reuses {selectedLabel ?? 'the selected model'}. Change model goes back to setup.
+          {saveFailure && canSaveAgain
+            ? 'Save again writes the validated reading already in memory; no new agent run starts.'
+            : (resumeCheckpoint ? 'Resume reading reuses the digest and continues from what was written; Start over rebuilds the digest.' : 'Trying again reuses ' + (selectedLabel ?? 'the selected model') + '.') + ' Change model goes back to setup.'}
         </p>
       </div>
     );
