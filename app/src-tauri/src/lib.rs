@@ -199,6 +199,7 @@ fn run_git(root: &Path, args: &[&str]) -> Option<String> {
 const IGNORED_DIRS: &[&str] = &[
     ".git", ".trail", ".venv", "venv", "node_modules", "dist", "build", "out", "__pycache__",
     ".pytest_cache", ".mypy_cache", ".next", ".turbo", "coverage", ".intraview", "handoffs",
+    "target", "vendor", "Pods", ".gradle", ".dart_tool", ".cache", "tmp",
 ];
 
 const BINARY_EXTENSIONS: &[&str] = &[
@@ -310,7 +311,13 @@ fn unavailable_snapshot(
 }
 
 #[tauri::command]
-fn open_repo(path: String) -> Result<RepoSnapshot, String> {
+async fn open_repo(path: String) -> Result<RepoSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || open_repo_blocking(path))
+        .await
+        .map_err(|error| format!("open_repo failed: {error}"))?
+}
+
+fn open_repo_blocking(path: String) -> Result<RepoSnapshot, String> {
     let root = expand_repo_path(&path)?;
     let repo_name = root
         .file_name()
@@ -419,7 +426,13 @@ fn open_repo(path: String) -> Result<RepoSnapshot, String> {
 }
 
 #[tauri::command]
-fn refresh_code_map(path: String) -> Result<RepoSnapshot, String> {
+async fn refresh_code_map(path: String) -> Result<RepoSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || refresh_code_map_blocking(path))
+        .await
+        .map_err(|error| format!("refresh_code_map failed: {error}"))?
+}
+
+fn refresh_code_map_blocking(path: String) -> Result<RepoSnapshot, String> {
     let root = expand_repo_path(&path)?;
     let Some(trail) = resolve_trail() else {
         return Err("Trail CLI not found. Install Trail and try again.".into());
@@ -438,11 +451,17 @@ fn refresh_code_map(path: String) -> Result<RepoSnapshot, String> {
         let detail = if !stderr.is_empty() { stderr } else { stdout };
         return Err(format!("trail build failed: {detail}"));
     }
-    open_repo(root.to_string_lossy().to_string())
+    open_repo_blocking(root.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-fn read_repo_file(repo_path: String, rel_path: String) -> Result<RepoFile, String> {
+async fn read_repo_file(repo_path: String, rel_path: String) -> Result<RepoFile, String> {
+    tauri::async_runtime::spawn_blocking(move || read_repo_file_blocking(repo_path, rel_path))
+        .await
+        .map_err(|error| format!("read_repo_file failed: {error}"))?
+}
+
+fn read_repo_file_blocking(repo_path: String, rel_path: String) -> Result<RepoFile, String> {
     let root = expand_repo_path(&repo_path)?;
     let rel = rel_path.trim_start_matches('/');
     if rel.is_empty() {
@@ -524,7 +543,13 @@ fn state_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-fn get_app_state(app: tauri::AppHandle) -> Result<AppState, String> {
+async fn get_app_state(app: tauri::AppHandle) -> Result<AppState, String> {
+    tauri::async_runtime::spawn_blocking(move || get_app_state_blocking(app))
+        .await
+        .map_err(|error| format!("get_app_state failed: {error}"))?
+}
+
+fn get_app_state_blocking(app: tauri::AppHandle) -> Result<AppState, String> {
     let path = state_file_path(&app)?;
     let Ok(raw) = fs::read_to_string(&path) else {
         return Ok(AppState::default());
@@ -533,7 +558,13 @@ fn get_app_state(app: tauri::AppHandle) -> Result<AppState, String> {
 }
 
 #[tauri::command]
-fn set_app_state(app: tauri::AppHandle, state: AppState) -> Result<(), String> {
+async fn set_app_state(app: tauri::AppHandle, state: AppState) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_app_state_blocking(app, state))
+        .await
+        .map_err(|error| format!("set_app_state failed: {error}"))?
+}
+
+fn set_app_state_blocking(app: tauri::AppHandle, state: AppState) -> Result<(), String> {
     let path = state_file_path(&app)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("Could not create app data directory: {error}"))?;
@@ -549,7 +580,13 @@ fn find_binary_on_machine(name: &str) -> bool {
 }
 
 #[tauri::command]
-fn detect_local_agents() -> Vec<String> {
+async fn detect_local_agents() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(detect_local_agents_blocking)
+        .await
+        .unwrap_or_default()
+}
+
+fn detect_local_agents_blocking() -> Vec<String> {
     ["opencode", "codex", "claude"]
         .into_iter()
         .filter(|name| find_binary_on_machine(name))
@@ -666,7 +703,7 @@ mod tests {
             eprintln!("Skipping Story Room smoke: no Trail code map at LANTERN_SMOKE_REPO or ~/Developer/storyroom");
             return;
         };
-        let snapshot = open_repo(root.to_string_lossy().to_string()).expect("open_repo should succeed");
+        let snapshot = open_repo_blocking(root.to_string_lossy().to_string()).expect("open_repo should succeed");
         assert_eq!(snapshot.repo_name, root.file_name().unwrap().to_string_lossy());
         assert!(snapshot.code_map.trail_available, "expected trail CLI to resolve");
         assert!(matches!(snapshot.code_map.status.as_str(), "in_sync" | "behind"));
@@ -678,7 +715,7 @@ mod tests {
         assert!(snapshot.repo_files.iter().any(|file| file == "README.md"));
         assert!(snapshot.repo_files.iter().all(|file| !file.starts_with("tests/__pycache__")));
 
-        let file = read_repo_file(
+        let file = read_repo_file_blocking(
             root.to_string_lossy().to_string(),
             "apps/api/storyroom_api/main.py".into(),
         )
@@ -692,17 +729,17 @@ mod tests {
     fn read_repo_file_rejects_escape_and_missing_files() {
         let Some(root) = smoke_repo() else { return };
         let root_string = root.to_string_lossy().to_string();
-        let escape = read_repo_file(root_string.clone(), "../Cargo.toml".into());
+        let escape = read_repo_file_blocking(root_string.clone(), "../Cargo.toml".into());
         assert!(escape.is_err(), "parent traversal must be rejected");
-        let absolute = read_repo_file(root_string.clone(), "/etc/passwd".into());
+        let absolute = read_repo_file_blocking(root_string.clone(), "/etc/passwd".into());
         assert!(absolute.is_err(), "absolute paths must stay inside the repo");
-        let missing = read_repo_file(root_string, "does/not/exist.py".into());
+        let missing = read_repo_file_blocking(root_string, "does/not/exist.py".into());
         assert!(missing.is_err());
     }
 
     #[test]
     fn local_agent_detection_is_deterministic() {
-        let found = detect_local_agents();
+        let found = detect_local_agents_blocking();
         assert!(found.iter().all(|name| matches!(name.as_str(), "opencode" | "codex" | "claude")));
     }
 

@@ -62,7 +62,19 @@ export function commitsForPart(commits: CommitSummary[], part: PartNode | null):
   return commits.filter((commit) => commit.files.some((file) => file.startsWith(prefix)));
 }
 
-export function reasoningCheckForDecision(decision: DecisionRecord, graph: WiringGraph | null, repoFiles: string[] | null): ReasoningCheck {
+export function buildKnownPaths(graph: WiringGraph | null, repoFiles: string[] | null): Set<string> {
+  const known = new Set<string>();
+  for (const file of repoFiles ?? []) known.add(file);
+  if (graph) for (const node of graph.nodes) if (node && node.path) known.add(node.path);
+  return known;
+}
+
+export function reasoningCheckForDecision(
+  decision: DecisionRecord,
+  graph: WiringGraph | null,
+  repoFiles: string[] | null,
+  knownOverride?: Set<string>,
+): ReasoningCheck {
   const referenced = extractReferencedPaths(decision);
   if (referenced.length === 0) {
     return {
@@ -73,9 +85,7 @@ export function reasoningCheckForDecision(decision: DecisionRecord, graph: Wirin
       text: 'No code paths are referenced in this record. A live truth check needs reading the current code.',
     };
   }
-  const known = new Set<string>();
-  for (const file of repoFiles ?? []) known.add(file);
-  if (graph) for (const node of graph.nodes) if (node && node.path) known.add(node.path);
+  const known = knownOverride ?? buildKnownPaths(graph, repoFiles);
   if (known.size === 0) {
     return {
       result: 'unknown',

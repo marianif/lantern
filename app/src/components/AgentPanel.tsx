@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AgentProviderInfo, AgentSessionInfo } from '../types';
 import {
   agentCancel,
@@ -27,6 +27,7 @@ import {
   parseInlineAgentText,
   splitAgentMessage,
   type AgentConversationState,
+  type AgentEvent,
   type AgentItem,
   type AgentThread,
 } from '../model/agent';
@@ -36,6 +37,7 @@ import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
 
 export interface AgentPanelProps {
+  active?: boolean;
   repoPath: string;
   repoFiles: string[];
   provider: AgentProviderInfo | null;
@@ -57,7 +59,7 @@ function localNotice(items: AgentItem[], tone: 'info' | 'error', text: string): 
   return [...items, { id: `notice-local-${Date.now()}-${items.length}`, kind: 'notice', tone, text }];
 }
 
-function AgentMessageBody({
+const AgentMessageBody = memo(function AgentMessageBody({
   text,
   repoFiles,
   onOpenFile,
@@ -115,9 +117,10 @@ function AgentMessageBody({
       })}
     </div>
   );
-}
+});
 
 export function AgentPanel({
+  active = true,
   repoPath,
   repoFiles,
   provider,
@@ -132,6 +135,9 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const ready = Boolean(provider?.available && provider?.acp);
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
+  const [activated, setActivated] = useState(active);
+  const pendingEventsRef = useRef<AgentEvent[]>([]);
+  const flushTimerRef = useRef<number | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(model);
   const [session, setSession] = useState<AgentSessionInfo | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -161,15 +167,27 @@ export function AgentPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSignal]);
 
-  // Subscribe to normalized ACP events for this repository; ignore events from scoped-Ask sessions.
+  useEffect(() => {
+    if (active) setActivated(true);
+  }, [active]);
+
+  // Subscribe to normalized ACP events; stream chunks are batched ~33 ms so each token does not re-render the transcript.
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
+    const flush = () => {
+      flushTimerRef.current = null;
+      const pending = pendingEventsRef.current;
+      pendingEventsRef.current = [];
+      if (!pending.length) return;
+      setConv((prev) => pending.reduce((state, event) => applyAgentEvent(state, event), prev));
+    };
     void subscribeAgentEvents(repoPath, (event) => {
       if (disposed || event.repoPath !== repoPath) return;
-      const active = sessionIdRef.current;
-      if (!active || event.sessionId !== active) return;
-      setConv((prev) => applyAgentEvent(prev, event));
+      const current = sessionIdRef.current;
+      if (!current || event.sessionId !== current) return;
+      pendingEventsRef.current.push(event);
+      if (flushTimerRef.current === null) flushTimerRef.current = window.setTimeout(flush, 33);
     }).then((cleanup) => {
       if (disposed) cleanup();
       else unsubscribe = cleanup;
@@ -177,6 +195,11 @@ export function AgentPanel({
     return () => {
       disposed = true;
       if (unsubscribe) unsubscribe();
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingEventsRef.current = [];
     };
   }, [repoPath]);
 
@@ -221,6 +244,12 @@ export function AgentPanel({
     setModelError(null);
     setSessionError(null);
     setPersistReady(false);
+    if (!activated) {
+      setInitializing(false);
+      return () => {
+        cancelled = true;
+      };
+    }
     if (!providerReady) {
       setInitializing(Boolean(provider) && probing);
       return () => {
@@ -291,7 +320,7 @@ export function AgentPanel({
     };
     // model is intentionally read as the preferred fallback only when repo/provider/retry changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, providerReady, retryTick]);
+  }, [repoPath, providerReady, retryTick, activated]);
 
   useEffect(() => {
     const node = transcriptRef.current;

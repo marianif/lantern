@@ -334,7 +334,13 @@ fn digest_cache() -> &'static Mutex<HashMap<String, (String, ReadingDigest)>> {
 }
 
 #[tauri::command]
-pub fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
+pub(crate) async fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
+    tauri::async_runtime::spawn_blocking(move || reading_digest_blocking(repo_path))
+        .await
+        .map_err(|error| format!("reading_digest failed: {error}"))?
+}
+
+pub(crate) fn reading_digest_blocking(repo_path: String) -> Result<ReadingDigest, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     let repo_name = root
         .file_name()
@@ -825,16 +831,19 @@ pub fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
         text,
     };
     if let Ok(mut cache) = digest_cache().lock() {
-        while cache.len() >= MAX_DIGEST_CACHE {
-            let oldest = cache.keys().next().cloned();
-            match oldest {
-                Some(key) => {
-                    cache.remove(&key);
+        let same_stamp = cache.get(&cache_key).map(|(stamp, _)| stamp == &graph_stamp).unwrap_or(false);
+        if !same_stamp {
+            while cache.len() >= MAX_DIGEST_CACHE {
+                let oldest = cache.keys().next().cloned();
+                match oldest {
+                    Some(key) => {
+                        cache.remove(&key);
+                    }
+                    None => break,
                 }
-                None => break,
             }
+            cache.insert(cache_key, (graph_stamp, digest.clone()));
         }
-        cache.insert(cache_key, (graph_stamp, digest.clone()));
     }
     Ok(digest)
 }
@@ -1026,7 +1035,7 @@ mod tests {
             eprintln!("Skipping digest smoke: no Story Room code map");
             return;
         };
-        let digest = reading_digest(root.to_string_lossy().to_string()).expect("digest should build");
+        let digest = reading_digest_blocking(root.to_string_lossy().to_string()).expect("digest should build");
         assert_eq!(digest.engine, "lantern-reading-digest/v1");
         assert_eq!(digest.graph_stamp.len(), 16);
         assert!(digest.manifest.files > 50, "repo files indexed");
@@ -1048,9 +1057,9 @@ mod tests {
             eprintln!("Skipping digest memo smoke: no Story Room code map");
             return;
         };
-        let first = reading_digest(root.to_string_lossy().to_string()).expect("first digest");
+        let first = reading_digest_blocking(root.to_string_lossy().to_string()).expect("first digest");
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let second = reading_digest(root.to_string_lossy().to_string()).expect("second digest");
+        let second = reading_digest_blocking(root.to_string_lossy().to_string()).expect("second digest");
         assert_eq!(first.graph_stamp, second.graph_stamp);
         assert_eq!(first.generated_at, second.generated_at, "second call must come from the memo");
         assert_eq!(first.text, second.text);

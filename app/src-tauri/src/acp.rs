@@ -81,7 +81,21 @@ pub struct AgentProviderInfo {
 }
 
 #[tauri::command]
-pub fn agent_probe() -> AgentProviderInfo {
+pub(crate) async fn agent_probe() -> AgentProviderInfo {
+    tauri::async_runtime::spawn_blocking(agent_probe_blocking)
+        .await
+        .unwrap_or_else(|_| AgentProviderInfo {
+            id: PROVIDER_ID.into(),
+            name: PROVIDER_NAME.into(),
+            available: false,
+            acp: false,
+            binary: None,
+            version: None,
+            error: Some("Provider probe failed.".into()),
+        })
+}
+
+pub(crate) fn agent_probe_blocking() -> AgentProviderInfo {
     let bin = match resolve_opencode_bin() {
         Ok(bin) => bin,
         Err(error) => {
@@ -1079,7 +1093,13 @@ fn trim_ask_error(input: &str) -> String {
 }
 
 #[tauri::command]
-pub fn agent_ask(repo_path: String, prompt: String, model: Option<String>) -> Result<AgentAskResult, String> {
+pub(crate) async fn agent_ask(repo_path: String, prompt: String, model: Option<String>) -> Result<AgentAskResult, String> {
+    tauri::async_runtime::spawn_blocking(move || agent_ask_blocking(repo_path, prompt, model))
+        .await
+        .map_err(|error| format!("agent_ask failed: {error}"))?
+}
+
+pub(crate) fn agent_ask_blocking(repo_path: String, prompt: String, model: Option<String>) -> Result<AgentAskResult, String> {
     if prompt.trim().is_empty() {
         return Err("Ask a question first.".into());
     }
@@ -2246,7 +2266,13 @@ fn models_cache() -> &'static Mutex<HashMap<String, ModelsCacheEntry>> {
 }
 
 #[tauri::command]
-pub fn reading_models(repo_path: String) -> Result<ReadingModelsInfo, String> {
+pub(crate) async fn reading_models(repo_path: String) -> Result<ReadingModelsInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || reading_models_blocking(repo_path))
+        .await
+        .map_err(|error| format!("reading_models failed: {error}"))?
+}
+
+pub(crate) fn reading_models_blocking(repo_path: String) -> Result<ReadingModelsInfo, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     let binary = resolve_opencode_bin()?;
     let key = root.to_string_lossy().to_string();
@@ -2449,14 +2475,14 @@ mod tests {
     #[test]
     #[ignore]
     fn live_opencode_probe_and_ask_via_acp() {
-        let probe = agent_probe();
+        let probe = agent_probe_blocking();
         if !(probe.available && probe.acp) {
             eprintln!("Skipping live OpenCode ACP test: provider unavailable");
             return;
         }
         let repo = crate::expand_repo_path("~/Developer/storyroom").expect("storyroom repo");
         let prompt = "You are answering from a bounded context. Return ONLY JSON: {\"claims\":[{\"text\":\"One concise English sentence.\",\"anchors\":[{\"path\":\"apps/api/storyroom_api/main.py\",\"startLine\":1,\"endLine\":5}]}]}. REPOSITORY: Story Room. CONTEXT: main.py is the FastAPI entry module. ALLOWED ANCHORS:\n1. apps/api/storyroom_api/main.py L1–L20\nQUESTION: What is main.py?";
-        match agent_ask(repo.to_string_lossy().to_string(), prompt.into(), Some("opencode/deepseek-v4.1-flash-free".into())) {
+        match agent_ask_blocking(repo.to_string_lossy().to_string(), prompt.into(), Some("opencode/deepseek-v4.1-flash-free".into())) {
             Ok(result) => {
                 assert_eq!(result.provider, "opencode");
                 assert!(result.text.contains("claims"), "answer was: {}", result.text);
@@ -2530,7 +2556,7 @@ for line in sys.stdin:
             std::env::set_var("LANTERN_OPENCODE_BIN", &script);
             std::env::set_var("LANTERN_AGENT_TIMEOUT_SECS", "10");
         }
-        let result = agent_ask(repo.to_string_lossy().to_string(), "Why this file?".into(), Some("opencode-go/fake-model".into()));
+        let result = agent_ask_blocking(repo.to_string_lossy().to_string(), "Why this file?".into(), Some("opencode-go/fake-model".into()));
         unsafe {
             std::env::remove_var("LANTERN_OPENCODE_BIN");
             std::env::remove_var("LANTERN_AGENT_TIMEOUT_SECS");
@@ -2614,7 +2640,7 @@ for line in sys.stdin:
             std::env::set_var("LANTERN_AGENT_TIMEOUT_SECS", "20");
         }
         let manager = ReadingRunManager::default();
-        let models = reading_models(repo_str.clone()).expect("reading models");
+        let models = reading_models_blocking(repo_str.clone()).expect("reading models");
         assert_eq!(models.provider, "opencode");
         assert_eq!(models.model.as_deref(), Some("opencode-go/fake-a"));
         assert_eq!(models.config_options.len(), 2);
@@ -2948,10 +2974,10 @@ for line in sys.stdin:
             std::env::set_var("LANTERN_AGENT_TIMEOUT_SECS", "10");
         }
         stop_all_ask_sessions();
-        let models_one = reading_models(repo_str.clone()).expect("models first");
-        let models_two = reading_models(repo_str.clone()).expect("models second");
-        let ask_one = agent_ask(repo_str.clone(), "FIRST_NARRATION please".into(), None).expect("ask one");
-        let ask_two = agent_ask(repo_str.clone(), "SECOND_NARRATION please".into(), None).expect("ask two");
+        let models_one = reading_models_blocking(repo_str.clone()).expect("models first");
+        let models_two = reading_models_blocking(repo_str.clone()).expect("models second");
+        let ask_one = agent_ask_blocking(repo_str.clone(), "FIRST_NARRATION please".into(), None).expect("ask one");
+        let ask_two = agent_ask_blocking(repo_str.clone(), "SECOND_NARRATION please".into(), None).expect("ask two");
         assert_eq!(models_one.model, models_two.model);
         assert_eq!(ask_one.text, "ASK FIRST_");
         assert_eq!(ask_two.text, "ASK SECOND");

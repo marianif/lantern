@@ -466,14 +466,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        AGENT_DOCK_STORAGE_KEY,
-        serializeAgentDockPrefs({ open: agentDockOpen, width: agentDockWidth }),
-      );
-    } catch {
-      // Local preference is best-effort.
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          AGENT_DOCK_STORAGE_KEY,
+          serializeAgentDockPrefs({ open: agentDockOpen, width: agentDockWidth }),
+        );
+      } catch {
+        // Local preference is best-effort.
+      }
+    }, 150);
+    return () => window.clearTimeout(timer);
   }, [agentDockOpen, agentDockWidth]);
 
   // Toast auto-dismiss.
@@ -1436,7 +1439,6 @@ export default function App() {
       setReadingFlow(storedReading ? null : { id: readingFlowIdRef.current, stage: 'choice', gateEntry: true });
       setPhase('workbench');
       void loadChanges(next.repoPath);
-      void loadHistory(next.repoPath);
       setAppState((prev) => ({
         ...prev,
         recentRepos: upsertRecent(prev.recentRepos, {
@@ -3016,6 +3018,7 @@ export default function App() {
               onClose={() => setAgentDockOpen(false)}
             >
               <AgentPanel
+                active={agentDockOpen}
                 repoPath={snapshot.repoPath}
                 repoFiles={snapshot.repoFiles}
                 provider={agentProvider}

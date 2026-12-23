@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
 const MAX_CHANGE_FILES: usize = 200;
 const MAX_HISTORY_COMMITS: usize = 40;
@@ -168,8 +169,19 @@ fn normalize_status(raw: &str) -> &'static str {
     }
 }
 
+fn change_set_cache() -> &'static Mutex<HashMap<String, (String, ChangeSet)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (String, ChangeSet)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 #[tauri::command]
-pub fn read_change_set(repo_path: String) -> Result<ChangeSet, String> {
+pub(crate) async fn read_change_set(repo_path: String) -> Result<ChangeSet, String> {
+    tauri::async_runtime::spawn_blocking(move || read_change_set_blocking(repo_path))
+        .await
+        .map_err(|error| format!("read_change_set failed: {error}"))?
+}
+
+pub(crate) fn read_change_set_blocking(repo_path: String) -> Result<ChangeSet, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     let inside = run_git(&root, &["rev-parse", "--is-inside-work-tree"]);
     if inside.as_deref().map(str::trim) != Ok("true") {
@@ -180,9 +192,9 @@ pub fn read_change_set(repo_path: String) -> Result<ChangeSet, String> {
         .ok()
         .filter(|value| !value.is_empty() && value != "HEAD");
     let status = run_git(&root, &["status", "--porcelain=v1", "-uall"])?;
-    let mut files: Vec<ChangedFile> = Vec::new();
+    let mut entries: Vec<(String, String)> = Vec::new();
     for line in status.lines() {
-        if files.len() >= MAX_CHANGE_FILES || line.len() < 4 {
+        if entries.len() >= MAX_CHANGE_FILES || line.len() < 4 {
             continue;
         }
         let status_code = &line[..2];
@@ -194,7 +206,35 @@ pub fn read_change_set(repo_path: String) -> Result<ChangeSet, String> {
         if path.is_empty() || path.contains("..") {
             continue;
         }
-        let normalized = normalize_status(status_code).to_string();
+        entries.push((path, normalize_status(status_code).to_string()));
+    }
+    let head = run_git(&root, &["rev-parse", "HEAD"])
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    let mut cache_key = format!("{branch:?}|{head}|{status}");
+    for (path, _) in &entries {
+        let meta = fs::metadata(root.join(path)).ok();
+        let mtime = meta
+            .as_ref()
+            .and_then(|item| item.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|span| span.as_nanos())
+            .unwrap_or(0);
+        let len = meta.as_ref().map(|item| item.len()).unwrap_or(0);
+        cache_key.push_str(&format!("|{path}:{mtime}:{len}"));
+    }
+    let repo_key = root.to_string_lossy().to_string();
+    if let Ok(cache) = change_set_cache().lock() {
+        if let Some((key, cached)) = cache.get(&repo_key) {
+            if key == &cache_key {
+                let mut copy = cached.clone();
+                copy.fetched_at = crate::now_millis();
+                return Ok(copy);
+            }
+        }
+    }
+    let mut files: Vec<ChangedFile> = Vec::new();
+    for (path, normalized) in entries {
         let diff = if normalized == "untracked" {
             let absolute = root.join(&path);
             run_git_allow_failure(
@@ -231,13 +271,20 @@ pub fn read_change_set(repo_path: String) -> Result<ChangeSet, String> {
         added: files.iter().map(|file| file.added).sum(),
         removed: files.iter().map(|file| file.removed).sum(),
     };
-    Ok(ChangeSet {
-        repo_path: root.to_string_lossy().to_string(),
+    let change_set = ChangeSet {
+        repo_path: repo_key.clone(),
         branch,
         files,
         stats,
         fetched_at: crate::now_millis(),
-    })
+    };
+    if let Ok(mut cache) = change_set_cache().lock() {
+        if cache.len() >= 8 {
+            cache.clear();
+        }
+        cache.insert(repo_key, (cache_key, change_set.clone()));
+    }
+    Ok(change_set)
 }
 
 fn strip_md(input: &str) -> String {
@@ -394,7 +441,13 @@ fn read_commits(root: &Path) -> Result<Vec<CommitSummary>, String> {
 }
 
 #[tauri::command]
-pub fn read_history(repo_path: String) -> Result<HistoryData, String> {
+pub(crate) async fn read_history(repo_path: String) -> Result<HistoryData, String> {
+    tauri::async_runtime::spawn_blocking(move || read_history_blocking(repo_path))
+        .await
+        .map_err(|error| format!("read_history failed: {error}"))?
+}
+
+pub(crate) fn read_history_blocking(repo_path: String) -> Result<HistoryData, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     let decisions = read_decisions(&root);
     let commits = read_commits(&root).unwrap_or_default();
@@ -490,7 +543,13 @@ fn parse_numstat_z(raw: &str) -> HashMap<String, (u32, u32, bool)> {
 }
 
 #[tauri::command]
-pub fn read_commit_detail(repo_path: String, hash: String) -> Result<CommitDetail, String> {
+pub(crate) async fn read_commit_detail(repo_path: String, hash: String) -> Result<CommitDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || read_commit_detail_blocking(repo_path, hash))
+        .await
+        .map_err(|error| format!("read_commit_detail failed: {error}"))?
+}
+
+pub(crate) fn read_commit_detail_blocking(repo_path: String, hash: String) -> Result<CommitDetail, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     if !valid_hash(&hash) {
         return Err("Invalid commit hash.".into());
@@ -550,7 +609,18 @@ pub fn read_commit_detail(repo_path: String, hash: String) -> Result<CommitDetai
 }
 
 #[tauri::command]
-pub fn read_commit_file_diff(
+pub(crate) async fn read_commit_file_diff(
+    repo_path: String,
+    hash: String,
+    path: String,
+    old_path: Option<String>,
+) -> Result<CommitFileDiff, String> {
+    tauri::async_runtime::spawn_blocking(move || read_commit_file_diff_blocking(repo_path, hash, path, old_path))
+        .await
+        .map_err(|error| format!("read_commit_file_diff failed: {error}"))?
+}
+
+pub(crate) fn read_commit_file_diff_blocking(
     repo_path: String,
     hash: String,
     path: String,
@@ -696,7 +766,7 @@ mod tests {
         run_fixture_git(&root, &["checkout", "-q", "main"]);
 
         let repo = root.to_string_lossy().to_string();
-        let history = read_history(repo.clone()).expect("history");
+        let history = read_history_blocking(repo.clone()).expect("history");
         assert!(history.commits.len() >= 5);
         assert!(history.commits.iter().any(|commit| commit.refs.iter().any(|r| r == "HEAD -> main")));
         assert!(history.commits.iter().any(|commit| commit.refs.iter().any(|r| r == "fix/unmerged")));
@@ -705,23 +775,23 @@ mod tests {
 
         let merge = history.commits.iter().find(|commit| commit.subject.starts_with("Merge")).expect("merge commit");
         assert_eq!(merge.parents.len(), 2);
-        let merge_detail = read_commit_detail(repo.clone(), merge.hash.clone()).expect("merge detail");
+        let merge_detail = read_commit_detail_blocking(repo.clone(), merge.hash.clone()).expect("merge detail");
         assert!(!merge_detail.files.is_empty());
 
         let feature = history.commits.iter().find(|commit| commit.subject == "feat: rename app").expect("rename commit");
-        let feature_detail = read_commit_detail(repo.clone(), feature.hash.clone()).expect("rename detail");
+        let feature_detail = read_commit_detail_blocking(repo.clone(), feature.hash.clone()).expect("rename detail");
         let renamed = feature_detail.files.iter().find(|file| file.path == "main.py").expect("renamed file");
         assert_eq!(renamed.status, "R");
         assert_eq!(renamed.old_path.as_deref(), Some("app.py"));
-        let patch = read_commit_file_diff(repo.clone(), feature.hash.clone(), "main.py".into(), Some("app.py".into())).expect("rename patch");
+        let patch = read_commit_file_diff_blocking(repo.clone(), feature.hash.clone(), "main.py".into(), Some("app.py".into())).expect("rename patch");
         assert!(!patch.binary);
         assert!(patch.diff.contains("main.py"));
 
         let binary_commit = history.commits.iter().find(|commit| commit.subject == "chore: update binary").expect("binary commit");
-        let binary_detail = read_commit_detail(repo.clone(), binary_commit.hash.clone()).expect("binary detail");
+        let binary_detail = read_commit_detail_blocking(repo.clone(), binary_commit.hash.clone()).expect("binary detail");
         let binary_file = binary_detail.files.iter().find(|file| file.path == "hero.bin").expect("binary file");
         assert!(binary_file.binary);
-        let binary_patch = read_commit_file_diff(repo.clone(), binary_commit.hash.clone(), "hero.bin".into(), None).expect("binary patch");
+        let binary_patch = read_commit_file_diff_blocking(repo.clone(), binary_commit.hash.clone(), "hero.bin".into(), None).expect("binary patch");
         assert!(binary_patch.binary);
 
         let _ = fs::remove_dir_all(&root);
@@ -733,15 +803,15 @@ mod tests {
             Ok(path) if path.join(".git").exists() => path,
             _ => return,
         };
-        let history = read_history(root.to_string_lossy().to_string()).expect("history");
+        let history = read_history_blocking(root.to_string_lossy().to_string()).expect("history");
         assert!(!history.commits.is_empty());
         assert!(history.decisions.iter().any(|decision| decision.id.starts_with("adr:")));
         assert!(history.commits[0].parents.len() <= 2);
         assert!(history.commits.iter().any(|commit| !commit.refs.is_empty()));
-        let detail = read_commit_detail(root.to_string_lossy().to_string(), history.commits[0].hash.clone()).expect("commit detail");
+        let detail = read_commit_detail_blocking(root.to_string_lossy().to_string(), history.commits[0].hash.clone()).expect("commit detail");
         assert_eq!(detail.hash.len(), 40);
         if let Some(first_file) = detail.files.first() {
-            let patch = read_commit_file_diff(
+            let patch = read_commit_file_diff_blocking(
                 root.to_string_lossy().to_string(),
                 detail.hash.clone(),
                 first_file.path.clone(),
@@ -753,7 +823,33 @@ mod tests {
         } else {
             assert!(!history.commits[0].files.is_empty());
         }
-        let changes = read_change_set(root.to_string_lossy().to_string()).expect("changes");
+        let changes = read_change_set_blocking(root.to_string_lossy().to_string()).expect("changes");
         assert_eq!(changes.stats.files, changes.files.len());
+    }
+
+    #[test]
+    fn change_set_cache_hits_and_invalidates_when_a_file_changes() {
+        let root = std::env::temp_dir().join(format!("lantern-vcs-cache-{}-{}", std::process::id(), crate::now_millis()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp repo dir");
+        run_fixture_git(&root, &["init", "-q", "-b", "main"]);
+        run_fixture_git(&root, &["config", "user.email", "test@example.com"]);
+        run_fixture_git(&root, &["config", "user.name", "Test"]);
+        fs::write(root.join("app.py"), "one = 1\n").expect("write");
+        run_fixture_git(&root, &["add", "."]);
+        run_fixture_git(&root, &["commit", "-qm", "init"]);
+        fs::write(root.join("app.py"), "two = 2\n").expect("modify");
+        let repo = root.to_string_lossy().to_string();
+        let first = read_change_set_blocking(repo.clone()).expect("first change set");
+        assert_eq!(first.files.len(), 1);
+        assert!(first.files[0].diff.contains("+two = 2"));
+        let second = read_change_set_blocking(repo.clone()).expect("cached change set");
+        assert_eq!(second.files.len(), 1);
+        assert_eq!(second.files[0].diff, first.files[0].diff);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(root.join("app.py"), "three = 333\n").expect("modify again");
+        let third = read_change_set_blocking(repo.clone()).expect("invalidated change set");
+        assert!(third.files[0].diff.contains("+three = 333"), "cache must invalidate on content change");
+        let _ = fs::remove_dir_all(&root);
     }
 }

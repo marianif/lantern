@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChangeSet, DecisionRecord, WiringGraph } from '../types';
 import { deriveFlowProposals } from './flow';
 import { deriveChangeEntry, parseUnifiedDiff } from './changes';
-import { commitsForPart, currentCheckForCommit, decisionsForPart, extractReferencedPaths, reasoningCheckForDecision } from './history';
+import { buildKnownPaths, commitsForPart, currentCheckForCommit, decisionsForPart, extractReferencedPaths, reasoningCheckForDecision } from './history';
 import { buildScenarios, deriveBlastRadius, deriveLeaf, listLeafCandidates, pickDefaultBlastAnchor } from './blast';
 
 function n(id: string, kind: string, path: string, span: string, extra: Record<string, unknown> = {}) {
@@ -101,6 +101,9 @@ describe('history and why', () => {
     const frameworkOnly: DecisionRecord = { ...decisions[0], quote: 'Built with Next.js + React.', body: 'Node.js on the server.' };
     expect(extractReferencedPaths(frameworkOnly)).toEqual([]);
     expect(reasoningCheckForDecision(frameworkOnly, graph, ['apps/api/routes.py']).result).toBe('unknown');
+    const known = buildKnownPaths(graph, ['apps/api/routes.py', 'docs/adr/0004-agent.md', 'store.py']);
+    expect(known.has('apps/api/routes.py')).toBe(true);
+    expect(reasoningCheckForDecision(decisions[0], graph, ['apps/api/routes.py', 'docs/adr/0004-agent.md', 'store.py'], known).result).toBe(ok.result);
   });
 
   it('checks commit files against the current repo and matches commits to parts', () => {

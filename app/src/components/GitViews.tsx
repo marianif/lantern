@@ -13,6 +13,7 @@ import type { ChangeNarrationStatus } from '../model/changeNarration';
 import { parseUnifiedDiff } from '../model/changes';
 import { baseName } from '../model/format';
 import {
+  buildKnownPaths,
   formatCommitDate,
   reasoningCheckForDecision,
   type CommitCheck,
@@ -165,6 +166,7 @@ export function GitSidebar({
   const commits = history?.commits;
   const decisions = history?.decisions;
   const graph = useMemo(() => buildCommitGraph(commits ?? []), [commits]);
+  const knownPaths = useMemo(() => buildKnownPaths(codeGraph, repoFiles), [codeGraph, repoFiles]);
   const wtLabel = changeLoading && changeCount === 0 ? 'reading…' : changeCount === 0 ? 'clean' : changeCount + (changeCount === 1 ? ' change' : ' changes');
   const panelRef = useRef<HTMLDivElement>(null);
   const completedFocusSignal = useRef(0);
@@ -299,7 +301,7 @@ export function GitSidebar({
         <>
           <div className="git-group-label git-group-label-split"><span>Decision records</span><span>docs/adr/*.md</span></div>
           {decisions.map((decision) => {
-            const check = reasoningCheckForDecision(decision, codeGraph, repoFiles);
+            const check = reasoningCheckForDecision(decision, codeGraph, repoFiles, knownPaths);
             return (
               <button
                 key={decision.id}
