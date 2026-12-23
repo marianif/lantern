@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow canvas</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div id="app" class="app" data-state="loading" data-view="canvas">
+    <header class="bar">
+      <div class="brand"><span class="mark"></span><b>Flow canvas</b></div>
+      <span class="chip" id="count">0 artifacts</span>
+      <div class="seg" id="view-seg" role="group" aria-label="Surface">
+        <button type="button" data-view="canvas" class="on">Canvas</button>
+        <button type="button" data-view="revisions">Revisions</button>
+      </div>
+      <div class="seg mode" id="mode-seg" role="group" aria-label="Fidelity">
+        <button type="button" data-mode="design" class="on">Design</button>
+        <button type="button" data-mode="wireframe">Wireframe</button>
+      </div>
+      <div class="bar-right">
+        <span class="saved" id="saved-status"></span>
+        <button type="button" class="tool" id="add-artifact">+ Artifact</button>
+        <button type="button" class="tool" id="link-btn">Link</button>
+        <button type="button" class="tool" id="reload-btn" title="Read project.json from the workspace">Reload</button>
+      </div>
+    </header>
+    <main class="stage">
+      <section id="canvas-view" class="canvas-view">
+        <div id="world" class="world" aria-label="Artifact canvas">
+          <svg id="wires" class="wires" aria-hidden="true"></svg>
+          <div id="frames"></div>
+        </div>
+        <aside id="inspector" class="inspector" hidden>
+          <div class="ins-head"><span id="ins-eyebrow">Selection</span><button type="button" class="x" id="ins-close" aria-label="Clear selection">×</button></div>
+          <div class="ins-title" id="ins-title"></div>
+          <div class="ins-meta" id="ins-meta"></div>
+          <label id="ins-text-wrap" class="ins-field" hidden>Text
+            <textarea id="ins-text" rows="3" spellcheck="false"></textarea>
+          </label>
+          <div class="ins-actions">
+            <button type="button" class="primary" id="ins-apply" hidden>Apply text</button>
+            <button type="button" class="secondary" id="ins-send">Send to Agent</button>
+          </div>
+          <div class="ins-hint" id="ins-hint"></div>
+        </aside>
+        <div class="zoom-pill">
+          <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+          <b id="zoom-label">100%</b>
+          <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          <span class="zoom-sep">|</span>
+          <button type="button" id="zoom-fit">Fit</button>
+        </div>
+        <div id="toast" class="toast" hidden role="status"></div>
+      </section>
+      <section id="revisions-view" class="revisions-view" hidden>
+        <div class="rev-head">
+          <div>
+            <div class="eyebrow">History</div>
+            <h2>Revisions</h2>
+            <p>Every meaningful change saves a snapshot in <code>flow-canvas/revisions/</code>. Restoring a revision creates a new revision.</p>
+          </div>
+          <button type="button" class="tool" id="rev-refresh">Refresh</button>
+        </div>
+        <div id="rev-list" class="rev-list"></div>
+      </section>
+      <section id="onboarding" class="onboarding" hidden></section>
+      <section id="loading" class="loading"><span class="spinner"></span> Starting Flow canvas…</section>
+    </main>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

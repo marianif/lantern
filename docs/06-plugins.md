@@ -235,5 +235,6 @@ The HTML entry loads its own external JS/CSS (inline scripts are blocked by CSP)
 
 - Online marketplace site/backend, catalogue feed, publishing/review flow and real downloads or updates.
 - Persistent long-lived extension host and module loading/async plugin APIs (current host is one process per invocation, synchronous CommonJS-style entry with `lang.tern.readFile`).
-- Plugin platform slices still pending: network enforcement, a persistent host, and the Flow canvas plugin built on these capabilities.
+- Plugin platform slices still pending: network enforcement, a persistent host, bundling reference plugins into the catalogue, and the online marketplace.
+- **Reference plugin:** **Flow canvas** in `plugins/flow-canvas/` is built only on the public plugin contract above (UI surface, storage prefs, workspace project + revisions, agent context, plugin chat skill, scoped agent write). See `docs/08-flow-canvas.md`.
 - Richer Spec visualizer features (PRODUCT.md and other docs, supersession chains, links to areas/files/commits, agent summaries) remain the pending “Spec visualizer” evolution beyond the bundled plugin delivered here.

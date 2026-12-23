@@ -1,0 +1,44 @@
+{
+  "id": "flow-canvas",
+  "name": "Flow canvas",
+  "version": "0.1.0",
+  "author": "Lantern",
+  "category": "Visual",
+  "icon": "flow",
+  "tagline": "Arrange artifacts on an infinite canvas, from wireframe to design.",
+  "description": "A first-party plugin built on the public plugin contract: an infinite canvas of HTML artifact frames with links, revisions, element selection, agent context and a wireframe-first workflow.",
+  "permissions": {
+    "repository": false,
+    "storage": true,
+    "network": []
+  },
+  "capabilities": {
+    "storage": true,
+    "workspace": {
+      "read": true,
+      "write": true
+    },
+    "agent": true
+  },
+  "skills": [
+    "skills/flow-canvas/SKILL.md"
+  ],
+  "ui": "ui/index.html",
+  "adds": [
+    {
+      "icon": "flow",
+      "title": "Infinite canvas",
+      "text": "Artifact frames with links, pan and zoom, stored in your chosen workspace folder."
+    },
+    {
+      "icon": "files",
+      "title": "Wireframe to design",
+      "text": "Start from a wireframe, review it, then turn it into the designed screen."
+    },
+    {
+      "icon": "book",
+      "title": "Agent context and revisions",
+      "text": "Send a selected artifact or element to the scoped Agent chat; every change is revisioned."
+    }
+  ]
+}
