@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { ReadingDigest, ReadingDigestManifest, WiringGraph } from '../types';
 import {
   READING_PROMPT_VERSION,
+  buildIncrementalReadingPrompt,
   buildReadingPrompt,
   buildReadingRepairPrompt,
   buildReadingResumePrompt,
   isCheckpointFresh,
+  mergeIncrementalReading,
+  planIncrementalReading,
+  readingAreaFingerprint,
   readingDigestHash,
   isReadingStale,
   loadReadingCheckpoint,
@@ -399,5 +403,119 @@ describe('reading generation metadata', () => {
     expect(loadReadingRecord({ ...base, promptVersion: 0 })).toBeNull();
     expect(loadReadingRecord({ ...base, promptVersion: undefined })).toBeNull();
     expect(loadReadingRecord({ ...base, digestHash: undefined })).toBeNull();
+  });
+});
+
+describe('incremental reading refresh', () => {
+  const graph: WiringGraph = {
+    nodes: [
+      { id: 'apps/api/routes.py', name: 'routes.py', kind: 'file', path: 'apps/api/routes.py', span: 'L1-L60', body_hash: 'api-file-v1' },
+      { id: 'apps/api/routes.py#handler', name: 'handler', kind: 'function', path: 'apps/api/routes.py', span: 'L5-L20', body_hash: 'api-fn-v1' },
+      { id: 'apps/web/src/screens/FilmDesk.tsx', name: 'FilmDesk.tsx', kind: 'file', path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40', body_hash: 'web-file-v1' },
+      { id: 'apps/web/src/screens/Home.tsx', name: 'Home.tsx', kind: 'file', path: 'apps/web/src/screens/Home.tsx', span: 'L1-L10', body_hash: 'home-file-v1' },
+    ],
+    edges: [],
+  };
+  const ctx: ReadingContext = {
+    repoPath: '/repo',
+    repoName: 'repo',
+    graphStamp: 'stamp1',
+    repoFiles: ['apps/api/routes.py', 'apps/web/src/screens/FilmDesk.tsx', 'apps/web/src/screens/Home.tsx'],
+    graph,
+    model: 'opencode-go/test-model',
+    digest: {
+      files: 3, parts: 2, dirs: 2, summaries: 0, docs: 0, learnings: 0, hotspots: 0, chars: 40, truncated: false,
+      limits: { maxChars: 28000, maxCacheFiles: 24, maxCacheExcerptLines: 14, maxDocs: 4, maxLearnings: 6, maxFileIndex: 300 },
+    },
+  };
+  const rawReading = {
+    title: 'Repo V1',
+    summary: 'Two areas.',
+    areas: [
+      { id: 'api', name: 'API', role: 'Backend', summary: 'Routes.', description: 'The API area handles requests.', anchors: [{ path: 'apps/api/routes.py', span: 'L1-L60' }], directories: [], startHere: [{ title: 'Open routes', note: 'Start here', target: 'file', path: 'apps/api/routes.py' }] },
+      { id: 'web', name: 'Web', role: 'Frontend', summary: 'Screens.', description: 'The web area renders screens.', anchors: [{ path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' }], directories: ['apps/web/src/screens'] },
+    ],
+    links: [{ from: 'web', to: 'api', summary: 'calls the API', anchors: [{ path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' }] }],
+    orientation: [{ title: 'Meet the API', summary: 'Start at routes.', target: { kind: 'area', id: 'api' } }],
+    syllabus: [
+      { areaId: 'orientation', objective: 'See the system.', steps: [{ title: 'One flow', ess: 'Web calls API.', point: { path: 'apps/api/routes.py', span: 'L1-L20' } }] },
+      { areaId: 'api', objective: 'Read the API.', steps: [{ title: 'Routes', ess: 'Routes call handlers.', point: { path: 'apps/api/routes.py', span: 'L5-L20' } }] },
+      { areaId: 'web', objective: 'Read the web.', steps: [{ title: 'Screens', ess: 'Screens render state.', point: { path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' } }] },
+    ],
+  };
+
+  it('stores area fingerprints in the record and detects only the changed area', () => {
+    const parsed = parseReadingResult(JSON.stringify(rawReading), ctx);
+    expect(parsed.ok).toBe(true);
+    const record = parsed.record!;
+    expect(record.areaFingerprints?.api).toBeTruthy();
+    expect(record.areaFingerprints?.web).toBeTruthy();
+    expect(readingAreaFingerprint(record.reading.areas[0], graph)).toBe(record.areaFingerprints!.api);
+    expect(planIncrementalReading(record, graph)).toBeNull();
+
+    const changedGraph: WiringGraph = {
+      ...graph,
+      nodes: graph.nodes.map((node) => node.path === 'apps/api/routes.py' && node.kind === 'function' ? { ...node, body_hash: 'api-fn-v2' } : node),
+    };
+    const plan = planIncrementalReading(record, changedGraph);
+    expect(plan).toEqual({ unchangedIds: ['web'], changedIds: ['api'] });
+    expect(buildIncrementalReadingPrompt({
+      repoPath: '/repo', repoName: 'repo', graphStamp: 'stamp2', generatedAt: 2, engine: 'e', totals: { files: 1, symbols: 0, edges: 0, languages: [] },
+      parts: [], scopes: [], mapDirs: 0, mapDropped: 0, summaries: [], docs: [], learnings: [], hotspots: [], entryPoints: [], files: [],
+      manifest: ctx.digest, text: '# Trail digest new',
+    }, record.reading, plan!)).toContain('--- INCREMENTAL UPDATE ---');
+
+    // Every area changed -> no partial refresh.
+    const allChanged: WiringGraph = {
+      ...graph,
+      nodes: graph.nodes.map((node) => ({ ...node, body_hash: (node.body_hash ?? '') + '-x' })),
+    };
+    expect(planIncrementalReading(record, allChanged)).toBeNull();
+    expect(planIncrementalReading(record, null)).toBeNull();
+  });
+
+  it('merges a partial update with unchanged areas and syllabus, and requires every rewritten area', () => {
+    const parsed = parseReadingResult(JSON.stringify(rawReading), ctx);
+    const previous = parsed.record!;
+    const plan = { unchangedIds: ['web'], changedIds: ['api'] };
+    const delta = {
+      title: 'Repo V2',
+      summary: 'Two areas, refreshed.',
+      areas: [{ id: 'api', name: 'API', role: 'Backend', summary: 'Routes, refreshed.', description: 'The API area now handles requests with a new handler.', anchors: [{ path: 'apps/api/routes.py', span: 'L1-L60' }], directories: [] }],
+      links: [{ from: 'web', to: 'api', summary: 'calls the refreshed API', anchors: [{ path: 'apps/web/src/screens/FilmDesk.tsx', span: 'L1-L40' }] }],
+      orientation: [{ title: 'Meet the API', summary: 'Start at routes.', target: { kind: 'area', id: 'api' } }],
+      syllabus: [
+        { areaId: 'orientation', objective: 'See the refreshed system.', steps: [{ title: 'One flow', ess: 'Web calls the refreshed API.', point: { path: 'apps/api/routes.py', span: 'L1-L20' } }] },
+        { areaId: 'api', objective: 'Read the refreshed API.', steps: [{ title: 'Routes', ess: 'Routes call the new handler.', point: { path: 'apps/api/routes.py', span: 'L5-L20' } }] },
+      ],
+    };
+    const merged = mergeIncrementalReading(previous.reading, JSON.stringify(delta), plan, { ...ctx, graphStamp: 'stamp2' });
+    expect(merged.ok).toBe(true);
+    const next = merged.record!;
+    expect(next.reading.title).toBe('Repo V2');
+    expect(next.reading.areas.map((area) => area.id)).toEqual(['web', 'api']);
+    expect(next.reading.areas.find((area) => area.id === 'api')!.summary).toBe('Routes, refreshed.');
+    expect(next.reading.areas.find((area) => area.id === 'web')!.summary).toBe('Screens.');
+    expect(next.reading.syllabus.map((chapter) => chapter.areaId).sort()).toEqual(['api', 'orientation', 'web']);
+    expect(next.reading.syllabus.find((chapter) => chapter.areaId === 'web')!.objective).toBe('Read the web.');
+    expect(next.reading.syllabus.find((chapter) => chapter.areaId === 'orientation')!.objective).toBe('See the refreshed system.');
+    expect(next.graphStamp).toBe('stamp2');
+
+    const incomplete = { ...delta, areas: [] };
+    const failed = mergeIncrementalReading(previous.reading, JSON.stringify(incomplete), plan, ctx);
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toContain('did not cover');
+  });
+
+  it('accepts a checkpoint carrying incremental context and rejects malformed context', () => {
+    const digest = {
+      repoPath: '/repo', repoName: 'repo', graphStamp: 'stamp2', generatedAt: 2, engine: 'e', totals: { files: 0, symbols: 0, edges: 0, languages: [] },
+      parts: [], scopes: [], mapDirs: 0, mapDropped: 0, summaries: [], docs: [], learnings: [], hotspots: [], entryPoints: [], files: [], manifest: ctx.digest, text: '# Trail digest',
+    };
+    const base = { version: 1, repoPath: '/repo', graphStamp: 'stamp2', model: null, digest, text: '{"title":', elapsedMs: 10, repairAttempted: false, updatedAt: 1 };
+    const withIncremental = loadReadingCheckpoint({ ...base, incremental: { previous: rawReading, unchangedIds: ['web'], changedIds: ['api'] } });
+    expect(withIncremental?.incremental?.changedIds).toEqual(['api']);
+    expect(loadReadingCheckpoint({ ...base, incremental: { previous: rawReading, unchangedIds: [1], changedIds: ['api'] } })).toBeNull();
+    expect(loadReadingCheckpoint(base)?.incremental).toBeNull();
   });
 });

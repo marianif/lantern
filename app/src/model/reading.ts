@@ -16,6 +16,7 @@ import type {
   WiringNode,
 } from '../types';
 import { parseSpan } from './support';
+import { anchorHashForNode, stableHash } from './syllabus';
 
 export const READING_VERSION = 1;
 export const READING_PROMPT_VERSION = 1;
@@ -28,6 +29,11 @@ export const MAX_START_STEPS = 8;
 export const MAX_SYLLABUS_STEPS = 16;
 export const MAX_SYLLABUS_ALSO = 4;
 export const MAX_SYLLABUS_UNDERSTAND = 4;
+
+export interface IncrementalReadingPlan {
+  unchangedIds: string[];
+  changedIds: string[];
+}
 
 export interface ReadingContext {
   repoPath: string;
@@ -522,6 +528,10 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
     orientation,
     syllabus,
   };
+  const areaFingerprints: Record<string, string> = {};
+  if (context.graph) {
+    for (const area of areas) areaFingerprints[area.id] = readingAreaFingerprint(area, context.graph);
+  }
   const record: ReadingRecord = {
     version: READING_VERSION,
     promptVersion: context.promptVersion ?? READING_PROMPT_VERSION,
@@ -534,12 +544,170 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
     generatedAt: context.generatedAt ?? Date.now(),
     digest: context.digest,
     usage: context.usage ?? null,
+    ...(Object.keys(areaFingerprints).length ? { areaFingerprints } : {}),
     reading,
   };
   return { ok: true, record, ...base, error: null };
 }
 
 export { parseReadingResult };
+
+/** Fingerprint of the current graph facts behind one area: its files (+ directory matches) and their node hashes. */
+export function readingAreaFingerprint(area: Pick<ReadingArea, 'files' | 'directories'>, graph: WiringGraph | null): string {
+  if (!graph) return '';
+  const files = new Set(area.files ?? []);
+  for (const directory of area.directories ?? []) {
+    const prefix = directory.replace(/\/+$/, '') + '/';
+    for (const node of graph.nodes) {
+      if (node && typeof node.path === 'string' && node.path.startsWith(prefix)) files.add(node.path);
+    }
+  }
+  const byFile = new Map<string, string[]>();
+  for (const file of files) byFile.set(file, []);
+  for (const node of graph.nodes) {
+    if (!node || typeof node.path !== 'string') continue;
+    const bucket = byFile.get(node.path);
+    if (bucket) bucket.push(anchorHashForNode(node));
+  }
+  const parts = [...byFile.keys()]
+    .sort()
+    .map((file) => file + ':' + byFile.get(file)!.slice().sort().join(','));
+  return stableHash(parts.join(';'));
+}
+
+/** Returns which areas of a stored reading are still backed by the same graph facts, or null when no partial update makes sense. */
+export function planIncrementalReading(previous: ReadingRecord, graph: WiringGraph | null): IncrementalReadingPlan | null {
+  if (!graph || !previous.areaFingerprints) return null;
+  const stored = previous.areaFingerprints;
+  if (Object.keys(stored).length === 0) return null;
+  const unchangedIds: string[] = [];
+  const changedIds: string[] = [];
+  for (const area of previous.reading.areas) {
+    const expected = stored[area.id];
+    const current = readingAreaFingerprint(area, graph);
+    if (expected && current && expected === current) unchangedIds.push(area.id);
+    else changedIds.push(area.id);
+  }
+  if (unchangedIds.length === 0 || changedIds.length === 0) return null;
+  return { unchangedIds, changedIds };
+}
+
+export const INCREMENTAL_UPDATE_MARKER = '--- INCREMENTAL UPDATE ---';
+
+function incrementalInstructionLines(previous: SystemReading, plan: IncrementalReadingPlan): string[] {
+  const unchanged = new Set(plan.unchangedIds);
+  const lines: string[] = [
+    '',
+    INCREMENTAL_UPDATE_MARKER,
+    'The code map changed since the previous reading. Keep the unchanged areas exactly as they are and rewrite only what is listed below.',
+    '',
+    'Unchanged areas (do NOT return them in "areas" or "syllabus"; you may reference their ids in links and orientation):',
+  ];
+  for (const area of previous.areas) {
+    if (unchanged.has(area.id)) lines.push('- ' + area.id + ': ' + area.name + ' (' + area.role + ') — ' + area.summary);
+  }
+  lines.push(
+    '',
+    'Rewrite these areas: ' + plan.changedIds.join(', ') + '.',
+    'Return one JSON object with:',
+    '- title and summary for the whole system (update them if needed),',
+    '- areas: ONLY the rewritten areas listed above, same shape and rules as above,',
+    '- links: the complete area link list, referencing unchanged and rewritten area ids,',
+    '- orientation: fresh suggested starting steps referencing real area ids,',
+    '- syllabus: ONLY the orientation chapter and the chapters for the rewritten areas, same shape and rules.',
+    'Do not return areas or syllabus chapters for unchanged ids; they are copied from the previous reading.',
+  );
+  return lines;
+}
+
+export function buildIncrementalReadingPrompt(digest: ReadingDigest, previous: SystemReading, plan: IncrementalReadingPlan): string {
+  return [buildReadingPrompt(digest), ...incrementalInstructionLines(previous, plan)].join('\n');
+}
+
+export function buildIncrementalRepairPrompt(
+  digest: ReadingDigest,
+  previous: SystemReading,
+  plan: IncrementalReadingPlan,
+  previousOutput: string,
+  issue: string,
+): string {
+  return [
+    buildIncrementalReadingPrompt(digest, previous, plan),
+    '',
+    '--- REPAIR REQUEST ---',
+    'Your previous answer did not pass validation: ' + (issue.trim() || 'the output did not match the required JSON shape') + '.',
+    'Fix that and return the complete corrected JSON object only, following the same incremental rules above. No markdown fences, no prose before or after.',
+    'Previous answer (clipped to ' + READING_REPAIR_OUTPUT_CHARS + ' characters):',
+    clipForFollowUp(previousOutput),
+  ].join('\n');
+}
+
+export function buildIncrementalResumePrompt(
+  digest: ReadingDigest,
+  previous: SystemReading,
+  plan: IncrementalReadingPlan,
+  partialText: string,
+): string {
+  const partial = partialText.trim();
+  if (!partial) return buildIncrementalReadingPrompt(digest, previous, plan);
+  return [
+    buildIncrementalReadingPrompt(digest, previous, plan),
+    '',
+    '--- RESUME REQUEST ---',
+    'You were writing the incremental update and the run was interrupted before it finished. Continue from the partial answer below and return ONE complete corrected JSON object that follows the incremental rules above (only rewritten areas and their chapters).',
+    'Partial answer so far (clipped to ' + READING_REPAIR_OUTPUT_CHARS + ' characters):',
+    clipForFollowUp(partial),
+  ].join('\n');
+}
+
+const EMPTY_PARSE_COUNTS = { droppedAnchors: 0, droppedAreas: 0, droppedLinks: 0, droppedOrientation: 0, droppedSteps: 0, droppedChapters: 0, droppedSyllabusSteps: 0 };
+
+export function mergeIncrementalReading(
+  previous: SystemReading,
+  raw: string,
+  plan: IncrementalReadingPlan,
+  context: ReadingContext,
+): ReadingParseResult {
+  const parsed = parseJsonLoose(raw);
+  if (parsed.error) return { ok: false, record: null, ...EMPTY_PARSE_COUNTS, error: parsed.error };
+  const root = parsed.value;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    return { ok: false, record: null, ...EMPTY_PARSE_COUNTS, error: 'Agent reading must be a JSON object.' };
+  }
+  const object = root as Record<string, unknown>;
+  const unchanged = new Set(plan.unchangedIds);
+  const covered = new Set<string>();
+  const newAreas: unknown[] = [];
+  for (const item of Array.isArray(object.areas) ? object.areas : []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const area = item as Record<string, unknown>;
+    const id = slugify(asString(area.id, 48) || asString(area.name, 80));
+    if (!id) continue;
+    if (unchanged.has(id)) continue;
+    covered.add(id);
+    newAreas.push(item);
+  }
+  const missing = plan.changedIds.filter((id) => !covered.has(id));
+  if (missing.length > 0) {
+    return { ok: false, record: null, ...EMPTY_PARSE_COUNTS, error: 'Agent update did not cover the rewritten areas: ' + missing.join(', ') + '.' };
+  }
+  const previousAreas = previous.areas.filter((area) => unchanged.has(area.id));
+  const previousChapters = (previous.syllabus ?? []).filter((chapter) => unchanged.has(chapter.areaId));
+  const newChapters = (Array.isArray(object.syllabus) ? object.syllabus : []).filter((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return true;
+    const areaId = (item as Record<string, unknown>).areaId;
+    return !(typeof areaId === 'string' && unchanged.has(areaId.trim()));
+  });
+  const merged = {
+    title: typeof object.title === 'string' && object.title.trim() ? object.title : previous.title,
+    summary: typeof object.summary === 'string' && object.summary.trim() ? object.summary : previous.summary,
+    areas: [...previousAreas, ...newAreas],
+    links: Array.isArray(object.links) ? object.links : [],
+    orientation: Array.isArray(object.orientation) ? object.orientation : [],
+    syllabus: [...previousChapters, ...newChapters],
+  };
+  return parseReadingResult(JSON.stringify(merged), context);
+}
 
 /** 32-bit FNV-1a hex over the digest text: traceability of which digest produced a reading. */
 export function readingDigestHash(text: string): string {
@@ -634,6 +802,15 @@ export function loadReadingRecord(raw: unknown): ReadingRecord | null {
   if (typeof record.repoPath !== 'string' || typeof record.graphStamp !== 'string') return null;
   if (typeof record.model !== 'string' || typeof record.generatedAt !== 'number') return null;
   if (!isValidManifest(record.digest)) return null;
+  let areaFingerprints: Record<string, string> | undefined;
+  if (record.areaFingerprints !== undefined) {
+    if (!record.areaFingerprints || typeof record.areaFingerprints !== 'object' || Array.isArray(record.areaFingerprints)) return null;
+    areaFingerprints = {};
+    for (const [key, value] of Object.entries(record.areaFingerprints as Record<string, unknown>)) {
+      if (typeof value !== 'string') return null;
+      areaFingerprints[key] = value;
+    }
+  }
   let usage: ReadingUsage | null = null;
   if (record.usage && typeof record.usage === 'object' && !Array.isArray(record.usage)) {
     const u = record.usage as Record<string, unknown>;
@@ -674,6 +851,7 @@ export function loadReadingRecord(raw: unknown): ReadingRecord | null {
   const normalized: ReadingRecord = {
     ...(record as unknown as ReadingRecord),
     usage,
+    ...(areaFingerprints ? { areaFingerprints } : {}),
     reading: { ...(reading as unknown as SystemReading), syllabus },
   };
   return normalized;
@@ -696,6 +874,20 @@ export function loadReadingCheckpoint(raw: unknown): ReadingCheckpoint | null {
   const d = digest as Record<string, unknown>;
   if (typeof d.repoPath !== 'string' || typeof d.graphStamp !== 'string' || typeof d.text !== 'string' || !d.text.trim()) return null;
   if (!isValidManifest(d.manifest)) return null;
+  let incremental: ReadingCheckpoint['incremental'] = null;
+  if (record.incremental !== undefined && record.incremental !== null) {
+    if (typeof record.incremental !== 'object' || Array.isArray(record.incremental)) return null;
+    const inc = record.incremental as Record<string, unknown>;
+    const prev = inc.previous;
+    if (!prev || typeof prev !== 'object' || Array.isArray(prev)) return null;
+    const prevReading = prev as Record<string, unknown>;
+    if (typeof prevReading.title !== 'string' || typeof prevReading.summary !== 'string' || !Array.isArray(prevReading.areas)) return null;
+    if (!Array.isArray(inc.unchangedIds) || !Array.isArray(inc.changedIds)) return null;
+    const unchangedIds = inc.unchangedIds.filter((value): value is string => typeof value === 'string');
+    const changedIds = inc.changedIds.filter((value): value is string => typeof value === 'string');
+    if (unchangedIds.length !== inc.unchangedIds.length || changedIds.length !== inc.changedIds.length) return null;
+    incremental = { previous: prev as unknown as SystemReading, unchangedIds, changedIds };
+  }
   return {
     version: READING_CHECKPOINT_VERSION,
     repoPath: record.repoPath,
@@ -706,6 +898,7 @@ export function loadReadingCheckpoint(raw: unknown): ReadingCheckpoint | null {
     elapsedMs: Math.max(0, Math.floor(record.elapsedMs)),
     repairAttempted: record.repairAttempted,
     updatedAt: record.updatedAt,
+    incremental,
   };
 }
 

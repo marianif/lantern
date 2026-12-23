@@ -3150,6 +3150,7 @@ export default function App() {
           gateEntry={readingFlow.gateEntry}
           initialStage={readingFlow.stage}
           hasPreviousReading={Boolean(activeReadingRecord)}
+          previousReading={activeReadingRecord}
           agentReady={agentReady}
           onOpenSettings={() => setSettingsOpen(true)}
           onClose={closeReadingFlow}

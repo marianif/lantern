@@ -7,6 +7,7 @@ import type {
   ReadingRunEvent,
   ReadingRunResult,
   RepoSnapshot,
+  SystemReading,
 } from '../types';
 import {
   buildReadingPhases,
@@ -24,13 +25,19 @@ import {
 } from '../model/readingRun';
 import {
   READING_PROMPT_VERSION,
+  buildIncrementalReadingPrompt,
+  buildIncrementalRepairPrompt,
+  buildIncrementalResumePrompt,
   buildReadingPrompt,
   buildReadingRepairPrompt,
   buildReadingResumePrompt,
   isCheckpointFresh,
   loadReadingCheckpoint,
+  mergeIncrementalReading,
   parseReadingResult,
+  planIncrementalReading,
   readingDigestHash,
+  type IncrementalReadingPlan,
 } from '../model/reading';
 import { narratedSyllabusStats } from '../model/syllabus';
 import {
@@ -63,6 +70,7 @@ interface ReadingFlowLayerProps {
   gateEntry: boolean;
   initialStage: 'choice' | 'setup';
   hasPreviousReading: boolean;
+  previousReading: ReadingRecord | null;
   agentReady: boolean;
   onOpenSettings: () => void;
   onClose: (outcome: ReadingFlowOutcome) => void;
@@ -182,6 +190,7 @@ export function ReadingFlowLayer({
   gateEntry,
   initialStage,
   hasPreviousReading,
+  previousReading,
   agentReady,
   onOpenSettings,
   onClose,
@@ -233,6 +242,7 @@ export function ReadingFlowLayer({
   const checkpointRef = useRef<ReadingCheckpoint | null>(null);
   const lastCheckpointAtRef = useRef(0);
   const selectedModelRef = useRef<string | null>(selectedModel);
+  const incrementalRef = useRef<{ previous: SystemReading; plan: IncrementalReadingPlan } | null>(null);
 
   const choices = useMemo(
     () => (modelsInfo ? readingModelChoices(modelsInfo.configOptions, modelsInfo.model) : []),
@@ -398,6 +408,13 @@ export function ReadingFlowLayer({
       elapsedMs: Math.max(0, Date.now() - startedAtRef.current),
       repairAttempted: repairAttemptedRef.current,
       updatedAt: Date.now(),
+      incremental: incrementalRef.current
+        ? {
+            previous: incrementalRef.current.previous,
+            unchangedIds: incrementalRef.current.plan.unchangedIds,
+            changedIds: incrementalRef.current.plan.changedIds,
+          }
+        : null,
     };
   }
 
@@ -452,6 +469,7 @@ export function ReadingFlowLayer({
     setRepairNotice(false);
     checkpointRef.current = null;
     setCheckpoint(null);
+    incrementalRef.current = null;
     digestRef.current = null;
     answerTextRef.current = '';
     basePartialRef.current = '';
@@ -488,7 +506,10 @@ export function ReadingFlowLayer({
     runIdRef.current = null;
     lastCheckpointAtRef.current = Date.now();
     writeCheckpoint();
-    const prompt = buildReadingRepairPrompt(d, previousOutput, issue);
+    const inc = incrementalRef.current;
+    const prompt = inc
+      ? buildIncrementalRepairPrompt(d, inc.previous, inc.plan, previousOutput, issue)
+      : buildReadingRepairPrompt(d, previousOutput, issue);
     void (async () => {
       let start: { runId: string };
       try {
@@ -516,7 +537,7 @@ export function ReadingFlowLayer({
     pollTimerRef.current = window.setTimeout(() => {
       pollTimerRef.current = null;
       if (seqRef.current !== seq) return;
-      const parsed = parseReadingResult(runResult.text, {
+      const parseContext = {
         repoPath: snapshot.repoPath,
         repoName: snapshot.repoName,
         graphStamp: d.graphStamp,
@@ -528,7 +549,11 @@ export function ReadingFlowLayer({
         promptVersion: READING_PROMPT_VERSION,
         digestHash: readingDigestHash(d.text),
         usage: runResult.usage ?? null,
-      });
+      };
+      const incremental = incrementalRef.current;
+      const parsed = incremental
+        ? mergeIncrementalReading(incremental.previous, runResult.text, incremental.plan, parseContext)
+        : parseReadingResult(runResult.text, parseContext);
       if (!parsed.ok || !parsed.record) {
         const issue = parsed.error ?? 'Agent reading could not be validated.';
         if (!repairAttemptedRef.current) {
@@ -616,6 +641,12 @@ export function ReadingFlowLayer({
     digestRef.current = cp?.digest ?? null;
     pendingRecordRef.current = null;
     repairAttemptedRef.current = cp?.repairAttempted ?? false;
+    incrementalRef.current = cp?.incremental
+      ? {
+          previous: cp.incremental.previous,
+          plan: { unchangedIds: cp.incremental.unchangedIds, changedIds: cp.incremental.changedIds },
+        }
+      : null;
     validatingRef.current = false;
     savingRef.current = false;
     const model = selectedModel ?? cp?.model ?? null;
@@ -666,7 +697,14 @@ export function ReadingFlowLayer({
     };
 
     if (cp) {
-      launch(cp.digest, buildReadingResumePrompt(cp.digest, cp.text), model);
+      const inc = incrementalRef.current;
+      launch(
+        cp.digest,
+        inc
+          ? buildIncrementalResumePrompt(cp.digest, inc.previous, inc.plan, cp.text)
+          : buildReadingResumePrompt(cp.digest, cp.text),
+        model,
+      );
       return;
     }
 
@@ -682,7 +720,15 @@ export function ReadingFlowLayer({
       digestRef.current = d;
       setDigest(d);
       onProgress({ phase: 'generating', digest: d, error: null });
-      launch(d, buildReadingPrompt(d), model);
+      const previous = previousReading && previousReading.repoPath === snapshot.repoPath ? previousReading : null;
+      const plan = previous ? planIncrementalReading(previous, snapshot.graph) : null;
+      if (previous && plan) {
+        incrementalRef.current = { previous: previous.reading, plan };
+        launch(d, buildIncrementalReadingPrompt(d, previous.reading, plan), model);
+      } else {
+        incrementalRef.current = null;
+        launch(d, buildReadingPrompt(d), model);
+      }
     })();
   }
 
@@ -719,6 +765,7 @@ export function ReadingFlowLayer({
     validatingRef.current = false;
     savingRef.current = false;
     pendingRecordRef.current = null;
+    incrementalRef.current = null;
     setCanSaveAgain(false);
     setRepairNotice(false);
     setEvents([]);

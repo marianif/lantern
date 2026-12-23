@@ -525,6 +525,7 @@ export interface ReadingRecord {
   version: number;
   promptVersion?: number;
   digestHash?: string;
+  areaFingerprints?: Record<string, string>;
   repoPath: string;
   repoName: string;
   graphStamp: string;
@@ -534,6 +535,12 @@ export interface ReadingRecord {
   digest: ReadingDigestManifest;
   usage?: ReadingUsage | null;
   reading: SystemReading;
+}
+
+export interface ReadingIncrementalCheckpoint {
+  previous: SystemReading;
+  unchangedIds: string[];
+  changedIds: string[];
 }
 
 export interface ReadingCheckpoint {
@@ -546,6 +553,7 @@ export interface ReadingCheckpoint {
   elapsedMs: number;
   repairAttempted: boolean;
   updatedAt: number;
+  incremental?: ReadingIncrementalCheckpoint | null;
 }
 
 /* ---------- Agent reading run (spec 0036) ---------- */
