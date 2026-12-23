@@ -8193,3 +8193,16 @@ html[data-theme='light'] .st-seg button.on { background: #ffffff; }
   max-width: 520px;
   width: 100%;
 }
+
+/* plugin access grants (0053) */
+.pg-access-card { display: flex; flex-direction: column; gap: 10px; }
+.pg-access-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line-soft); padding-top: 9px; }
+.pg-access-row:first-of-type { border-top: 0; padding-top: 0; }
+.pg-access-row > div > b { display: block; font-size: 11.5px; font-weight: 600; color: var(--text); }
+.pg-access-row > div > span { display: block; font-size: 10.5px; color: var(--text-3); line-height: 1.45; margin-top: 2px; }
+.pg-access-grow { min-width: 0; flex: 1; }
+.pg-access-name { color: var(--text-2) !important; }
+.pg-access-path { font-size: 10px !important; overflow-wrap: anywhere; }
+.pg-access-actions { display: flex; flex-direction: column; gap: 5px; flex: none; }
+.pg-access-card .btn { white-space: nowrap; }
+.pg-access-error { color: #d98b8b; font-size: 10.5px; line-height: 1.4; }

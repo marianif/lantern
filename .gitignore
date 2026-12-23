@@ -6,3 +6,5 @@ coverage/
 .vscode-test/
 .vscode/settings.json
 graft/
+.lantern-dev-*/
+.lantern-dev-*.json

@@ -28,6 +28,7 @@ import { readRepoFile, runLocalPluginSurface } from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { Icon } from './Icon';
 import { RichPluginSurface } from './RichPluginSurface';
+import { PluginAccessCard } from './PluginAccessCard';
 
 type CategoryFilter = 'all' | PluginCategory;
 
@@ -74,12 +75,32 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           </div>
         </div>
       )}
-      {definition.permissions.storage && (
+      {definition.permissions.storage && !definition.capabilities?.storage && (
         <div className="pg-perm">
           <span className="pg-perm-ic"><Icon name="folder" size={15} /></span>
           <div>
             <b>Keeps local plugin data</b>
             <span>Declared by the manifest. Local plugin data lives on this Mac and is removed with the plugin.</span>
+          </div>
+        </div>
+      )}
+      {definition.capabilities?.storage && (
+        <div className="pg-perm">
+          <span className="pg-perm-ic"><Icon name="folder" size={15} /></span>
+          <div>
+            <b>Keeps plugin data</b>
+            <span>Up to 1 MB of local JSON stored on this Mac and removed when the plugin is uninstalled.</span>
+          </div>
+        </div>
+      )}
+      {definition.capabilities?.workspace.read && (
+        <div className="pg-perm">
+          <span className="pg-perm-ic"><Icon name="files" size={15} /></span>
+          <div>
+            <b>Uses a folder you choose</b>
+            <span>{definition.capabilities.workspace.write
+              ? 'Can read and write files only inside a folder you explicitly grant in Plugin access. Nothing is read until you grant it.'
+              : 'Can read files only inside a folder you explicitly grant in Plugin access. Read-only.'}</span>
           </div>
         </div>
       )}
@@ -643,6 +664,7 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
               </div>
             </div>
           )}
+          {local && installed && <PluginAccessCard definition={definition} />}
           <div className="pg-side-card">
             <h3>Review</h3>
             <p>

@@ -185,7 +185,7 @@ fn safe_relative_path(raw: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn content_type_for(path: &Path) -> &'static str {
+pub(crate) fn content_type_for(path: &Path) -> &'static str {
     let ext = path
         .extension()
         .and_then(|value| value.to_str())
@@ -212,7 +212,7 @@ fn content_type_for(path: &Path) -> &'static str {
     }
 }
 
-fn response_with(
+pub(crate) fn response_with(
     status: StatusCode,
     content_type: &'static str,
     body: Vec<u8>,
@@ -230,7 +230,7 @@ fn response_with(
     builder.body(body).unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
+pub(crate) fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
     response_with(status, "text/plain; charset=utf-8", message.as_bytes().to_vec(), None)
 }
 
@@ -241,8 +241,13 @@ fn ui_csp(token: &str) -> String {
         "lantern-plugin://localhost"
     };
     let scope = format!("{origin}/{token}/");
+    let asset_frames = if cfg!(target_os = "windows") {
+        "http://lantern-asset.localhost"
+    } else {
+        "lantern-asset:"
+    };
     format!(
-        "default-src 'none'; script-src {scope}; style-src {scope} 'unsafe-inline'; img-src {scope} data: blob:; font-src {scope} data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+        "default-src 'none'; script-src {scope}; style-src {scope} 'unsafe-inline'; img-src {scope} data: blob:; font-src {scope} data:; connect-src 'none'; frame-src {asset_frames}; object-src 'none'; base-uri 'none'; form-action 'none'"
     )
 }
 

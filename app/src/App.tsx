@@ -3,6 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   agentAsk,
   agentProbe,
+  clearPluginHostData,
   detectLocalAgents,
   isTauriRuntime,
   loadAppState,
@@ -1864,6 +1865,7 @@ export default function App() {
     setPluginDialog(null);
     if (next === pluginsState) return;
     setPluginsState(next);
+    if (definition.source === 'local') void clearPluginHostData(definition.id).catch(() => {});
     showToast(definition.name + ' uninstalled');
     if (view === 'plugin' && activePluginId === definition.id) {
       setActivePluginId(null);

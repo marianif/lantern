@@ -15,6 +15,17 @@ export interface PluginPermissions {
   network: string[];
 }
 
+export interface PluginWorkspaceCapabilities {
+  read: boolean;
+  write: boolean;
+}
+
+/** Real runtime capabilities declared by a local plugin (enforced by the UI host bridge). */
+export interface PluginCapabilities {
+  storage: boolean;
+  workspace: PluginWorkspaceCapabilities;
+}
+
 export interface PluginAdd {
   icon: IconName;
   title: string;
@@ -58,6 +69,8 @@ export interface PluginDefinition {
   entry?: string;
   /** HTML entry file for UI plugins, rendered inside an isolated sandboxed surface. */
   ui?: string;
+  /** Declared runtime capabilities; absent on built-in and bundled definitions. */
+  capabilities?: PluginCapabilities;
   source: PluginSource;
 }
 
@@ -315,6 +328,22 @@ export function localPluginKind(definition: PluginDefinition): 'ui' | 'entry' | 
   return 'blocks';
 }
 
+const NO_CAPABILITIES: PluginCapabilities = { storage: false, workspace: { read: false, write: false } };
+
+function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilities; error?: string } {
+  if (raw === undefined || raw === null) return { capabilities: { ...NO_CAPABILITIES, workspace: { ...NO_CAPABILITIES.workspace } } };
+  if (!isRecord(raw)) return { error: 'capabilities must be a JSON object.' };
+  if (raw.storage !== undefined && typeof raw.storage !== 'boolean') return { error: 'capabilities.storage must be true or false.' };
+  if (raw.workspace !== undefined && raw.workspace !== null && !isRecord(raw.workspace)) return { error: 'capabilities.workspace must be a JSON object.' };
+  const workspaceRaw = isRecord(raw.workspace) ? raw.workspace : {};
+  if (workspaceRaw.read !== undefined && typeof workspaceRaw.read !== 'boolean') return { error: 'capabilities.workspace.read must be true or false.' };
+  if (workspaceRaw.write !== undefined && typeof workspaceRaw.write !== 'boolean') return { error: 'capabilities.workspace.write must be true or false.' };
+  const read = workspaceRaw.read === true;
+  const write = workspaceRaw.write === true;
+  if (write && !read) return { error: 'capabilities.workspace.write requires capabilities.workspace.read.' };
+  return { capabilities: { storage: raw.storage === true, workspace: { read, write } } };
+}
+
 export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginDefinition; error?: string } {
   if (!isRecord(raw)) return { error: 'plugin.json must contain a JSON object.' };
   const id = textValue(raw.id, 48).toLowerCase();
@@ -356,6 +385,8 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
   if (entry && ui) {
     return { error: 'Use either ui or entry in the manifest, not both.' };
   }
+  const parsedCapabilities = normalizeCapabilities(raw.capabilities);
+  if (parsedCapabilities.error || !parsedCapabilities.capabilities) return { error: parsedCapabilities.error ?? 'Invalid capabilities.' };
   const blocks = normalizeBlocks(raw.blocks);
   if (!blocks && !entry && !ui) {
     return { error: 'The manifest needs blocks with at least one section and one row (title and text), an entry JavaScript file, or a ui HTML entry.' };
@@ -375,6 +406,7 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
       ...(blocks ? { surface: blocks } : {}),
       ...(entry ? { entry } : {}),
       ...(ui ? { ui } : {}),
+      capabilities: parsedCapabilities.capabilities,
       source: 'local',
     },
   };
@@ -560,6 +592,9 @@ export function permissionSummary(definition: PluginDefinition): string {
   if (definition.permissions.repository) parts.push('Reads repo');
   if (definition.permissions.storage) parts.push('Local data');
   if (definition.permissions.network.length) parts.push('Network (' + definition.permissions.network.join(', ') + ')');
+  const capabilities = definition.capabilities;
+  if (capabilities?.storage) parts.push('Plugin data');
+  if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Folder read/write' : 'Folder read');
   return parts.length ? parts.join(' · ') : 'No permissions requested';
 }
 

@@ -12,6 +12,7 @@ mod acp;
 mod guide;
 mod lsp;
 pub mod plugin_host;
+mod plugin_data;
 mod plugin_ui;
 mod reading;
 mod terminal;
@@ -720,6 +721,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol(plugin_ui::PLUGIN_UI_SCHEME, |_ctx, request| plugin_ui::handle_protocol_request(request))
+        .register_uri_scheme_protocol(plugin_data::PLUGIN_ASSET_SCHEME, |_ctx, request| plugin_data::handle_asset_request(request))
         .manage(lsp::LspManager::default())
         .manage(terminal::TerminalManager::default())
         .manage(acp::AgentManager::default())
@@ -731,6 +733,19 @@ pub fn run() {
             read_local_plugin_manifest,
             run_local_plugin_surface,
             prepare_local_plugin_ui,
+            plugin_data::plugin_storage_get,
+            plugin_data::plugin_storage_set,
+            plugin_data::plugin_storage_delete,
+            plugin_data::plugin_storage_list,
+            plugin_data::plugin_storage_clear,
+            plugin_data::plugin_workspace_info,
+            plugin_data::plugin_workspace_grant,
+            plugin_data::plugin_workspace_revoke,
+            plugin_data::plugin_workspace_files,
+            plugin_data::plugin_workspace_read_text,
+            plugin_data::plugin_workspace_write_text,
+            plugin_data::plugin_workspace_asset_base,
+            plugin_data::plugin_data_clear,
             get_app_state,
             set_app_state,
             detect_local_agents,

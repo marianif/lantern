@@ -1,8 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { prepareLocalPluginUi } from '../api/bridge';
+import {
+  isTauriRuntime,
+  pickWorkspaceFolder,
+  pluginStorageDelete,
+  pluginStorageGet,
+  pluginStorageList,
+  pluginStorageSet,
+  pluginWorkspaceAssetBase,
+  pluginWorkspaceFiles,
+  pluginWorkspaceGrant,
+  pluginWorkspaceInfo,
+  pluginWorkspaceReadText,
+  pluginWorkspaceWriteText,
+  prepareLocalPluginUi,
+} from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { PLUGIN_UI_HOST_SOURCE, normalizeSurfaceTitle, parsePluginUiMessage } from '../model/pluginUi';
-import type { InstalledPlugin, PluginDefinition } from '../model/plugins';
+import type { InstalledPlugin, PluginCapabilities, PluginDefinition } from '../model/plugins';
 import { Icon } from './Icon';
 
 const START_TIMEOUT_MS = 9000;
@@ -26,6 +40,8 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
   const [title, setTitle] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const onTitleRef = useRef(onTitle);
+  const specRef = useRef({ definition, pluginDir: record?.path ?? '' });
+  specRef.current = { definition, pluginDir: record?.path ?? '' };
   const pluginDir = record?.path ?? '';
   const ui = definition.ui ?? '';
 
@@ -101,11 +117,138 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
         respond({ ok: true, result: null });
         return;
       }
-      respond({ ok: false, error: 'Unknown plugin method: ' + message.method });
+      void handlePluginRequest(message.method, message.params, respond);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, []);
+
+  const handlePluginRequest = async (
+    method: string,
+    params: Record<string, unknown>,
+    respond: (payload: { ok: boolean; result?: unknown; error?: string }) => void,
+  ) => {
+    const { definition: current } = specRef.current;
+    const pluginId = current.id;
+    const caps: PluginCapabilities = current.capabilities ?? { storage: false, workspace: { read: false, write: false } };
+    const requireStorage = () => {
+      if (!caps.storage) throw new Error('This plugin did not declare storage access.');
+    };
+    const requireWorkspaceRead = () => {
+      if (!caps.workspace.read) throw new Error('This plugin did not declare workspace read access.');
+    };
+    const requireWorkspaceWrite = () => {
+      if (!caps.workspace.write) throw new Error('This plugin did not declare workspace write access.');
+    };
+    const stringParam = (key: string): string => {
+      const value = params[key];
+      if (typeof value !== 'string') throw new Error(key + ' must be a string.');
+      return value;
+    };
+    const statusFor = async (extra: Record<string, unknown> = {}) => {
+      const info = await pluginWorkspaceInfo(pluginId);
+      const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId) : null;
+      return {
+        granted: info.granted,
+        missing: info.missing,
+        name: info.name,
+        read: info.read,
+        write: info.write,
+        assetBaseUrl: assetBaseUrl ?? null,
+        ...extra,
+      };
+    };
+    try {
+      let result: unknown = null;
+      switch (method) {
+        case 'storage.get': {
+          requireStorage();
+          result = await pluginStorageGet(pluginId, stringParam('key'));
+          break;
+        }
+        case 'storage.set': {
+          requireStorage();
+          const key = stringParam('key');
+          const value = params.value === undefined ? null : params.value;
+          await pluginStorageSet(pluginId, key, value);
+          break;
+        }
+        case 'storage.delete': {
+          requireStorage();
+          await pluginStorageDelete(pluginId, stringParam('key'));
+          break;
+        }
+        case 'storage.list': {
+          requireStorage();
+          result = await pluginStorageList(pluginId);
+          break;
+        }
+        case 'workspace.status': {
+          requireWorkspaceRead();
+          result = await statusFor();
+          break;
+        }
+        case 'workspace.pick': {
+          requireWorkspaceRead();
+          const wantsWrite = params.write;
+          if (wantsWrite !== undefined && typeof wantsWrite !== 'boolean') throw new Error('write must be true or false.');
+          const requestedWrite = wantsWrite === true;
+          if (requestedWrite && !caps.workspace.write) throw new Error('This plugin did not declare workspace write access.');
+          const title = 'Choose a folder for ' + current.name;
+          let chosen: string | null = null;
+          if (isTauriRuntime()) {
+            chosen = await pickWorkspaceFolder(title);
+          } else {
+            const answer = window.prompt(title + ' — folder path (browser preview)');
+            chosen = answer && answer.trim() ? answer.trim() : null;
+          }
+          if (!chosen) {
+            result = await statusFor({ cancelled: true });
+            break;
+          }
+          const info = await pluginWorkspaceGrant(pluginId, chosen, requestedWrite);
+          const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId) : null;
+          result = {
+            cancelled: false,
+            granted: info.granted,
+            missing: info.missing,
+            name: info.name,
+            read: info.read,
+            write: info.write,
+            assetBaseUrl: assetBaseUrl ?? null,
+          };
+          break;
+        }
+        case 'workspace.files': {
+          requireWorkspaceRead();
+          const subpath = params.subpath === undefined ? '' : stringParam('subpath');
+          result = await pluginWorkspaceFiles(pluginId, subpath);
+          break;
+        }
+        case 'workspace.readText': {
+          requireWorkspaceRead();
+          result = { text: await pluginWorkspaceReadText(pluginId, stringParam('path')) };
+          break;
+        }
+        case 'workspace.writeText': {
+          requireWorkspaceWrite();
+          await pluginWorkspaceWriteText(pluginId, stringParam('path'), stringParam('text'));
+          break;
+        }
+        case 'workspace.assetBase': {
+          requireWorkspaceRead();
+          const baseUrl = await pluginWorkspaceAssetBase(pluginId);
+          result = { baseUrl: baseUrl ?? null };
+          break;
+        }
+        default:
+          throw new Error('Unknown plugin method: ' + method);
+      }
+      respond({ ok: true, result });
+    } catch (reason) {
+      respond({ ok: false, error: errorMessage(reason) });
+    }
+  };
 
   const sendInit = () => {
     const frame = iframeRef.current;

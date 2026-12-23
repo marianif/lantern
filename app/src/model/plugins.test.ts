@@ -186,6 +186,28 @@ describe('code-bearing local plugins and host documents', () => {
     expect(stored.installed[0]?.manifest?.ui).toBe('ui/index.html');
   });
 
+  it('parses declared runtime capabilities with strict booleans', () => {
+    const withoutBlocks = localManifest();
+    delete (withoutBlocks as Record<string, unknown>).blocks;
+    const base = { ...withoutBlocks, ui: 'ui/index.html' };
+    const defaults = parseLocalPluginManifest(JSON.stringify(base));
+    expect(defaults.plugin?.capabilities).toEqual({ storage: false, workspace: { read: false, write: false } });
+    const declared = parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: true, workspace: { read: true, write: true } } }));
+    expect(declared.error).toBeUndefined();
+    expect(declared.plugin?.capabilities).toEqual({ storage: true, workspace: { read: true, write: true } });
+    expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Plugin data');
+    expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Folder read/write');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: false } } })).plugin?.capabilities?.workspace.write).toBe(false);
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { write: true } } })).error).toContain('requires');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: 'yes' } })).error).toContain('storage');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: [] })).error).toContain('capabilities');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: 'no' } } })).error).toContain('write');
+    const stored = normalizePluginsState({
+      installed: [{ id: 'workspace-demo', version: '0.1.0', enabled: true, source: 'local', installedAt: 1, path: '/tmp/plugin', manifest: { ...base, capabilities: { storage: true, workspace: { read: true, write: true } } } }],
+    });
+    expect(stored.installed[0]?.manifest?.capabilities?.workspace.write).toBe(true);
+  });
+
   it('sanitizes documents returned by the extension host', () => {
     const doc = normalizeHostDocument({
       title: 'Host doc',

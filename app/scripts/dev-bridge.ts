@@ -468,7 +468,7 @@ const servePluginUiDev: Connect.NextHandleFunction = (req, res, next) => {
       const scope = 'http://' + (req.headers.host || '127.0.0.1:5216') + DEV_PLUGIN_UI_PREFIX + token + '/';
       headers['Content-Security-Policy'] =
         "default-src 'none'; script-src " + scope + "; style-src " + scope + " 'unsafe-inline'; img-src " + scope +
-        " data: blob:; font-src " + scope + " data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+        " data: blob:; font-src " + scope + " data:; connect-src 'none'; frame-src http://" + (req.headers.host || '127.0.0.1:5216') + "/__lantern-plugin-assets/; object-src 'none'; base-uri 'none'; form-action 'none'";
     }
     res.writeHead(200, headers);
     if (req.method === 'HEAD') res.end();
@@ -559,6 +559,423 @@ async function runLocalPluginSurfaceDev(body: Record<string, unknown>): Promise<
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, error: /timed out/i.test(message) ? 'The plugin took too long and was stopped.' : message };
+  }
+}
+
+const DEV_PLUGIN_DATA_DIR = () => path.join(process.cwd(), '.lantern-dev-plugin-data');
+const DEV_STORAGE_MAX_BYTES = 1024 * 1024;
+const DEV_STORAGE_VALUE_MAX_BYTES = 256 * 1024;
+const DEV_STORAGE_MAX_KEYS = 200;
+const DEV_WORKSPACE_MAX_FILES = 5000;
+const DEV_WORKSPACE_MAX_DEPTH = 8;
+const DEV_WORKSPACE_READ_MAX_BYTES = 1024 * 1024;
+const DEV_WORKSPACE_WRITE_MAX_BYTES = 1024 * 1024;
+const DEV_PLUGIN_ASSET_PREFIX = '/__lantern-plugin-assets/';
+const DEV_WORKSPACE_ASSETS = new Map<string, string>();
+const DEV_PLUGIN_ASSET_TOKENS = new Map<string, string>();
+const DEV_ASSET_MAX_BYTES = 4 * 1024 * 1024;
+
+function validateDevPluginId(id: string): string {
+  if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(id)) throw new Error('Invalid plugin id.');
+  return id;
+}
+
+function validateDevStorageKey(key: string): string {
+  if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/.test(key)) {
+    throw new Error('Storage keys must be 1–128 characters without control characters.');
+  }
+  return key;
+}
+
+function devStoragePath(pluginId: string): string {
+  return path.join(DEV_PLUGIN_DATA_DIR(), 'storage', validateDevPluginId(pluginId) + '.json');
+}
+
+function devGrantsPath(): string {
+  return path.join(DEV_PLUGIN_DATA_DIR(), 'grants.json');
+}
+
+async function writeDevAtomic(filePath: string, content: string): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const tmp = filePath + '.tmp-' + process.pid;
+  await fs.writeFile(tmp, content, 'utf8');
+  await fs.rename(tmp, filePath);
+}
+
+async function readDevStorageMap(pluginId: string): Promise<Record<string, unknown>> {
+  const filePath = devStoragePath(pluginId);
+  let text: string;
+  try {
+    text = await fs.readFile(filePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  if (Buffer.byteLength(text, 'utf8') > DEV_STORAGE_MAX_BYTES + 16 * 1024) throw new Error('Plugin storage is larger than 1 MB.');
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object');
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new Error('Plugin storage is unreadable.');
+  }
+}
+
+async function writeDevStorageMap(pluginId: string, map: Record<string, unknown>): Promise<void> {
+  const keys = Object.keys(map);
+  if (keys.length > DEV_STORAGE_MAX_KEYS) throw new Error('Plugin storage can keep at most ' + DEV_STORAGE_MAX_KEYS + ' keys.');
+  const payload = JSON.stringify(map);
+  if (Buffer.byteLength(payload, 'utf8') > DEV_STORAGE_MAX_BYTES) throw new Error('Plugin storage would exceed 1 MB.');
+  await writeDevAtomic(devStoragePath(pluginId), payload + '\n');
+}
+
+async function devPluginStorageGet(pluginId: string, key: string): Promise<unknown> {
+  const map = await readDevStorageMap(pluginId);
+  const k = validateDevStorageKey(String(key ?? ''));
+  return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null;
+}
+
+async function devPluginStorageSet(pluginId: string, key: string, value: unknown): Promise<null> {
+  const map = await readDevStorageMap(pluginId);
+  const k = validateDevStorageKey(String(key ?? ''));
+  const encoded = JSON.stringify(value === undefined ? null : value);
+  if (Buffer.byteLength(encoded, 'utf8') > DEV_STORAGE_VALUE_MAX_BYTES) throw new Error('A stored value is larger than 256 KB.');
+  map[k] = JSON.parse(encoded);
+  await writeDevStorageMap(pluginId, map);
+  return null;
+}
+
+async function devPluginStorageDelete(pluginId: string, key: string): Promise<null> {
+  const map = await readDevStorageMap(pluginId);
+  const k = validateDevStorageKey(String(key ?? ''));
+  if (Object.prototype.hasOwnProperty.call(map, k)) {
+    delete map[k];
+    await writeDevStorageMap(pluginId, map);
+  }
+  return null;
+}
+
+async function devPluginStorageList(pluginId: string): Promise<string[]> {
+  return Object.keys(await readDevStorageMap(pluginId)).sort();
+}
+
+async function devPluginStorageClear(pluginId: string): Promise<null> {
+  const filePath = devStoragePath(pluginId);
+  try { await fs.unlink(filePath); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  return null;
+}
+
+interface DevGrant { path: string; write: boolean }
+interface DevGrantsFile { workspaces: Record<string, DevGrant> }
+
+async function readDevGrants(): Promise<DevGrantsFile> {
+  try {
+    const text = await fs.readFile(devGrantsPath(), 'utf8');
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && parsed.workspaces && typeof parsed.workspaces === 'object' && !Array.isArray(parsed.workspaces)) {
+      return { workspaces: parsed.workspaces as Record<string, DevGrant> };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Plugin grants file is unreadable.');
+  }
+  return { workspaces: {} };
+}
+
+async function writeDevGrants(grants: DevGrantsFile): Promise<void> {
+  await writeDevAtomic(devGrantsPath(), JSON.stringify(grants, null, 2) + '\n');
+}
+
+function invalidateDevAssetToken(pluginId: string): void {
+  const previous = DEV_PLUGIN_ASSET_TOKENS.get(pluginId);
+  if (previous) {
+    DEV_PLUGIN_ASSET_TOKENS.delete(pluginId);
+    DEV_WORKSPACE_ASSETS.delete(previous);
+  }
+}
+
+function devGrantInfo(entry: DevGrant | null): { granted: boolean; missing: boolean; read: boolean; write: boolean; path: string | null; name: string | null } {
+  if (!entry) return { granted: false, missing: false, read: false, write: false, path: null, name: null };
+  try {
+    const real = realpathSync(entry.path);
+    if (statSync(real).isDirectory()) {
+      return { granted: true, missing: false, read: true, write: Boolean(entry.write), path: real, name: path.basename(real) };
+    }
+  } catch { /* missing */ }
+  return { granted: false, missing: true, read: true, write: Boolean(entry.write), path: entry.path, name: null };
+}
+
+async function devWorkspaceInfo(pluginId: string) {
+  validateDevPluginId(pluginId);
+  const grants = await readDevGrants();
+  return devGrantInfo(grants.workspaces[pluginId] ?? null);
+}
+
+async function devWorkspaceGrant(pluginId: string, rawPath: string, write: boolean) {
+  validateDevPluginId(pluginId);
+  const trimmed = String(rawPath ?? '').trim();
+  if (!trimmed) throw new Error('A folder path is required.');
+  let real: string;
+  try {
+    real = realpathSync(path.resolve(expandHome(trimmed)));
+  } catch {
+    throw new Error('Folder not found: ' + trimmed);
+  }
+  if (!statSync(real).isDirectory()) throw new Error('Not a folder: ' + trimmed);
+  const grants = await readDevGrants();
+  grants.workspaces[pluginId] = { path: real, write: Boolean(write) };
+  await writeDevGrants(grants);
+  invalidateDevAssetToken(pluginId);
+  return devGrantInfo(grants.workspaces[pluginId]);
+}
+
+async function devWorkspaceRevoke(pluginId: string) {
+  validateDevPluginId(pluginId);
+  const grants = await readDevGrants();
+  if (grants.workspaces[pluginId]) {
+    delete grants.workspaces[pluginId];
+    await writeDevGrants(grants);
+  }
+  invalidateDevAssetToken(pluginId);
+  return devGrantInfo(null);
+}
+
+async function devGrantRoot(pluginId: string): Promise<{ root: string; write: boolean }> {
+  const info = await devWorkspaceInfo(pluginId);
+  if (!info.granted || !info.path) throw new Error('No workspace folder is granted to this plugin.');
+  const root = realpathSync(info.path);
+  return { root, write: info.write };
+}
+
+function devNormalizeRel(raw: string, allowEmpty: boolean): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) {
+    if (allowEmpty) return '';
+    throw new Error('A relative path is required.');
+  }
+  if (trimmed.length > 240 || trimmed.startsWith('/') || trimmed.includes('\\') || trimmed.includes('\0')) {
+    throw new Error('Invalid relative path.');
+  }
+  const parts = trimmed.split('/');
+  if (parts.length > 12) throw new Error('Path is too deep.');
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || /[\u0000-\u001f\u007f]/.test(part)) throw new Error('Invalid relative path.');
+  }
+  return parts.join('/');
+}
+
+async function devWorkspaceFiles(pluginId: string, rawSubpath: string) {
+  const { root } = await devGrantRoot(pluginId);
+  const rel = devNormalizeRel(rawSubpath, true);
+  const startCandidate = rel ? path.join(root, rel) : root;
+  let start: string;
+  try { start = realpathSync(startCandidate); } catch { throw new Error('Folder not found: ' + (rel || '.')); }
+  if (start !== root && !start.startsWith(root + path.sep)) throw new Error('Folder is outside the workspace folder.');
+  if (!statSync(start).isDirectory()) throw new Error('Not a folder.');
+  const files: Array<{ path: string; size: number }> = [];
+  let truncated = false;
+  const walk = async (dir: string, currentRel: string, depth: number): Promise<void> => {
+    if (files.length >= DEV_WORKSPACE_MAX_FILES) { truncated = true; return; }
+    if (depth > DEV_WORKSPACE_MAX_DEPTH) { truncated = true; return; }
+    let entries;
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (files.length >= DEV_WORKSPACE_MAX_FILES) { truncated = true; return; }
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      if (entry.isSymbolicLink()) continue;
+      const childRel = currentRel ? currentRel + '/' + entry.name : entry.name;
+      const childPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(childPath, childRel, depth + 1);
+      else if (entry.isFile()) {
+        try { files.push({ path: childRel, size: statSync(childPath).size }); } catch { /* skip */ }
+      }
+    }
+  };
+  await walk(start, rel, 0);
+  return { files, truncated };
+}
+
+async function devWorkspaceReadText(pluginId: string, rawPath: string): Promise<string> {
+  const { root } = await devGrantRoot(pluginId);
+  const rel = devNormalizeRel(rawPath, false);
+  let real: string;
+  try { real = realpathSync(path.join(root, rel)); } catch { throw new Error('File not found: ' + rel); }
+  if (!real.startsWith(root + path.sep)) throw new Error('File is outside the workspace folder.');
+  const stat = statSync(real);
+  if (!stat.isFile()) throw new Error('Not a file.');
+  if (stat.size > DEV_WORKSPACE_READ_MAX_BYTES) throw new Error('File is larger than 1 MB.');
+  const bytes = await fs.readFile(real);
+  if (bytes.includes(0)) throw new Error('Binary files cannot be read as text.');
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('File is not valid UTF-8 text.');
+  }
+}
+
+async function devWorkspaceWriteText(pluginId: string, rawPath: string, text: string): Promise<null> {
+  const { root, write } = await devGrantRoot(pluginId);
+  if (!write) throw new Error('This plugin only has read access to the workspace folder.');
+  if (Buffer.byteLength(text, 'utf8') > DEV_WORKSPACE_WRITE_MAX_BYTES) throw new Error('Text is larger than 1 MB.');
+  const rel = devNormalizeRel(rawPath, false);
+  const parts = rel.split('/');
+  let current = root;
+  for (const part of parts.slice(0, -1)) {
+    current = path.join(current, part);
+    if (existsSync(current)) {
+      const real = realpathSync(current);
+      if (!real.startsWith(root + path.sep)) throw new Error('Path leaves the workspace folder.');
+      if (!statSync(real).isDirectory()) throw new Error('Path parent is not a folder.');
+    } else {
+      await fs.mkdir(current);
+    }
+  }
+  const target = path.join(current, parts[parts.length - 1]);
+  if (existsSync(target)) {
+    const real = realpathSync(target);
+    if (!real.startsWith(root + path.sep)) throw new Error('Path leaves the workspace folder.');
+    if (!statSync(real).isFile()) throw new Error('Not a file.');
+  }
+  const tmp = path.join(current, '.' + parts[parts.length - 1] + '.tmp-' + process.pid);
+  await fs.writeFile(tmp, text, 'utf8');
+  await fs.rename(tmp, target);
+  return null;
+}
+
+async function devWorkspaceAssetBase(pluginId: string): Promise<string | null> {
+  const info = await devWorkspaceInfo(pluginId);
+  if (!info.granted || !info.path) return null;
+  const root = realpathSync(info.path);
+  const token = crypto.createHash('sha256').update('asset\0' + pluginId + '\0' + root).digest('hex').slice(0, 32);
+  const previous = DEV_PLUGIN_ASSET_TOKENS.get(pluginId);
+  if (previous && previous !== token) DEV_WORKSPACE_ASSETS.delete(previous);
+  DEV_PLUGIN_ASSET_TOKENS.set(pluginId, token);
+  DEV_WORKSPACE_ASSETS.set(token, root);
+  return DEV_PLUGIN_ASSET_PREFIX + token + '/';
+}
+
+async function devPluginDataClear(pluginId: string): Promise<null> {
+  await devPluginStorageClear(pluginId);
+  await devWorkspaceRevoke(pluginId);
+  return null;
+}
+
+const servePluginAssetsDev: Connect.NextHandleFunction = (req, res, next) => {
+  if (!req.url || !req.url.startsWith(DEV_PLUGIN_ASSET_PREFIX)) return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.statusCode = 405;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Method not allowed.');
+    return;
+  }
+  const rawSegments = req.url.slice(DEV_PLUGIN_ASSET_PREFIX.length).split('?')[0].split('/');
+  let token = '';
+  try { token = decodeURIComponent(rawSegments.shift() ?? ''); } catch { token = ''; }
+  const root = DEV_WORKSPACE_ASSETS.get(token);
+  if (!root) {
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Workspace asset not found.');
+    return;
+  }
+  const parts: string[] = [];
+  for (const segment of rawSegments) {
+    if (!segment) continue;
+    let decoded = '';
+    try { decoded = decodeURIComponent(segment); } catch {
+      res.statusCode = 400;
+      res.end('Invalid workspace asset path.');
+      return;
+    }
+    if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0')) {
+      res.statusCode = 400;
+      res.end('Invalid workspace asset path.');
+      return;
+    }
+    parts.push(decoded);
+  }
+  if (!parts.length) {
+    res.statusCode = 404;
+    res.end('Workspace asset not found.');
+    return;
+  }
+  const candidate = path.resolve(root, parts.join('/'));
+  let real = '';
+  try { real = realpathSync(candidate); } catch {
+    res.statusCode = 404;
+    res.end('Workspace asset not found.');
+    return;
+  }
+  if (!real.startsWith(root + path.sep)) {
+    res.statusCode = 403;
+    res.end('Workspace asset is outside the granted folder.');
+    return;
+  }
+  const stat = statSync(real);
+  if (!stat.isFile()) {
+    res.statusCode = 404;
+    res.end('Workspace asset not found.');
+    return;
+  }
+  if (stat.size > DEV_ASSET_MAX_BYTES) {
+    res.statusCode = 413;
+    res.end('Workspace asset is larger than 4 MB.');
+    return;
+  }
+  fs.readFile(real).then((bytes) => {
+    const contentType = uiContentType(real);
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    };
+    if (contentType.startsWith('text/html')) {
+      const scope = 'http://' + (req.headers.host || '127.0.0.1:5216') + DEV_PLUGIN_ASSET_PREFIX + token + '/';
+      headers['Content-Security-Policy'] =
+        "sandbox; default-src 'none'; style-src " + scope + " 'unsafe-inline'; img-src " + scope + " data: blob:; font-src " + scope +
+        " data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+    }
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') res.end();
+    else res.end(bytes);
+  }).catch(() => {
+    res.statusCode = 404;
+    res.end('Workspace asset not readable.');
+  });
+};
+
+async function pluginCommandDev(command: string, body: Record<string, unknown>): Promise<unknown> {
+  const pluginId = String(body.pluginId ?? '');
+  switch (command) {
+    case 'plugin_storage_get':
+      return devPluginStorageGet(pluginId, String(body.key ?? ''));
+    case 'plugin_storage_set':
+      return devPluginStorageSet(pluginId, String(body.key ?? ''), body.value);
+    case 'plugin_storage_delete':
+      return devPluginStorageDelete(pluginId, String(body.key ?? ''));
+    case 'plugin_storage_list':
+      return devPluginStorageList(pluginId);
+    case 'plugin_storage_clear':
+      return devPluginStorageClear(pluginId);
+    case 'plugin_workspace_info':
+      return devWorkspaceInfo(pluginId);
+    case 'plugin_workspace_grant':
+      return devWorkspaceGrant(pluginId, String(body.path ?? ''), body.write === true);
+    case 'plugin_workspace_revoke':
+      return devWorkspaceRevoke(pluginId);
+    case 'plugin_workspace_files':
+      return devWorkspaceFiles(pluginId, String(body.subpath ?? ''));
+    case 'plugin_workspace_read_text':
+      return devWorkspaceReadText(pluginId, String(body.path ?? ''));
+    case 'plugin_workspace_write_text':
+      return devWorkspaceWriteText(pluginId, String(body.path ?? ''), String(body.text ?? ''));
+    case 'plugin_workspace_asset_base':
+      return devWorkspaceAssetBase(pluginId);
+    case 'plugin_data_clear':
+      return devPluginDataClear(pluginId);
+    default:
+      throw new Error('Unknown plugin dev command: ' + command);
   }
 }
 
@@ -3225,6 +3642,20 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'terminal_resize':
         case 'terminal_stop':
           throw new Error('Terminal requires the desktop PTY shell.');
+        case 'plugin_storage_get':
+        case 'plugin_storage_set':
+        case 'plugin_storage_delete':
+        case 'plugin_storage_list':
+        case 'plugin_storage_clear':
+        case 'plugin_workspace_info':
+        case 'plugin_workspace_grant':
+        case 'plugin_workspace_revoke':
+        case 'plugin_workspace_files':
+        case 'plugin_workspace_read_text':
+        case 'plugin_workspace_write_text':
+        case 'plugin_workspace_asset_base':
+        case 'plugin_data_clear':
+          return pluginCommandDev(command, body);
         default:
           throw new Error('Unknown dev bridge command: ' + command);
       }
@@ -3238,6 +3669,7 @@ export function lanternDevBridge(): Plugin {
     name: 'lantern-dev-bridge',
     configureServer(server) {
       server.middlewares.use(servePluginUiDev);
+      server.middlewares.use(servePluginAssetsDev);
       server.middlewares.use(handler);
     },
   };
