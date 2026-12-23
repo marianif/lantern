@@ -17,6 +17,7 @@ import {
 import { errorMessage } from '../model/state';
 import { PLUGIN_UI_HOST_SOURCE, normalizeSurfaceTitle, parsePluginUiMessage } from '../model/pluginUi';
 import type { InstalledPlugin, PluginCapabilities, PluginDefinition } from '../model/plugins';
+import { makeAgentAttachment, type AgentAttachment } from '../model/agent';
 import { Icon } from './Icon';
 
 const START_TIMEOUT_MS = 9000;
@@ -25,6 +26,8 @@ interface RichPluginSurfaceProps {
   definition: PluginDefinition;
   record: InstalledPlugin | null;
   onTitle?: (title: string | null) => void;
+  onAgentAttach?: (attachment: AgentAttachment) => void;
+  onAgentClear?: (pluginId: string) => void;
 }
 
 /**
@@ -32,7 +35,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, record, onTitle }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -40,6 +43,8 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
   const [title, setTitle] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const onTitleRef = useRef(onTitle);
+  const onAgentAttachRef = useRef(onAgentAttach);
+  const onAgentClearRef = useRef(onAgentClear);
   const specRef = useRef({ definition, pluginDir: record?.path ?? '' });
   specRef.current = { definition, pluginDir: record?.path ?? '' };
   const pluginDir = record?.path ?? '';
@@ -47,9 +52,14 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
 
   useEffect(() => {
     onTitleRef.current = onTitle;
-  }, [onTitle]);
+    onAgentAttachRef.current = onAgentAttach;
+    onAgentClearRef.current = onAgentClear;
+  }, [onTitle, onAgentAttach, onAgentClear]);
 
-  useEffect(() => () => { onTitleRef.current?.(null); }, []);
+  useEffect(() => () => {
+    onTitleRef.current?.(null);
+    onAgentClearRef.current?.(specRef.current.definition.id);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,7 +140,7 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
   ) => {
     const { definition: current } = specRef.current;
     const pluginId = current.id;
-    const caps: PluginCapabilities = current.capabilities ?? { storage: false, workspace: { read: false, write: false } };
+    const caps: PluginCapabilities = current.capabilities ?? { storage: false, workspace: { read: false, write: false }, agent: false };
     const requireStorage = () => {
       if (!caps.storage) throw new Error('This plugin did not declare storage access.');
     };
@@ -139,6 +149,9 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
     };
     const requireWorkspaceWrite = () => {
       if (!caps.workspace.write) throw new Error('This plugin did not declare workspace write access.');
+    };
+    const requireAgent = () => {
+      if (!caps.agent) throw new Error('This plugin did not declare agent context access.');
     };
     const stringParam = (key: string): string => {
       const value = params[key];
@@ -239,6 +252,29 @@ export function RichPluginSurface({ definition, record, onTitle }: RichPluginSur
           requireWorkspaceRead();
           const baseUrl = await pluginWorkspaceAssetBase(pluginId);
           result = { baseUrl: baseUrl ?? null };
+          break;
+        }
+        case 'agent.attachContext': {
+          requireAgent();
+          const rawLabel = params.label;
+          const rawText = params.text;
+          if (typeof rawLabel !== 'string' || typeof rawText !== 'string') {
+            throw new Error('label and text must be strings.');
+          }
+          const label = rawLabel.replace(/\s+/g, ' ').trim();
+          if (!label || label.length > 80) throw new Error('Context labels must be 1–80 characters.');
+          if (!rawText.trim()) throw new Error('Context text cannot be empty.');
+          const rawKey = typeof params.key === 'string' ? params.key.trim() : '';
+          const suffix = (rawKey || label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'selection';
+          const attachment = makeAgentAttachment('plugin:' + pluginId + ':' + suffix, label, rawText);
+          if (!attachment) throw new Error('Context text cannot be empty.');
+          if (!onAgentAttachRef.current) throw new Error('Agent context is not available.');
+          onAgentAttachRef.current(attachment);
+          break;
+        }
+        case 'agent.clearContext': {
+          requireAgent();
+          onAgentClearRef.current?.(pluginId);
           break;
         }
         default:

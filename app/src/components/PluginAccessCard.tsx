@@ -18,6 +18,7 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
   const capabilities = definition.capabilities;
   const hasStorage = Boolean(capabilities?.storage);
   const hasWorkspace = Boolean(capabilities?.workspace.read);
+  const hasAgent = Boolean(capabilities?.agent);
   const [info, setInfo] = useState<PluginWorkspaceInfo | null>(null);
   const [keys, setKeys] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -84,7 +85,7 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
     }
   };
 
-  if (!hasStorage && !hasWorkspace) return null;
+  if (!hasStorage && !hasWorkspace && !hasAgent) return null;
   return (
     <div className="pg-side-card pg-access-card">
       <h3>Plugin access</h3>
@@ -132,6 +133,14 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
                 Change…
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {hasAgent && (
+        <div className="pg-access-row">
+          <div>
+            <b>Agent context</b>
+            <span>Can attach selected context to the native Agent composer; it cannot send the message for you.</span>
           </div>
         </div>
       )}

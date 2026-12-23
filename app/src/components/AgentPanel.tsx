@@ -49,6 +49,7 @@ export interface AgentPanelProps {
   onOpenSettings: () => void;
   onOpenFile: (path: string) => void;
   focusSignal?: number;
+  pluginContextClear?: { pluginId: string; seq: number } | null;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -132,6 +133,7 @@ export function AgentPanel({
   onOpenSettings,
   onOpenFile,
   focusSignal = 0,
+  pluginContextClear = null,
 }: AgentPanelProps) {
   const ready = Boolean(provider?.available && provider?.acp);
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
@@ -170,6 +172,13 @@ export function AgentPanel({
   useEffect(() => {
     if (active) setActivated(true);
   }, [active]);
+
+  // A plugin cleared or unmounted its context: drop its attached chip from the composer.
+  useEffect(() => {
+    if (!pluginContextClear) return;
+    const prefix = 'plugin:' + pluginContextClear.pluginId + ':';
+    setAttached((prev) => (prev && prev.key.startsWith(prefix) ? null : prev));
+  }, [pluginContextClear]);
 
   const clearPendingEvents = () => {
     if (flushTimerRef.current !== null) {

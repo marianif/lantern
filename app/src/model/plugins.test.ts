@@ -191,15 +191,17 @@ describe('code-bearing local plugins and host documents', () => {
     delete (withoutBlocks as Record<string, unknown>).blocks;
     const base = { ...withoutBlocks, ui: 'ui/index.html' };
     const defaults = parseLocalPluginManifest(JSON.stringify(base));
-    expect(defaults.plugin?.capabilities).toEqual({ storage: false, workspace: { read: false, write: false } });
-    const declared = parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: true, workspace: { read: true, write: true } } }));
+    expect(defaults.plugin?.capabilities).toEqual({ storage: false, workspace: { read: false, write: false }, agent: false });
+    const declared = parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: true, workspace: { read: true, write: true }, agent: true } }));
     expect(declared.error).toBeUndefined();
-    expect(declared.plugin?.capabilities).toEqual({ storage: true, workspace: { read: true, write: true } });
+    expect(declared.plugin?.capabilities).toEqual({ storage: true, workspace: { read: true, write: true }, agent: true });
     expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Plugin data');
     expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Folder read/write');
+    expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Agent context');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: false } } })).plugin?.capabilities?.workspace.write).toBe(false);
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { write: true } } })).error).toContain('requires');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: 'yes' } })).error).toContain('storage');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { agent: 'yes' } })).error).toContain('agent');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: [] })).error).toContain('capabilities');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: 'no' } } })).error).toContain('write');
     const stored = normalizePluginsState({

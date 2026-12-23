@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { RepoSnapshot } from '../types';
+import type { AgentAttachment } from '../model/agent';
 import {
   BUILTIN_PLUGINS,
   PLUGIN_CATEGORIES,
@@ -101,6 +102,15 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
             <span>{definition.capabilities.workspace.write
               ? 'Can read and write files only inside a folder you explicitly grant in Plugin access. Nothing is read until you grant it.'
               : 'Can read files only inside a folder you explicitly grant in Plugin access. Read-only.'}</span>
+          </div>
+        </div>
+      )}
+      {definition.capabilities?.agent && (
+        <div className="pg-perm">
+          <span className="pg-perm-ic"><Icon name="book" size={15} /></span>
+          <div>
+            <b>Shares context with the Agent</b>
+            <span>Can attach a selected artifact or element as context in the native Agent composer; you still write and send the message yourself.</span>
           </div>
         </div>
       )}
@@ -306,6 +316,8 @@ interface SurfaceProps {
   snapshot: RepoSnapshot;
   onOpenFile: (path: string) => void;
   onSurfaceTitle?: (title: string | null) => void;
+  onAgentAttach?: (attachment: AgentAttachment) => void;
+  onAgentClear?: (pluginId: string) => void;
 }
 
 function LocalPluginSurface({ definition, record, snapshot, onOpenFile }: { definition: PluginDefinition; record: InstalledPlugin; snapshot: RepoSnapshot; onOpenFile: (path: string) => void }) {
@@ -450,7 +462,7 @@ function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot:
   );
 }
 
-export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle }: SurfaceProps) {
+export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear }: SurfaceProps) {
   if (definition.id === 'spec-visualizer') {
     return <SpecVisualizerSurface snapshot={snapshot} onOpenFile={onOpenFile} definition={definition} />;
   }
@@ -465,7 +477,7 @@ export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, o
         </div>
       );
     }
-    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} />;
+    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} />;
   }
   if (definition.source === 'local' && definition.entry) {
     if (!record?.path) {

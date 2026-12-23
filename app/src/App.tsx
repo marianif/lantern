@@ -329,7 +329,7 @@ export default function App() {
   const [agentDockWidth, setAgentDockWidth] = useState<number>(() => readAgentDockPrefs().width);
   const dockPrefsRef = useRef({ open: agentDockOpen, width: agentDockWidth });
   dockPrefsRef.current = { open: agentDockOpen, width: agentDockWidth };
-  const [agentFocusSignal] = useState(0);
+  const [agentFocusSignal, setAgentFocusSignal] = useState(0);
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
   const [zoomLevel, setZoomLevel] = useState<number>(() => readStoredZoomLevel());
   const [navStacks, setNavStacks] = useState<NavStacks>({});
@@ -349,7 +349,9 @@ export default function App() {
   const [pluginDetail, setPluginDetail] = useState<string | null>(null);
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const [pluginSurfaceTitle, setPluginSurfaceTitle] = useState<string | null>(null);
-  useEffect(() => { setPluginSurfaceTitle(null); }, [activePluginId]);
+  const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
+  const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
+  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); }, [activePluginId]);
   const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
   const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
@@ -2269,8 +2271,19 @@ export default function App() {
     return { ...entry, run };
   });
 
+  const attachPluginAgentContext = (attachment: AgentAttachment) => {
+    setPluginAgentAttachment(attachment);
+    setAgentDockOpen(true);
+    setAgentFocusSignal((value) => value + 1);
+  };
+  const clearPluginAgentContext = (pluginId: string) => {
+    setPluginAgentAttachment(null);
+    setAgentClearSignal((prev) => ({ pluginId, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
   const agentAttachment = useMemo<AgentAttachment | null>(() => {
     if (!snapshot) return null;
+    if (view === 'plugin' && pluginAgentAttachment) return pluginAgentAttachment;
     if (guideScope) return attachmentFromGuideScope(guideScope);
     const pad = (value: number) => String(value).padStart(2, '0');
     if ((view === 'coverage' || view === 'syllabus') && syllabusOverview) {
@@ -2391,7 +2404,7 @@ export default function App() {
       return makeAgentAttachment('scenario:' + blastRadius.anchor.nodeId + ':' + activeScenario.id, 'Scenario · ' + activeScenario.kind + ' · ' + blastRadius.anchor.name, lines.join('\n'));
     }
     return null;
-  }, [snapshot, guideScope, view, syllabusOverview, selectedChapter, tourStep, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
+  }, [snapshot, guideScope, view, pluginAgentAttachment, syllabusOverview, selectedChapter, tourStep, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
 
   return (
     <div className="app-root">
@@ -3001,6 +3014,8 @@ export default function App() {
                   snapshot={snapshot}
                   onOpenFile={openFile}
                   onSurfaceTitle={setPluginSurfaceTitle}
+                  onAgentAttach={attachPluginAgentContext}
+                  onAgentClear={clearPluginAgentContext}
                 />
               </main>
             )}
@@ -3055,6 +3070,7 @@ export default function App() {
                 onOpenSettings={() => setSettingsOpen(true)}
                 onOpenFile={openFile}
                 focusSignal={agentFocusSignal}
+                pluginContextClear={agentClearSignal}
               />
             </AgentDock>
           </div>

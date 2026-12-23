@@ -24,6 +24,8 @@ export interface PluginWorkspaceCapabilities {
 export interface PluginCapabilities {
   storage: boolean;
   workspace: PluginWorkspaceCapabilities;
+  /** Can attach selected context to the native Agent composer. */
+  agent: boolean;
 }
 
 export interface PluginAdd {
@@ -328,12 +330,13 @@ export function localPluginKind(definition: PluginDefinition): 'ui' | 'entry' | 
   return 'blocks';
 }
 
-const NO_CAPABILITIES: PluginCapabilities = { storage: false, workspace: { read: false, write: false } };
+const NO_CAPABILITIES: PluginCapabilities = { storage: false, workspace: { read: false, write: false }, agent: false };
 
 function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilities; error?: string } {
   if (raw === undefined || raw === null) return { capabilities: { ...NO_CAPABILITIES, workspace: { ...NO_CAPABILITIES.workspace } } };
   if (!isRecord(raw)) return { error: 'capabilities must be a JSON object.' };
   if (raw.storage !== undefined && typeof raw.storage !== 'boolean') return { error: 'capabilities.storage must be true or false.' };
+  if (raw.agent !== undefined && typeof raw.agent !== 'boolean') return { error: 'capabilities.agent must be true or false.' };
   if (raw.workspace !== undefined && raw.workspace !== null && !isRecord(raw.workspace)) return { error: 'capabilities.workspace must be a JSON object.' };
   const workspaceRaw = isRecord(raw.workspace) ? raw.workspace : {};
   if (workspaceRaw.read !== undefined && typeof workspaceRaw.read !== 'boolean') return { error: 'capabilities.workspace.read must be true or false.' };
@@ -341,7 +344,7 @@ function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilitie
   const read = workspaceRaw.read === true;
   const write = workspaceRaw.write === true;
   if (write && !read) return { error: 'capabilities.workspace.write requires capabilities.workspace.read.' };
-  return { capabilities: { storage: raw.storage === true, workspace: { read, write } } };
+  return { capabilities: { storage: raw.storage === true, workspace: { read, write }, agent: raw.agent === true } };
 }
 
 export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginDefinition; error?: string } {
@@ -595,6 +598,7 @@ export function permissionSummary(definition: PluginDefinition): string {
   const capabilities = definition.capabilities;
   if (capabilities?.storage) parts.push('Plugin data');
   if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Folder read/write' : 'Folder read');
+  if (capabilities?.agent) parts.push('Agent context');
   return parts.length ? parts.join(' · ') : 'No permissions requested';
 }
 
