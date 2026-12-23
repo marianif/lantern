@@ -767,6 +767,7 @@ pub fn run() {
             acp::agent_prompt,
             acp::agent_cancel,
             acp::agent_close,
+            acp::agent_set_session_grants,
             acp::agent_ask,
             acp::agent_store_get,
             acp::agent_store_set,

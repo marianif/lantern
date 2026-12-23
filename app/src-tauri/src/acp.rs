@@ -19,6 +19,7 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(45);
 const DEFAULT_ASK_TIMEOUT_SECS: u64 = 120;
 const MAX_THREAD_BYTES: usize = 6 * 1024 * 1024;
 const READ_ONLY_PERMISSIONS_JSON: &str = r#"{"permissions":[{"action":"edit","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"}]}"#;
+const AGENT_PERMISSIONS_JSON: &str = r#"{"permissions":[{"action":"edit","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"},{"action":"shell","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"}]}"#;
 
 fn provider_env_path(bin: &Path) -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -218,11 +219,31 @@ struct AcpShared {
     stderr_tail: Mutex<String>,
     emitter: AppHandle,
     next_id: AtomicU64,
+    /// Session-scoped writable plugin workspace roots; empty for repository sessions.
+    session_grants: Mutex<HashMap<String, Vec<PathBuf>>>,
 }
 
 impl AcpShared {
     fn emit(&self, payload: Value) {
         let _ = self.emitter.emit("agent://event", payload);
+    }
+
+    fn session_grants_for(&self, session_id: &str) -> Vec<PathBuf> {
+        self.session_grants
+            .lock()
+            .ok()
+            .and_then(|grants| grants.get(session_id).cloned())
+            .unwrap_or_default()
+    }
+
+    fn set_session_grants(&self, session_id: &str, roots: Vec<PathBuf>) {
+        if let Ok(mut grants) = self.session_grants.lock() {
+            if roots.is_empty() {
+                grants.remove(session_id);
+            } else {
+                grants.insert(session_id.to_string(), roots);
+            }
+        }
     }
 
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
@@ -283,10 +304,94 @@ fn stderr_reader(mut stderr: impl Read + Send + 'static, shared: Arc<AcpShared>)
     }
 }
 
-fn permission_policy(params: &Value) -> (Value, bool, String) {
+/// Resolve an absolute candidate through its longest existing ancestor (symlinks and .. follow OS semantics).
+fn resolve_permission_target(candidate: &Path) -> Option<PathBuf> {
+    if !candidate.is_absolute() {
+        return None;
+    }
+    let mut probe = candidate.to_path_buf();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match fs::canonicalize(&probe) {
+            Ok(real) => {
+                let mut result = real;
+                for part in suffix.iter().rev() {
+                    result.push(part);
+                }
+                return Some(result);
+            }
+            Err(_) => {
+                // An existing but unresolvable entry (for example a dangling symlink) must never be treated as a new path.
+                if fs::symlink_metadata(&probe).is_ok() {
+                    return None;
+                }
+                let name = probe.file_name()?.to_os_string();
+                suffix.push(name);
+                probe = probe.parent()?.to_path_buf();
+            }
+        }
+    }
+}
+
+/// True only when the candidate resolves inside the canonical granted root (symlink escapes refused).
+fn path_under_granted_root(candidate: &Path, root: &Path) -> bool {
+    resolve_permission_target(candidate).is_some_and(|resolved| resolved.starts_with(root) && resolved != root)
+}
+
+fn permission_target_paths(tool: &Value, repo_root: &Path) -> Vec<PathBuf> {
+    let mut raw_paths: Vec<String> = Vec::new();
+    if let Some(locations) = tool.get("locations").and_then(Value::as_array) {
+        for location in locations {
+            if let Some(path) = location.get("path").and_then(Value::as_str) {
+                if !path.trim().is_empty() {
+                    raw_paths.push(path.to_string());
+                }
+            }
+        }
+    }
+    if raw_paths.is_empty() {
+        if let Some(raw_input) = tool.get("rawInput") {
+            for key in ["filePath", "filepath", "path", "file"] {
+                if let Some(path) = raw_input.get(key).and_then(Value::as_str) {
+                    if !path.trim().is_empty() {
+                        raw_paths.push(path.to_string());
+                    }
+                }
+            }
+        }
+    }
+    raw_paths
+        .into_iter()
+        .map(|raw| {
+            let path = PathBuf::from(&raw);
+            if path.is_absolute() {
+                path
+            } else {
+                repo_root.join(path)
+            }
+        })
+        .collect()
+}
+
+fn edit_allowed_under_grants(tool: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> bool {
+    if allowed_roots.is_empty() {
+        return false;
+    }
+    let targets = permission_target_paths(tool, repo_root);
+    if targets.is_empty() {
+        return false;
+    }
+    targets
+        .iter()
+        .all(|target| allowed_roots.iter().any(|root| path_under_granted_root(target, root)))
+}
+
+fn permission_policy(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> (Value, bool, String) {
     let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
-    let allowed = matches!(kind.as_str(), "read" | "search" | "think");
+    let read_only_kind = matches!(kind.as_str(), "read" | "search" | "think");
+    let granted_edit = kind == "edit" && edit_allowed_under_grants(&tool, allowed_roots, repo_root);
+    let allowed = read_only_kind || granted_edit;
     let options = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
     let wanted = if allowed {
         options
@@ -308,7 +413,9 @@ fn permission_policy(params: &Value) -> (Value, bool, String) {
         Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
         None => json!({ "outcome": { "outcome": "cancelled" } }),
     };
-    let reason = if allowed {
+    let reason = if granted_edit {
+        format!("allowed edit inside the granted plugin workspace: {kind}")
+    } else if read_only_kind {
         format!("allowed read-only tool kind: {kind}")
     } else {
         format!("read-only phase: {kind} request rejected")
@@ -399,7 +506,9 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
             let id = message.get("id").cloned();
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             if method == "session/request_permission" {
-                let (outcome, allowed, reason) = permission_policy(&params);
+                let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
+                let roots = shared.session_grants_for(session_id);
+                let (outcome, allowed, reason) = permission_policy(&params, &roots, Path::new(&shared.repo_path));
                 if let Some(id) = id {
                     let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
                 }
@@ -487,7 +596,7 @@ impl AcpRuntime {
             .env("NO_COLOR", "1")
             .env("FORCE_COLOR", "0")
             .env("PATH", provider_env_path(&binary))
-            .env("OPENCODE_CONFIG_CONTENT", READ_ONLY_PERMISSIONS_JSON)
+            .env("OPENCODE_CONFIG_CONTENT", AGENT_PERMISSIONS_JSON)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -506,6 +615,7 @@ impl AcpRuntime {
             stderr_tail: Mutex::new(String::new()),
             emitter: app.clone(),
             next_id: AtomicU64::new(1),
+            session_grants: Mutex::new(HashMap::new()),
         });
         let reader_shared = shared.clone();
         thread::spawn(move || reader_loop(stdout, reader_shared));
@@ -949,6 +1059,56 @@ pub fn agent_store_set(app: AppHandle, repo_path: String, thread: Value, scope: 
     fs::write(&path, payload + "\n").map_err(|error| format!("Could not write agent thread: {error}"))
 }
 
+fn agent_set_session_grants_blocking(
+    manager: &AgentManager,
+    app: &AppHandle,
+    repo_path: &str,
+    session_id: &str,
+    roots: Vec<String>,
+) -> Result<(), String> {
+    if session_id.trim().is_empty() {
+        return Err("An agent session id is required.".into());
+    }
+    if roots.len() > 4 {
+        return Err("At most 4 workspace roots can be granted to a session.".into());
+    }
+    let repo_root = crate::expand_repo_path(repo_path)?;
+    let runtime = manager.runtime_for(&repo_root, app)?;
+    let mut canonical_roots: Vec<PathBuf> = Vec::new();
+    for raw in roots {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let expanded = crate::expand_repo_path(trimmed).map_err(|_| format!("Workspace folder not found: {trimmed}"))?;
+        let canonical = fs::canonicalize(&expanded).map_err(|_| format!("Workspace folder not found: {trimmed}"))?;
+        if !canonical.is_dir() {
+            return Err(format!("Not a folder: {trimmed}"));
+        }
+        if !canonical_roots.contains(&canonical) {
+            canonical_roots.push(canonical);
+        }
+    }
+    runtime.shared.set_session_grants(session_id, canonical_roots);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn agent_set_session_grants(
+    state: State<'_, AgentManager>,
+    app: AppHandle,
+    repo_path: String,
+    session_id: String,
+    roots: Vec<String>,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_set_session_grants_blocking(&manager, &app, &repo_path, &session_id, roots)
+    })
+    .await
+    .map_err(|error| format!("agent_set_session_grants failed: {error}"))?
+}
+
 /* ---------- warm read-only ACP session for one-shot asks (Change narration) ---------- */
 
 struct AskTurn {
@@ -1023,7 +1183,7 @@ fn ask_session_reader_loop(
             let id = message.get("id").cloned();
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             if method == "session/request_permission" {
-                let (outcome, allowed, _) = permission_policy(&params);
+                let (outcome, allowed, _) = permission_policy(&params, &[], Path::new(""));
                 let active = turn.lock().ok().and_then(|slot| slot.as_ref().map(|item| item.denied.clone()));
                 if !allowed {
                     if let Some(denied) = active {
@@ -1807,7 +1967,7 @@ fn reading_session_reader_loop(
             let id = message.get("id").cloned();
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             if method == "session/request_permission" {
-                let (outcome, allowed, reason) = permission_policy(&params);
+                let (outcome, allowed, reason) = permission_policy(&params, &[], Path::new(""));
                 let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
                 let title = tool.get("title").and_then(Value::as_str).unwrap_or("Tool permission").to_string();
                 let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
@@ -2454,7 +2614,7 @@ fn reading_models_spawn(root: &Path, binary: &Path) -> Result<ReadingModelsInfo,
                 let id = message.get("id").cloned();
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
                 if method == "session/request_permission" {
-                    let (outcome, _, _) = permission_policy(&params);
+                    let (outcome, _, _) = permission_policy(&params, &[], Path::new(""));
                     if let Some(id) = id {
                         let _ = write_json(&stdin_reader, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
                     }
@@ -2567,23 +2727,85 @@ mod tests {
             "sessionId": "s1",
             "toolCall": { "toolCallId": "t1", "title": "Read file", "kind": "read" },
             "options": options
-        }));
+        }), &[], Path::new("/repo"));
         assert!(read.1);
         assert_eq!(read.0["outcome"]["optionId"], "once");
         let edit = permission_policy(&json!({
             "sessionId": "s1",
             "toolCall": { "toolCallId": "t2", "title": "Edit file", "kind": "edit" },
             "options": options
-        }));
+        }), &[], Path::new("/repo"));
         assert!(!edit.1);
         assert_eq!(edit.0["outcome"]["optionId"], "reject");
         let shell = permission_policy(&json!({
             "sessionId": "s1",
             "toolCall": { "toolCallId": "t3", "title": "Run shell", "kind": "execute" },
             "options": options
-        }));
+        }), &[], Path::new("/repo"));
         assert!(!shell.1);
         assert_eq!(shell.0["outcome"]["optionId"], "reject");
+    }
+
+    #[test]
+    fn permission_policy_allows_edits_only_inside_granted_workspace_roots() {
+        let options = json!([
+            { "optionId": "once", "kind": "allow_once", "name": "Allow once" },
+            { "optionId": "always", "kind": "allow_always", "name": "Always allow" },
+            { "optionId": "reject", "kind": "reject_once", "name": "Reject" }
+        ]);
+        let unique = format!("lantern-edit-policy-{}-{}", std::process::id(), crate::now_millis());
+        let base = std::env::temp_dir().join(unique);
+        let workspace = base.join("workspace");
+        let outside = base.join("outside");
+        let repo = base.join("repo");
+        fs::create_dir_all(workspace.join("out")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+        let root = fs::canonicalize(&workspace).unwrap();
+        let outside_real = fs::canonicalize(&outside).unwrap();
+        let grant = |path: &Path, roots: &[PathBuf]| {
+            permission_policy(
+                &json!({
+                    "sessionId": "s1",
+                    "toolCall": { "toolCallId": "e1", "title": "Edit", "kind": "edit", "locations": [{ "path": path.to_string_lossy() }] },
+                    "options": options
+                }),
+                roots,
+                &repo,
+            )
+        };
+        let allowed = grant(&workspace.join("out").join("new-file.txt"), &[root.clone()]);
+        assert!(allowed.1, "edit inside granted root must be allowed");
+        assert_eq!(allowed.0["outcome"]["optionId"], "once");
+        assert!(allowed.2.contains("granted plugin workspace"));
+        let denied_no_grant = grant(&workspace.join("out").join("new-file.txt"), &[]);
+        assert!(!denied_no_grant.1);
+        assert_eq!(denied_no_grant.0["outcome"]["optionId"], "reject");
+        let denied_outside = grant(&outside_real.join("x.txt"), &[root.clone()]);
+        assert!(!denied_outside.1);
+        let denied_dotdot = grant(&workspace.join("..").join("outside").join("x.txt"), &[root.clone()]);
+        assert!(!denied_dotdot.1);
+        let denied_repo = grant(&repo.join("src.rs"), &[root.clone()]);
+        assert!(!denied_repo.1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(outside_real.join("x.txt"), workspace.join("out/link.txt")).unwrap();
+            let denied_symlink = grant(&workspace.join("out").join("link.txt"), &[root.clone()]);
+            assert!(!denied_symlink.1, "symlink leaving the grant must be refused");
+        }
+        // Non-edit tools stay denied even inside the granted folder.
+        let shell = permission_policy(
+            &json!({
+                "sessionId": "s1",
+                "toolCall": { "toolCallId": "e2", "title": "Run", "kind": "execute", "locations": [{ "path": workspace.join("out").to_string_lossy() }] },
+                "options": options
+            }),
+            &[root.clone()],
+            &repo,
+        );
+        assert!(!shell.1);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -129,6 +129,13 @@ describe('agent thread, models and attachments', () => {
     expect(prompt).toContain('[Lantern context attached · Planner › Hero]');
     expect(prompt.endsWith('[End attached context]')).toBe(true);
     expect(buildAgentPrompt('No skill', null, null)).toBe('No skill');
+    const withWorkspace = buildAgentPrompt('Edit the hero', attachment, '[Lantern plugin guidance · Flow canvas v0.1.0]\nSkill\n[End plugin guidance]', '/Users/me/flow-workspace');
+    expect(withWorkspace.indexOf('[Lantern plugin guidance')).toBeLessThan(withWorkspace.indexOf('[Lantern granted plugin workspace · writable]'));
+    expect(withWorkspace).toContain('Edits are allowed only inside this folder:\n/Users/me/flow-workspace');
+    expect(withWorkspace).toContain('Do not edit repository files or any other path.');
+    expect(withWorkspace.indexOf('[End workspace access]')).toBeLessThan(withWorkspace.indexOf('Edit the hero'));
+    expect(withWorkspace.endsWith('[End attached context]')).toBe(true);
+    expect(buildAgentPrompt('Plain', null, null, null)).toBe('Plain');
   });
 
   it('groups model options and resolves current model with fallback', () => {

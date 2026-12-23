@@ -327,6 +327,7 @@ interface SurfaceProps {
   onSurfaceTitle?: (title: string | null) => void;
   onAgentAttach?: (attachment: AgentAttachment) => void;
   onAgentClear?: (pluginId: string) => void;
+  onWorkspaceChanged?: () => void;
 }
 
 function LocalPluginSurface({ definition, record, snapshot, onOpenFile }: { definition: PluginDefinition; record: InstalledPlugin; snapshot: RepoSnapshot; onOpenFile: (path: string) => void }) {
@@ -471,7 +472,7 @@ function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot:
   );
 }
 
-export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear }: SurfaceProps) {
+export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear, onWorkspaceChanged }: SurfaceProps) {
   if (definition.id === 'spec-visualizer') {
     return <SpecVisualizerSurface snapshot={snapshot} onOpenFile={onOpenFile} definition={definition} />;
   }
@@ -486,7 +487,7 @@ export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, o
         </div>
       );
     }
-    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} />;
+    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onWorkspaceChanged={onWorkspaceChanged} />;
   }
   if (definition.source === 'local' && definition.entry) {
     if (!record?.path) {

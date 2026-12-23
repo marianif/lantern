@@ -13,6 +13,7 @@ import {
   narrationStoreSet,
   openRepo,
   pickFolder,
+  pluginWorkspaceInfo,
   readChangeSet,
   readingStoreGet,
   readCommitDetail,
@@ -352,6 +353,8 @@ export default function App() {
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const [pluginSurfaceTitle, setPluginSurfaceTitle] = useState<string | null>(null);
   const [pluginSkillState, setPluginSkillState] = useState<PluginSkillState | null>(null);
+  const [activePluginWorkspacePath, setActivePluginWorkspacePath] = useState<string | null>(null);
+  const [pluginWorkspaceTick, setPluginWorkspaceTick] = useState(0);
   const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
   const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
   useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); }, [activePluginId]);
@@ -1812,6 +1815,28 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, activePluginId, activePluginDir, activePluginVersion, activePluginSkillKey]);
   const activePluginSkill = view === 'plugin' && activePluginEntry && pluginSkillState?.pluginId === activePluginEntry.definition.id ? pluginSkillState : null;
+  useEffect(() => {
+    if (view !== 'plugin' || !activePluginEntry) {
+      setActivePluginWorkspacePath(null);
+      return;
+    }
+    const definition = activePluginEntry.definition;
+    const pluginDir = activePluginEntry.record.path ?? '';
+    if (!definition.capabilities?.workspace.write || !pluginDir) {
+      setActivePluginWorkspacePath(null);
+      return;
+    }
+    let cancelled = false;
+    void pluginWorkspaceInfo(definition.id)
+      .then((info) => {
+        if (cancelled) return;
+        setActivePluginWorkspacePath(info.granted && info.write && info.path ? info.path : null);
+      })
+      .catch(() => { if (!cancelled) setActivePluginWorkspacePath(null); });
+    return () => { cancelled = true; };
+    // Primitive deps identify the active plugin/folder; pluginWorkspaceTick refreshes after an in-surface workspace pick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, activePluginId, activePluginDir, activePluginVersion, pluginWorkspaceTick]);
   const pluginDetailLabel = pluginDetail
     ? builtinById(pluginDetail)?.name ??
       (() => {
@@ -2309,6 +2334,8 @@ export default function App() {
     }
     return { ...entry, run };
   });
+
+  const refreshPluginWorkspace = () => setPluginWorkspaceTick((value) => value + 1);
 
   const attachPluginAgentContext = (attachment: AgentAttachment) => {
     setPluginAgentAttachment(attachment);
@@ -3055,6 +3082,7 @@ export default function App() {
                   onSurfaceTitle={setPluginSurfaceTitle}
                   onAgentAttach={attachPluginAgentContext}
                   onAgentClear={clearPluginAgentContext}
+                  onWorkspaceChanged={refreshPluginWorkspace}
                 />
               </main>
             )}
@@ -3113,6 +3141,7 @@ export default function App() {
                 threadScope={view === 'plugin' && activePluginEntry ? 'plugin:' + activePluginEntry.definition.id : null}
                 scopeLabel={view === 'plugin' && activePluginEntry ? activePluginEntry.definition.name : null}
                 pluginSkill={activePluginSkill}
+                threadWorkspacePath={view === 'plugin' && activePluginEntry ? activePluginWorkspacePath : null}
               />
             </AgentDock>
           </div>

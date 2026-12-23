@@ -425,10 +425,22 @@ export function attachmentFromGuideScope(scope: GuideScope): AgentAttachment {
   };
 }
 
-export function buildAgentPrompt(text: string, attachment: AgentAttachment | null, pluginSkillPreamble: string | null = null): string {
+export function buildPluginWorkspaceNote(root: string | null | undefined): string | null {
+  const pathValue = root?.trim();
+  if (!pathValue) return null;
+  return '[Lantern granted plugin workspace · writable]\nEdits are allowed only inside this folder:\n' + pathValue + '\nDo not edit repository files or any other path.\n[End workspace access]';
+}
+
+export function buildAgentPrompt(
+  text: string,
+  attachment: AgentAttachment | null,
+  pluginSkillPreamble: string | null = null,
+  pluginWorkspaceRoot: string | null = null,
+): string {
   const question = text.trim();
   const preamble = pluginSkillPreamble?.trim();
-  let prompt = preamble ? preamble + '\n\n' + question : question;
+  const workspaceNote = buildPluginWorkspaceNote(pluginWorkspaceRoot);
+  let prompt = [preamble, workspaceNote, question].filter((part): part is string => Boolean(part)).join('\n\n');
   if (attachment) {
     prompt +=
       '\n\n[Lantern context attached · ' +

@@ -7,6 +7,7 @@ import {
   agentNewSession,
   agentPrompt,
   agentSetConfig,
+  agentSetSessionGrants,
   agentStoreGet,
   agentStoreSet,
   subscribeAgentEvents,
@@ -57,6 +58,8 @@ export interface AgentPanelProps {
   scopeLabel?: string | null;
   /** Loaded plugin skill state for the active plugin conversation. */
   pluginSkill?: PluginSkillState | null;
+  /** Granted, writable plugin workspace folder for this conversation (null for repository/read-only chats). */
+  threadWorkspacePath?: string | null;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -144,6 +147,7 @@ export function AgentPanel({
   threadScope = null,
   scopeLabel = null,
   pluginSkill = null,
+  threadWorkspacePath = null,
 }: AgentPanelProps) {
   const ready = Boolean(provider?.available && provider?.acp);
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
@@ -168,6 +172,7 @@ export function AgentPanel({
 
   const providerReady = ready;
   const threadScopeKey = threadScope ?? null;
+  const workspaceRoot = threadWorkspacePath?.trim() || null;
   const skillPreamble = pluginSkill?.status === 'ready' ? pluginSkill.bundle?.preamble ?? null : null;
   const skillLoading = pluginSkill?.status === 'loading';
   const groups = useMemo(() => groupModelOptions(modelOptionsFor(session)), [session]);
@@ -190,13 +195,22 @@ export function AgentPanel({
     if (active) setActivated(true);
   }, [active]);
 
-  // Switching between the repository thread and a plugin-scoped thread cancels the old turn and keeps the ACP process.
+  // Switching between the repository thread and a plugin-scoped thread cancels the old turn and clears its write grants; the ACP process stays.
   useEffect(() => {
     return () => {
       const activeSession = sessionIdRef.current;
-      if (activeSession) void agentCancel(repoPath, activeSession).catch(() => undefined);
+      if (activeSession) {
+        void agentCancel(repoPath, activeSession).catch(() => undefined);
+        void agentSetSessionGrants(repoPath, activeSession, []).catch(() => undefined);
+      }
     };
   }, [repoPath, threadScopeKey]);
+
+  // Only the active writable plugin conversation tells the host which workspace the agent may edit.
+  useEffect(() => {
+    if (!sessionId) return;
+    void agentSetSessionGrants(repoPath, sessionId, workspaceRoot ? [workspaceRoot] : []).catch(() => undefined);
+  }, [repoPath, sessionId, workspaceRoot]);
 
   // A plugin cleared or unmounted its context: drop its attached chip from the composer.
   useEffect(() => {
@@ -404,7 +418,7 @@ export function AgentPanel({
     setAttached(null);
     try {
       const active = await ensureSession();
-      const promptText = buildAgentPrompt(trimmed, attachmentForTurn, skillPreamble);
+      const promptText = buildAgentPrompt(trimmed, attachmentForTurn, skillPreamble, workspaceRoot);
       await agentPrompt(repoPath, active.sessionId, promptText);
     } catch (error) {
       if (conversationSeqRef.current !== seq) return;
@@ -624,8 +638,13 @@ export function AgentPanel({
               ))}
             </select>
           </label>
-          <span className="readonly-tag" title="OpenCode runs in plan mode with shell, edit, web and subagent tools disabled; any remaining permission request is rejected">
-            <Icon name="shield" size={11} /> read-only
+          <span
+            className={'readonly-tag' + (workspaceRoot ? ' workspace' : '')}
+            title={workspaceRoot
+              ? 'Edits are allowed only inside the granted plugin workspace; shell, web and subagent tools stay disabled and repository edits are rejected'
+              : 'OpenCode runs in plan mode with shell, edit, web and subagent tools disabled; any remaining permission request is rejected'}
+          >
+            <Icon name="shield" size={11} /> {workspaceRoot ? 'workspace edit' : 'read-only'}
           </span>
         </div>
         {modelError && <div className="agent-inline-note amber" role="status">{modelError}</div>}
@@ -675,7 +694,9 @@ export function AgentPanel({
             <span className="agent-off-icon"><Icon name="book" size={19} /></span>
             <b>{scopeLabel ? 'Work on ' + scopeLabel + ' with the Agent' : 'Start with the system or the selected object'}</b>
             <p>{scopeLabel
-              ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + '. The agent stays read-only: shell, edit and web tools are disabled.'
+              ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + (workspaceRoot
+                ? '. Edits are allowed only inside the granted workspace folder; repository writes, shell and web tools stay disabled.'
+                : '. The agent stays read-only: shell, edit and web tools are disabled.')
               : 'OpenCode can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.'}</p>
             <div className="agent-suggestions">
               <button type="button" className="agent-suggestion" onClick={() => useSuggestion('Summarize what this repository does and where reading should start.', false)}>
@@ -724,7 +745,7 @@ export function AgentPanel({
                 <div className={`agent-permission-row ${item.allowed ? 'allowed' : 'denied'}`} key={item.id} role="status">
                   <span className="agent-permission-icon"><Icon name="shield" size={13} /></span>
                   <span className="agent-permission-main">
-                    <b>{item.allowed ? 'Permission allowed' : 'Read-only · write blocked'}</b>
+                    <b>{item.allowed ? (item.toolKind === 'edit' ? 'Write allowed in granted plugin workspace' : 'Permission allowed') : 'Read-only · write blocked'}</b>
                     <small>{item.title} · {item.reason}</small>
                   </span>
                   <span className={`agent-permission-tag ${item.allowed ? 'allowed' : 'denied'}`}>{item.allowed ? 'allowed' : 'denied'}</span>
@@ -799,7 +820,7 @@ export function AgentPanel({
           </div>
         </form>
         <p className="agent-hint">
-          <b>OpenCode ACP</b> · read-only · shell/edit/web tools disabled{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
+          <b>OpenCode ACP</b> · {workspaceRoot ? 'edits only in granted workspace' : 'read-only'} · {workspaceRoot ? 'shell/web tools disabled' : 'shell/edit/web tools disabled'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
         </p>
       </div>
     </aside>

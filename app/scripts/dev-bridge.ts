@@ -1,5 +1,5 @@
 import type { Plugin, Connect } from 'vite';
-import { promises as fs, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { promises as fs, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import os from 'node:os';
@@ -1393,6 +1393,7 @@ interface DevAcpRuntime {
   stderrTail: string;
   alive: boolean;
   buffer: string;
+  sessionGrants: Map<string, string[]>;
 }
 
 interface DevAcpOneShot {
@@ -1430,13 +1431,24 @@ const ACP_READ_ONLY_PERMISSIONS = JSON.stringify({
   ],
 });
 
-function acpEnv(bin: string): NodeJS.ProcessEnv {
+const ACP_INTERACTIVE_PERMISSIONS = JSON.stringify({
+  permissions: [
+    { action: 'edit', resource: '*', effect: 'ask' },
+    { action: 'external_directory', resource: '*', effect: 'ask' },
+    { action: 'shell', resource: '*', effect: 'deny' },
+    { action: 'webfetch', resource: '*', effect: 'deny' },
+    { action: 'websearch', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: '*', effect: 'deny' },
+  ],
+});
+
+function acpEnv(bin: string, configContent: string = ACP_READ_ONLY_PERMISSIONS): NodeJS.ProcessEnv {
   return {
     ...process.env,
     NO_COLOR: '1',
     FORCE_COLOR: '0',
     PATH: [path.dirname(bin), ...toolSearchDirs()].join(path.delimiter),
-    OPENCODE_CONFIG_CONTENT: ACP_READ_ONLY_PERMISSIONS,
+    OPENCODE_CONFIG_CONTENT: configContent,
   };
 }
 
@@ -1468,10 +1480,63 @@ function acpModeSupportsPlan(options: DevAgentConfigOption[]): boolean {
   return Boolean(mode && Array.isArray(mode.options) && mode.options.some((item) => item.value === 'plan'));
 }
 
-function acpPermissionDecision(params: Record<string, unknown>): { outcome: Record<string, unknown>; allowed: boolean; reason: string } {
+function permissionPathWithin(candidate: string, root: string): boolean {
+  if (!path.isAbsolute(candidate)) return false;
+  let probe = path.resolve(candidate);
+  const suffix: string[] = [];
+  while (true) {
+    try {
+      let real = realpathSync(probe);
+      for (const part of suffix.reverse()) real = path.join(real, part);
+      return real !== root && real.startsWith(root + path.sep);
+    } catch {
+      try {
+        if (lstatSync(probe)) return false;
+      } catch {
+        // Missing entry: climb to the parent and remember this path component.
+      }
+      const parent = path.dirname(probe);
+      if (parent === probe) return false;
+      suffix.push(path.basename(probe));
+      probe = parent;
+    }
+  }
+}
+
+function permissionEditAllowed(tool: Record<string, unknown>, grants: string[], repoPath: string): boolean {
+  if (!grants.length) return false;
+  const rawPaths: string[] = [];
+  if (Array.isArray(tool.locations)) {
+    for (const location of tool.locations) {
+      if (location && typeof location === 'object' && typeof (location as Record<string, unknown>).path === 'string') {
+        const value = String((location as Record<string, unknown>).path);
+        if (value.trim()) rawPaths.push(value);
+      }
+    }
+  }
+  if (!rawPaths.length && tool.rawInput && typeof tool.rawInput === 'object') {
+    const rawInput = tool.rawInput as Record<string, unknown>;
+    for (const key of ['filePath', 'filepath', 'path', 'file']) {
+      if (typeof rawInput[key] === 'string' && String(rawInput[key]).trim()) {
+        rawPaths.push(String(rawInput[key]));
+      }
+    }
+  }
+  if (!rawPaths.length) return false;
+  const targets = rawPaths.map((value) => (path.isAbsolute(value) ? value : path.resolve(repoPath || process.cwd(), value)));
+  return targets.every((target) => grants.some((root) => permissionPathWithin(target, root)));
+}
+
+function acpPermissionDecision(
+  params: Record<string, unknown>,
+  grants: string[] = [],
+  repoPath: string = '',
+): { outcome: Record<string, unknown>; allowed: boolean; reason: string } {
   const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
   const kind = typeof tool.kind === 'string' ? tool.kind : 'other';
-  const allowed = ['read', 'search', 'think'].includes(kind);
+  const readOnlyKind = ['read', 'search', 'think'].includes(kind);
+  const grantedEdit = kind === 'edit' && permissionEditAllowed(tool, grants, repoPath);
+  const allowed = readOnlyKind || grantedEdit;
   const options = Array.isArray(params.options) ? (params.options as Array<Record<string, unknown>>) : [];
   const pick = allowed
     ? options.find((opt) => opt.kind === 'allow_once') ?? options.find((opt) => opt.kind === 'allow_always')
@@ -1480,7 +1545,11 @@ function acpPermissionDecision(params: Record<string, unknown>): { outcome: Reco
   return {
     outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' },
     allowed,
-    reason: allowed ? `allowed read-only tool kind: ${kind}` : `read-only phase: ${kind} request rejected`,
+    reason: grantedEdit
+      ? `allowed edit inside the granted plugin workspace: ${kind}`
+      : readOnlyKind
+        ? `allowed read-only tool kind: ${kind}`
+        : `read-only phase: ${kind} request rejected`,
   };
 }
 
@@ -1537,7 +1606,8 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
   if (method) {
     const id = message.id;
     if (method === 'session/request_permission') {
-      const decision = acpPermissionDecision(params);
+      const permissionSessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+      const decision = acpPermissionDecision(params, runtime.sessionGrants.get(permissionSessionId) ?? [], runtime.repoPath);
       if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
       const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
       runtime.events.push({
@@ -1593,7 +1663,7 @@ function acpAcquireRuntime(repoPath: string, bin: string): Promise<DevAcpRuntime
     devAcpRuntime.delete(repoPath);
   }
   return new Promise<DevAcpRuntime>((resolve, reject) => {
-    const child = spawn(bin, ['acp'], { cwd: repoPath, env: acpEnv(bin), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(bin, ['acp'], { cwd: repoPath, env: acpEnv(bin, ACP_INTERACTIVE_PERMISSIONS), stdio: ['pipe', 'pipe', 'pipe'] });
     const runtime: DevAcpRuntime = {
       repoPath,
       child,
@@ -1605,6 +1675,7 @@ function acpAcquireRuntime(repoPath: string, bin: string): Promise<DevAcpRuntime
       stderrTail: '',
       alive: true,
       buffer: '',
+      sessionGrants: new Map(),
     };
     devAcpRuntime.set(repoPath, runtime);
     let stdoutBuffer = '';
@@ -1776,6 +1847,29 @@ async function agentSetConfigDev(rawRepo: string, rawSessionId: string, configId
   }
   const result = await acpRequest(runtime, 'session/set_config_option', { sessionId: rawSessionId, configId, value }, 20_000);
   return acpConfigOptions(result);
+}
+
+async function agentSetSessionGrantsDev(rawRepo: string, rawSessionId: string, roots: string[]): Promise<null> {
+  const sessionId = String(rawSessionId ?? '').trim();
+  if (!sessionId) throw new Error('An agent session id is required.');
+  if (roots.length > 4) throw new Error('At most 4 workspace roots can be granted to a session.');
+  const { runtime } = await agentRuntimeForDev(rawRepo);
+  const clean: string[] = [];
+  for (const raw of roots) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) continue;
+    let canonical: string;
+    try {
+      canonical = realpathSync(path.resolve(expandHome(trimmed)));
+    } catch {
+      throw new Error('Workspace folder not found: ' + trimmed);
+    }
+    if (!statSync(canonical).isDirectory()) throw new Error('Not a folder: ' + trimmed);
+    if (!clean.includes(canonical)) clean.push(canonical);
+  }
+  if (clean.length) runtime.sessionGrants.set(sessionId, clean);
+  else runtime.sessionGrants.delete(sessionId);
+  return null;
 }
 
 async function agentPromptDev(rawRepo: string, sessionId: string, text: string): Promise<null> {
@@ -3649,6 +3743,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentStoreGetDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope));
         case 'agent_store_set':
           return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null, body.scope == null ? null : String(body.scope));
+        case 'agent_set_session_grants':
+          return agentSetSessionGrantsDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), Array.isArray(body.roots) ? body.roots.map((root) => String(root)) : []);
         case 'reading_models':
           return readingModelsCachedDev(String(body.repoPath ?? ''));
         case 'reading_run_start':

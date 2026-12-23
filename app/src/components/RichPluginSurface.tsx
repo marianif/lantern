@@ -28,6 +28,7 @@ interface RichPluginSurfaceProps {
   onTitle?: (title: string | null) => void;
   onAgentAttach?: (attachment: AgentAttachment) => void;
   onAgentClear?: (pluginId: string) => void;
+  onWorkspaceChanged?: () => void;
 }
 
 /**
@@ -35,7 +36,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear, onWorkspaceChanged }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -45,6 +46,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
   const onTitleRef = useRef(onTitle);
   const onAgentAttachRef = useRef(onAgentAttach);
   const onAgentClearRef = useRef(onAgentClear);
+  const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
   const specRef = useRef({ definition, pluginDir: record?.path ?? '' });
   specRef.current = { definition, pluginDir: record?.path ?? '' };
   const pluginDir = record?.path ?? '';
@@ -54,7 +56,8 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
     onTitleRef.current = onTitle;
     onAgentAttachRef.current = onAgentAttach;
     onAgentClearRef.current = onAgentClear;
-  }, [onTitle, onAgentAttach, onAgentClear]);
+    onWorkspaceChangedRef.current = onWorkspaceChanged;
+  }, [onTitle, onAgentAttach, onAgentClear, onWorkspaceChanged]);
 
   useEffect(() => () => {
     onTitleRef.current?.(null);
@@ -230,6 +233,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
             write: info.write,
             assetBaseUrl: assetBaseUrl ?? null,
           };
+          if (info.granted) onWorkspaceChangedRef.current?.();
           break;
         }
         case 'workspace.files': {

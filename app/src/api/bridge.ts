@@ -337,6 +337,11 @@ export async function agentStoreSet(repoPath: string, thread: unknown, scope: st
   await call<void>('agent_store_set', { repoPath, thread, scope });
 }
 
+/** Set (or clear, with an empty list) the session-scoped writable plugin workspace roots the agent may edit. */
+export async function agentSetSessionGrants(repoPath: string, sessionId: string, roots: string[]): Promise<void> {
+  await call<void>('agent_set_session_grants', { repoPath, sessionId, roots });
+}
+
 export async function agentPoll(repoPath: string): Promise<import('../model/agent').AgentEvent[]> {
   return call<import('../model/agent').AgentEvent[]>('agent_poll', { repoPath });
 }

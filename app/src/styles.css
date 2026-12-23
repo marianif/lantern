@@ -8239,3 +8239,5 @@ html[data-theme='light'] .st-seg button.on { background: #ffffff; }
   border-radius: 5px; background: var(--blue-soft); color: var(--blue);
   font-size: 10px; font-weight: 550;
 }
+
+.readonly-tag.workspace { border-color: var(--line); color: var(--blue); background: var(--blue-soft); }
