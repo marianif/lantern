@@ -8,6 +8,7 @@ import type {
   ReadingOrientation,
   ReadingRecord,
   ReadingStartStep,
+  ReadingUsage,
   ReadingSyllabusChapter,
   ReadingSyllabusStep,
   SystemReading,
@@ -17,6 +18,7 @@ import type {
 import { parseSpan } from './support';
 
 export const READING_VERSION = 1;
+export const READING_PROMPT_VERSION = 1;
 export const READING_CHECKPOINT_VERSION = 1;
 export const READING_REPAIR_OUTPUT_CHARS = 12_000;
 export const MAX_READING_AREAS = 12;
@@ -37,6 +39,9 @@ export interface ReadingContext {
   provider?: string;
   digest: ReadingDigestManifest;
   generatedAt?: number;
+  promptVersion?: number;
+  digestHash?: string;
+  usage?: ReadingUsage | null;
 }
 
 export interface ReadingParseResult {
@@ -519,6 +524,8 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
   };
   const record: ReadingRecord = {
     version: READING_VERSION,
+    promptVersion: context.promptVersion ?? READING_PROMPT_VERSION,
+    digestHash: context.digestHash ?? '',
     repoPath: context.repoPath,
     repoName: context.repoName,
     graphStamp: context.graphStamp,
@@ -526,12 +533,23 @@ function parseReadingResult(raw: string, context: ReadingContext): ReadingParseR
     model: context.model,
     generatedAt: context.generatedAt ?? Date.now(),
     digest: context.digest,
+    usage: context.usage ?? null,
     reading,
   };
   return { ok: true, record, ...base, error: null };
 }
 
 export { parseReadingResult };
+
+/** 32-bit FNV-1a hex over the digest text: traceability of which digest produced a reading. */
+export function readingDigestHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
 
 export function buildReadingPrompt(digest: ReadingDigest): string {
   return [
@@ -611,9 +629,20 @@ export function loadReadingRecord(raw: unknown): ReadingRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   if (record.version !== READING_VERSION) return null;
+  if (record.promptVersion !== READING_PROMPT_VERSION) return null;
+  if (typeof record.digestHash !== 'string') return null;
   if (typeof record.repoPath !== 'string' || typeof record.graphStamp !== 'string') return null;
   if (typeof record.model !== 'string' || typeof record.generatedAt !== 'number') return null;
   if (!isValidManifest(record.digest)) return null;
+  let usage: ReadingUsage | null = null;
+  if (record.usage && typeof record.usage === 'object' && !Array.isArray(record.usage)) {
+    const u = record.usage as Record<string, unknown>;
+    const candidate: ReadingUsage = {};
+    if (typeof u.inputTokens === 'number') candidate.inputTokens = u.inputTokens;
+    if (typeof u.outputTokens === 'number') candidate.outputTokens = u.outputTokens;
+    if (typeof u.cachedTokens === 'number') candidate.cachedTokens = u.cachedTokens;
+    usage = Object.keys(candidate).length ? candidate : null;
+  }
   const reading = record.reading;
   if (!reading || typeof reading !== 'object' || Array.isArray(reading)) return null;
   const r = reading as Record<string, unknown>;
@@ -644,6 +673,7 @@ export function loadReadingRecord(raw: unknown): ReadingRecord | null {
     : [];
   const normalized: ReadingRecord = {
     ...(record as unknown as ReadingRecord),
+    usage,
     reading: { ...(reading as unknown as SystemReading), syllabus },
   };
   return normalized;

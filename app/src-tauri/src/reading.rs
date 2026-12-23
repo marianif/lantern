@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 const MAX_DIGEST_CHARS: usize = 28_000;
@@ -22,6 +23,9 @@ const MAX_ENTRY_POINTS: usize = 12;
 const MAX_FILE_INDEX: usize = 300;
 const MAX_READING_BYTES: usize = 512 * 1024;
 const MAX_MAP_DIRS: usize = 24;
+const MAX_DIGEST_CACHE: usize = 8;
+const MAX_NARRATIONS: usize = 12;
+const MAX_NARRATION_BYTES: usize = 512 * 1024;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -324,6 +328,11 @@ struct PartAccumulator {
     node_count: usize,
 }
 
+fn digest_cache() -> &'static Mutex<HashMap<String, (String, ReadingDigest)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (String, ReadingDigest)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 #[tauri::command]
 pub fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
     let root = crate::expand_repo_path(&repo_path)?;
@@ -350,6 +359,14 @@ pub fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
     }
     let stamp_hex: String = Sha256::digest(&raw).iter().map(|byte| format!("{byte:02x}")).collect();
     let graph_stamp: String = stamp_hex.chars().take(16).collect();
+    let cache_key = root.to_string_lossy().to_string();
+    if let Ok(cache) = digest_cache().lock() {
+        if let Some((stamp, digest)) = cache.get(&cache_key) {
+            if stamp == &graph_stamp {
+                return Ok(digest.clone());
+            }
+        }
+    }
 
     let mut incoming: HashMap<String, usize> = HashMap::new();
     for edge in &edges {
@@ -787,10 +804,10 @@ pub fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
         },
     };
 
-    Ok(ReadingDigest {
+    let digest = ReadingDigest {
         repo_path: root.to_string_lossy().to_string(),
         repo_name,
-        graph_stamp,
+        graph_stamp: graph_stamp.clone(),
         generated_at: crate::now_millis(),
         engine: "lantern-reading-digest/v1".into(),
         totals,
@@ -806,7 +823,20 @@ pub fn reading_digest(repo_path: String) -> Result<ReadingDigest, String> {
         files: Value::Array(files.into_iter().map(Value::String).collect()),
         manifest,
         text,
-    })
+    };
+    if let Ok(mut cache) = digest_cache().lock() {
+        while cache.len() >= MAX_DIGEST_CACHE {
+            let oldest = cache.keys().next().cloned();
+            match oldest {
+                Some(key) => {
+                    cache.remove(&key);
+                }
+                None => break,
+            }
+        }
+        cache.insert(cache_key, (graph_stamp, digest.clone()));
+    }
+    Ok(digest)
 }
 
 fn store_key(repo_path: &str) -> String {
@@ -902,6 +932,59 @@ pub fn reading_checkpoint_clear(app: AppHandle, repo_path: String) -> Result<(),
     }
 }
 
+fn narration_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("No app data directory: {error}"))?
+        .join("narrations");
+    Ok(dir.join(format!("{}.json", store_key(repo_path))))
+}
+
+fn load_narrations(path: &Path) -> serde_json::Map<String, Value> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn narration_store_get(app: AppHandle, repo_path: String, fingerprint: String) -> Result<Option<Value>, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let path = narration_path(&app, &root.to_string_lossy())?;
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    if text.len() > MAX_NARRATION_BYTES {
+        return Ok(None);
+    }
+    let map = load_narrations(&path);
+    Ok(map.get(&fingerprint).cloned())
+}
+
+#[tauri::command]
+pub fn narration_store_set(app: AppHandle, repo_path: String, fingerprint: String, record: Value) -> Result<(), String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let path = narration_path(&app, &root.to_string_lossy())?;
+    let mut map = load_narrations(&path);
+    map.insert(fingerprint, record);
+    while map.len() > MAX_NARRATIONS {
+        let first = map.keys().next().cloned();
+        match first {
+            Some(key) => {
+                map.remove(&key);
+            }
+            None => break,
+        }
+    }
+    let payload = serde_json::to_string(&Value::Object(map)).map_err(|error| format!("Could not encode narration store: {error}"))?;
+    if payload.len() > MAX_NARRATION_BYTES {
+        return Err("Narration store is too large to store locally.".into());
+    }
+    write_atomic(&path, &payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -957,6 +1040,20 @@ mod tests {
         assert!(digest.text.contains("apps/api/storyroom_api/journey/routes.py"));
         let parts = digest.parts.as_array().expect("parts array");
         assert!(parts.iter().any(|part| part.get("id").and_then(Value::as_str) == Some("apps/api")));
+    }
+
+    #[test]
+    fn digest_is_memoized_for_the_same_graph_stamp() {
+        let Some(root) = storyroom() else {
+            eprintln!("Skipping digest memo smoke: no Story Room code map");
+            return;
+        };
+        let first = reading_digest(root.to_string_lossy().to_string()).expect("first digest");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = reading_digest(root.to_string_lossy().to_string()).expect("second digest");
+        assert_eq!(first.graph_stamp, second.graph_stamp);
+        assert_eq!(first.generated_at, second.generated_at, "second call must come from the memo");
+        assert_eq!(first.text, second.text);
     }
 
     #[test]

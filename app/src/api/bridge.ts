@@ -319,3 +319,11 @@ export async function readingCheckpointSet(repoPath: string, record: unknown): P
 export async function readingCheckpointClear(repoPath: string): Promise<void> {
   await call<void>('reading_checkpoint_clear', { repoPath });
 }
+
+export async function narrationStoreGet(repoPath: string, fingerprint: string): Promise<unknown | null> {
+  return call<unknown | null>('narration_store_get', { repoPath, fingerprint });
+}
+
+export async function narrationStoreSet(repoPath: string, fingerprint: string, record: unknown): Promise<void> {
+  await call<void>('narration_store_set', { repoPath, fingerprint, record });
+}

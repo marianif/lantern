@@ -604,6 +604,8 @@ pub fn run() {
             reading::reading_checkpoint_get,
             reading::reading_checkpoint_set,
             reading::reading_checkpoint_clear,
+            reading::narration_store_get,
+            reading::narration_store_set,
             vcs::read_change_set,
             vcs::read_history,
             vcs::read_commit_detail,
@@ -624,6 +626,7 @@ pub fn run() {
             app_handle.state::<lsp::LspManager>().shutdown_all();
             app_handle.state::<acp::AgentManager>().stop_all();
             app_handle.state::<acp::ReadingRunManager>().stop_all();
+            acp::stop_all_ask_sessions();
         }
     });
 }

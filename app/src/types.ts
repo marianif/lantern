@@ -515,8 +515,16 @@ export interface SystemReading {
   syllabus: ReadingSyllabusChapter[];
 }
 
+export interface ReadingUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedTokens?: number;
+}
+
 export interface ReadingRecord {
   version: number;
+  promptVersion?: number;
+  digestHash?: string;
   repoPath: string;
   repoName: string;
   graphStamp: string;
@@ -524,6 +532,7 @@ export interface ReadingRecord {
   model: string;
   generatedAt: number;
   digest: ReadingDigestManifest;
+  usage?: ReadingUsage | null;
   reading: SystemReading;
 }
 
@@ -575,6 +584,7 @@ export interface ReadingRunResult {
   durationMs: number;
   toolCalls: number;
   deniedPermissions: number;
+  usage?: ReadingUsage | null;
 }
 
 export interface ReadingRunPoll {

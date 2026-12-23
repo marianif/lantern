@@ -384,6 +384,14 @@ export function readingResultFacts(record: ReadingRecord): string[] {
   const moves = readingOrientationMoves(reading);
   if (moves > 0) facts.push(String(moves) + ' orientation ' + (moves === 1 ? 'move' : 'moves'));
   facts.push('all anchors validated');
+  const usage = record.usage;
+  if (usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)) {
+    const parts: string[] = [];
+    if (usage.inputTokens !== undefined) parts.push(formatNumber(usage.inputTokens) + ' input');
+    if (usage.outputTokens !== undefined) parts.push(formatNumber(usage.outputTokens) + ' output');
+    if (usage.cachedTokens !== undefined) parts.push(formatNumber(usage.cachedTokens) + ' cached');
+    facts.push(parts.join(' · ') + ' tokens');
+  }
   return facts;
 }
 

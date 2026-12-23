@@ -8,6 +8,8 @@ import {
   loadAppState,
   lspDiagnostics,
   lspOpenFile,
+  narrationStoreGet,
+  narrationStoreSet,
   openRepo,
   pickFolder,
   readChangeSet,
@@ -68,6 +70,7 @@ import {
   buildChangeDigest,
   buildChangeNarrationPrompt,
   changeNarrationStatus,
+  loadChangeNarrationRecord,
   changeSetFingerprint,
   parseChangeNarrationResult,
   type ChangeNarrationRecord,
@@ -1079,8 +1082,11 @@ export default function App() {
     if (!snapshot) return;
     const repoPath = snapshot.repoPath;
     const fingerprint = changeFingerprint;
+    let cancelled = false;
     changeNarrationSeqRef.current += 1;
-    const cached = fingerprint ? changeNarrationCacheRef.current.get(repoPath + '|' + fingerprint) ?? null : null;
+    const seq = changeNarrationSeqRef.current;
+    const key = fingerprint ? repoPath + '|' + fingerprint : '';
+    const cached = fingerprint ? changeNarrationCacheRef.current.get(key) ?? null : null;
     setChangeNarration((prev) => {
       let nextRecord: ChangeNarrationRecord | null;
       if (!fingerprint) nextRecord = null;
@@ -1090,6 +1096,28 @@ export default function App() {
       if (nextRecord === prev.record && prev.phase === 'idle' && !prev.error) return prev;
       return { phase: 'idle', record: nextRecord, error: null, dropped: cached?.dropped ?? 0 };
     });
+    if (!fingerprint || cached) return;
+    void narrationStoreGet(repoPath, fingerprint)
+      .then((raw) => {
+        if (cancelled || changeNarrationSeqRef.current !== seq) return;
+        const stored = loadChangeNarrationRecord(raw, repoPath, fingerprint);
+        if (!stored) return;
+        const cache = changeNarrationCacheRef.current;
+        if (cache.size >= 12 && !cache.has(key)) {
+          const oldest = cache.keys().next().value;
+          if (oldest) cache.delete(oldest);
+        }
+        cache.set(key, stored);
+        setChangeNarration((prev) =>
+          prev.phase === 'generating'
+            ? prev
+            : { phase: 'idle', record: stored, error: null, dropped: stored.dropped },
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [snapshot?.repoPath, changeFingerprint]);
 
   const guideScope = useMemo<GuideScope | null>(() => {
@@ -1189,6 +1217,7 @@ export default function App() {
           if (oldest) cache.delete(oldest);
         }
         cache.set(key, parsed.record);
+        void narrationStoreSet(repoPath, fingerprint, parsed.record).catch(() => undefined);
         setChangeNarration({ phase: 'idle', record: parsed.record, error: null, dropped: parsed.dropped });
       })
       .catch((error) => {
@@ -1374,7 +1403,6 @@ export default function App() {
       setSelectedChangePath(null);
       setChangeNarration({ phase: 'idle', record: null, error: null, dropped: 0 });
       changeNarrationSeqRef.current += 1;
-      changeNarrationCacheRef.current.clear();
       setSafeSkimFocusSignal(0);
       setHistory(null);
       setHistoryError(null);

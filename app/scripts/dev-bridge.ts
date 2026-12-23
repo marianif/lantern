@@ -1354,6 +1354,7 @@ interface DevReadingRun {
   durationMs: number;
   toolCalls: number;
   denied: number;
+  usage: Record<string, number> | null;
   seenTools: Set<string>;
   sessionId: string | null;
   promptId: number | null;
@@ -1415,6 +1416,28 @@ function readingEventFromUpdate(update: Record<string, unknown>): Record<string,
     return event;
   }
   return null;
+}
+
+function normalizeDevUsage(message: Record<string, unknown>): Record<string, number> | null {
+  const result = (message.result && typeof message.result === 'object' ? message.result : {}) as Record<string, unknown>;
+  const usage = result.usage;
+  if (!usage || typeof usage !== 'object') return null;
+  const u = usage as Record<string, unknown>;
+  const pick = (...keys: string[]): number | undefined => {
+    for (const key of keys) {
+      const value = u[key];
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+    }
+    return undefined;
+  };
+  const out: Record<string, number> = {};
+  const input = pick('inputTokens', 'input_tokens');
+  if (input !== undefined) out.inputTokens = input;
+  const output = pick('outputTokens', 'output_tokens');
+  if (output !== undefined) out.outputTokens = output;
+  const cached = pick('cachedTokens', 'cached_tokens', 'cachedReadTokens', 'cached_read_tokens', 'cacheRead');
+  if (cached !== undefined) out.cachedTokens = cached;
+  return Object.keys(out).length ? out : null;
 }
 
 function readingHandleRunMessage(run: DevReadingRun, raw: string): void {
@@ -1479,6 +1502,8 @@ function readingHandleRunMessage(run: DevReadingRun, raw: string): void {
     run.promptResolve = null;
     run.promptReject = null;
     devReadingStopWatchdog(run);
+    const usage = normalizeDevUsage(message);
+    if (usage) run.usage = usage;
     resolve(message);
   }
 }
@@ -1499,6 +1524,7 @@ function readingFinishRun(run: DevReadingRun, outcome: { text?: string; model?: 
       durationMs: run.durationMs,
       toolCalls: run.toolCalls,
       deniedPermissions: run.denied,
+      ...(run.usage ? { usage: run.usage } : {}),
     };
     run.status = 'done';
   }
@@ -1626,6 +1652,7 @@ async function readingRunStartDev(rawRepo: string, rawPrompt: string, rawModel: 
     durationMs: 0,
     toolCalls: 0,
     denied: 0,
+    usage: null,
     seenTools: new Set(),
     sessionId: null,
     promptId: null,
@@ -2811,6 +2838,78 @@ async function readingCheckpointClearDev(rawRepo: string): Promise<null> {
   return null;
 }
 
+const devDigestCache = new Map<string, { stamp: string; digest: Record<string, unknown> }>();
+async function readingDigestCachedDev(rawRepo: string): Promise<Record<string, unknown>> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  let stamp = '';
+  try {
+    const wiring = await fs.readFile(path.join(root, '.trail', 'cache', '.graph', 'wiring.json'));
+    stamp = crypto.createHash('sha256').update(wiring).digest('hex').slice(0, 16);
+  } catch {
+    return readingDigestDev(rawRepo);
+  }
+  const hit = devDigestCache.get(root);
+  if (hit && hit.stamp === stamp) return hit.digest;
+  const digest = await readingDigestDev(rawRepo);
+  if (devDigestCache.size >= 8) {
+    const first = devDigestCache.keys().next().value;
+    if (first) devDigestCache.delete(first);
+  }
+  devDigestCache.set(root, { stamp, digest });
+  return digest;
+}
+
+const devModelsCache = new Map<string, { at: number; info: Record<string, unknown> }>();
+async function readingModelsCachedDev(rawRepo: string): Promise<Record<string, unknown>> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const key = root + '|' + (resolveOpencodeBinDev() ?? '');
+  const hit = devModelsCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.info;
+  const info = await readingModelsDev(rawRepo);
+  devModelsCache.set(key, { at: Date.now(), info });
+  return info;
+}
+
+function narrationStoreFile(repoPath: string): string {
+  return path.join(process.cwd(), '.lantern-dev-narration', readingStoreKey(repoPath) + '.json');
+}
+
+async function loadNarrationStoreDev(file: string): Promise<Record<string, unknown>> {
+  try {
+    const text = await fs.readFile(file, 'utf8');
+    if (text.length > READING_MAX_BYTES) return {};
+    const value = JSON.parse(text) as Record<string, unknown>;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+async function narrationStoreGetDev(rawRepo: string, fingerprint: string): Promise<unknown | null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const store = await loadNarrationStoreDev(narrationStoreFile(root));
+  return Object.prototype.hasOwnProperty.call(store, fingerprint) ? store[fingerprint] : null;
+}
+
+async function narrationStoreSetDev(rawRepo: string, fingerprint: string, record: unknown): Promise<null> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const file = narrationStoreFile(root);
+  const store = await loadNarrationStoreDev(file);
+  store[fingerprint] = record;
+  const keys = Object.keys(store).sort();
+  while (keys.length > 12) {
+    const first = keys.shift();
+    if (first !== undefined) delete store[first];
+  }
+  const payload = JSON.stringify(store);
+  if (payload.length > READING_MAX_BYTES) throw new Error('Narration store is too large to store locally.');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  await fs.writeFile(tmp, payload, 'utf8');
+  await fs.rename(tmp, file);
+  return null;
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2875,7 +2974,7 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'agent_store_set':
           return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null);
         case 'reading_models':
-          return readingModelsDev(String(body.repoPath ?? ''));
+          return readingModelsCachedDev(String(body.repoPath ?? ''));
         case 'reading_run_start':
           return readingRunStartDev(String(body.repoPath ?? ''), String(body.prompt ?? ''), body.model == null ? null : String(body.model));
         case 'reading_run_poll':
@@ -2883,7 +2982,7 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'reading_run_cancel':
           return readingRunCancelDev(String(body.runId ?? ''));
         case 'reading_digest':
-          return readingDigestDev(String(body.repoPath ?? ''));
+          return readingDigestCachedDev(String(body.repoPath ?? ''));
         case 'reading_store_get':
           return readingStoreGetDev(String(body.repoPath ?? ''));
         case 'reading_store_set':
@@ -2894,6 +2993,10 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return readingCheckpointSetDev(String(body.repoPath ?? ''), body.record ?? null);
         case 'reading_checkpoint_clear':
           return readingCheckpointClearDev(String(body.repoPath ?? ''));
+        case 'narration_store_get':
+          return narrationStoreGetDev(String(body.repoPath ?? ''), String(body.fingerprint ?? ''));
+        case 'narration_store_set':
+          return narrationStoreSetDev(String(body.repoPath ?? ''), String(body.fingerprint ?? ''), body.record ?? null);
         case 'read_change_set':
           return readChangeSetDev(String(body.repoPath ?? body.path ?? ''));
         case 'read_history':

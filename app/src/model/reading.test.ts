@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ReadingDigest, ReadingDigestManifest, WiringGraph } from '../types';
 import {
+  READING_PROMPT_VERSION,
   buildReadingPrompt,
   buildReadingRepairPrompt,
   buildReadingResumePrompt,
   isCheckpointFresh,
+  readingDigestHash,
   isReadingStale,
   loadReadingCheckpoint,
   loadReadingRecord,
@@ -357,5 +359,45 @@ describe('reading repair, resume and checkpoint', () => {
     expect(loadReadingCheckpoint({ ...raw, digest: { ...digest, text: '' } })).toBeNull();
     expect(loadReadingCheckpoint({ ...raw, repairAttempted: 'yes' })).toBeNull();
     expect(loadReadingCheckpoint(null)).toBeNull();
+  });
+});
+
+describe('reading generation metadata', () => {
+  it('hashes digest text deterministically and stamps prompt version, digest hash and usage', () => {
+    expect(readingDigestHash('abc')).toBe(readingDigestHash('abc'));
+    expect(readingDigestHash('abc')).toHaveLength(8);
+    expect(readingDigestHash('abc')).not.toBe(readingDigestHash('abd'));
+    const manifest: ReadingDigestManifest = {
+      files: 1, parts: 0, dirs: 0, summaries: 0, docs: 0, learnings: 0, hotspots: 0, chars: 20, truncated: false,
+      limits: { maxChars: 28000, maxCacheFiles: 24, maxCacheExcerptLines: 14, maxDocs: 4, maxLearnings: 6, maxFileIndex: 300 },
+    };
+    const base = {
+      version: 1,
+      promptVersion: READING_PROMPT_VERSION,
+      digestHash: 'deadbeef',
+      repoPath: '/repo',
+      repoName: 'repo',
+      graphStamp: 'abc',
+      provider: 'opencode',
+      model: 'opencode-go/fake',
+      generatedAt: 1,
+      digest: manifest,
+      reading: {
+        title: 't',
+        summary: 's',
+        areas: [{ id: 'a', name: 'A', role: 'R', summary: 's', description: 'd', anchors: [], files: [], directories: [] }],
+        links: [],
+        orientation: [],
+        syllabus: [],
+      },
+    };
+    const loaded = loadReadingRecord({ ...base, usage: { inputTokens: 10, outputTokens: 5, cachedTokens: 2 } });
+    expect(loaded?.promptVersion).toBe(READING_PROMPT_VERSION);
+    expect(loaded?.digestHash).toBe('deadbeef');
+    expect(loaded?.usage).toEqual({ inputTokens: 10, outputTokens: 5, cachedTokens: 2 });
+    expect(loadReadingRecord(base)?.usage).toBeNull();
+    expect(loadReadingRecord({ ...base, promptVersion: 0 })).toBeNull();
+    expect(loadReadingRecord({ ...base, promptVersion: undefined })).toBeNull();
+    expect(loadReadingRecord({ ...base, digestHash: undefined })).toBeNull();
   });
 });

@@ -288,6 +288,14 @@ describe('reading phases', () => {
     expect(statuses(runtimeNoDigest)).toEqual(['failed', 'skipped', 'skipped', 'skipped', 'skipped']);
   });
 
+  it('adds a token fact only when the record carries usage', () => {
+    const reading = recordWith({ areas: [area('api')] });
+    expect(readingResultFacts(reading).some((fact) => fact.includes('tokens'))).toBe(false);
+    const withUsage = { ...reading, usage: { inputTokens: 1234, outputTokens: 567, cachedTokens: 90 } };
+    const facts = readingResultFacts(withUsage);
+    expect(facts.some((fact) => fact.includes('input') && fact.includes('output') && fact.includes('cached') && fact.includes('tokens'))).toBe(true);
+  });
+
   it('marks a save failure after a complete validation without rerunning the agent', () => {
     const phases = buildReadingPhases({
       ...base,

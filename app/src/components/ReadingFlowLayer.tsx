@@ -23,12 +23,14 @@ import {
   type ReadingTimelineBlock,
 } from '../model/readingRun';
 import {
+  READING_PROMPT_VERSION,
   buildReadingPrompt,
   buildReadingRepairPrompt,
   buildReadingResumePrompt,
   isCheckpointFresh,
   loadReadingCheckpoint,
   parseReadingResult,
+  readingDigestHash,
 } from '../model/reading';
 import { narratedSyllabusStats } from '../model/syllabus';
 import {
@@ -518,6 +520,9 @@ export function ReadingFlowLayer({
         model: runResult.model ?? selectedModelRef.current ?? 'opencode',
         provider: runResult.provider || 'opencode',
         digest: d.manifest,
+        promptVersion: READING_PROMPT_VERSION,
+        digestHash: readingDigestHash(d.text),
+        usage: runResult.usage ?? null,
       });
       if (!parsed.ok || !parsed.record) {
         const issue = parsed.error ?? 'Agent reading could not be validated.';

@@ -13,6 +13,7 @@ import {
   MAX_NARRATION_DESCRIPTION_CHARS,
   MAX_NARRATION_TITLE_CHARS,
   type ChangeNarrationRecord,
+  loadChangeNarrationRecord,
 } from './changeNarration';
 
 function file(path: string, status: string, diff: string, added = 2, removed = 1) {
@@ -219,5 +220,18 @@ describe('change fingerprint and narration status', () => {
     expect(changeNarrationStatus({ agentReady: true, phase: 'idle', error: null, record, fingerprint: 'fp2' })).toBe('stale');
     expect(changeNarrationStatus({ agentReady: false, phase: 'idle', error: null, record: null, fingerprint: 'fp1' })).toBe('off');
     expect(changeNarrationStatus({ agentReady: true, phase: 'idle', error: null, record: null, fingerprint: 'fp1' })).toBe('derived');
+  });
+});
+
+describe('loadChangeNarrationRecord', () => {
+  it('accepts a stored narration for the same repo and fingerprint and rejects mismatches', () => {
+    const record = { version: 1, repoPath: '/repo', fingerprint: 'fp1', provider: 'opencode', model: 'm', generatedAt: 7, units: [{ id: 'u1', title: 'T'.repeat(120), description: 'D' }], dropped: 0 };
+    const loaded = loadChangeNarrationRecord(record, '/repo', 'fp1');
+    expect(loaded).not.toBeNull();
+    expect(loaded!.units[0].title.length).toBe(80);
+    expect(loadChangeNarrationRecord({ ...record, version: 2 }, '/repo', 'fp1')).toBeNull();
+    expect(loadChangeNarrationRecord(record, '/repo', 'fp2')).toBeNull();
+    expect(loadChangeNarrationRecord({ ...record, units: [] }, '/repo', 'fp1')).toBeNull();
+    expect(loadChangeNarrationRecord({ ...record, units: [{ id: 'u', title: 3, description: 'd' }] }, '/repo', 'fp1')).toBeNull();
   });
 });

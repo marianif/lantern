@@ -34,6 +34,33 @@ export interface ChangeNarrationRecord {
   dropped: number;
 }
 
+export function loadChangeNarrationRecord(raw: unknown, repoPath: string, fingerprint: string): ChangeNarrationRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (record.version !== CHANGE_NARRATION_VERSION) return null;
+  if (record.repoPath !== repoPath || record.fingerprint !== fingerprint) return null;
+  if (typeof record.provider !== 'string' || typeof record.model !== 'string' || typeof record.generatedAt !== 'number') return null;
+  if (!Array.isArray(record.units)) return null;
+  const units: NarratedChangeUnit[] = [];
+  for (const item of record.units) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const unit = item as Record<string, unknown>;
+    if (typeof unit.id !== 'string' || typeof unit.title !== 'string' || typeof unit.description !== 'string') return null;
+    units.push({ id: unit.id, title: unit.title.slice(0, MAX_NARRATION_TITLE_CHARS), description: unit.description.slice(0, MAX_NARRATION_DESCRIPTION_CHARS) });
+  }
+  if (units.length === 0) return null;
+  return {
+    version: CHANGE_NARRATION_VERSION,
+    repoPath,
+    fingerprint,
+    provider: record.provider,
+    model: record.model,
+    generatedAt: record.generatedAt,
+    units,
+    dropped: typeof record.dropped === 'number' && Number.isFinite(record.dropped) ? Math.max(0, Math.floor(record.dropped)) : 0,
+  };
+}
+
 export interface ChangeNarrationParseResult {
   ok: boolean;
   record: ChangeNarrationRecord | null;
