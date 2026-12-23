@@ -221,7 +221,16 @@ pub(crate) fn read_change_set_blocking(repo_path: String) -> Result<ChangeSet, S
             .map(|span| span.as_nanos())
             .unwrap_or(0);
         let len = meta.as_ref().map(|item| item.len()).unwrap_or(0);
-        cache_key.push_str(&format!("|{path}:{mtime}:{len}"));
+        #[cfg(unix)]
+        let extra = {
+            use std::os::unix::fs::MetadataExt;
+            meta.as_ref()
+                .map(|item| format!(":{}:{}", item.ctime(), item.ctime_nsec() as i64))
+                .unwrap_or_default()
+        };
+        #[cfg(not(unix))]
+        let extra = String::new();
+        cache_key.push_str(&format!("|{path}:{mtime}:{len}{extra}"));
     }
     let repo_key = root.to_string_lossy().to_string();
     if let Ok(cache) = change_set_cache().lock() {

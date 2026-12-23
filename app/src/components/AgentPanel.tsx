@@ -171,13 +171,22 @@ export function AgentPanel({
     if (active) setActivated(true);
   }, [active]);
 
+  const clearPendingEvents = () => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    pendingEventsRef.current = [];
+  };
+
   // Subscribe to normalized ACP events; stream chunks are batched ~33 ms so each token does not re-render the transcript.
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
     const flush = () => {
       flushTimerRef.current = null;
-      const pending = pendingEventsRef.current;
+      const currentSession = sessionIdRef.current;
+      const pending = pendingEventsRef.current.filter((event) => Boolean(currentSession) && event.sessionId === currentSession);
       pendingEventsRef.current = [];
       if (!pending.length) return;
       setConv((prev) => pending.reduce((state, event) => applyAgentEvent(state, event), prev));
@@ -232,6 +241,7 @@ export function AgentPanel({
   // Initialize local transcript + ACP session when provider/repo/retry changes.
   useEffect(() => {
     let cancelled = false;
+    clearPendingEvents();
     const seq = conversationSeqRef.current + 1;
     conversationSeqRef.current = seq;
     setConv({ items: [], running: false });
@@ -380,6 +390,7 @@ export function AgentPanel({
 
   const startNewSession = async () => {
     if (!providerReady || initializing) return;
+    clearPendingEvents();
     const seq = conversationSeqRef.current + 1;
     conversationSeqRef.current = seq;
     setInitializing(true);
@@ -409,6 +420,7 @@ export function AgentPanel({
 
   const clearSession = async () => {
     if (!providerReady || initializing) return;
+    clearPendingEvents();
     const seq = conversationSeqRef.current + 1;
     conversationSeqRef.current = seq;
     const active = sessionIdRef.current;

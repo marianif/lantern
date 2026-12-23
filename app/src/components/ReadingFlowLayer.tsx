@@ -293,8 +293,10 @@ export function ReadingFlowLayer({
       mountRef.current = false;
       seqRef.current += 1;
       clearTimers();
-      const record = buildCheckpointRecord();
-      if (record) void readingCheckpointSet(snapshot.repoPath, record).catch(() => undefined);
+      if (stageRef.current !== 'ready') {
+        const record = buildCheckpointRecord();
+        if (record) void readingCheckpointSet(snapshot.repoPath, record).catch(() => undefined);
+      }
       const runId = runIdRef.current;
       runIdRef.current = null;
       if (runId) void readingRunCancel(runId).catch(() => undefined);
@@ -385,7 +387,7 @@ export function ReadingFlowLayer({
   function buildCheckpointRecord(): ReadingCheckpoint | null {
     const d = digestRef.current;
     if (!d) return null;
-    const text = answerTextRef.current || basePartialRef.current;
+    const text = (answerTextRef.current || basePartialRef.current).slice(0, 120_000);
     return {
       version: 1,
       repoPath: snapshot.repoPath,
@@ -450,6 +452,9 @@ export function ReadingFlowLayer({
     setRepairNotice(false);
     checkpointRef.current = null;
     setCheckpoint(null);
+    digestRef.current = null;
+    answerTextRef.current = '';
+    basePartialRef.current = '';
     void readingCheckpointClear(snapshot.repoPath).catch(() => undefined);
     setResult(record);
     setStage('ready');
@@ -613,9 +618,8 @@ export function ReadingFlowLayer({
     repairAttemptedRef.current = cp?.repairAttempted ?? false;
     validatingRef.current = false;
     savingRef.current = false;
-    const model = cp?.model ?? selectedModel;
+    const model = selectedModel ?? cp?.model ?? null;
     selectedModelRef.current = model;
-    if (cp?.model) setSelectedModel(cp.model);
     startedAtRef.current = cp ? Date.now() - cp.elapsedMs : Date.now();
     const seeded: ReadingRunEvent[] = cp && cp.text.trim() ? [{ kind: 'message', text: cp.text }] : [];
     eventsRef.current = seeded;
@@ -1201,7 +1205,9 @@ export function ReadingFlowLayer({
               {!saveFailure && resumeCheckpoint && (
                 <button type="button" className="btn secondary" onClick={startOver} id="rf-start-over">Start over</button>
               )}
-              <button type="button" className="btn secondary" onClick={changeModel} id="rf-change-model">Change model</button>
+              {!(saveFailure && canSaveAgain) && (
+                <button type="button" className="btn secondary" onClick={changeModel} id="rf-change-model">Change model</button>
+              )}
               <button type="button" className="link-btn" onClick={() => onClose('close')} id="rf-explore-facts">{exploreLabel}</button>
             </div>
           </div>

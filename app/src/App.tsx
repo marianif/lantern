@@ -298,6 +298,7 @@ export default function App() {
   const changeSeqRef = useRef(0);
   const [changeNarration, setChangeNarration] = useState<ChangeNarrationState>({ phase: 'idle', record: null, error: null, dropped: 0 });
   const changeNarrationSeqRef = useRef(0);
+  const changeNarrateInFlightRef = useRef(false);
   const changeNarrationCacheRef = useRef<Map<string, ChangeNarrationRecord>>(new Map());
   const [safeSkimFocusSignal, setSafeSkimFocusSignal] = useState(0);
   const [history, setHistory] = useState<HistoryData | null>(null);
@@ -325,6 +326,8 @@ export default function App() {
   const [agentModel, setAgentModel] = useState<string | null>(null);
   const [agentDockOpen, setAgentDockOpen] = useState<boolean>(() => readAgentDockPrefs().open);
   const [agentDockWidth, setAgentDockWidth] = useState<number>(() => readAgentDockPrefs().width);
+  const dockPrefsRef = useRef({ open: agentDockOpen, width: agentDockWidth });
+  dockPrefsRef.current = { open: agentDockOpen, width: agentDockWidth };
   const [agentFocusSignal] = useState(0);
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
   const [zoomLevel, setZoomLevel] = useState<number>(() => readStoredZoomLevel());
@@ -478,6 +481,18 @@ export default function App() {
     }, 150);
     return () => window.clearTimeout(timer);
   }, [agentDockOpen, agentDockWidth]);
+
+  useEffect(() => {
+    const flushDockPrefs = () => {
+      try {
+        window.localStorage.setItem(AGENT_DOCK_STORAGE_KEY, serializeAgentDockPrefs(dockPrefsRef.current));
+      } catch {
+        // Local preference is best-effort.
+      }
+    };
+    window.addEventListener('pagehide', flushDockPrefs);
+    return () => window.removeEventListener('pagehide', flushDockPrefs);
+  }, []);
 
   // Toast auto-dismiss.
   useEffect(() => {
@@ -1086,6 +1101,7 @@ export default function App() {
     const repoPath = snapshot.repoPath;
     const fingerprint = changeFingerprint;
     let cancelled = false;
+    changeNarrateInFlightRef.current = false;
     changeNarrationSeqRef.current += 1;
     const seq = changeNarrationSeqRef.current;
     const key = fingerprint ? repoPath + '|' + fingerprint : '';
@@ -1189,7 +1205,8 @@ export default function App() {
   };
 
   const narrateChanges = () => {
-    if (!snapshot || !changeSet || !agentReady || changeEntry.units.length === 0 || changeNarration.phase !== 'idle') return;
+    if (!snapshot || !changeSet || !agentReady || changeEntry.units.length === 0 || changeNarration.phase !== 'idle' || changeNarrateInFlightRef.current) return;
+    changeNarrateInFlightRef.current = true;
     const repoPath = snapshot.repoPath;
     const repoName = snapshot.repoName;
     const units = changeEntry.units;
@@ -1202,6 +1219,7 @@ export default function App() {
     void agentAsk(repoPath, buildChangeNarrationPrompt(digest), model)
       .then((result) => {
         if (changeNarrationSeqRef.current !== seq) return;
+        changeNarrateInFlightRef.current = false;
         const parsed = parseChangeNarrationResult(result.text, {
           repoPath,
           fingerprint,
@@ -1225,6 +1243,7 @@ export default function App() {
       })
       .catch((error) => {
         if (changeNarrationSeqRef.current !== seq) return;
+        changeNarrateInFlightRef.current = false;
         setChangeNarration((prev) => ({ ...prev, phase: 'idle', error: errorMessage(error) }));
       });
   };
@@ -1406,6 +1425,7 @@ export default function App() {
       setSelectedChangePath(null);
       setChangeNarration({ phase: 'idle', record: null, error: null, dropped: 0 });
       changeNarrationSeqRef.current += 1;
+      changeNarrateInFlightRef.current = false;
       setSafeSkimFocusSignal(0);
       setHistory(null);
       setHistoryError(null);

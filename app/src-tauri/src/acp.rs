@@ -1110,12 +1110,17 @@ pub(crate) fn agent_ask_blocking(repo_path: String, prompt: String, model: Optio
         let mut sessions = ask_sessions().lock().map_err(|_| "Ask sessions lock poisoned".to_string())?;
         sessions.retain(|_, item| {
             if !item.alive.load(Ordering::SeqCst) {
+                item.close();
                 return false;
             }
             if item.busy.load(Ordering::SeqCst) {
                 return true;
             }
-            item.last_used.lock().map(|value| value.elapsed() <= Duration::from_secs(600)).unwrap_or(false)
+            let fresh = item.last_used.lock().map(|value| value.elapsed() <= Duration::from_secs(600)).unwrap_or(false);
+            if !fresh {
+                item.close();
+            }
+            fresh
         });
         match sessions.get(&key).cloned() {
             Some(existing) => {
@@ -1622,6 +1627,7 @@ impl ReadingSession {
 pub struct ReadingRunManager {
     runs: Mutex<HashMap<String, Arc<ReadingRun>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<ReadingSession>>>>,
+    start_gate: Mutex<()>,
     counter: AtomicU64,
 }
 
@@ -1970,16 +1976,39 @@ fn reading_worker(
                 return ReadingWorkerOutcome::Failed("OpenCode ACP returned no answer.".into());
             }
             let model_used = config_option_value(&config_options, "model").or(requested_model);
+            complete_reading_run(&state, text.clone(), model_used.clone(), settlement.usage.clone());
             ReadingWorkerOutcome::Completed { text, model: model_used, usage: settlement.usage }
         }
     }
+}
+
+/// Claim the finished reading under the state lock so a racing cancel cannot discard a complete answer.
+fn complete_reading_run(state: &Arc<Mutex<ReadingRunState>>, text: String, model: Option<String>, usage: Option<Value>) {
+    let Ok(mut current) = state.lock() else {
+        return;
+    };
+    if current.status != ReadingRunStatus::Running {
+        return;
+    }
+    current.duration_ms = current.started.elapsed().as_millis() as u64;
+    current.result = Some(ReadingRunResult {
+        text,
+        provider: PROVIDER_ID.into(),
+        model: model.clone(),
+        duration_ms: current.duration_ms,
+        tool_calls: current.tool_calls,
+        denied_permissions: current.denied_permissions,
+        usage,
+    });
+    current.model = model;
+    current.status = ReadingRunStatus::Done;
 }
 
 fn finish_reading_run(state: &Arc<Mutex<ReadingRunState>>, outcome: ReadingWorkerOutcome) {
     let Ok(mut current) = state.lock() else {
         return;
     };
-    if current.status == ReadingRunStatus::Cancelled {
+    if current.status != ReadingRunStatus::Running {
         return;
     }
     current.duration_ms = current.started.elapsed().as_millis() as u64;
@@ -2113,6 +2142,7 @@ impl ReadingRunManager {
         const IDLE_TTL: Duration = Duration::from_secs(600);
         sessions.retain(|_, session| {
             if !session.alive.load(Ordering::SeqCst) {
+                session.close();
                 return false;
             }
             let busy = session.busy.load(Ordering::SeqCst);
@@ -2147,6 +2177,7 @@ impl ReadingRunManager {
         if prompt.trim().is_empty() {
             return Err("A reading prompt is required.".into());
         }
+        let _start_guard = self.start_gate.lock().map_err(|_| "Reading start lock poisoned".to_string())?;
         let root = crate::expand_repo_path(repo_path)?;
         let root_string = root.to_string_lossy().to_string();
         let binary = resolve_opencode_bin()?;
