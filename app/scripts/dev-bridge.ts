@@ -147,6 +147,33 @@ function unavailable(repoPath: string, repoName: string, branch: string | null, 
   };
 }
 
+const devGraphCache = new Map<string, { sig: string; graphStamp: string; graph: unknown }>();
+
+function compactGraphDev(graph: { nodes?: unknown[]; edges?: unknown[]; meta?: Record<string, unknown> }): { meta: Record<string, unknown>; nodes: unknown[]; edges: unknown[] } {
+  const nodes = (Array.isArray(graph.nodes) ? graph.nodes : []).map((item) => {
+    const node = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of ['id', 'name', 'kind', 'path', 'span', 'signature', 'body_hash']) {
+      if (node[key] !== undefined && node[key] !== null) out[key] = node[key];
+    }
+    return out;
+  });
+  const edges = (Array.isArray(graph.edges) ? graph.edges : []).map((item) => {
+    const edge = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of ['source', 'target', 'relation']) {
+      if (edge[key] !== undefined && edge[key] !== null) out[key] = edge[key];
+    }
+    return out;
+  });
+  const meta: Record<string, unknown> = {};
+  const sourceMeta = graph.meta && typeof graph.meta === 'object' ? graph.meta : {};
+  for (const key of ['version', 'nodeCount', 'edgeCount', 'languages']) {
+    if (sourceMeta[key] !== undefined && sourceMeta[key] !== null) meta[key] = sourceMeta[key];
+  }
+  return { meta, nodes, edges };
+}
+
 async function openRepoDev(rawPath: string): Promise<DevSnapshot> {
   const input = expandHome(String(rawPath ?? '').trim());
   if (!input) throw new Error('A repository path is required.');
@@ -188,25 +215,52 @@ async function openRepoDev(rawPath: string): Promise<DevSnapshot> {
   }
 
   const wiringPath = path.join(root, '.trail', 'cache', '.graph', 'wiring.json');
-  let raw: Buffer;
+  let cached = devGraphCache.get(root) ?? null;
   try {
-    raw = await fs.readFile(wiringPath);
+    const stat = await fs.stat(wiringPath);
+    const sig = stat.mtimeMs + ':' + stat.size;
+    if (!cached || cached.sig !== sig) cached = null;
   } catch {
-    return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
-      'No readable Trail code map at .trail/cache/.graph/wiring.json. Run trail build or choose another repository.', true);
+    cached = null;
   }
   let graph: { nodes?: unknown[]; edges?: unknown[] };
-  try {
-    graph = JSON.parse(raw.toString('utf8'));
-  } catch {
-    return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
-      'The Trail code map at .trail/cache/.graph/wiring.json could not be parsed.', true);
+  let graphStamp: string;
+  if (cached) {
+    graph = cached.graph as { nodes: unknown[]; edges: unknown[] };
+    graphStamp = cached.graphStamp;
+  } else {
+    let raw: Buffer;
+    try {
+      raw = await fs.readFile(wiringPath);
+    } catch {
+      return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
+        'No readable Trail code map at .trail/cache/.graph/wiring.json. Run trail build or choose another repository.', true);
+    }
+    try {
+      graph = JSON.parse(raw.toString('utf8'));
+    } catch {
+      return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
+        'The Trail code map at .trail/cache/.graph/wiring.json could not be parsed.', true);
+    }
+    if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || graph.nodes.length === 0) {
+      return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
+        'The Trail code map contains no readable nodes. Run trail build and try again.', true);
+    }
+    graphStamp = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+    const compact = compactGraphDev(graph);
+    try {
+      const stat = await fs.stat(wiringPath);
+      if (devGraphCache.size >= 8) devGraphCache.clear();
+      devGraphCache.set(root, { sig: stat.mtimeMs + ':' + stat.size, graphStamp, graph: compact });
+    } catch {
+      // Caching is best-effort.
+    }
+    graph = compact;
   }
   if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || graph.nodes.length === 0) {
     return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
       'The Trail code map contains no readable nodes. Run trail build and try again.', true);
   }
-  const graphStamp = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
   const inSync = statusJson?.codeMap?.inSync === true;
   return {
     repoPath: root,

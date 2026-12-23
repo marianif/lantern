@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
@@ -317,6 +319,85 @@ async fn open_repo(path: String) -> Result<RepoSnapshot, String> {
         .map_err(|error| format!("open_repo failed: {error}"))?
 }
 
+struct GraphCacheEntry {
+    signature: (u128, u64, i64),
+    graph_stamp: String,
+    node_count: usize,
+    edge_count: usize,
+    graph: serde_json::Value,
+}
+
+fn graph_cache() -> &'static Mutex<HashMap<String, GraphCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, GraphCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn graph_file_signature(meta: &fs::Metadata) -> (u128, u64, i64) {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|span| span.as_nanos())
+        .unwrap_or(0);
+    #[cfg(unix)]
+    let ctime = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ctime()
+    };
+    #[cfg(not(unix))]
+    let ctime = 0i64;
+    (modified, meta.len(), ctime)
+}
+
+/// Compact projection of wiring.json: keep only the fields the workbench reads.
+fn compact_graph_value(graph: &serde_json::Value) -> serde_json::Value {
+    let nodes = graph.get("nodes").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let edges = graph.get("edges").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let compact_nodes: Vec<serde_json::Value> = nodes
+        .iter()
+        .map(|node| {
+            let mut out = serde_json::Map::new();
+            for key in ["id", "name", "kind", "path", "span", "signature", "body_hash"] {
+                if let Some(value) = node.get(key) {
+                    if !value.is_null() {
+                        out.insert(key.to_string(), value.clone());
+                    }
+                }
+            }
+            serde_json::Value::Object(out)
+        })
+        .collect();
+    let compact_edges: Vec<serde_json::Value> = edges
+        .iter()
+        .map(|edge| {
+            let mut out = serde_json::Map::new();
+            for key in ["source", "target", "relation"] {
+                if let Some(value) = edge.get(key) {
+                    if !value.is_null() {
+                        out.insert(key.to_string(), value.clone());
+                    }
+                }
+            }
+            serde_json::Value::Object(out)
+        })
+        .collect();
+    let mut meta = serde_json::Map::new();
+    if let Some(source_meta) = graph.get("meta").and_then(serde_json::Value::as_object) {
+        for key in ["version", "nodeCount", "edgeCount", "languages"] {
+            if let Some(value) = source_meta.get(key) {
+                if !value.is_null() {
+                    meta.insert(key.to_string(), value.clone());
+                }
+            }
+        }
+    }
+    serde_json::json!({
+        "meta": serde_json::Value::Object(meta),
+        "nodes": compact_nodes,
+        "edges": compact_edges,
+    })
+}
+
 fn open_repo_blocking(path: String) -> Result<RepoSnapshot, String> {
     let root = expand_repo_path(&path)?;
     let repo_name = root
@@ -371,39 +452,73 @@ fn open_repo_blocking(path: String) -> Result<RepoSnapshot, String> {
     let in_sync = status_json.pointer("/codeMap/inSync").and_then(|value| value.as_bool()).unwrap_or(false);
 
     let wiring_path = root.join(".trail").join("cache").join(".graph").join("wiring.json");
-    let Ok(raw) = fs::read(&wiring_path) else {
-        return Ok(unavailable_snapshot(
-            &root, repo_name, branch, repo_files, working_tree_changes,
-            "No readable Trail code map at .trail/cache/.graph/wiring.json. Run trail build or choose another repository.".into(),
-            true,
-        ));
+    let cache_key = root.to_string_lossy().to_string();
+    let signature = fs::metadata(&wiring_path).ok().map(|meta| graph_file_signature(&meta));
+    let cached = if let Some(current_signature) = signature {
+        graph_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&cache_key).map(|entry| (entry.signature, entry.graph_stamp.clone(), entry.node_count, entry.edge_count, entry.graph.clone())))
+            .filter(|(stored, _, _, _, _)| *stored == current_signature)
+    } else {
+        None
     };
-    let Ok(graph) = serde_json::from_slice::<serde_json::Value>(&raw) else {
-        return Ok(unavailable_snapshot(
-            &root, repo_name, branch, repo_files, working_tree_changes,
-            "The Trail code map at .trail/cache/.graph/wiring.json could not be parsed.".into(),
-            true,
-        ));
+    let (graph_stamp, node_count, edge_count, graph) = if let Some((_, stamp, nodes, edges, compact)) = cached {
+        (stamp, nodes, edges, compact)
+    } else {
+        let Ok(raw) = fs::read(&wiring_path) else {
+            return Ok(unavailable_snapshot(
+                &root, repo_name, branch, repo_files, working_tree_changes,
+                "No readable Trail code map at .trail/cache/.graph/wiring.json. Run trail build or choose another repository.".into(),
+                true,
+            ));
+        };
+        let Ok(full_graph) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+            return Ok(unavailable_snapshot(
+                &root, repo_name, branch, repo_files, working_tree_changes,
+                "The Trail code map at .trail/cache/.graph/wiring.json could not be parsed.".into(),
+                true,
+            ));
+        };
+        let nodes = full_graph.get("nodes").and_then(serde_json::Value::as_array);
+        let edges = full_graph.get("edges").and_then(serde_json::Value::as_array);
+        let (Some(nodes), Some(edges)) = (nodes, edges) else {
+            return Ok(unavailable_snapshot(
+                &root, repo_name, branch, repo_files, working_tree_changes,
+                "The Trail code map is missing nodes or edges. Run trail build and try again.".into(),
+                true,
+            ));
+        };
+        if nodes.is_empty() {
+            return Ok(unavailable_snapshot(
+                &root, repo_name, branch, repo_files, working_tree_changes,
+                "The Trail code map contains no readable nodes. Run trail build and try again.".into(),
+                true,
+            ));
+        }
+        let digest = Sha256::digest(&raw);
+        let full_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let stamp: String = full_hex.chars().take(16).collect();
+        let compact = compact_graph_value(&full_graph);
+        let node_count = nodes.len();
+        let edge_count = edges.len();
+        if let (Some(current_signature), Ok(mut cache)) = (signature, graph_cache().lock()) {
+            if cache.len() >= 8 {
+                cache.clear();
+            }
+            cache.insert(
+                cache_key,
+                GraphCacheEntry {
+                    signature: current_signature,
+                    graph_stamp: stamp.clone(),
+                    node_count,
+                    edge_count,
+                    graph: compact.clone(),
+                },
+            );
+        }
+        (stamp, node_count, edge_count, compact)
     };
-    let nodes = graph.get("nodes").and_then(|value| value.as_array());
-    let edges = graph.get("edges").and_then(|value| value.as_array());
-    let (Some(nodes), Some(edges)) = (nodes, edges) else {
-        return Ok(unavailable_snapshot(
-            &root, repo_name, branch, repo_files, working_tree_changes,
-            "The Trail code map is missing nodes or edges. Run trail build and try again.".into(),
-            true,
-        ));
-    };
-    if nodes.is_empty() {
-        return Ok(unavailable_snapshot(
-            &root, repo_name, branch, repo_files, working_tree_changes,
-            "The Trail code map contains no readable nodes. Run trail build and try again.".into(),
-            true,
-        ));
-    }
-    let digest = Sha256::digest(&raw);
-    let full_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    let graph_stamp = full_hex.chars().take(16).collect::<String>();
 
     Ok(RepoSnapshot {
         repo_path: root.to_string_lossy().to_string(),
@@ -413,8 +528,8 @@ fn open_repo_blocking(path: String) -> Result<RepoSnapshot, String> {
         working_tree_changes,
         code_map: CodeMapState {
             status: if in_sync { "in_sync".into() } else { "behind".into() },
-            nodes: nodes.len(),
-            edges: edges.len(),
+            nodes: node_count,
+            edges: edge_count,
             in_sync,
             graph_stamp: Some(graph_stamp),
             message: None,
@@ -673,6 +788,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_graph_keeps_only_used_fields_and_drops_nulls() {
+        let full = serde_json::json!({
+            "meta": { "version": 1, "nodeCount": 1, "edgeCount": 1, "languages": ["python"], "scopes": [{ "prefix": "app" }] },
+            "nodes": [
+                { "id": "app/a.py", "name": "a.py", "kind": "file", "path": "app/a.py", "span": "L1-L9", "signature": null, "exported": true, "origin": "ast", "body_hash": "abc", "chars": 42, "summary_state": "pending", "summary": null, "crux": null },
+                { "id": "app/a.py#f", "name": "f", "kind": "function", "path": "app/a.py", "span": "L2-L4", "signature": "def f()", "owner": "app/a.py" }
+            ],
+            "edges": [
+                { "source": "app/a.py", "target": "app/a.py#f", "relation": "contains", "confidence": "extracted" }
+            ]
+        });
+        let compact = compact_graph_value(&full);
+        let node = &compact["nodes"][0];
+        assert_eq!(node["id"], "app/a.py");
+        assert_eq!(node["body_hash"], "abc");
+        assert!(node.get("signature").is_none(), "null signature must be dropped");
+        for dropped in ["chars", "summary_state", "origin", "exported", "summary", "crux", "owner"] {
+            assert!(node.get(dropped).is_none(), "{dropped} should not be in the compact node");
+        }
+        assert_eq!(compact["nodes"][1]["signature"], "def f()");
+        assert!(compact["edges"][0].get("confidence").is_none());
+        assert_eq!(compact["meta"]["languages"][0], "python");
+        assert!(compact["meta"].get("scopes").is_none());
+    }
+
+    #[test]
     fn language_mapping_is_stable() {
         assert_eq!(language_for_path("apps/api/main.py"), "python");
         assert_eq!(language_for_path("apps/web/src/App.tsx"), "typescript");
@@ -710,7 +851,14 @@ mod tests {
         assert!(snapshot.code_map.nodes > 100);
         assert!(snapshot.code_map.edges > 100);
         assert_eq!(snapshot.code_map.graph_stamp.as_deref().map(str::len), Some(16));
-        assert!(snapshot.graph.is_some());
+        let graph = snapshot.graph.as_ref().expect("graph");
+        let first_node = graph.get("nodes").and_then(|value| value.as_array()).and_then(|nodes| nodes.first()).expect("node");
+        assert!(first_node.get("id").is_some());
+        assert!(first_node.get("chars").is_none(), "compact projection must drop chars");
+        assert!(first_node.get("summary_state").is_none(), "compact projection must drop summary_state");
+        let again = open_repo_blocking(root.to_string_lossy().to_string()).expect("second open_repo");
+        assert_eq!(again.code_map.graph_stamp, snapshot.code_map.graph_stamp);
+        assert_eq!(again.code_map.nodes, snapshot.code_map.nodes);
         assert!(!snapshot.repo_files.is_empty());
         assert!(snapshot.repo_files.iter().any(|file| file == "README.md"));
         assert!(snapshot.repo_files.iter().all(|file| !file.starts_with("tests/__pycache__")));
