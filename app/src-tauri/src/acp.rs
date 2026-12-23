@@ -532,12 +532,17 @@ impl AcpRuntime {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AgentManager {
+    inner: Arc<AgentManagerInner>,
+}
+
+#[derive(Default)]
+struct AgentManagerInner {
     runtime: Mutex<Option<Arc<AcpRuntime>>>,
 }
 
-impl AgentManager {
+impl AgentManagerInner {
     fn stop_current(&self) {
         if let Ok(mut guard) = self.runtime.lock() {
             if let Some(runtime) = guard.take() {
@@ -562,14 +567,28 @@ impl AgentManager {
         Ok(runtime)
     }
 
-    pub fn stop_all(&self) {
+    fn stop_all(&self) {
         self.stop_current();
     }
 }
 
-impl Drop for AgentManager {
+impl Drop for AgentManagerInner {
     fn drop(&mut self) {
         self.stop_current();
+    }
+}
+
+impl AgentManager {
+    fn stop_current(&self) {
+        self.inner.stop_current();
+    }
+
+    fn runtime_for(&self, root: &Path, app: &AppHandle) -> Result<Arc<AcpRuntime>, String> {
+        self.inner.runtime_for(root, app)
+    }
+
+    pub fn stop_all(&self) {
+        self.inner.stop_all();
     }
 }
 
@@ -633,14 +652,26 @@ fn apply_mode_and_model(
 }
 
 #[tauri::command]
-pub fn agent_new_session(
+pub(crate) async fn agent_new_session(
     state: State<'_, AgentManager>,
     app: AppHandle,
     repo_path: String,
     model: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || agent_new_session_blocking(&manager, app, repo_path, model))
+        .await
+        .map_err(|error| format!("agent_new_session failed: {error}"))?
+}
+
+fn agent_new_session_blocking(
+    manager: &AgentManager,
+    app: AppHandle,
+    repo_path: String,
+    model: Option<String>,
+) -> Result<AgentSessionInfo, String> {
     let root = crate::expand_repo_path(&repo_path)?;
-    let runtime = state.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(&root, &app)?;
     let result = runtime.shared.request(
         "session/new",
         json!({ "cwd": root.to_string_lossy(), "mcpServers": [] }),
@@ -656,8 +687,21 @@ pub fn agent_new_session(
 }
 
 #[tauri::command]
-pub fn agent_load_session(
+pub(crate) async fn agent_load_session(
     state: State<'_, AgentManager>,
+    app: AppHandle,
+    repo_path: String,
+    session_id: String,
+    model: Option<String>,
+) -> Result<AgentSessionInfo, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || agent_load_session_blocking(&manager, app, repo_path, session_id, model))
+        .await
+        .map_err(|error| format!("agent_load_session failed: {error}"))?
+}
+
+fn agent_load_session_blocking(
+    manager: &AgentManager,
     app: AppHandle,
     repo_path: String,
     session_id: String,
@@ -667,7 +711,7 @@ pub fn agent_load_session(
     if session_id.trim().is_empty() {
         return Err("A session id is required.".into());
     }
-    let runtime = state.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(&root, &app)?;
     if let Ok(mut suppress) = runtime.shared.suppress_session.lock() {
         *suppress = Some(session_id.clone());
     }
@@ -694,8 +738,22 @@ pub fn agent_load_session(
 }
 
 #[tauri::command]
-pub fn agent_set_config(
+pub(crate) async fn agent_set_config(
     state: State<'_, AgentManager>,
+    app: AppHandle,
+    repo_path: String,
+    session_id: String,
+    config_id: String,
+    value: String,
+) -> Result<Vec<Value>, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || agent_set_config_blocking(&manager, app, repo_path, session_id, config_id, value))
+        .await
+        .map_err(|error| format!("agent_set_config failed: {error}"))?
+}
+
+fn agent_set_config_blocking(
+    manager: &AgentManager,
     app: AppHandle,
     repo_path: String,
     session_id: String,
@@ -706,7 +764,7 @@ pub fn agent_set_config(
         return Err("A config id is required.".into());
     }
     let root = crate::expand_repo_path(&repo_path)?;
-    let runtime = state.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(&root, &app)?;
     let result = if config_id == "mode" {
         runtime
             .shared
@@ -730,8 +788,21 @@ pub fn agent_set_config(
 }
 
 #[tauri::command]
-pub fn agent_prompt(
+pub(crate) async fn agent_prompt(
     state: State<'_, AgentManager>,
+    app: AppHandle,
+    repo_path: String,
+    session_id: String,
+    text: String,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || agent_prompt_blocking(&manager, app, repo_path, session_id, text))
+        .await
+        .map_err(|error| format!("agent_prompt failed: {error}"))?
+}
+
+fn agent_prompt_blocking(
+    manager: &AgentManager,
     app: AppHandle,
     repo_path: String,
     session_id: String,
@@ -741,7 +812,7 @@ pub fn agent_prompt(
         return Err("Ask OpenCode something first.".into());
     }
     let root = crate::expand_repo_path(&repo_path)?;
-    let runtime = state.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(&root, &app)?;
     let id = runtime.shared.next_id.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut prompts) = runtime.shared.prompts.lock() {
         prompts.insert(id, session_id.clone());
@@ -776,12 +847,23 @@ pub fn agent_prompt(
 }
 
 #[tauri::command]
-pub fn agent_cancel(
+pub(crate) async fn agent_cancel(
     state: State<'_, AgentManager>,
     repo_path: String,
     session_id: String,
 ) -> Result<(), String> {
-    let guard = state.runtime.lock().map_err(|_| "Agent lock poisoned".to_string())?;
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || agent_cancel_blocking(&manager, repo_path, session_id))
+        .await
+        .map_err(|error| format!("agent_cancel failed: {error}"))?
+}
+
+fn agent_cancel_blocking(
+    manager: &AgentManager,
+    repo_path: String,
+    session_id: String,
+) -> Result<(), String> {
+    let guard = manager.inner.runtime.lock().map_err(|_| "Agent lock poisoned".to_string())?;
     let Some(runtime) = guard.as_ref() else {
         return Ok(());
     };
@@ -793,18 +875,23 @@ pub fn agent_cancel(
 }
 
 #[tauri::command]
-pub fn agent_close(state: State<'_, AgentManager>, repo_path: Option<String>) {
-    let current_matches = match (state.runtime.lock(), repo_path.as_deref()) {
-        (Ok(guard), Some(path)) => guard
-            .as_ref()
-            .map(|runtime| crate::expand_repo_path(path).map(|root| runtime.repo_path == root.to_string_lossy()).unwrap_or(false))
-            .unwrap_or(false),
-        (_, None) => true,
-        _ => false,
-    };
-    if current_matches {
-        state.stop_current();
-    }
+pub(crate) async fn agent_close(state: State<'_, AgentManager>, repo_path: Option<String>) -> Result<(), String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let current_matches = match (manager.inner.runtime.lock(), repo_path.as_deref()) {
+            (Ok(guard), Some(path)) => guard
+                .as_ref()
+                .map(|runtime| crate::expand_repo_path(path).map(|root| runtime.repo_path == root.to_string_lossy()).unwrap_or(false))
+                .unwrap_or(false),
+            (_, None) => true,
+            _ => false,
+        };
+        if current_matches {
+            manager.stop_current();
+        }
+    })
+    .await
+    .map_err(|error| format!("agent_close failed: {error}"))
 }
 
 fn store_key(repo_path: &str) -> String {
@@ -2447,6 +2534,13 @@ mod tests {
 
     // Tests that swap LANTERN_OPENCODE_BIN share one process-wide environment.
     static ACP_TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn cloned_agent_manager_handles_share_one_runtime_slot() {
+        let first = AgentManager::default();
+        let second = first.clone();
+        assert!(Arc::ptr_eq(&first.inner, &second.inner));
+    }
 
     #[test]
     fn permission_policy_allows_read_only_kinds_and_rejects_writes() {

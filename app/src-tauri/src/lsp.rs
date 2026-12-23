@@ -14,9 +14,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const FEATURE_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_STDERR: usize = 2400;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct LspManager {
-    sessions: Mutex<HashMap<String, Arc<LspSession>>>,
+    sessions: Arc<Mutex<HashMap<String, Arc<LspSession>>>>,
 }
 
 struct SharedLsp {
@@ -492,8 +492,21 @@ fn repo_and_uri(repo_path: &str, rel_path: &str) -> Result<(PathBuf, PathBuf, St
 }
 
 #[tauri::command]
-pub fn lsp_open_file(
+pub(crate) async fn lsp_open_file(
     state: State<'_, LspManager>,
+    repo_path: String,
+    language: String,
+    rel_path: String,
+    text: String,
+) -> Result<LspOpenResult, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || lsp_open_file_blocking(&manager, repo_path, language, rel_path, text))
+        .await
+        .map_err(|error| format!("lsp_open_file failed: {error}"))?
+}
+
+fn lsp_open_file_blocking(
+    manager: &LspManager,
     repo_path: String,
     language: String,
     rel_path: String,
@@ -503,7 +516,7 @@ pub fn lsp_open_file(
     let Some(normalized) = normalize_language(&language) else {
         return Err(format!("No language server configured for {language}."));
     };
-    let session = state.ensure_session(&root, normalized)?;
+    let session = manager.ensure_session(&root, normalized)?;
     let mut documents = session
         .documents
         .lock()
@@ -537,14 +550,26 @@ pub fn lsp_open_file(
 }
 
 #[tauri::command]
-pub fn lsp_diagnostics(
+pub(crate) async fn lsp_diagnostics(
     state: State<'_, LspManager>,
     repo_path: String,
     language: String,
     rel_path: String,
 ) -> Result<LspDiagnosticsResult, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || lsp_diagnostics_blocking(&manager, repo_path, language, rel_path))
+        .await
+        .map_err(|error| format!("lsp_diagnostics failed: {error}"))?
+}
+
+fn lsp_diagnostics_blocking(
+    manager: &LspManager,
+    repo_path: String,
+    language: String,
+    rel_path: String,
+) -> Result<LspDiagnosticsResult, String> {
     let (root, _absolute, uri) = repo_and_uri(&repo_path, &rel_path)?;
-    let Some(session) = state.find_session(&root, &language) else {
+    let Some(session) = manager.find_session(&root, &language) else {
         return Ok(LspDiagnosticsResult { ready: false, diagnostics: Vec::new() });
     };
     let cache = session
@@ -578,7 +603,7 @@ fn hover_text(contents: &Value) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn lsp_hover(
+pub(crate) async fn lsp_hover(
     state: State<'_, LspManager>,
     repo_path: String,
     language: String,
@@ -586,8 +611,22 @@ pub fn lsp_hover(
     line: u32,
     character: u32,
 ) -> Result<LspHoverResult, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || lsp_hover_blocking(&manager, repo_path, language, rel_path, line, character))
+        .await
+        .map_err(|error| format!("lsp_hover failed: {error}"))?
+}
+
+fn lsp_hover_blocking(
+    manager: &LspManager,
+    repo_path: String,
+    language: String,
+    rel_path: String,
+    line: u32,
+    character: u32,
+) -> Result<LspHoverResult, String> {
     let (root, _absolute, uri) = repo_and_uri(&repo_path, &rel_path)?;
-    let Some(session) = state.find_session(&root, &language) else {
+    let Some(session) = manager.find_session(&root, &language) else {
         return Err("Language server is not running for this file. Open the file first.".into());
     };
     let result = session.request(
@@ -626,7 +665,7 @@ fn push_location(locations: &mut Vec<DefinitionLocation>, value: &Value, root: &
 }
 
 #[tauri::command]
-pub fn lsp_definition(
+pub(crate) async fn lsp_definition(
     state: State<'_, LspManager>,
     repo_path: String,
     language: String,
@@ -634,8 +673,22 @@ pub fn lsp_definition(
     line: u32,
     character: u32,
 ) -> Result<Vec<DefinitionLocation>, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || lsp_definition_blocking(&manager, repo_path, language, rel_path, line, character))
+        .await
+        .map_err(|error| format!("lsp_definition failed: {error}"))?
+}
+
+fn lsp_definition_blocking(
+    manager: &LspManager,
+    repo_path: String,
+    language: String,
+    rel_path: String,
+    line: u32,
+    character: u32,
+) -> Result<Vec<DefinitionLocation>, String> {
     let (root, _absolute, uri) = repo_and_uri(&repo_path, &rel_path)?;
-    let Some(session) = state.find_session(&root, &language) else {
+    let Some(session) = manager.find_session(&root, &language) else {
         return Err("Language server is not running for this file. Open the file first.".into());
     };
     let result = session.request(
@@ -656,8 +709,11 @@ pub fn lsp_definition(
 }
 
 #[tauri::command]
-pub fn lsp_shutdown(state: State<'_, LspManager>) {
-    state.shutdown_all();
+pub(crate) async fn lsp_shutdown(state: State<'_, LspManager>) -> Result<(), String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.shutdown_all())
+        .await
+        .map_err(|error| format!("lsp_shutdown failed: {error}"))
 }
 
 #[cfg(test)]
@@ -665,6 +721,13 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     use std::time::Instant;
+
+    #[test]
+    fn cloned_manager_handles_share_one_session_map() {
+        let first = LspManager::default();
+        let second = first.clone();
+        assert!(Arc::ptr_eq(&first.sessions, &second.sessions));
+    }
 
     #[test]
     fn reads_framed_json_messages_and_ignores_case_in_headers() {
