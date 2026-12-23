@@ -11,6 +11,7 @@ import {
   installedDefinition,
   installedRecord,
   isBuiltinId,
+  localPluginKind,
   normalizeHostDocument,
   normalizePluginsState,
   parseLocalPluginManifest,
@@ -161,6 +162,28 @@ describe('code-bearing local plugins and host documents', () => {
     expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: 'lib/main.js' })).error).toContain('entry');
     expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: 'main.ts' })).error).toContain('entry');
     expect(parseLocalPluginManifest(JSON.stringify(withoutBlocks)).error).toContain('blocks');
+  });
+
+  it('accepts a ui entry as a third local plugin kind', () => {
+    const withoutBlocks = localManifest();
+    delete (withoutBlocks as Record<string, unknown>).blocks;
+    const parsed = parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, ui: 'ui/index.html' }));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.plugin?.ui).toBe('ui/index.html');
+    expect(parsed.plugin?.entry).toBeUndefined();
+    expect(parsed.plugin && localPluginKind(parsed.plugin)).toBe('ui');
+    const withBlocks = parseLocalPluginManifest(JSON.stringify({ ...localManifest(), ui: 'index.html' }));
+    expect(withBlocks.plugin?.ui).toBe('index.html');
+    expect(withBlocks.plugin && localPluginKind(withBlocks.plugin)).toBe('ui');
+    for (const bad of ['ui/main.js', '/ui/index.html', '../index.html', 'ui/../index.html', 'ui//index.html', 'a/b/c/d/e.html', 'ui\\index.html', 'ui/in dex.html', 'ui/.index.html']) {
+      expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, ui: bad })).error, bad).toContain('ui');
+    }
+    expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, ui: 42 })).error).toContain('ui');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...withoutBlocks, entry: 'main.js', ui: 'ui/index.html' })).error).toContain('either ui or entry');
+    const stored = normalizePluginsState({
+      installed: [{ id: 'course-notes', version: '0.1.0', enabled: true, source: 'local', installedAt: 1, path: '/tmp/plugin', manifest: { ...withoutBlocks, ui: 'ui/index.html' } }],
+    });
+    expect(stored.installed[0]?.manifest?.ui).toBe('ui/index.html');
   });
 
   it('sanitizes documents returned by the extension host', () => {

@@ -325,6 +325,160 @@ async function readLocalPluginManifestDev(folderPath: string): Promise<string> {
   return fs.readFile(manifest, 'utf8');
 }
 
+const DEV_PLUGIN_UI_PREFIX = '/__lantern-plugin-ui/';
+const DEV_PLUGIN_UI_TARGETS = new Map<string, { dir: string; entry: string }>();
+const DEV_UI_MAX_BYTES = 2 * 1024 * 1024;
+
+function validateDevUiEntry(input: unknown): string | null {
+  const ui = String(input ?? '').trim();
+  if (!ui) return 'The ui field needs a relative path to an HTML file (for example ui/index.html).';
+  if (ui.length > 120) return 'The ui path is longer than 120 characters.';
+  if (ui.includes('\\') || ui.includes('\0') || ui.startsWith('/')) return 'The ui path must be a relative path inside the plugin folder.';
+  const parts = ui.split('/');
+  if (parts.length > 4) return 'The ui path can be at most 4 folders deep.';
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..') return 'The ui path cannot contain empty, . or .. segments.';
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(part)) return 'Each ui path segment must start with a letter, digit or underscore and use only letters, digits, dots, underscores and hyphens.';
+  }
+  if (!parts[parts.length - 1].toLowerCase().endsWith('.html')) return 'The ui field must point to an .html file.';
+  return null;
+}
+
+function prepareLocalPluginUiDev(body: Record<string, unknown>): { url: string } {
+  const pluginDirRaw = String(body.pluginDir ?? '').trim();
+  if (!pluginDirRaw) throw new Error('A plugin folder path is required.');
+  const ui = String(body.ui ?? '').trim();
+  const invalid = validateDevUiEntry(ui);
+  if (invalid) throw new Error(invalid);
+  let pluginRoot: string;
+  try {
+    pluginRoot = realpathSync(path.resolve(expandHome(pluginDirRaw)));
+  } catch {
+    throw new Error('Folder not found: ' + pluginDirRaw);
+  }
+  const entryPath = path.resolve(pluginRoot, ui);
+  if (!entryPath.startsWith(pluginRoot + path.sep)) throw new Error('The interface file must stay inside the plugin folder.');
+  let entryReal: string;
+  try {
+    entryReal = realpathSync(entryPath);
+  } catch {
+    throw new Error('The interface file ' + ui + ' was not found in the plugin folder.');
+  }
+  if (!entryReal.startsWith(pluginRoot + path.sep)) throw new Error('The interface file must stay inside the plugin folder.');
+  const stat = statSync(entryReal);
+  if (!stat.isFile()) throw new Error('The interface file ' + ui + ' is not a file.');
+  if (stat.size > DEV_UI_MAX_BYTES) throw new Error('The interface HTML file is larger than 2 MB.');
+  const dir = path.dirname(entryReal);
+  const entry = path.basename(entryReal);
+  const token = crypto.createHash('sha256').update(pluginRoot + '\0' + ui).digest('hex').slice(0, 32);
+  DEV_PLUGIN_UI_TARGETS.set(token, { dir, entry });
+  return { url: DEV_PLUGIN_UI_PREFIX + token + '/' + encodeURIComponent(entry) };
+}
+
+function uiContentType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.html': case '.htm': return 'text/html; charset=utf-8';
+    case '.js': case '.mjs': case '.cjs': return 'text/javascript; charset=utf-8';
+    case '.css': return 'text/css; charset=utf-8';
+    case '.json': case '.map': return 'application/json; charset=utf-8';
+    case '.svg': return 'image/svg+xml';
+    case '.png': return 'image/png';
+    case '.jpg': case '.jpeg': return 'image/jpeg';
+    case '.gif': return 'image/gif';
+    case '.webp': return 'image/webp';
+    case '.ico': return 'image/x-icon';
+    case '.woff': return 'font/woff';
+    case '.woff2': return 'font/woff2';
+    case '.ttf': return 'font/ttf';
+    case '.otf': return 'font/otf';
+    case '.wasm': return 'application/wasm';
+    case '.txt': return 'text/plain; charset=utf-8';
+    default: return 'application/octet-stream';
+  }
+}
+
+const servePluginUiDev: Connect.NextHandleFunction = (req, res, next) => {
+  if (!req.url || !req.url.startsWith(DEV_PLUGIN_UI_PREFIX)) return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.statusCode = 405;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Method not allowed.');
+    return;
+  }
+  const rawSegments = req.url.slice(DEV_PLUGIN_UI_PREFIX.length).split('?')[0].split('/');
+  let token = '';
+  try { token = decodeURIComponent(rawSegments.shift() ?? ''); } catch { token = ''; }
+  const target = DEV_PLUGIN_UI_TARGETS.get(token);
+  if (!target) {
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Plugin interface not registered.');
+    return;
+  }
+  const parts: string[] = [];
+  for (const segment of rawSegments) {
+    if (!segment) continue;
+    let decoded = '';
+    try { decoded = decodeURIComponent(segment); } catch {
+      res.statusCode = 400;
+      res.end('Invalid plugin interface path.');
+      return;
+    }
+    if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0')) {
+      res.statusCode = 400;
+      res.end('Invalid plugin interface path.');
+      return;
+    }
+    parts.push(decoded);
+  }
+  const rel = parts.length ? parts.join('/') : target.entry;
+  const candidate = path.resolve(target.dir, rel);
+  let real = '';
+  try { real = realpathSync(candidate); } catch {
+    res.statusCode = 404;
+    res.end('Plugin interface file not found.');
+    return;
+  }
+  if (!real.startsWith(target.dir + path.sep)) {
+    res.statusCode = 403;
+    res.end('Plugin interface file is outside its folder.');
+    return;
+  }
+  const stat = statSync(real);
+  if (!stat.isFile()) {
+    res.statusCode = 404;
+    res.end('Plugin interface file not found.');
+    return;
+  }
+  if (stat.size > DEV_UI_MAX_BYTES) {
+    res.statusCode = 413;
+    res.end('Plugin interface file is larger than 2 MB.');
+    return;
+  }
+  fs.readFile(real).then((bytes) => {
+    const contentType = uiContentType(real);
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    };
+    if (contentType.startsWith('text/html')) {
+      const scope = 'http://' + (req.headers.host || '127.0.0.1:5216') + DEV_PLUGIN_UI_PREFIX + token + '/';
+      headers['Content-Security-Policy'] =
+        "default-src 'none'; script-src " + scope + "; style-src " + scope + " 'unsafe-inline'; img-src " + scope +
+        " data: blob:; font-src " + scope + " data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+    }
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') res.end();
+    else res.end(bytes);
+  }).catch(() => {
+    res.statusCode = 404;
+    res.end('Plugin interface file not readable.');
+  });
+};
+
 const DEV_PLUGIN_MAX_FILE_BYTES = 1_000_000;
 const DEV_PLUGIN_MAX_SCRIPT_BYTES = 256 * 1024;
 
@@ -2986,6 +3140,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return readLocalPluginManifestDev(String(body.folderPath ?? ''));
         case 'run_local_plugin_surface':
           return runLocalPluginSurfaceDev(body);
+        case 'prepare_local_plugin_ui':
+          return prepareLocalPluginUiDev(body);
         case 'get_app_state':
           return (await getStateDev()) ?? null;
         case 'set_app_state':
@@ -3081,6 +3237,7 @@ export function lanternDevBridge(): Plugin {
   return {
     name: 'lantern-dev-bridge',
     configureServer(server) {
+      server.middlewares.use(servePluginUiDev);
       server.middlewares.use(handler);
     },
   };

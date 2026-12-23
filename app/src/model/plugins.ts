@@ -56,6 +56,8 @@ export interface PluginDefinition {
   surface?: NativeBlockDocument;
   /** JavaScript entry file for code-bearing local plugins, executed in the extension host process. */
   entry?: string;
+  /** HTML entry file for UI plugins, rendered inside an isolated sandboxed surface. */
+  ui?: string;
   source: PluginSource;
 }
 
@@ -282,6 +284,37 @@ function normalizeBlocks(value: unknown): NativeBlockDocument | null {
 }
 
 /** Validate a local manifest object (already parsed JSON) into a PluginDefinition. */
+const UI_PATH_MAX_CHARS = 120;
+const UI_PATH_MAX_DEPTH = 4;
+
+/** Validate the manifest's ui field: relative HTML entry path inside the plugin folder. */
+export function validatePluginUiEntry(value: unknown): { ui?: string; error?: string } {
+  if (typeof value !== 'string') return { error: 'The ui field must be a relative path to an HTML file (for example ui/index.html).' };
+  const trimmed = value.trim();
+  if (!trimmed) return { error: 'The ui field needs a relative path to an HTML file (for example ui/index.html).' };
+  if (trimmed.length > UI_PATH_MAX_CHARS) return { error: 'The ui path is longer than ' + UI_PATH_MAX_CHARS + ' characters.' };
+  if (trimmed.includes('\\') || trimmed.includes('\0') || trimmed.startsWith('/')) {
+    return { error: 'The ui path must be a relative path inside the plugin folder.' };
+  }
+  const parts = trimmed.split('/');
+  if (parts.length > UI_PATH_MAX_DEPTH) return { error: 'The ui path can be at most ' + UI_PATH_MAX_DEPTH + ' folders deep.' };
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..') return { error: 'The ui path cannot contain empty, . or .. segments.' };
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(part)) {
+      return { error: 'Each ui path segment must start with a letter, digit or underscore and use only letters, digits, dots, underscores and hyphens.' };
+    }
+  }
+  if (!parts[parts.length - 1].toLowerCase().endsWith('.html')) return { error: 'The ui field must point to an .html file.' };
+  return { ui: trimmed };
+}
+
+/** Which runtime a local plugin uses: UI surface, extension host entry or manifest blocks. */
+export function localPluginKind(definition: PluginDefinition): 'ui' | 'entry' | 'blocks' {
+  if (definition.ui) return 'ui';
+  if (definition.entry) return 'entry';
+  return 'blocks';
+}
+
 export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginDefinition; error?: string } {
   if (!isRecord(raw)) return { error: 'plugin.json must contain a JSON object.' };
   const id = textValue(raw.id, 48).toLowerCase();
@@ -314,9 +347,18 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
     }
     entry = entryRaw;
   }
+  let ui: string | undefined;
+  if (raw.ui !== undefined && raw.ui !== null) {
+    const parsedUi = validatePluginUiEntry(raw.ui);
+    if (parsedUi.error) return { error: parsedUi.error };
+    ui = parsedUi.ui;
+  }
+  if (entry && ui) {
+    return { error: 'Use either ui or entry in the manifest, not both.' };
+  }
   const blocks = normalizeBlocks(raw.blocks);
-  if (!blocks && !entry) {
-    return { error: 'The manifest needs blocks with at least one section and one row (title and text), or an entry JavaScript file.' };
+  if (!blocks && !entry && !ui) {
+    return { error: 'The manifest needs blocks with at least one section and one row (title and text), an entry JavaScript file, or a ui HTML entry.' };
   }
   return {
     plugin: {
@@ -332,6 +374,7 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
       adds: normalizeAdds(raw.adds),
       ...(blocks ? { surface: blocks } : {}),
       ...(entry ? { entry } : {}),
+      ...(ui ? { ui } : {}),
       source: 'local',
     },
   };

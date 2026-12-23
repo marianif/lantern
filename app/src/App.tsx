@@ -347,6 +347,8 @@ export default function App() {
   const [pluginTab, setPluginTab] = useState<PluginTab>('discover');
   const [pluginDetail, setPluginDetail] = useState<string | null>(null);
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const [pluginSurfaceTitle, setPluginSurfaceTitle] = useState<string | null>(null);
+  useEffect(() => { setPluginSurfaceTitle(null); }, [activePluginId]);
   const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
   const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
@@ -2459,7 +2461,7 @@ export default function App() {
             commitLabel={selectedCommit?.shortHash ?? (selectedCommitHash ? selectedCommitHash.slice(0, 7) : null)}
             scenarioLabel={activeScenario?.title ?? null}
             blastAnchorName={blastRadius?.anchor.name ?? null}
-            pluginTitle={view === 'plugin' ? activePluginEntry?.definition.name ?? null : view === 'plugins' ? pluginDetailLabel : null}
+            pluginTitle={view === 'plugin' ? pluginSurfaceTitle ?? activePluginEntry?.definition.name ?? null : view === 'plugins' ? pluginDetailLabel : null}
             onOpenPlugins={openPluginsPage}
           />
 
@@ -2996,6 +2998,7 @@ export default function App() {
                   record={activePluginEntry.record}
                   snapshot={snapshot}
                   onOpenFile={openFile}
+                  onSurfaceTitle={setPluginSurfaceTitle}
                 />
               </main>
             )}

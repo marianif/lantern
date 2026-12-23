@@ -12,6 +12,7 @@ mod acp;
 mod guide;
 mod lsp;
 pub mod plugin_host;
+mod plugin_ui;
 mod reading;
 mod terminal;
 mod vcs;
@@ -638,6 +639,11 @@ fn read_local_plugin_manifest(folder_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn prepare_local_plugin_ui(plugin_dir: String, ui: String) -> Result<plugin_ui::PluginUiTarget, String> {
+    plugin_ui::prepare_local_plugin_ui(&plugin_dir, &ui)
+}
+
+#[tauri::command]
 async fn run_local_plugin_surface(
     plugin_dir: String,
     entry: String,
@@ -713,6 +719,7 @@ fn detect_local_agents_blocking() -> Vec<String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol(plugin_ui::PLUGIN_UI_SCHEME, |_ctx, request| plugin_ui::handle_protocol_request(request))
         .manage(lsp::LspManager::default())
         .manage(terminal::TerminalManager::default())
         .manage(acp::AgentManager::default())
@@ -723,6 +730,7 @@ pub fn run() {
             read_repo_file,
             read_local_plugin_manifest,
             run_local_plugin_surface,
+            prepare_local_plugin_ui,
             get_app_state,
             set_app_state,
             detect_local_agents,

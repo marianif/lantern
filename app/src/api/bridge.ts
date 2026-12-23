@@ -65,6 +65,15 @@ export async function pickPluginFolder(): Promise<string | null> {
   return typeof selected === 'string' ? selected : null;
 }
 
+export interface LocalPluginUiTarget {
+  url: string;
+}
+
+/** Resolve a local plugin's UI entry into an isolated URL served by Lantern (not the workbench origin). */
+export async function prepareLocalPluginUi(input: { pluginDir: string; ui: string }): Promise<LocalPluginUiTarget> {
+  return call<LocalPluginUiTarget>('prepare_local_plugin_ui', input);
+}
+
 export interface LocalPluginSurfaceResponse {
   ok: boolean;
   document?: unknown;

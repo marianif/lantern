@@ -144,7 +144,7 @@ export function AddLocalPluginModal({ onCancel, onAdded }: { onCancel: () => voi
         </div>
         <div className="pg-modal-body">
           <p className="pg-text">
-            Choose a folder with a <code>plugin.json</code> manifest. Lantern validates the manifest and adds the plugin to the rail; no files are copied. If the manifest names a JavaScript entry, its code runs in the separate extension host process.
+            Choose a folder with a <code>plugin.json</code> manifest. Lantern validates the manifest and adds the plugin to the rail; no files are copied. If the manifest names a JavaScript entry, its code runs in the separate extension host process. If it names a UI entry, its interface runs in a sandboxed surface with no network access.
           </p>
           <div className="pg-modal-label">Folder</div>
           <div className="pg-field-row">
@@ -168,7 +168,7 @@ export function AddLocalPluginModal({ onCancel, onAdded }: { onCancel: () => voi
           {error && <div className="pg-modal-error" role="alert">{error}</div>}
           <div className="pg-callout">
             <Icon name="info" size={15} />
-            <div><b>Local plugins are not reviewed.</b> Declared blocks are rendered natively; a JavaScript entry runs in the extension host with read-only access to tracked repository files. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
+            <div><b>Local plugins are not reviewed.</b> Declared blocks are rendered natively; a JavaScript entry runs in the extension host with read-only access to tracked repository files; a UI entry runs in a sandboxed surface with no network access. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
           </div>
         </div>
         <div className="pg-modal-foot">

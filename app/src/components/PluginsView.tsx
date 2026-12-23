@@ -7,6 +7,7 @@ import {
   bundledById,
   installedDefinition,
   installedRecord,
+  localPluginKind,
   permissionSummary,
   pluginStatus,
   statusLabel,
@@ -26,6 +27,7 @@ import { buildSpecVisualizerDocument, selectGoverningDocs, type GoverningDoc } f
 import { readRepoFile, runLocalPluginSurface } from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { Icon } from './Icon';
+import { RichPluginSurface } from './RichPluginSurface';
 
 type CategoryFilter = 'all' | PluginCategory;
 
@@ -210,9 +212,14 @@ export function PluginSurfaceSidebar({ definition, version }: { definition: Plug
           )}
         </div>
         <div className="pg-side-foot">
-          <p className="pg-side-note">
-            Native blocks · rendered by Lantern{definition.source === 'local' ? ' · local plugin, unreviewed' : ''}
-          </p>
+          {!(definition.source === 'local' && definition.ui) && (
+            <p className="pg-side-note">
+              Native blocks · rendered by Lantern{definition.source === 'local' ? ' · local plugin, unreviewed' : ''}
+            </p>
+          )}
+          {definition.source === 'local' && definition.ui && (
+            <p className="pg-side-note">Custom interface · sandboxed surface · no network · <code>{definition.ui}</code></p>
+          )}
           {definition.source === 'local' && definition.entry && (
             <p className="pg-side-note">Runs in the extension host · entry <code>{definition.entry}</code> · read-only tracked files</p>
           )}
@@ -277,6 +284,7 @@ interface SurfaceProps {
   record: InstalledPlugin | null;
   snapshot: RepoSnapshot;
   onOpenFile: (path: string) => void;
+  onSurfaceTitle?: (title: string | null) => void;
 }
 
 function LocalPluginSurface({ definition, record, snapshot, onOpenFile }: { definition: PluginDefinition; record: InstalledPlugin; snapshot: RepoSnapshot; onOpenFile: (path: string) => void }) {
@@ -421,9 +429,22 @@ function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot:
   );
 }
 
-export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile }: SurfaceProps) {
+export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle }: SurfaceProps) {
   if (definition.id === 'spec-visualizer') {
     return <SpecVisualizerSurface snapshot={snapshot} onOpenFile={onOpenFile} definition={definition} />;
+  }
+  if (definition.source === 'local' && definition.ui) {
+    if (!record?.path) {
+      return (
+        <div className="stage-scroll pg-surface">
+          <div className="pg-empty">
+            <Icon name="alert" size={16} />
+            <div><b>The plugin folder is missing</b>Add the folder again from Local plugins.</div>
+          </div>
+        </div>
+      );
+    }
+    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} />;
   }
   if (definition.source === 'local' && definition.entry) {
     if (!record?.path) {
@@ -539,9 +560,11 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
               <Icon name="info" size={15} />
               <div>
                 <b>Local plugin · unreviewed.</b> Loaded from {record?.path ? <code>{record.path}</code> : 'a folder on this Mac'}.{' '}
-                {definition.entry
-                  ? 'Its ' + definition.entry + ' runs in a separate extension host process with read-only access to tracked repository files.'
-                  : 'It renders its declared blocks and nothing else.'}{' '}
+                {localPluginKind(definition) === 'ui'
+                  ? 'Its interface (' + definition.ui + ') runs in a sandboxed surface inside the workbench, with no network access.'
+                  : localPluginKind(definition) === 'entry'
+                    ? 'Its ' + definition.entry + ' runs in a separate extension host process with read-only access to tracked repository files.'
+                    : 'It renders its declared blocks and nothing else.'}{' '}
                 Only add folders you trust.
               </div>
             </div>
@@ -562,9 +585,11 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
             <p className="pg-fine">
               Plugins can’t edit repository files or run commands.
               {local
-                ? definition.entry
-                  ? ' Local plugins run in the extension host process with read-only repository access and are not reviewed by the marketplace.'
-                  : ' Local plugins are not reviewed by the marketplace.'
+                ? localPluginKind(definition) === 'ui'
+                  ? ' Local plugins with a UI run its interface in a sandboxed surface with no network access and are not reviewed by the marketplace.'
+                  : localPluginKind(definition) === 'entry'
+                    ? ' Local plugins run in the extension host process with read-only repository access and are not reviewed by the marketplace.'
+                    : ' Local plugins are not reviewed by the marketplace.'
                 : ''}
             </p>
           </section>
@@ -574,7 +599,7 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
             <h3>Details</h3>
             <div className="pg-kv"><span>Version</span><b>{version}{updatable ? ' → ' + definition.version : ''}</b></div>
             <div className="pg-kv"><span>Source</span><b>{local ? 'Local folder' : 'Bundled with Lantern'}</b></div>
-            <div className="pg-kv"><span>Runtime</span><b>{local ? (definition.entry ? 'Extension host' : 'Manifest blocks') : 'Lantern'}</b></div>
+            <div className="pg-kv"><span>Runtime</span><b>{local ? (localPluginKind(definition) === 'ui' ? 'Sandboxed UI' : localPluginKind(definition) === 'entry' ? 'Extension host' : 'Manifest blocks') : 'Lantern'}</b></div>
             <div className="pg-kv"><span>Plugin ID</span><b className="mono">{definition.id}</b></div>
           </div>
           {installed && (
@@ -622,9 +647,11 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
             <h3>Review</h3>
             <p>
               {local
-                ? definition.entry
-                  ? 'Local plugins are not reviewed. The manifest is validated and its entry runs in the extension host with read-only access to tracked repository files.'
-                  : 'Local plugins are not reviewed. Their manifest is validated, then its blocks are rendered as native blocks.'
+                ? localPluginKind(definition) === 'ui'
+                  ? 'Local plugins are not reviewed. The manifest is validated and its interface runs in a sandboxed surface with no network access.'
+                  : localPluginKind(definition) === 'entry'
+                    ? 'Local plugins are not reviewed. The manifest is validated and its entry runs in the extension host with read-only access to tracked repository files.'
+                    : 'Local plugins are not reviewed. Their manifest is validated, then its blocks are rendered as native blocks.'
                 : 'Bundled with Lantern for now. When the online marketplace opens, plugins installed from it will be reviewed the same way.'}
             </p>
           </div>
@@ -1011,7 +1038,7 @@ export function PluginsStage(props: PluginsStageProps) {
             <div>
               <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace</div>
               <h1>Local plugins</h1>
-              <p className="stage-lede">Plugins installed from a folder on this Mac. Declarative plugins render the blocks in their <code>plugin.json</code>; plugins with a JavaScript entry run in the separate extension host process. Nobody reviews them first.</p>
+              <p className="stage-lede">Plugins installed from a folder on this Mac. Declarative plugins render the blocks in their <code>plugin.json</code>; plugins with a JavaScript entry run in the separate extension host process; plugins with a UI entry run their interface in a sandboxed surface. Nobody reviews them first.</p>
             </div>
             <div className="stage-tools">
               <button type="button" className="btn primary small" onClick={onAddLocal}><Icon name="folderPlus" size={13} /> Add local plugin</button>
@@ -1019,7 +1046,7 @@ export function PluginsStage(props: PluginsStageProps) {
           </div>
           <div className="pg-callout">
             <Icon name="info" size={15} />
-            <div><b>Local plugins are not reviewed.</b> Their manifest is validated in Lantern. Plugins without an entry render their declared blocks; plugins with a JavaScript entry run in a separate extension host process with read-only access to tracked repository files. Nothing from a repository is ever loaded automatically.</div>
+            <div><b>Local plugins are not reviewed.</b> Their manifest is validated in Lantern. Plugins without an entry render their declared blocks; plugins with a JavaScript entry run in a separate extension host process with read-only access to tracked repository files; plugins with a UI entry run their interface in a sandboxed surface with no network access. Nothing from a repository is ever loaded automatically.</div>
           </div>
           <div className="pg-sec-row"><h2>Installed from folders</h2><span>{localDefinitions.length} local</span></div>
           {localDefinitions.length ? (
