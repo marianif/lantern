@@ -33,6 +33,7 @@ import {
 } from '../model/agent';
 import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
+import type { PluginSkillState } from '../model/pluginSkills';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
 
@@ -50,6 +51,12 @@ export interface AgentPanelProps {
   onOpenFile: (path: string) => void;
   focusSignal?: number;
   pluginContextClear?: { pluginId: string; seq: number } | null;
+  /** Plugin-scoped conversation key (e.g. "plugin:flow-canvas"); null/absent is the repository thread. */
+  threadScope?: string | null;
+  /** Plugin name shown when this is a plugin-scoped conversation. */
+  scopeLabel?: string | null;
+  /** Loaded plugin skill state for the active plugin conversation. */
+  pluginSkill?: PluginSkillState | null;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -134,6 +141,9 @@ export function AgentPanel({
   onOpenFile,
   focusSignal = 0,
   pluginContextClear = null,
+  threadScope = null,
+  scopeLabel = null,
+  pluginSkill = null,
 }: AgentPanelProps) {
   const ready = Boolean(provider?.available && provider?.acp);
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
@@ -157,8 +167,15 @@ export function AgentPanel({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const providerReady = ready;
+  const threadScopeKey = threadScope ?? null;
+  const skillPreamble = pluginSkill?.status === 'ready' ? pluginSkill.bundle?.preamble ?? null : null;
+  const skillLoading = pluginSkill?.status === 'loading';
   const groups = useMemo(() => groupModelOptions(modelOptionsFor(session)), [session]);
   const effectiveModel = selectedModel ?? currentModelFor(session, null);
+
+  // Flush the latest transcript when switching chat scopes or unmounting, even if the debounce has not fired yet.
+  const latestThreadRef = useRef({ items: conv.items as AgentItem[], sessionId: null as string | null, model: null as string | null, persistReady: false });
+  latestThreadRef.current = { items: conv.items, sessionId, model: effectiveModel, persistReady };
 
   // Ask about this area: attach the current object and focus the composer.
   useEffect(() => {
@@ -172,6 +189,14 @@ export function AgentPanel({
   useEffect(() => {
     if (active) setActivated(true);
   }, [active]);
+
+  // Switching between the repository thread and a plugin-scoped thread cancels the old turn and keeps the ACP process.
+  useEffect(() => {
+    return () => {
+      const activeSession = sessionIdRef.current;
+      if (activeSession) void agentCancel(repoPath, activeSession).catch(() => undefined);
+    };
+  }, [repoPath, threadScopeKey]);
 
   // A plugin cleared or unmounted its context: drop its attached chip from the composer.
   useEffect(() => {
@@ -232,10 +257,10 @@ export function AgentPanel({
   const persistThread = useCallback(
     (nextItems: AgentItem[], nextSessionId: string | null, nextModel: string | null) => {
       if (!persistReady) return;
-      const thread: AgentThread = buildAgentThread(repoPath, nextSessionId, nextModel, nextItems);
-      void agentStoreSet(repoPath, thread).catch(() => undefined);
+      const thread: AgentThread = buildAgentThread(repoPath, nextSessionId, nextModel, nextItems, Date.now(), threadScopeKey);
+      void agentStoreSet(repoPath, thread, threadScopeKey).catch(() => undefined);
     },
-    [persistReady, repoPath],
+    [persistReady, repoPath, threadScopeKey],
   );
 
   // Debounced local thread persistence while streaming or after a turn changes state.
@@ -246,6 +271,16 @@ export function AgentPanel({
     }, 280);
     return () => window.clearTimeout(timer);
   }, [conv.items, sessionId, effectiveModel, persistReady, persistThread]);
+
+  // Scope changes/unmount flush immediately so a just-finished turn never depends on the debounce timer.
+  useEffect(() => {
+    return () => {
+      const latest = latestThreadRef.current;
+      if (!latest.persistReady) return;
+      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, Date.now(), threadScopeKey);
+      void agentStoreSet(repoPath, thread, threadScopeKey).catch(() => undefined);
+    };
+  }, [repoPath, threadScopeKey]);
 
   // Initialize local transcript + ACP session when provider/repo/retry changes.
   useEffect(() => {
@@ -281,8 +316,8 @@ export function AgentPanel({
       let preferredModel: string | null = model;
       let storedSessionId: string | null = null;
       try {
-        const raw = await agentStoreGet(repoPath);
-        const stored = normalizeAgentThread(raw, repoPath);
+        const raw = await agentStoreGet(repoPath, threadScopeKey);
+        const stored = normalizeAgentThread(raw, repoPath, threadScopeKey);
         localItems = stored.items;
         preferredModel = stored.model ?? model;
         storedSessionId = stored.sessionId;
@@ -339,7 +374,7 @@ export function AgentPanel({
     };
     // model is intentionally read as the preferred fallback only when repo/provider/retry changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, providerReady, retryTick, activated]);
+  }, [repoPath, threadScopeKey, providerReady, retryTick, activated]);
 
   useEffect(() => {
     const node = transcriptRef.current;
@@ -361,7 +396,7 @@ export function AgentPanel({
 
   const submit = async () => {
     const trimmed = input.trim();
-    if (!trimmed || conv.running || !providerReady || initializing || modelBusy) return;
+    if (!trimmed || conv.running || !providerReady || initializing || modelBusy || skillLoading) return;
     const attachmentForTurn = attached;
     const seq = conversationSeqRef.current;
     setConv((prev) => beginAgentUserTurn(prev, trimmed, attachmentForTurn));
@@ -369,7 +404,7 @@ export function AgentPanel({
     setAttached(null);
     try {
       const active = await ensureSession();
-      const promptText = buildAgentPrompt(trimmed, attachmentForTurn);
+      const promptText = buildAgentPrompt(trimmed, attachmentForTurn, skillPreamble);
       await agentPrompt(repoPath, active.sessionId, promptText);
     } catch (error) {
       if (conversationSeqRef.current !== seq) return;
@@ -418,7 +453,7 @@ export function AgentPanel({
       setSelectedModel(actual);
       onModelChange(actual);
       setPersistReady(true);
-      void agentStoreSet(repoPath, buildAgentThread(repoPath, info.sessionId, actual, [])).catch(() => undefined);
+      void agentStoreSet(repoPath, buildAgentThread(repoPath, info.sessionId, actual, [], Date.now(), threadScopeKey), threadScopeKey).catch(() => undefined);
     } catch (error) {
       if (conversationSeqRef.current !== seq) return;
       setSessionError(errorMessage(error));
@@ -448,7 +483,7 @@ export function AgentPanel({
     }
     if (conversationSeqRef.current !== seq) return;
     setPersistReady(true);
-    void agentStoreSet(repoPath, createEmptyAgentThread(repoPath, effectiveModel)).catch(() => undefined);
+    void agentStoreSet(repoPath, createEmptyAgentThread(repoPath, effectiveModel, threadScopeKey), threadScopeKey).catch(() => undefined);
   };
 
   const handleModelSelect = async (value: string) => {
@@ -542,6 +577,7 @@ export function AgentPanel({
               <span>{provider?.name ?? 'OpenCode'}</span>
               {provider?.version && <span className="minor-count">{provider.version.replace(/^opencode\s+/i, '')}</span>}
             </div>
+            {scopeLabel && <span className="agent-scope-chip" title="This conversation is scoped to the active plugin"><Icon name="book" size={10} /> {scopeLabel} chat</span>}
           </div>
           <div className="agent-actions">
             <button
@@ -595,6 +631,25 @@ export function AgentPanel({
         {modelError && <div className="agent-inline-note amber" role="status">{modelError}</div>}
       </div>
 
+      {pluginSkill && pluginSkill.status === 'loading' && (
+        <div className="agent-skill-bar loading" role="status">
+          <span className="spinner small" aria-hidden="true" />
+          <span><b>Plugin skill</b> · loading instructions…</span>
+        </div>
+      )}
+      {pluginSkill && pluginSkill.status === 'error' && (
+        <div className="agent-skill-bar error" role="alert" title={pluginSkill.error ?? undefined}>
+          <Icon name="alert" size={12} />
+          <span><b>Plugin skill unavailable</b> · {pluginSkill.error ?? 'the skill could not be read'}</span>
+        </div>
+      )}
+      {pluginSkill && pluginSkill.status === 'ready' && pluginSkill.bundle && (
+        <div className="agent-skill-bar" title={pluginSkill.bundle.skills.map((skill) => skill.path).join(', ')}>
+          <span className="sk-mark">S</span>
+          <span><b>{pluginSkill.bundle.pluginName} skill</b> · injected in this plugin chat</span>
+          <span className="sk-meta">v{pluginSkill.bundle.pluginVersion}</span>
+        </div>
+      )}
       {conv.running && (
         <div className="agent-turn-state" role="status" aria-live="polite">
           <span className="spinner small" aria-hidden="true" />
@@ -618,8 +673,10 @@ export function AgentPanel({
         {conv.items.length === 0 && !initializing ? (
           <div className="agent-empty">
             <span className="agent-off-icon"><Icon name="book" size={19} /></span>
-            <b>Start with the system or the selected object</b>
-            <p>OpenCode can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.</p>
+            <b>{scopeLabel ? 'Work on ' + scopeLabel + ' with the Agent' : 'Start with the system or the selected object'}</b>
+            <p>{scopeLabel
+              ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + '. The agent stays read-only: shell, edit and web tools are disabled.'
+              : 'OpenCode can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.'}</p>
             <div className="agent-suggestions">
               <button type="button" className="agent-suggestion" onClick={() => useSuggestion('Summarize what this repository does and where reading should start.', false)}>
                 Summarize what this repository does
@@ -691,6 +748,9 @@ export function AgentPanel({
 
       <div className="agent-composer">
         <form className="agent-composer-box" onSubmit={onSubmit}>
+          {pluginSkill?.status === 'ready' && pluginSkill.bundle && (
+            <span className="agent-skill-chip" title="Plugin skill guidance is included in every prompt in this chat">◆ {pluginSkill.bundle.pluginName} skill</span>
+          )}
           {attached && (
             <span className="agent-attached-chip">
               ⌖ Context · {attached.label}
@@ -706,7 +766,7 @@ export function AgentPanel({
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={onInputKeyDown}
-            placeholder={initializing ? 'Opening OpenCode session…' : 'Ask OpenCode about this repository…'}
+            placeholder={initializing ? 'Opening OpenCode session…' : scopeLabel ? 'Ask about ' + scopeLabel + '…' : 'Ask OpenCode about this repository…'}
             disabled={initializing || modelBusy}
             aria-label="Message OpenCode"
             title="Enter to send · Shift+Enter for a new line"
@@ -729,7 +789,7 @@ export function AgentPanel({
               <button
                 type="submit"
                 className="agent-send-btn"
-                disabled={!input.trim() || initializing || modelBusy}
+                disabled={!input.trim() || initializing || modelBusy || skillLoading}
                 title="Send to OpenCode (Enter)"
                 aria-label="Send to OpenCode"
               >
@@ -739,7 +799,7 @@ export function AgentPanel({
           </div>
         </form>
         <p className="agent-hint">
-          <b>OpenCode ACP</b> · read-only · shell/edit/web tools disabled · Enter to send · Shift+Enter newline
+          <b>OpenCode ACP</b> · read-only · shell/edit/web tools disabled{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
         </p>
       </div>
     </aside>

@@ -8,6 +8,7 @@ import {
   currentModelFor,
   failAgentTurn,
   groupModelOptions,
+  makeAgentAttachment,
   modelOptionsFor,
   normalizeAgentThread,
   normalizeToolStatus,
@@ -110,6 +111,24 @@ describe('agent thread, models and attachments', () => {
     expect(normalizeToolStatus('in_progress')).toBe('in_progress');
     expect(normalizeToolStatus('completed')).toBe('completed');
     expect(normalizeToolStatus('mystery')).toBe('unknown');
+  });
+
+  it('keeps plugin-scoped threads separate and prepends a plugin skill preamble', () => {
+    const scoped = buildAgentThread(REPO, 'ses_p', 'opencode-go/deepseek-v4.1-flash', [{ id: 'u1', kind: 'user', text: 'Hi' }], 123, 'plugin:flow-canvas');
+    expect(scoped.scope).toBe('plugin:flow-canvas');
+    expect(normalizeAgentThread(JSON.parse(JSON.stringify(scoped)), REPO, 'plugin:flow-canvas').items).toHaveLength(1);
+    expect(normalizeAgentThread(JSON.parse(JSON.stringify(scoped)), REPO, null).items).toEqual([]);
+    expect(normalizeAgentThread(JSON.parse(JSON.stringify(buildAgentThread(REPO, 'ses_r', null, []))), REPO, 'plugin:flow-canvas').items).toEqual([]);
+    const simplified = normalizeAgentThread(JSON.parse(JSON.stringify(buildAgentThread(REPO, 'ses_1', null, []))), REPO);
+    expect(simplified).toMatchObject({ version: 1, repoPath: REPO, sessionId: 'ses_1', items: [] });
+    expect('scope' in simplified).toBe(false);
+    const attachment = makeAgentAttachment('k', 'Planner › Hero', 'Selected hero');
+    const prompt = buildAgentPrompt('Make this compact', attachment, '[Lantern plugin guidance · Flow canvas v0.1.0]\nSkill body\n[End plugin guidance]');
+    expect(prompt.startsWith('[Lantern plugin guidance · Flow canvas v0.1.0]')).toBe(true);
+    expect(prompt).toContain('Make this compact');
+    expect(prompt).toContain('[Lantern context attached · Planner › Hero]');
+    expect(prompt.endsWith('[End attached context]')).toBe(true);
+    expect(buildAgentPrompt('No skill', null, null)).toBe('No skill');
   });
 
   it('groups model options and resolves current model with fallback', () => {

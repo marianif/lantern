@@ -733,6 +733,7 @@ pub fn run() {
             read_local_plugin_manifest,
             run_local_plugin_surface,
             prepare_local_plugin_ui,
+            plugin_ui::read_local_plugin_skills,
             plugin_data::plugin_storage_get,
             plugin_data::plugin_storage_set,
             plugin_data::plugin_storage_delete,

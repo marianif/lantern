@@ -59,6 +59,16 @@ export async function readLocalPluginManifest(folderPath: string): Promise<strin
   return call<string>('read_local_plugin_manifest', { folderPath });
 }
 
+export interface LocalPluginSkillFile {
+  path: string;
+  text: string;
+}
+
+/** Read a local plugin's declared skill markdown files (host validates containment and size). */
+export async function readLocalPluginSkills(pluginDir: string, skills: string[]): Promise<LocalPluginSkillFile[]> {
+  return call<LocalPluginSkillFile[]>('read_local_plugin_skills', { pluginDir, skills });
+}
+
 export async function pickPluginFolder(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await openDialog({ directory: true, multiple: false, title: 'Choose a plugin folder' });
@@ -319,12 +329,12 @@ export async function agentAsk(repoPath: string, prompt: string, model?: string 
   return call<import('../types').AgentAskResult>('agent_ask', { repoPath, prompt, model: model ?? null });
 }
 
-export async function agentStoreGet(repoPath: string): Promise<unknown | null> {
-  return call<unknown | null>('agent_store_get', { repoPath });
+export async function agentStoreGet(repoPath: string, scope: string | null = null): Promise<unknown | null> {
+  return call<unknown | null>('agent_store_get', { repoPath, scope });
 }
 
-export async function agentStoreSet(repoPath: string, thread: unknown): Promise<void> {
-  await call<void>('agent_store_set', { repoPath, thread });
+export async function agentStoreSet(repoPath: string, thread: unknown, scope: string | null = null): Promise<void> {
+  await call<void>('agent_store_set', { repoPath, thread, scope });
 }
 
 export async function agentPoll(repoPath: string): Promise<import('../model/agent').AgentEvent[]> {

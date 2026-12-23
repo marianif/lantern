@@ -73,6 +73,8 @@ export interface PluginDefinition {
   ui?: string;
   /** Declared runtime capabilities; absent on built-in and bundled definitions. */
   capabilities?: PluginCapabilities;
+  /** Relative `SKILL.md`-format instruction files shipped with a local plugin. */
+  skills?: string[];
   source: PluginSource;
 }
 
@@ -347,6 +349,27 @@ function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilitie
   return { capabilities: { storage: raw.storage === true, workspace: { read, write }, agent: raw.agent === true } };
 }
 
+const SKILL_PATH_MAX_CHARS = 120;
+const SKILL_PATH_MAX_DEPTH = 4;
+const SKILL_FILES_MAX = 8;
+
+/** Validate one manifest skill path: relative .md file inside the plugin folder. */
+export function validatePluginSkillPath(value: unknown): { path?: string; error?: string } {
+  if (typeof value !== 'string') return { error: 'Each skills entry must be a relative path to a .md file.' };
+  const trimmed = value.trim();
+  if (!trimmed) return { error: 'Each skills entry needs a relative path to a .md file.' };
+  if (trimmed.length > SKILL_PATH_MAX_CHARS) return { error: 'A skill path is longer than ' + SKILL_PATH_MAX_CHARS + ' characters.' };
+  if (trimmed.includes('\\') || trimmed.includes('\0') || trimmed.startsWith('/')) return { error: 'Skill paths must be relative paths inside the plugin folder.' };
+  const parts = trimmed.split('/');
+  if (parts.length > SKILL_PATH_MAX_DEPTH) return { error: 'A skill path can be at most ' + SKILL_PATH_MAX_DEPTH + ' folders deep.' };
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..') return { error: 'Skill paths cannot contain empty, . or .. segments.' };
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(part)) return { error: 'Each skill path segment must start with a letter, digit or underscore and use only letters, digits, dots, underscores and hyphens.' };
+  }
+  if (!parts[parts.length - 1].toLowerCase().endsWith('.md')) return { error: 'Skill files must end in .md.' };
+  return { path: trimmed };
+}
+
 export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginDefinition; error?: string } {
   if (!isRecord(raw)) return { error: 'plugin.json must contain a JSON object.' };
   const id = textValue(raw.id, 48).toLowerCase();
@@ -390,6 +413,20 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
   }
   const parsedCapabilities = normalizeCapabilities(raw.capabilities);
   if (parsedCapabilities.error || !parsedCapabilities.capabilities) return { error: parsedCapabilities.error ?? 'Invalid capabilities.' };
+  const skills: string[] = [];
+  if (raw.skills !== undefined && raw.skills !== null) {
+    if (!Array.isArray(raw.skills) || raw.skills.length < 1 || raw.skills.length > SKILL_FILES_MAX) {
+      return { error: 'skills must list 1–' + SKILL_FILES_MAX + ' markdown files.' };
+    }
+    const seenSkills = new Set<string>();
+    for (const rawSkill of raw.skills) {
+      const parsedSkill = validatePluginSkillPath(rawSkill);
+      if (parsedSkill.error || !parsedSkill.path) return { error: parsedSkill.error ?? 'Invalid skill path.' };
+      if (seenSkills.has(parsedSkill.path)) return { error: 'The manifest lists a skill path more than once.' };
+      seenSkills.add(parsedSkill.path);
+      skills.push(parsedSkill.path);
+    }
+  }
   const blocks = normalizeBlocks(raw.blocks);
   if (!blocks && !entry && !ui) {
     return { error: 'The manifest needs blocks with at least one section and one row (title and text), an entry JavaScript file, or a ui HTML entry.' };
@@ -410,6 +447,7 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
       ...(entry ? { entry } : {}),
       ...(ui ? { ui } : {}),
       capabilities: parsedCapabilities.capabilities,
+      ...(skills.length ? { skills } : {}),
       source: 'local',
     },
   };
@@ -599,6 +637,7 @@ export function permissionSummary(definition: PluginDefinition): string {
   if (capabilities?.storage) parts.push('Plugin data');
   if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Folder read/write' : 'Folder read');
   if (capabilities?.agent) parts.push('Agent context');
+  if (definition.skills?.length) parts.push('Agent instructions');
   return parts.length ? parts.join(' · ') : 'No permissions requested';
 }
 

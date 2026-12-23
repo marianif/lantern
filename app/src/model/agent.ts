@@ -92,6 +92,7 @@ export type AgentEvent =
 export interface AgentThread {
   version: 1;
   repoPath: string;
+  scope?: string | null;
   provider: 'opencode';
   sessionId: string | null;
   model: string | null;
@@ -104,10 +105,11 @@ export interface AgentConversationState {
   running: boolean;
 }
 
-export function createEmptyAgentThread(repoPath: string, model: string | null = null): AgentThread {
+export function createEmptyAgentThread(repoPath: string, model: string | null = null, scope: string | null = null): AgentThread {
   return {
     version: 1,
     repoPath,
+    ...(scope ? { scope } : {}),
     provider: 'opencode',
     sessionId: null,
     model,
@@ -310,18 +312,21 @@ function normalizeItem(value: unknown): AgentItem | null {
   return null;
 }
 
-export function normalizeAgentThread(value: unknown, repoPath: string): AgentThread {
-  const empty = createEmptyAgentThread(repoPath);
+export function normalizeAgentThread(value: unknown, repoPath: string, scope: string | null = null): AgentThread {
+  const empty = createEmptyAgentThread(repoPath, null, scope);
   if (!value || typeof value !== 'object') return empty;
   const raw = value as Record<string, unknown>;
   if (raw.version !== 1) return empty;
   if (typeof raw.repoPath === 'string' && raw.repoPath !== repoPath) return empty;
+  const rawScope = typeof raw.scope === 'string' && raw.scope.trim() ? raw.scope.trim() : null;
+  if (rawScope !== (scope ?? null)) return empty;
   const items = Array.isArray(raw.items)
     ? raw.items.map(normalizeItem).filter((item): item is AgentItem => item !== null)
     : [];
   return {
     version: 1,
     repoPath,
+    ...(scope ? { scope } : {}),
     provider: 'opencode',
     sessionId: typeof raw.sessionId === 'string' && raw.sessionId.trim() ? raw.sessionId : null,
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model : null,
@@ -336,10 +341,12 @@ export function buildAgentThread(
   model: string | null,
   items: AgentItem[],
   now: number = Date.now(),
+  scope: string | null = null,
 ): AgentThread {
   return {
     version: 1,
     repoPath,
+    ...(scope ? { scope } : {}),
     provider: 'opencode',
     sessionId,
     model,
@@ -418,17 +425,19 @@ export function attachmentFromGuideScope(scope: GuideScope): AgentAttachment {
   };
 }
 
-export function buildAgentPrompt(text: string, attachment: AgentAttachment | null): string {
+export function buildAgentPrompt(text: string, attachment: AgentAttachment | null, pluginSkillPreamble: string | null = null): string {
   const question = text.trim();
-  if (!attachment) return question;
-  return (
-    question +
-    '\n\n[Lantern context attached · ' +
-    attachment.label +
-    ']\n' +
-    attachment.text +
-    '\n[End attached context]'
-  );
+  const preamble = pluginSkillPreamble?.trim();
+  let prompt = preamble ? preamble + '\n\n' + question : question;
+  if (attachment) {
+    prompt +=
+      '\n\n[Lantern context attached · ' +
+      attachment.label +
+      ']\n' +
+      attachment.text +
+      '\n[End attached context]';
+  }
+  return prompt;
 }
 
 /* ---------- read-only message rendering helpers ---------- */

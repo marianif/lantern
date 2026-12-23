@@ -979,6 +979,51 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
   }
 }
 
+function validateDevSkillPath(input: unknown): string {
+  const value = String(input ?? '').trim();
+  if (!value) throw new Error('Each skills entry needs a relative path to a .md file.');
+  if (value.length > 120) throw new Error('A skill path is longer than 120 characters.');
+  if (value.includes('\\') || value.includes('\0') || value.startsWith('/')) throw new Error('Skill paths must be relative paths inside the plugin folder.');
+  const parts = value.split('/');
+  if (parts.length > 4) throw new Error('A skill path can be at most 4 folders deep.');
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..') throw new Error('Skill paths cannot contain empty, . or .. segments.');
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(part)) throw new Error('Each skill path segment must start with a letter, digit or underscore and use only letters, digits, dots, underscores and hyphens.');
+  }
+  if (!parts[parts.length - 1].toLowerCase().endsWith('.md')) throw new Error('Skill files must end in .md.');
+  return value;
+}
+
+async function readLocalPluginSkillsDev(body: Record<string, unknown>): Promise<Array<{ path: string; text: string }>> {
+  const pluginDirRaw = String(body.pluginDir ?? '').trim();
+  if (!pluginDirRaw) throw new Error('A plugin folder path is required.');
+  let root: string;
+  try { root = realpathSync(path.resolve(expandHome(pluginDirRaw))); } catch { throw new Error('Folder not found: ' + pluginDirRaw); }
+  if (!statSync(root).isDirectory()) throw new Error('Not a folder: ' + pluginDirRaw);
+  const skills = Array.isArray(body.skills) ? body.skills : [];
+  if (!skills.length) throw new Error('The plugin does not declare any skill files.');
+  if (skills.length > 8) throw new Error('A plugin can declare at most 8 skill files.');
+  const out: Array<{ path: string; text: string }> = [];
+  let total = 0;
+  for (const raw of skills) {
+    const rel = validateDevSkillPath(raw);
+    let real: string;
+    try { real = realpathSync(path.join(root, rel)); } catch { throw new Error('The skill file ' + rel + ' was not found in the plugin folder.'); }
+    if (!real.startsWith(root + path.sep)) throw new Error('The skill file must stay inside the plugin folder.');
+    const meta = statSync(real);
+    if (!meta.isFile()) throw new Error('The skill file ' + rel + ' is not a file.');
+    if (meta.size > 8 * 1024) throw new Error('The skill file ' + rel + ' is larger than 8 KB.');
+    const bytes = await fs.readFile(real);
+    if (bytes.includes(0)) throw new Error('The skill file ' + rel + ' is not plain text.');
+    let text: string;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new Error('The skill file ' + rel + ' is not valid UTF-8 text.'); }
+    total += Buffer.byteLength(text, 'utf8');
+    if (total > 12 * 1024) throw new Error('Plugin skills are larger than 12 KB in total.');
+    out.push({ path: rel, text });
+  }
+  return out;
+}
+
 const STATE_FILE = '.lantern-dev-state.json';
 
 async function getStateDev(): Promise<unknown | null> {
@@ -1777,18 +1822,20 @@ async function agentPollDev(rawRepo: string): Promise<Array<Record<string, unkno
   return runtime.events.splice(0, runtime.events.length);
 }
 
-function agentStoreKey(repoPath: string): string {
-  return crypto.createHash('sha256').update(repoPath).digest('hex').slice(0, 16);
+function agentStoreKey(repoPath: string, scope: string | null = null): string {
+  const trimmed = (scope ?? '').trim();
+  if (trimmed.length > 120) throw new Error('Agent thread scope is too long.');
+  return crypto.createHash('sha256').update(trimmed ? repoPath + '\0' + trimmed : repoPath).digest('hex').slice(0, 16);
 }
 
-function agentStoreFile(repoPath: string): string {
-  return path.join(process.cwd(), '.lantern-dev-agent', agentStoreKey(repoPath) + '.json');
+function agentStoreFile(repoPath: string, scope: string | null = null): string {
+  return path.join(process.cwd(), '.lantern-dev-agent', agentStoreKey(repoPath, scope) + '.json');
 }
 
-async function agentStoreGetDev(rawRepo: string): Promise<unknown | null> {
+async function agentStoreGetDev(rawRepo: string, scope: string | null = null): Promise<unknown | null> {
   const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
   try {
-    const text = await fs.readFile(agentStoreFile(root), 'utf8');
+    const text = await fs.readFile(agentStoreFile(root, scope), 'utf8');
     if (text.length > 6 * 1024 * 1024) return null;
     return JSON.parse(text);
   } catch {
@@ -1796,9 +1843,9 @@ async function agentStoreGetDev(rawRepo: string): Promise<unknown | null> {
   }
 }
 
-async function agentStoreSetDev(rawRepo: string, thread: unknown): Promise<null> {
+async function agentStoreSetDev(rawRepo: string, thread: unknown, scope: string | null = null): Promise<null> {
   const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
-  const file = agentStoreFile(root);
+  const file = agentStoreFile(root, scope);
   const payload = JSON.stringify(thread, null, 2) + '\n';
   if (payload.length > 6 * 1024 * 1024) throw new Error('Agent thread is too large to store locally.');
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -3555,6 +3602,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return readRepoFileDev(String(body.repoPath ?? ''), String(body.relPath ?? ''));
         case 'read_local_plugin_manifest':
           return readLocalPluginManifestDev(String(body.folderPath ?? ''));
+        case 'read_local_plugin_skills':
+          return readLocalPluginSkillsDev(body);
         case 'run_local_plugin_surface':
           return runLocalPluginSurfaceDev(body);
         case 'prepare_local_plugin_ui':
@@ -3597,9 +3646,9 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'agent_poll':
           return agentPollDev(String(body.repoPath ?? ''));
         case 'agent_store_get':
-          return agentStoreGetDev(String(body.repoPath ?? ''));
+          return agentStoreGetDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope));
         case 'agent_store_set':
-          return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null);
+          return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null, body.scope == null ? null : String(body.scope));
         case 'reading_models':
           return readingModelsCachedDev(String(body.repoPath ?? ''));
         case 'reading_run_start':

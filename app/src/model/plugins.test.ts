@@ -23,6 +23,7 @@ import {
   uninstallPlugin,
   updateAvailableFor,
   updateInstalledPlugin,
+  validatePluginSkillPath,
   type PluginDefinition,
 } from './plugins';
 
@@ -208,6 +209,27 @@ describe('code-bearing local plugins and host documents', () => {
       installed: [{ id: 'workspace-demo', version: '0.1.0', enabled: true, source: 'local', installedAt: 1, path: '/tmp/plugin', manifest: { ...base, capabilities: { storage: true, workspace: { read: true, write: true } } } }],
     });
     expect(stored.installed[0]?.manifest?.capabilities?.workspace.write).toBe(true);
+  });
+
+  it('parses declared plugin skill files and rejects unsafe paths', () => {
+    expect(validatePluginSkillPath('skills/flow/SKILL.md').path).toBe('skills/flow/SKILL.md');
+    expect(validatePluginSkillPath('skills/flow/SKILL.md').error).toBeUndefined();
+    for (const bad of ['', 'skills/main.js', '/skills/SKILL.md', '../SKILL.md', 'skills/../SKILL.md', 'skills\\SKILL.md', 'a/b/c/d/e.md', 'skills/SKILL.md ']) {
+      if (bad === 'skills/SKILL.md ') { expect(validatePluginSkillPath(bad).path).toBe('skills/SKILL.md'); continue; }
+      expect(validatePluginSkillPath(bad).error, bad).toBeTruthy();
+    }
+    const withoutBlocks = localManifest();
+    delete (withoutBlocks as Record<string, unknown>).blocks;
+    const base = { ...withoutBlocks, ui: 'ui/index.html' };
+    const parsed = parseLocalPluginManifest(JSON.stringify({ ...base, skills: ['skills/flow/SKILL.md', 'skills/second/SKILL.md'] }));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.plugin?.skills).toEqual(['skills/flow/SKILL.md', 'skills/second/SKILL.md']);
+    expect(parsed.plugin && permissionSummary(parsed.plugin)).toContain('Agent instructions');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, skills: ['skills/flow/SKILL.md', 'skills/flow/SKILL.md'] })).error).toContain('more than once');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, skills: [] })).error).toContain('skills');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, skills: 'skills/a.md' })).error).toContain('skills');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, skills: ['skills/a.md', 'skills/b.md', 'skills/c.md', 'skills/d.md', 'skills/e.md', 'skills/f.md', 'skills/g.md', 'skills/h.md', 'skills/i.md'] })).error).toContain('skills');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, skills: ['skills/a.js'] })).error).toContain('.md');
   });
 
   it('sanitizes documents returned by the extension host', () => {

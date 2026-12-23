@@ -105,6 +105,15 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           </div>
         </div>
       )}
+      {definition.skills && definition.skills.length > 0 && (
+        <div className="pg-perm">
+          <span className="pg-perm-ic"><Icon name="book" size={15} /></span>
+          <div>
+            <b>Adds agent instructions</b>
+            <span>Injects {definition.skills.length === 1 ? 'this skill' : 'these ' + definition.skills.length + ' skills'} only into this plugin&apos;s Agent chat: {definition.skills.join(', ')}. Repository chats never receive them.</span>
+          </div>
+        </div>
+      )}
       {definition.capabilities?.agent && (
         <div className="pg-perm">
           <span className="pg-perm-ic"><Icon name="book" size={15} /></span>
@@ -598,6 +607,7 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
                   : localPluginKind(definition) === 'entry'
                     ? 'Its ' + definition.entry + ' runs in a separate extension host process with read-only access to tracked repository files.'
                     : 'It renders its declared blocks and nothing else.'}{' '}
+                {definition.skills && definition.skills.length > 0 && ' Its skill files are injected only into its own Agent chat.'}{' '}
                 Only add folders you trust.
               </div>
             </div>
@@ -687,6 +697,7 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
                     ? 'Local plugins are not reviewed. The manifest is validated and its entry runs in the extension host with read-only access to tracked repository files.'
                     : 'Local plugins are not reviewed. Their manifest is validated, then its blocks are rendered as native blocks.'
                 : 'Bundled with Lantern for now. When the online marketplace opens, plugins installed from it will be reviewed the same way.'}
+              {local && definition.skills && definition.skills.length > 0 && ' Adds agent instructions injected only into this plugin\'s chat.'}
             </p>
           </div>
         </aside>

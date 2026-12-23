@@ -894,24 +894,37 @@ pub(crate) async fn agent_close(state: State<'_, AgentManager>, repo_path: Optio
     .map_err(|error| format!("agent_close failed: {error}"))
 }
 
-fn store_key(repo_path: &str) -> String {
-    let digest = Sha256::digest(repo_path.as_bytes());
+fn store_key(value: &str) -> String {
+    let digest = Sha256::digest(value.as_bytes());
     digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn store_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf, String> {
+fn scoped_store_key(repo_path: &str, scope: Option<&str>) -> Result<String, String> {
+    match scope.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(scope) => {
+            if scope.chars().count() > 120 {
+                return Err("Agent thread scope is too long.".into());
+            }
+            Ok(store_key(&format!("{repo_path}\0{scope}")))
+        }
+        None => Ok(store_key(repo_path)),
+    }
+}
+
+fn store_path(app: &AppHandle, repo_path: &str, scope: Option<&str>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|error| format!("No app data directory: {error}"))?
         .join("agents");
-    Ok(dir.join(format!("{}.json", store_key(repo_path))))
+    Ok(dir.join(format!("{}.json", scoped_store_key(repo_path, scope)?)))
 }
 
 #[tauri::command]
-pub fn agent_store_get(app: AppHandle, repo_path: String) -> Result<Option<Value>, String> {
+pub fn agent_store_get(app: AppHandle, repo_path: String, scope: Option<String>) -> Result<Option<Value>, String> {
     let root = crate::expand_repo_path(&repo_path)?;
-    let path = store_path(&app, &root.to_string_lossy())?;
+    let key = scope.as_deref();
+    let path = store_path(&app, &root.to_string_lossy(), key)?;
     let Ok(text) = fs::read_to_string(&path) else {
         return Ok(None);
     };
@@ -922,9 +935,10 @@ pub fn agent_store_get(app: AppHandle, repo_path: String) -> Result<Option<Value
 }
 
 #[tauri::command]
-pub fn agent_store_set(app: AppHandle, repo_path: String, thread: Value) -> Result<(), String> {
+pub fn agent_store_set(app: AppHandle, repo_path: String, thread: Value, scope: Option<String>) -> Result<(), String> {
     let root = crate::expand_repo_path(&repo_path)?;
-    let path = store_path(&app, &root.to_string_lossy())?;
+    let key = scope.as_deref();
+    let path = store_path(&app, &root.to_string_lossy(), key)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("Could not create agent store: {error}"))?;
     }

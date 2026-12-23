@@ -19,6 +19,7 @@ import {
   readCommitFileDiff,
   readHistory,
   readLocalPluginManifest,
+  readLocalPluginSkills,
   readRepoFile,
   refreshCodeMap,
   saveAppState,
@@ -47,6 +48,7 @@ import { isReadingStale, loadReadingRecord } from './model/reading';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
 import { attachmentFromGuideScope, makeAgentAttachment, type AgentAttachment } from './model/agent';
+import { buildPluginSkillBundle, type PluginSkillState } from './model/pluginSkills';
 import {
   buildNarrative,
   deriveFlowFromNode,
@@ -349,6 +351,7 @@ export default function App() {
   const [pluginDetail, setPluginDetail] = useState<string | null>(null);
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const [pluginSurfaceTitle, setPluginSurfaceTitle] = useState<string | null>(null);
+  const [pluginSkillState, setPluginSkillState] = useState<PluginSkillState | null>(null);
   const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
   const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
   useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); }, [activePluginId]);
@@ -1773,6 +1776,42 @@ export default function App() {
     name: entry.definition.name,
     icon: entry.definition.icon,
   }));
+  const activePluginSkillKey = activePluginEntry ? (activePluginEntry.definition.skills ?? []).join('|') : '';
+  const activePluginVersion = activePluginEntry?.definition.version ?? '';
+  const activePluginDir = activePluginEntry?.record.path ?? '';
+  useEffect(() => {
+    if (view !== 'plugin' || !activePluginEntry) {
+      setPluginSkillState(null);
+      return;
+    }
+    const definition = activePluginEntry.definition;
+    const pluginDir = activePluginEntry.record.path ?? '';
+    const skills = definition.skills ?? [];
+    if (!skills.length) {
+      setPluginSkillState({ pluginId: definition.id, status: 'ready', bundle: null, error: null });
+      return;
+    }
+    if (!pluginDir) {
+      setPluginSkillState({ pluginId: definition.id, status: 'error', bundle: null, error: 'The plugin folder is missing.' });
+      return;
+    }
+    let cancelled = false;
+    setPluginSkillState({ pluginId: definition.id, status: 'loading', bundle: null, error: null });
+    void readLocalPluginSkills(pluginDir, skills)
+      .then((files) => {
+        if (cancelled) return;
+        const built = buildPluginSkillBundle({ id: definition.id, name: definition.name, version: definition.version }, files);
+        if (built.bundle) setPluginSkillState({ pluginId: definition.id, status: 'ready', bundle: built.bundle, error: null });
+        else setPluginSkillState({ pluginId: definition.id, status: 'error', bundle: null, error: built.error ?? 'The plugin skill could not be read.' });
+      })
+      .catch((reason) => {
+        if (!cancelled) setPluginSkillState({ pluginId: definition.id, status: 'error', bundle: null, error: errorMessage(reason) });
+      });
+    return () => { cancelled = true; };
+    // The primitive keys below identify the active plugin manifest/folder for the loader.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, activePluginId, activePluginDir, activePluginVersion, activePluginSkillKey]);
+  const activePluginSkill = view === 'plugin' && activePluginEntry && pluginSkillState?.pluginId === activePluginEntry.definition.id ? pluginSkillState : null;
   const pluginDetailLabel = pluginDetail
     ? builtinById(pluginDetail)?.name ??
       (() => {
@@ -3071,6 +3110,9 @@ export default function App() {
                 onOpenFile={openFile}
                 focusSignal={agentFocusSignal}
                 pluginContextClear={agentClearSignal}
+                threadScope={view === 'plugin' && activePluginEntry ? 'plugin:' + activePluginEntry.definition.id : null}
+                scopeLabel={view === 'plugin' && activePluginEntry ? activePluginEntry.definition.name : null}
+                pluginSkill={activePluginSkill}
               />
             </AgentDock>
           </div>

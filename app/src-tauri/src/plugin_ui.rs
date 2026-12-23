@@ -12,11 +12,21 @@ pub const PLUGIN_UI_SCHEME: &str = "lantern-plugin";
 const MAX_UI_PATH_CHARS: usize = 120;
 const MAX_UI_PATH_DEPTH: usize = 4;
 const MAX_UI_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SKILL_FILES: usize = 8;
+const MAX_SKILL_FILE_BYTES: u64 = 8 * 1024;
+const MAX_SKILL_TOTAL_BYTES: usize = 12 * 1024;
 
 #[derive(Clone, Debug)]
 struct UiRoot {
     dir: PathBuf,
     entry: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSkillFile {
+    pub path: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -66,6 +76,91 @@ pub fn validate_ui_entry(ui: &str) -> Result<String, String> {
         return Err("The ui field must point to an .html file.".into());
     }
     Ok(trimmed.to_string())
+}
+
+/// Validate a skill file path from a local manifest: relative .md path inside the plugin folder.
+pub fn validate_skill_path(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("Each skills entry needs a relative path to a .md file.".into());
+    }
+    if trimmed.len() > MAX_UI_PATH_CHARS {
+        return Err(format!("A skill path is longer than {MAX_UI_PATH_CHARS} characters."));
+    }
+    if trimmed.contains('\\') || trimmed.contains('\0') || trimmed.starts_with('/') {
+        return Err("Skill paths must be relative paths inside the plugin folder.".into());
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() > MAX_UI_PATH_DEPTH {
+        return Err(format!("A skill path can be at most {MAX_UI_PATH_DEPTH} folders deep."));
+    }
+    for part in &parts {
+        if part.is_empty() || *part == "." || *part == ".." {
+            return Err("Skill paths cannot contain empty, . or .. segments.".into());
+        }
+        let mut chars = part.chars();
+        let Some(first) = chars.next() else {
+            return Err("A skill path has an empty segment.".into());
+        };
+        if !(first.is_ascii_alphanumeric() || first == '_') {
+            return Err("Each skill path segment must start with a letter, digit or underscore.".into());
+        }
+        if !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-')) {
+            return Err("Skill paths can contain only letters, digits, dots, underscores and hyphens.".into());
+        }
+    }
+    if !parts.last().unwrap_or(&"").to_ascii_lowercase().ends_with(".md") {
+        return Err("Skill files must end in .md.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Read a local plugin's declared skill markdown files with size and containment guards.
+#[tauri::command]
+pub fn read_local_plugin_skills(plugin_dir: String, skills: Vec<String>) -> Result<Vec<PluginSkillFile>, String> {
+    let trimmed_dir = plugin_dir.trim();
+    if trimmed_dir.is_empty() {
+        return Err("A plugin folder path is required.".into());
+    }
+    let expanded = crate::expand_repo_path(trimmed_dir).map_err(|_| format!("Folder not found: {trimmed_dir}"))?;
+    let root = fs::canonicalize(&expanded).map_err(|_| format!("Folder not found: {trimmed_dir}"))?;
+    if !root.is_dir() {
+        return Err(format!("Not a folder: {trimmed_dir}"));
+    }
+    if skills.is_empty() {
+        return Err("The plugin does not declare any skill files.".into());
+    }
+    if skills.len() > MAX_SKILL_FILES {
+        return Err(format!("A plugin can declare at most {MAX_SKILL_FILES} skill files."));
+    }
+    let mut out = Vec::with_capacity(skills.len());
+    let mut total: usize = 0;
+    for raw in skills {
+        let path = validate_skill_path(&raw)?;
+        let canonical = fs::canonicalize(root.join(&path))
+            .map_err(|_| format!("The skill file {path} was not found in the plugin folder."))?;
+        if !canonical.starts_with(&root) {
+            return Err("The skill file must stay inside the plugin folder.".into());
+        }
+        let meta = fs::metadata(&canonical).map_err(|_| format!("The skill file {path} is not readable."))?;
+        if !meta.is_file() {
+            return Err(format!("The skill file {path} is not a file."));
+        }
+        if meta.len() > MAX_SKILL_FILE_BYTES {
+            return Err(format!("The skill file {path} is larger than 8 KB."));
+        }
+        let bytes = fs::read(&canonical).map_err(|_| format!("The skill file {path} is not readable."))?;
+        if bytes.contains(&0) {
+            return Err(format!("The skill file {path} is not plain text."));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| format!("The skill file {path} is not valid UTF-8 text."))?;
+        total += text.len();
+        if total > MAX_SKILL_TOTAL_BYTES {
+            return Err("Plugin skills are larger than 12 KB in total.".into());
+        }
+        out.push(PluginSkillFile { path, text });
+    }
+    Ok(out)
 }
 
 fn make_token(root: &Path, ui: &str) -> String {
@@ -382,6 +477,36 @@ mod tests {
         let missing = prepare_local_plugin_ui(root.to_str().unwrap(), "ui/missing.html").unwrap_err();
         assert!(missing.contains("was not found"));
         assert!(prepare_local_plugin_ui(root.to_str().unwrap(), "../plugin.json").is_err());
+    }
+
+    #[test]
+    fn validates_and_reads_plugin_skills_with_limits() {
+        assert_eq!(validate_skill_path("skills/flow/SKILL.md").unwrap(), "skills/flow/SKILL.md");
+        for bad in ["", "skills/main.js", "/skills/SKILL.md", "../SKILL.md", "skills/../SKILL.md", "skills/SKILL.md.txt", "a/b/c/d/e.md", "skills\\SKILL.md"] {
+            assert!(validate_skill_path(bad).is_err(), "expected rejection for {bad:?}");
+        }
+        let plugin = TempPlugin::new("skills");
+        fs::create_dir_all(plugin.root.join("skills/flow")).unwrap();
+        fs::write(plugin.root.join("skills/flow/SKILL.md"), "---\nname: flow\ndescription: Use the canvas\n---\n# Flow\n").unwrap();
+        fs::write(plugin.root.join("outside.md"), "secret").unwrap();
+        let root = fs::canonicalize(&plugin.root).unwrap();
+        let files = read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/flow/SKILL.md".into()]).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "skills/flow/SKILL.md");
+        assert!(files[0].text.contains("name: flow"));
+        let missing = read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/none.md".into()]).unwrap_err();
+        assert!(missing.contains("was not found"));
+        let traversal = read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["../outside.md".into()]).unwrap_err();
+        assert!(traversal.contains("relative") || traversal.contains(".."));
+        fs::write(plugin.root.join("skills/big.md"), "x".repeat(8 * 1024 + 1)).unwrap();
+        assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/big.md".into()]).unwrap_err().contains("8 KB"));
+        fs::write(plugin.root.join("skills/one.md"), "x".repeat(7000)).unwrap();
+        fs::write(plugin.root.join("skills/two.md"), "x".repeat(7000)).unwrap();
+        assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/one.md".into(), "skills/two.md".into()]).unwrap_err().contains("12 KB"));
+        fs::write(plugin.root.join("skills/bin.md"), [0u8, 1, 2]).unwrap();
+        assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/bin.md".into()]).unwrap_err().contains("plain text"));
+        let empty = read_local_plugin_skills(root.to_string_lossy().to_string(), vec![]).unwrap_err();
+        assert!(empty.contains("does not declare"));
     }
 
     #[cfg(unix)]
