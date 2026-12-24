@@ -1,4 +1,4 @@
-# 0064 — Site storytelling v2: "Make your workbench yours."
+# 0065 — Site storytelling v2: "Make your workbench yours."
 
 - **Status:** verified
 - **Milestone:** Landing page redesign (plugin-first storytelling + interactive workbench preview)
