@@ -41,7 +41,7 @@ The redesigned site opened on a live, interactive workbench composer, which expl
 - Audio: section RMS builds −22 → −17 → −15 dBFS; peaks land within a frame of picture events (files click, latch, impact); loudness measured −14.0 LUFS / −1.2 dBFS true peak for the hero cut.
 - Local Playwright (19/19): film autoplays and advances at 1440×900; live workbench rect equals expected handoff geometry (±1.5 px); inert while playing; no horizontal overflow; sound toggle unmutes; skip appears after 2.4 s and reveals an interactive composer (Flow + Storyboard + Git toggle works); natural handoff at 8× playback ends with video display none, live visible, `ended = true` at 24 s; 1280×800 / 1024×768 no overflow, film on, fold bottoms inside the viewport (WIDE 726 / 749 px, handoff 698 / 722 px); reduced-motion and 390×844 mobile skip the film and show an interactive composer; zero console/page/network errors.
 - Handoff frame diff: poster frame (t = 23.9) vs live composer screenshot in the same stage — margins identical (0.34/255 mean abs), workbench area 7.3/255 (compression + raster), median 0.67; card headings wrap identically after switching the film serif to Gelasio and body text to SF Pro Text.
-- Live site verified after deploy: shell — the same 19 checks run against https://lantern-ide.pages.dev.
+- Live site verified after deploy: 19/19 checks against https://lantern-ide.pages.dev (film autoplay, skip, sound, natural handoff, 1280/1024 folds, reduced motion, mobile, zero errors); page sanity check: all images and both videos load (readyState 4), tabs work, no overflow.
 
 ## Boundaries
 
