@@ -726,6 +726,7 @@
         el.insTextWrap.hidden = confirming;
         if (document.activeElement !== el.insText) el.insText.value = element.text || '';
         el.insText.disabled = false;
+        el.insApply.hidden = confirming;
         el.insSend.textContent = 'Send to Agent';
         el.insHint.textContent = 'Edit the text, then Apply (⌘/Ctrl+Enter). Send this element as context to the chat.';
       } else {
@@ -746,6 +747,7 @@
     } else {
       el.insEyebrow.textContent = 'Selection';
       el.insTitle.textContent = count + ' artifacts selected';
+      el.insRenameWrap.hidden = true;
       el.insMeta.innerHTML = artifacts.map((item, index) => '<div class="ins-meta-row"><span class="idx">' + (index + 1) + '</span><span>' + esc(item.title) + '</span></div>').join('');
       el.insSend.textContent = 'Send to Agent';
       el.insDelete.textContent = 'Delete ' + count + ' artifacts';

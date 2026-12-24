@@ -67,7 +67,8 @@ Local facts verified while implementing:
 - `npx tsc --noEmit` in `app/` clean.
 - `npm test` — Vitest **183/183** across 22 files (includes plugin manifest tests for `agentFolder` validation and `Network (any host)` summary).
 - `cargo test --lib` — **68 passed, 3 ignored** (includes the new agent-root creation/containment/symlink unit test and the web-enabled asset CSP test).
-- SMOKE_PENDING
+- `node --check plugins/flow-canvas/ui/app.js` clean.
+- **Playwright `flow-canvas-html-smoke.mjs`** (Vite 5216, fake ACP binary only, fresh fixture repo copy + fresh temp workspace, real `plugins/flow-canvas` folder, 1440×1000): **27/27 passed**, zero page errors. Covers install/detail (any-host network, `flow-canvas/` agent scope, skill), onboarding, empty v2 project + `Initial project` snapshot, `+ Artifact` HTML placeholder, agent-written HTML/CSS + external Google Fonts link, sandboxed iframe with local CSS applied, web-enabled asset CSP headers, revision snapshots containing HTML/CSS copies, Mobile preset resize, Interact preview (shield removed, script click works, Escape restores), Wireframe placeholder, structured wireframe artifact, CTA context without stage flip, wireframe element text edit, Send to Agent context + prompt with skill v0.2.0, scoped `<granted>/flow-canvas` workspace note and Build mode, duplicate/delete, Reload refresh, Restore bringing back project + HTML files, v1 project cleanup (`Removed legacy artifacts`), legacy v1 revision rejection. Screenshots in `TMP/ui-plugins-shots/flow-html-01-empty.png` … `flow-html-06-legacy.png`.
 
 ## Findings
 

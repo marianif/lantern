@@ -47,16 +47,16 @@ A plugin is a folder with a validated `plugin.json`. It never touches the workbe
 |---|---|---|---|
 | **Native blocks** | `blocks` | No code — title, lede, stats, sections and rows rendered by Lantern | Declarative manifest only |
 | **Extension host** | `entry` | JavaScript in a separate host process (QuickJS) | Memory/time limits, read-only tracked repository files, no network, no filesystem |
-| **Sandboxed UI** | `ui` | Your own HTML/CSS/JS bundle in an isolated `iframe` | Token-scoped origin, strict CSP, no network, assets served only from the plugin folder via a postMessage bridge |
+| **Sandboxed UI** | `ui` | Your own HTML/CSS/JS bundle in an isolated `iframe` | Token-scoped origin, strict CSP, no direct network (a declared network permission allows web-enabled workspace artifact frames), assets served only via the plugin and workspace asset protocols |
 
-**Capabilities are opt-in, declared and revocable:** quotaed local storage (`storage`), a single user-granted workspace folder (`workspace.read` / `workspace.write`), read-only asset previews, agent context (`agent`), plugin skills (`skills`, `SKILL.md`) and scoped edits. Folder grants live in the host — a plugin never receives the absolute path, only a sandboxed workspace API.
+**Capabilities are opt-in, declared and revocable:** quotaed local storage (`storage`), a single user-granted workspace folder (`workspace.read` / `workspace.write`, optionally with `workspace.agentFolder` to scope the plugin's Agent chat to one subfolder), read-only asset previews (web-enabled for workspace HTML frames when the plugin declares `permissions.network`, including `"*"` for any host), agent context (`agent`), plugin skills (`skills`, `SKILL.md`) and scoped edits. Folder grants live in the host — a plugin never receives the absolute path, only a sandboxed workspace API.
 
 ### Every plugin shares the native Agent dock
 
 - **Context** — a UI plugin attaches its selected artifact or element to the composer as a context chip; the prompt carries it only for that turn.
 - **Skill** — `SKILL.md` instructions are validated, size-capped and injected **only** into that plugin's own Agent chat. Repository chats never receive them.
 - **Scope** — each plugin has its own persisted conversation history, provider, model and effort; the `/` Commands &amp; skills palette comes from the real ACP catalog.
-- **Permission** — Plan is the default. Build unlocks only with a read/write workspace grant, and only edits resolving inside that canonical folder are allowed. Shell, web and subagent stay off; repository files stay read-only.
+- **Permission** — Plan is the default. Build unlocks only with a read/write workspace grant, and only edits resolving inside that canonical folder (or the plugin's declared `agentFolder` subfolder) are allowed. Shell, web and subagent stay off; repository files stay read-only.
 
 ![Flow canvas as a local plugin, with its own scoped Agent chat, skill bar and a context chip for the selected artifact](media/screenshots/flow-canvas.png)
 
@@ -67,7 +67,7 @@ A plugin is a folder with a validated `plugin.json`. It never touches the workbe
 - **Git, history &amp; blast radius** — working-tree changes grouped into units of understanding with real unified diffs, a local commit tree, ADR decision records, resolved callers/callees and what-if break scenarios. No invented rationale.
 - **Agent dock** — interactive ACP sessions with OpenCode (`opencode acp`), Codex and Claude; streaming transcript, tool-call rows, Plan/Build mode, grouped model picker, effort picker, `/` commands, per-scope history and explicit permission outcomes.
 - **Plugins &amp; Marketplace** — one registry with separate install, enable and uninstall actions; built-in surfaces are plugins; local plugins install from a folder; the bundled Spec visualizer reads `specs/` and ADRs. The online marketplace is marked coming soon.
-- **Flow canvas (local plugin)** — an infinite artifact board backed by `flow-canvas/project.json` in a granted workspace, with immutable revision snapshots: blank new projects, wireframe → design, multi-selection and marquee, group drag and nudge, inline-confirmed delete, duplicate with remapped internal links, align/distribute, resize handles, rename, z-order, links and Send to Agent.
+- **Flow canvas (local plugin)** — an infinite artifact board backed by `flow-canvas/project.json` in a granted workspace, with immutable revision snapshots: free-form **HTML artifact frames** authored by the Agent under `artifacts/<id>/` and rendered in sandboxed iframes (external fonts/CDNs allowed), structured wireframes, wireframe-first `+ Artifact`, an “Ask Agent to design →” context CTA, multi-selection and marquee, group drag and nudge, inline-confirmed delete, duplicate with remapped internal links, align/distribute, resize handles and frame presets, rename, z-order, links and Send to Agent. Agent writes are confined to the granted folder's `flow-canvas/` subfolder, and revisions snapshot the HTML/CSS/JS text files under `artifacts/`.
 - **Trail is automatic** — if the Trail CLI is missing, Lantern installs `@trailhq/trail-code@0.32.0` with npm into its app-data `tools/` folder; a missing code map is built on open. Nothing is written to your source tree except `.trail/` metadata.
 
 <p align="center">
@@ -104,7 +104,7 @@ npm run tauri:dev      # native desktop app in development
 npm run tauri:release  # release .app bundle
 ```
 
-No accounts, no keys stored in Lantern. The only network use is on-demand, pinned npm installs of the Trail CLI and Codex/Claude ACP adapters into Lantern's app-data `tools/` folder. Repository source stays read-only unless you grant a writable workspace to a plugin chat.
+No accounts, no keys stored in Lantern. Lantern itself only uses the network for on-demand, pinned npm installs of the Trail CLI and Codex/Claude ACP adapters into its app-data `tools/` folder; a plugin whose manifest declares network permission (Flow canvas declares `["*"]`) can render workspace HTML artifact frames that load external https fonts/CDNs inside a sandboxed iframe. Repository source stays read-only unless you grant a writable workspace to a plugin chat, and plugin Agent writes stay inside its scoped folder.
 
 Working on the landing page? It is plain static HTML/CSS/JS in [`site/`](site/):
 
