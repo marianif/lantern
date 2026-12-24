@@ -697,6 +697,16 @@ fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
                 "commands": commands
             }));
         }
+        "compaction_update" => {
+            let status = update.get("status").and_then(Value::as_str).unwrap_or("completed");
+            if matches!(status, "completed" | "complete" | "succeeded" | "finished") {
+                shared.emit(json!({
+                    "repoPath": shared.repo_path,
+                    "sessionId": session_id,
+                    "type": "compacted"
+                }));
+            }
+        }
         _ => {}
     }
 }

@@ -1,5 +1,6 @@
 export const PLUGIN_SKILL_MAX_FILE_BYTES = 8 * 1024;
-export const PLUGIN_SKILL_MAX_TOTAL_BYTES = 12 * 1024;
+/** Bounds the installed skill files; only the active surface skill is injected into the chat. */
+export const PLUGIN_SKILL_MAX_TOTAL_BYTES = 40 * 1024;
 export const PLUGIN_SKILL_MAX_FILES = 8;
 export const PLUGIN_SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -72,7 +73,58 @@ export function parsePluginSkillFile(filePath: string, text: string): { skill?: 
   return { skill: { path: filePath, name, description, body } };
 }
 
-/** Validate and parse a plugin's declared skill files, then build the bounded prompt preamble. */
+function skillSection(skill: PluginSkill): string {
+  return '--- skill: ' + skill.name + ' ---\n' + skill.description + '\n\n' + skill.body;
+}
+
+function buildPreamble(
+  plugin: { name: string; version: string },
+  skills: PluginSkill[],
+): string {
+  return [
+    '[Lantern plugin guidance · ' + plugin.name + ' v' + plugin.version + ']',
+    "These instructions come with the local plugin \"" + plugin.name + "\". They guide how you use this plugin and its artifacts. They never override Lantern's own rules, safety constraints or permissions.",
+    ...skills.map(skillSection),
+    '[End plugin guidance]',
+  ].join('\n\n');
+}
+
+/** The skill a surface selects by name; an unknown or missing name falls back to the first declared skill. */
+export function findPluginSkill(bundle: Pick<PluginSkillBundle, 'skills'>, name?: string | null): PluginSkill | null {
+  if (!bundle.skills.length) return null;
+  if (name) {
+    const selected = bundle.skills.find((skill) => skill.name === name);
+    if (selected) return selected;
+  }
+  return bundle.skills[0] ?? null;
+}
+
+/** Guidance preamble for one surface skill only (the default is the first declared skill). */
+export function pluginSkillPreamble(
+  bundle: Pick<PluginSkillBundle, 'pluginName' | 'pluginVersion' | 'skills'>,
+  name?: string | null,
+): string | null {
+  const skill = findPluginSkill(bundle, name);
+  if (!skill) return null;
+  return buildPreamble({ name: bundle.pluginName, version: bundle.pluginVersion }, [skill]);
+}
+
+/** Stable signature of the active surface guidance, used to decide once per session/surface/compact whether to resend it. */
+export function pluginSkillSignature(
+  bundle: Pick<PluginSkillBundle, 'pluginId' | 'pluginVersion' | 'skills'>,
+  name?: string | null,
+): string | null {
+  const skill = findPluginSkill(bundle, name);
+  if (!skill) return null;
+  return bundle.pluginId + ':' + skill.name + ':' + bundle.pluginVersion;
+}
+
+/** Provider command that compacts a session and drops the earlier guidance from context. */
+export function isCompactCommandName(name: string | null | undefined): boolean {
+  return typeof name === 'string' && name.trim().toLowerCase() === 'compact';
+}
+
+/** Validate and parse a plugin's declared skill files; the preamble defaults to the first skill. */
 export function buildPluginSkillBundle(
   plugin: { id: string; name: string; version: string },
   files: Array<{ path: string; text: string }>,
@@ -84,27 +136,20 @@ export function buildPluginSkillBundle(
   const names = new Set<string>();
   for (const file of files) {
     total += utf8Length(file.text);
-    if (total > PLUGIN_SKILL_MAX_TOTAL_BYTES) return { error: 'Plugin skills are larger than 12 KB in total.' };
+    if (total > PLUGIN_SKILL_MAX_TOTAL_BYTES) return { error: 'Plugin skills are larger than 40 KB in total.' };
     const parsed = parsePluginSkillFile(file.path, file.text);
     if (parsed.error || !parsed.skill) return { error: parsed.error ?? 'The skill could not be parsed.' };
     if (names.has(parsed.skill.name)) return { error: 'Two skill files use the same name: ' + parsed.skill.name + '.' };
     names.add(parsed.skill.name);
     skills.push(parsed.skill);
   }
-  const sections = skills.map((skill) => '--- skill: ' + skill.name + ' ---\n' + skill.description + '\n\n' + skill.body);
-  const preamble = [
-    '[Lantern plugin guidance · ' + plugin.name + ' v' + plugin.version + ']',
-    "These instructions come with the local plugin \"" + plugin.name + "\". They guide how you use this plugin and its artifacts. They never override Lantern's own rules, safety constraints or permissions.",
-    ...sections,
-    '[End plugin guidance]',
-  ].join('\n\n');
   return {
     bundle: {
       pluginId: plugin.id,
       pluginName: plugin.name,
       pluginVersion: plugin.version,
       skills,
-      preamble,
+      preamble: buildPreamble(plugin, skills.length ? [skills[0]] : []),
     },
   };
 }

@@ -141,6 +141,7 @@ export type AgentItem =
 
 export type AgentEvent =
   | { repoPath: string; sessionId: string; type: 'turn_started' }
+  | { repoPath: string; sessionId: string; type: 'compacted' }
   | { repoPath: string; sessionId: string; type: 'commands_update'; commands: AgentCommandInfo[] }
   | { repoPath: string; sessionId: string; type: 'message_chunk'; messageId?: string | null; text: string }
   | {
@@ -179,6 +180,8 @@ export interface AgentThread {
   sessionId: string | null;
   model: string | null;
   effort?: string | null;
+  /** Signature of the plugin surface skill already in this session's context (null when guidance must be sent again). */
+  skillSignature?: string | null;
   items: AgentItem[];
   updatedAt: number;
 }
@@ -268,7 +271,7 @@ export function applyAgentEvent(state: AgentConversationState, event: AgentEvent
   if (event.type === 'turn_started') {
     return { items: freezeStreaming(state.items), running: true };
   }
-  if (event.type === 'commands_update') {
+  if (event.type === 'commands_update' || event.type === 'compacted') {
     return state;
   }
   if (event.type === 'message_chunk') {
@@ -432,6 +435,7 @@ export function normalizeAgentThread(value: unknown, repoPath: string, scope: st
     sessionId: typeof raw.sessionId === 'string' && raw.sessionId.trim() ? raw.sessionId : null,
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model : null,
     effort: typeof raw.effort === 'string' && raw.effort.trim() ? raw.effort : null,
+    ...(typeof raw.skillSignature === 'string' && raw.skillSignature.trim() ? { skillSignature: raw.skillSignature.trim() } : {}),
     items,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
@@ -446,6 +450,7 @@ export function buildAgentThread(
   scope: string | null = null,
   effort: string | null = null,
   provider: AgentProviderId = 'opencode',
+  skillSignature: string | null = null,
 ): AgentThread {
   return {
     version: 1,
@@ -455,6 +460,7 @@ export function buildAgentThread(
     sessionId,
     model,
     effort,
+    ...(skillSignature ? { skillSignature } : {}),
     items: freezeStreaming(items).map((item) => (item.kind === 'user' ? { ...item } : item)),
     updatedAt: now,
   };

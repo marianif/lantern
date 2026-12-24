@@ -411,11 +411,12 @@ export default function App() {
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const [pluginSurfaceTitle, setPluginSurfaceTitle] = useState<string | null>(null);
   const [pluginSkillState, setPluginSkillState] = useState<PluginSkillState | null>(null);
+  const [pluginSkillName, setPluginSkillName] = useState<{ pluginId: string; name: string | null } | null>(null);
   const [activePluginWorkspacePath, setActivePluginWorkspacePath] = useState<string | null>(null);
   const [pluginWorkspaceTick, setPluginWorkspaceTick] = useState(0);
   const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
   const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
-  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); }, [activePluginId]);
+  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginSkillName(null); }, [activePluginId]);
   const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
   const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
@@ -3202,6 +3203,7 @@ export default function App() {
                   onSurfaceTitle={setPluginSurfaceTitle}
                   onAgentAttach={attachPluginAgentContext}
                   onAgentClear={clearPluginAgentContext}
+                  onAgentSkill={(name) => setPluginSkillName({ pluginId: activePluginEntry.definition.id, name })}
                   onWorkspaceChanged={refreshPluginWorkspace}
                 />
               </main>
@@ -3264,6 +3266,7 @@ export default function App() {
                 threadScope={view === 'plugin' && activePluginEntry ? 'plugin:' + activePluginEntry.definition.id : null}
                 scopeLabel={view === 'plugin' && activePluginEntry ? activePluginEntry.definition.name : null}
                 pluginSkill={activePluginSkill}
+                pluginSkillName={pluginSkillName && activePluginEntry && pluginSkillName.pluginId === activePluginEntry.definition.id ? pluginSkillName.name : null}
                 threadWorkspacePath={view === 'plugin' && activePluginEntry ? activePluginWorkspacePath : null}
               />
             </AgentDock>

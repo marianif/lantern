@@ -28,6 +28,7 @@ interface RichPluginSurfaceProps {
   onTitle?: (title: string | null) => void;
   onAgentAttach?: (attachment: AgentAttachment) => void;
   onAgentClear?: (pluginId: string) => void;
+  onAgentSkill?: (name: string | null) => void;
   onWorkspaceChanged?: () => void;
 }
 
@@ -36,7 +37,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear, onWorkspaceChanged }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -46,6 +47,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
   const onTitleRef = useRef(onTitle);
   const onAgentAttachRef = useRef(onAgentAttach);
   const onAgentClearRef = useRef(onAgentClear);
+  const onAgentSkillRef = useRef(onAgentSkill);
   const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
   const specRef = useRef({ definition, pluginDir: record?.path ?? '' });
   specRef.current = { definition, pluginDir: record?.path ?? '' };
@@ -56,8 +58,9 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
     onTitleRef.current = onTitle;
     onAgentAttachRef.current = onAgentAttach;
     onAgentClearRef.current = onAgentClear;
+    onAgentSkillRef.current = onAgentSkill;
     onWorkspaceChangedRef.current = onWorkspaceChanged;
-  }, [onTitle, onAgentAttach, onAgentClear, onWorkspaceChanged]);
+  }, [onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged]);
 
   useEffect(() => () => {
     onTitleRef.current?.(null);
@@ -280,6 +283,18 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
         case 'agent.clearContext': {
           requireAgent();
           onAgentClearRef.current?.(pluginId);
+          break;
+        }
+        case 'agent.useSkill': {
+          // The active surface selects which declared plugin skill guides this chat; injected at session start/switch/compact.
+          requireAgent();
+          const rawName = params.name;
+          if (rawName !== null && rawName !== undefined && typeof rawName !== 'string') {
+            throw new Error('name must be a skill name or null.');
+          }
+          const name = typeof rawName === 'string' ? rawName.trim() : '';
+          if (name && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw new Error('name must be a lowercase skill name.');
+          onAgentSkillRef.current?.(name || null);
           break;
         }
         default:

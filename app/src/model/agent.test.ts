@@ -455,6 +455,18 @@ describe('agent providers', () => {
     });
   });
 
+  it('persists the surface skill signature with the thread and accepts compacted events', () => {
+    const thread = buildAgentThread(REPO, 'ses_skill', 'm', [{ id: 'u1', kind: 'user', text: 'Hi' }], 123, 'plugin:flow-canvas', null, 'opencode', 'flow-canvas:design-system:0.2.3');
+    expect(thread.skillSignature).toBe('flow-canvas:design-system:0.2.3');
+    const restored = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO, 'plugin:flow-canvas');
+    expect(restored.skillSignature).toBe('flow-canvas:design-system:0.2.3');
+    const nonString = normalizeAgentThread({ ...JSON.parse(JSON.stringify(thread)), skillSignature: 42 }, REPO, 'plugin:flow-canvas');
+    expect(nonString.skillSignature).toBeUndefined();
+    expect(buildAgentThread(REPO, 'ses_plain', null, [], 1).skillSignature).toBeUndefined();
+    const state: AgentConversationState = { items: [{ id: 'u1', kind: 'user', text: 'Hi' }], running: true };
+    expect(applyAgentEvent(state, { repoPath: REPO, sessionId: 'ses_skill', type: 'compacted' })).toBe(state);
+  });
+
   it('scopes history separately per provider without breaking existing OpenCode scopes', () => {
     expect(agentHistoryScope('plugin:flow-canvas', 'opencode')).toBe('plugin:flow-canvas');
     expect(agentHistoryScope(null, 'opencode')).toBeNull();

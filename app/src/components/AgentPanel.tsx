@@ -51,7 +51,7 @@ import {
 } from '../model/agent';
 import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
-import type { PluginSkillState } from '../model/pluginSkills';
+import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
 
@@ -95,6 +95,8 @@ export interface AgentPanelProps {
   scopeLabel?: string | null;
   /** Loaded plugin skill state for the active plugin conversation. */
   pluginSkill?: PluginSkillState | null;
+  /** Name of the surface skill selected by the plugin UI; null/unknown falls back to the first declared skill. */
+  pluginSkillName?: string | null;
   /** Granted, writable plugin workspace folder for this conversation (null for repository/read-only chats). */
   threadWorkspacePath?: string | null;
 }
@@ -243,6 +245,7 @@ export function AgentPanel({
   threadScope = null,
   scopeLabel = null,
   pluginSkill = null,
+  pluginSkillName = null,
   threadWorkspacePath = null,
 }: AgentPanelProps) {
   const activeProviderId = normalizeAgentProviderId(providerId);
@@ -294,13 +297,20 @@ export function AgentPanel({
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyPendingDelete, setHistoryPendingDelete] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
+  // Surface skill guidance bookkeeping: the signature already inside the live session's context,
+  // persisted with the thread so resumed sessions and app restarts do not resend it.
+  const guidanceRef = useRef<{ sessionId: string | null; signature: string | null }>({ sessionId: null, signature: null });
+  const skillSignatureRef = useRef<string | null>(null);
 
   const providerReady = ready;
   const threadScopeKey = threadScope ?? null;
   const historyScope = agentHistoryScope(threadScopeKey, activeProviderId);
   const providerOptions = providers.length > 0 ? providers : provider ? [provider] : [];
   const providerSwitchLocked = conv.running || initializing || switching;
-  const skillPreamble = pluginSkill?.status === 'ready' ? pluginSkill.bundle?.preamble ?? null : null;
+  const skillBundle = pluginSkill?.status === 'ready' ? pluginSkill.bundle ?? null : null;
+  const activeSkill = skillBundle ? findPluginSkill(skillBundle, pluginSkillName) : null;
+  const skillPreamble = skillBundle && activeSkill ? pluginSkillPreamble(skillBundle, activeSkill.name) : null;
+  const skillSignature = skillBundle && activeSkill ? pluginSkillSignature(skillBundle, activeSkill.name) : null;
   const skillLoading = pluginSkill?.status === 'loading';
   const groups = useMemo(() => groupModelOptions(modelOptionsFor(session)), [session]);
   const effectiveModel = selectedModel ?? currentModelFor(session, null);
@@ -329,6 +339,7 @@ export function AgentPanel({
     persistReady: false,
     conversationId: null as string | null,
     createdAt: null as number | null,
+    skillSignature: null as string | null,
   });
   latestThreadRef.current = {
     items: conv.items,
@@ -338,6 +349,11 @@ export function AgentPanel({
     persistReady,
     conversationId: conversationIdRef.current,
     createdAt: conversationCreatedAtRef.current,
+    skillSignature: skillSignatureRef.current,
+  };
+  const rememberSkillSignature = (value: string | null) => {
+    skillSignatureRef.current = value;
+    latestThreadRef.current.skillSignature = value;
   };
 
   const paletteQuery = commandPaletteQuery(input);
@@ -532,6 +548,14 @@ export function AgentPanel({
         if (event.sessionId === sessionIdRef.current) setCommands(event.commands);
         return;
       }
+      if (event.type === 'compacted') {
+        // Compaction drops the earlier guidance from the session context: resend it with the next prompt.
+        if (event.sessionId === sessionIdRef.current) {
+          guidanceRef.current = { sessionId: event.sessionId, signature: null };
+          rememberSkillSignature(null);
+        }
+        return;
+      }
       const current = sessionIdRef.current;
       if (!current || event.sessionId !== current) return;
       pendingEventsRef.current.push(event);
@@ -569,11 +593,12 @@ export function AgentPanel({
       effort: string | null;
       repoPath: string;
       scope: string | null;
+      skillSignature: string | null;
     }): Promise<AgentHistoryIndex | null> => {
       if (!snapshot.id || snapshot.items.length === 0) return null;
       const now = Date.now();
       const createdAt = snapshot.createdAt && snapshot.createdAt > 0 ? snapshot.createdAt : now;
-      const thread = buildAgentThread(snapshot.repoPath, snapshot.sessionId, snapshot.model, snapshot.items, now, snapshot.scope, snapshot.effort, activeProviderId);
+      const thread = buildAgentThread(snapshot.repoPath, snapshot.sessionId, snapshot.model, snapshot.items, now, snapshot.scope, snapshot.effort, activeProviderId, snapshot.skillSignature);
       const meta = buildAgentConversationMeta(snapshot.id, thread, createdAt, now);
       try {
         return await agentHistorySave(snapshot.repoPath, agentHistoryScope(snapshot.scope, activeProviderId), snapshot.id, thread, meta);
@@ -596,6 +621,7 @@ export function AgentPanel({
       effort: latest.effort,
       repoPath,
       scope: threadScopeKey,
+      skillSignature: latest.skillSignature,
     });
     if (index && conversationIdRef.current === latest.conversationId) setHistoryIndex(index);
   }, [repoPath, threadScopeKey, activeProviderId, saveActiveThread]);
@@ -615,6 +641,7 @@ export function AgentPanel({
         effort: effectiveEffort,
         repoPath,
         scope: threadScopeKey,
+        skillSignature: latestThreadRef.current.skillSignature,
       }).then((index) => {
         if (index && conversationIdRef.current === id) setHistoryIndex(index);
       });
@@ -629,7 +656,7 @@ export function AgentPanel({
       if (!latest.persistReady || !latest.conversationId || latest.items.length === 0) return;
       const now = Date.now();
       const createdAt = latest.createdAt && latest.createdAt > 0 ? latest.createdAt : now;
-      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, now, threadScopeKey, latest.effort, activeProviderId);
+      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, now, threadScopeKey, latest.effort, activeProviderId, latest.skillSignature);
       const meta = buildAgentConversationMeta(latest.conversationId, thread, createdAt, now);
       void agentHistorySave(repoPath, historyScope, latest.conversationId, thread, meta).catch(() => undefined);
     };
@@ -641,6 +668,8 @@ export function AgentPanel({
     clearPendingEvents();
     const seq = conversationSeqRef.current + 1;
     conversationSeqRef.current = seq;
+    guidanceRef.current = { sessionId: null, signature: null };
+    rememberSkillSignature(null);
     setConv({ items: [], running: false });
     setSelectedModel(model);
     setSelectedEffort(null);
@@ -685,6 +714,7 @@ export function AgentPanel({
       let preferredModel: string | null = model;
       let preferredEffort: string | null = null;
       let storedSessionId: string | null = null;
+      let storedSkillSignature: string | null = null;
       let activeId: string | null = null;
       let createdAt: number | null = null;
       try {
@@ -702,6 +732,7 @@ export function AgentPanel({
             preferredModel = stored.model ?? model;
             preferredEffort = stored.effort ?? null;
             storedSessionId = stored.sessionId;
+            storedSkillSignature = stored.skillSignature ?? null;
             createdAt = activeMeta.createdAt;
           } else {
             activeId = null;
@@ -726,9 +757,11 @@ export function AgentPanel({
       }
       const prefer = preferredModel;
       const preferEffort = preferredEffort;
-      const adopt = (info: AgentSessionInfo, extraNotice: string | null) => {
+      const adopt = (info: AgentSessionInfo, extraNotice: string | null, resumed = false) => {
         if (cancelled || conversationSeqRef.current !== seq) return;
         sessionIdRef.current = info.sessionId;
+        guidanceRef.current = { sessionId: info.sessionId, signature: resumed ? storedSkillSignature : null };
+        rememberSkillSignature(resumed ? storedSkillSignature : null);
         setSession(info);
         setSessionId(info.sessionId);
         setCommands(commandsBySessionRef.current.get(info.sessionId) ?? []);
@@ -749,7 +782,7 @@ export function AgentPanel({
         if (storedSessionId) {
           try {
             const info = await agentLoadSession(repoPath, storedSessionId, prefer, preferEffort, activeProviderId);
-            adopt(info, null);
+            adopt(info, null, true);
           } catch (loadError) {
             if (cancelled || conversationSeqRef.current !== seq) return;
             const info = await agentNewSession(repoPath, prefer, preferEffort, activeProviderId);
@@ -785,6 +818,8 @@ export function AgentPanel({
     if (session && sessionIdRef.current) return session;
     const info = await agentNewSession(repoPath, selectedModel, selectedEffort, activeProviderId);
     sessionIdRef.current = info.sessionId;
+    guidanceRef.current = { sessionId: info.sessionId, signature: null };
+    rememberSkillSignature(null);
     setSession(info);
     setSessionId(info.sessionId);
     const actual = currentModelFor(info, selectedModel);
@@ -816,8 +851,24 @@ export function AgentPanel({
     setPaletteDismissed(false);
     try {
       const active = await ensureSession();
-      const promptText = commandName ? trimmed : buildAgentPrompt(trimmed, attachmentForTurn, skillPreamble, workspaceRoot);
-      await agentPrompt(repoPath, active.sessionId, promptText, activeProviderId);
+      const activeSessionId = active.sessionId;
+      if (commandName && isCompactCommandName(commandName)) {
+        // Compaction drops the earlier guidance from the session context: resend it with the next prompt.
+        guidanceRef.current = { sessionId: activeSessionId, signature: null };
+        rememberSkillSignature(null);
+      }
+      const known = guidanceRef.current.sessionId === activeSessionId ? guidanceRef.current.signature : null;
+      // Skill guidance travels once at session start, again when the active surface skill changes,
+      // and again after compaction; ordinary turns carry no repeated preamble.
+      const includeGuidance = !commandName && Boolean(skillPreamble && skillSignature && known !== skillSignature);
+      const promptText = commandName
+        ? trimmed
+        : buildAgentPrompt(trimmed, attachmentForTurn, includeGuidance ? skillPreamble : null, workspaceRoot);
+      await agentPrompt(repoPath, activeSessionId, promptText, activeProviderId);
+      if (includeGuidance && skillSignature) {
+        guidanceRef.current = { sessionId: activeSessionId, signature: skillSignature };
+        rememberSkillSignature(skillSignature);
+      }
     } catch (error) {
       if (conversationSeqRef.current !== seq) return;
       setConv((prev) => failAgentTurn(prev, 'Could not send prompt: ' + errorMessage(error)));
@@ -924,6 +975,8 @@ export function AgentPanel({
       const info = await agentNewSession(repoPath, effectiveModel, effectiveEffort, activeProviderId);
       if (conversationSeqRef.current !== seq) return;
       sessionIdRef.current = info.sessionId;
+      guidanceRef.current = { sessionId: info.sessionId, signature: null };
+      rememberSkillSignature(null);
       setSession(info);
       setSessionId(info.sessionId);
       setCommands(commandsBySessionRef.current.get(info.sessionId) ?? []);
@@ -959,6 +1012,8 @@ export function AgentPanel({
     setSession(null);
     setSessionId(null);
     sessionIdRef.current = null;
+    guidanceRef.current = { sessionId: null, signature: null };
+    rememberSkillSignature(null);
     setSessionError(null);
     setConfigError(null);
     setConfigBusy(false);
@@ -1018,6 +1073,7 @@ export function AgentPanel({
       if (!raw) throw new Error('That conversation is no longer available.');
       const stored = normalizeAgentThread(raw, repoPath, threadScopeKey);
       if (!stored.items.length) throw new Error('That conversation has no messages.');
+      const storedSkillSignature = stored.skillSignature ?? null;
       const meta = historyIndex.conversations.find((item) => item.id === id);
       clearPendingEvents();
       const seq = conversationSeqRef.current + 1;
@@ -1051,9 +1107,11 @@ export function AgentPanel({
       }
       const prefer = stored.model ?? model;
       const preferEffort = stored.effort ?? null;
-      const adopt = (info: AgentSessionInfo, extraNotice: string | null) => {
+      const adopt = (info: AgentSessionInfo, extraNotice: string | null, resumed = false) => {
         if (conversationSeqRef.current !== seq) return;
         sessionIdRef.current = info.sessionId;
+        guidanceRef.current = { sessionId: info.sessionId, signature: resumed ? storedSkillSignature : null };
+        rememberSkillSignature(resumed ? storedSkillSignature : null);
         setSession(info);
         setSessionId(info.sessionId);
         setCommands(commandsBySessionRef.current.get(info.sessionId) ?? []);
@@ -1074,7 +1132,7 @@ export function AgentPanel({
         if (stored.sessionId) {
           try {
             const info = await agentLoadSession(repoPath, stored.sessionId, prefer, preferEffort, activeProviderId);
-            adopt(info, null);
+            adopt(info, null, true);
           } catch (loadError) {
             if (conversationSeqRef.current !== seq) return;
             const info = await agentNewSession(repoPath, prefer, preferEffort, activeProviderId);
@@ -1530,9 +1588,9 @@ export function AgentPanel({
         </div>
       )}
       {pluginSkill && pluginSkill.status === 'ready' && pluginSkill.bundle && (
-        <div className="agent-skill-bar" title={pluginSkill.bundle.skills.map((skill) => skill.path).join(', ')}>
+        <div className="agent-skill-bar" title={(activeSkill ? activeSkill.path + ' · ' : '') + 'sent at session start, on view change and after /compact'}>
           <span className="sk-mark">S</span>
-          <span><b>{pluginSkill.bundle.pluginName} skill</b> · injected in this plugin chat</span>
+          <span><b>{pluginSkill.bundle.pluginName} skill</b> · {activeSkill ? activeSkill.name + ' · ' : ''}sent at session start, on view change and after /compact</span>
           <span className="sk-meta">v{pluginSkill.bundle.pluginVersion}</span>
         </div>
       )}
@@ -1791,7 +1849,7 @@ export function AgentPanel({
         <form className="agent-composer-box" onSubmit={onSubmit}>
           <div className="agent-composer-chips">
             {pluginSkill?.status === 'ready' && pluginSkill.bundle && (
-              <span className="agent-skill-chip" title="Plugin skill guidance is included in every prompt in this chat"><Icon name="book" size={11} /> {pluginSkill.bundle.pluginName} skill</span>
+              <span className="agent-skill-chip" title={'Plugin skill guidance (' + (activeSkill?.name ?? 'default') + ') is sent when the session starts, when the active view skill changes, and after /compact'}><Icon name="book" size={11} /> {pluginSkill.bundle.pluginName} skill{activeSkill ? ' · ' + activeSkill.name : ''}</span>
             )}
             {attached && (
               <span className="agent-attached-chip">

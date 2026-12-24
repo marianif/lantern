@@ -14,7 +14,7 @@ const MAX_UI_PATH_DEPTH: usize = 4;
 const MAX_UI_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SKILL_FILES: usize = 8;
 const MAX_SKILL_FILE_BYTES: u64 = 8 * 1024;
-const MAX_SKILL_TOTAL_BYTES: usize = 12 * 1024;
+const MAX_SKILL_TOTAL_BYTES: usize = 40 * 1024;
 
 #[derive(Clone, Debug)]
 struct UiRoot {
@@ -156,7 +156,7 @@ pub fn read_local_plugin_skills(plugin_dir: String, skills: Vec<String>) -> Resu
         let text = String::from_utf8(bytes).map_err(|_| format!("The skill file {path} is not valid UTF-8 text."))?;
         total += text.len();
         if total > MAX_SKILL_TOTAL_BYTES {
-            return Err("Plugin skills are larger than 12 KB in total.".into());
+            return Err("Plugin skills are larger than 40 KB in total.".into());
         }
         out.push(PluginSkillFile { path, text });
     }
@@ -502,7 +502,14 @@ mod tests {
         assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/big.md".into()]).unwrap_err().contains("8 KB"));
         fs::write(plugin.root.join("skills/one.md"), "x".repeat(7000)).unwrap();
         fs::write(plugin.root.join("skills/two.md"), "x".repeat(7000)).unwrap();
-        assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/one.md".into(), "skills/two.md".into()]).unwrap_err().contains("12 KB"));
+        assert_eq!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/one.md".into(), "skills/two.md".into()]).unwrap().len(), 2);
+        let mut many = Vec::new();
+        for index in 0..6 {
+            let name = format!("skills/many-{index}.md");
+            fs::write(plugin.root.join(&name), "x".repeat(7000)).unwrap();
+            many.push(name);
+        }
+        assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), many).unwrap_err().contains("40 KB"));
         fs::write(plugin.root.join("skills/bin.md"), [0u8, 1, 2]).unwrap();
         assert!(read_local_plugin_skills(root.to_string_lossy().to_string(), vec!["skills/bin.md".into()]).unwrap_err().contains("plain text"));
         let empty = read_local_plugin_skills(root.to_string_lossy().to_string(), vec![]).unwrap_err();

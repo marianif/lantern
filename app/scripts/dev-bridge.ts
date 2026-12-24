@@ -1136,7 +1136,7 @@ async function readLocalPluginSkillsDev(body: Record<string, unknown>): Promise<
     let text: string;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new Error('The skill file ' + rel + ' is not valid UTF-8 text.'); }
     total += Buffer.byteLength(text, 'utf8');
-    if (total > 12 * 1024) throw new Error('Plugin skills are larger than 12 KB in total.');
+    if (total > 40 * 1024) throw new Error('Plugin skills are larger than 40 KB in total.');
     out.push({ path: rel, text });
   }
   return out;
@@ -1815,6 +1815,12 @@ function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<
       })
       .filter((item) => item.name.length > 0);
     return { repoPath, sessionId, type: 'commands_update', commands };
+  }
+  if (kind === 'compaction_update') {
+    const status = typeof update.status === 'string' ? update.status : 'completed';
+    if (status === 'completed' || status === 'complete' || status === 'succeeded' || status === 'finished') {
+      return { repoPath, sessionId, type: 'compacted' };
+    }
   }
   return null;
 }
