@@ -8,6 +8,8 @@ import {
   buildAgentPrompt,
   buildAgentThread,
   commandPaletteQuery,
+  configOptionsFor,
+  currentConfigValue,
   currentModelFor,
   failAgentTurn,
   filterAgentCommands,
@@ -20,9 +22,11 @@ import {
   openCodeCommandFor,
   parseInlineAgentText,
   resolveCitationPath,
+  sessionConfigOption,
   splitAgentMessage,
   type AgentConversationState,
   type AgentEvent,
+  withConfigValue,
 } from './agent';
 import type { AgentSessionInfo } from '../types';
 
@@ -168,6 +172,39 @@ describe('agent thread, models and attachments', () => {
     const groups = groupModelOptions(modelOptionsFor(session));
     expect(groups.map((group) => group.group)).toEqual(['Default', 'OpenCode Go']);
     expect(groups[1].options.map((option) => option.label)).toEqual(['Kimi K3.1 Pro Fast', 'DeepSeek V4.1 Flash']);
+  });
+
+  it('reads effort and mode config options and persists effort in the thread', () => {
+    const session: AgentSessionInfo = {
+      provider: 'opencode',
+      sessionId: 'ses_1',
+      cwd: REPO,
+      configOptions: [
+        { id: 'model', currentValue: 'm1', options: [{ value: 'm1', name: 'OpenCode Go / M1' }] },
+        {
+          id: 'effort',
+          currentValue: 'high',
+          options: [
+            { value: 'default', name: 'Default' },
+            { value: 'low', name: 'Low' },
+            { value: 'high', name: 'High' },
+            { value: 'max', name: 'Max' },
+          ],
+        },
+        { id: 'mode', currentValue: 'plan', options: [{ value: 'build' }, { value: 'plan' }] },
+      ],
+    };
+    expect(sessionConfigOption(session, 'mode')?.currentValue).toBe('plan');
+    expect(configOptionsFor(session, 'effort').map((option) => option.value)).toEqual(['default', 'low', 'high', 'max']);
+    expect(currentConfigValue(session, 'effort')).toBe('high');
+    expect(currentConfigValue(null, 'effort', 'fallback')).toBe('fallback');
+    expect(withConfigValue(session.configOptions, 'mode', 'build').find((option) => option.id === 'mode')?.currentValue).toBe('build');
+    expect(session.configOptions.find((option) => option.id === 'mode')?.currentValue).toBe('plan');
+    const thread = buildAgentThread(REPO, 'ses_1', 'm1', [{ id: 'u1', kind: 'user', text: 'Hello' }], 123, 'plugin:flow-canvas', 'high');
+    expect(thread.effort).toBe('high');
+    const normalized = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO, 'plugin:flow-canvas');
+    expect(normalized.effort).toBe('high');
+    expect(normalizeAgentThread({ version: 1, repoPath: REPO, items: [] }, REPO).effort).toBeNull();
   });
 
   it('builds explicit context attachments and prompts', () => {

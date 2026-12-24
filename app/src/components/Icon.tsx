@@ -13,17 +13,20 @@ import {
   Command3,
   DocumentText,
   Download,
+  Edit,
   Files,
   Folder4,
   FolderPlus,
   Hierarchy2,
   History,
   InfoCircle,
+  Lock,
   Magnifier,
   Play,
   PuzzlePiece,
   Map,
   Moon3,
+  Plus,
   Refresh2,
   Route,
   Setting2,
@@ -69,7 +72,10 @@ export type IconName =
   | 'play'
   | 'folderPlus'
   | 'history'
-  | 'ban';
+  | 'ban'
+  | 'plus'
+  | 'edit'
+  | 'lock';
 
 // Reicon Outline icons are drawn at a 1.5 px stroke on a 24x24 grid and in
 // currentColor; 1.5 maps to exactly 1 css px at 16 px, keeping the flat line look.
@@ -109,6 +115,9 @@ const ICONS: Record<IconName, IconComponent> = {
   folderPlus: FolderPlus,
   history: History,
   ban: Ban,
+  plus: Plus,
+  edit: Edit,
+  lock: Lock,
 };
 
 export function Icon({ name, size = 16, className, style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {

@@ -98,6 +98,7 @@ export interface AgentThread {
   provider: 'opencode';
   sessionId: string | null;
   model: string | null;
+  effort?: string | null;
   items: AgentItem[];
   updatedAt: number;
 }
@@ -107,7 +108,7 @@ export interface AgentConversationState {
   running: boolean;
 }
 
-export function createEmptyAgentThread(repoPath: string, model: string | null = null, scope: string | null = null): AgentThread {
+export function createEmptyAgentThread(repoPath: string, model: string | null = null, scope: string | null = null, effort: string | null = null): AgentThread {
   return {
     version: 1,
     repoPath,
@@ -115,6 +116,7 @@ export function createEmptyAgentThread(repoPath: string, model: string | null = 
     provider: 'opencode',
     sessionId: null,
     model,
+    effort,
     items: [],
     updatedAt: Date.now(),
   };
@@ -343,6 +345,7 @@ export function normalizeAgentThread(value: unknown, repoPath: string, scope: st
     provider: 'opencode',
     sessionId: typeof raw.sessionId === 'string' && raw.sessionId.trim() ? raw.sessionId : null,
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model : null,
+    effort: typeof raw.effort === 'string' && raw.effort.trim() ? raw.effort : null,
     items,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
@@ -355,6 +358,7 @@ export function buildAgentThread(
   items: AgentItem[],
   now: number = Date.now(),
   scope: string | null = null,
+  effort: string | null = null,
 ): AgentThread {
   return {
     version: 1,
@@ -363,6 +367,7 @@ export function buildAgentThread(
     provider: 'opencode',
     sessionId,
     model,
+    effort,
     items: freezeStreaming(items).map((item) => (item.kind === 'user' ? { ...item } : item)),
     updatedAt: now,
   };
@@ -385,6 +390,33 @@ export function currentModelFor(session: AgentSessionInfo | null, fallback: stri
   const option = modelConfigOption(session);
   if (option && typeof option.currentValue === 'string' && option.currentValue) return option.currentValue;
   return fallback;
+}
+
+export function sessionConfigOption(session: AgentSessionInfo | null, id: string): AgentConfigOption | null {
+  if (!session) return null;
+  return session.configOptions.find((option) => option.id === id) ?? null;
+}
+
+export function configOptionsFor(session: AgentSessionInfo | null, id: string): AgentConfigOptionValue[] {
+  const option = sessionConfigOption(session, id);
+  if (!option || !Array.isArray(option.options)) return [];
+  return option.options.filter(
+    (item): item is AgentConfigOptionValue => !!item && typeof item.value === 'string' && item.value.length > 0,
+  );
+}
+
+export function currentConfigValue(session: AgentSessionInfo | null, id: string, fallback: string | null = null): string | null {
+  const option = sessionConfigOption(session, id);
+  if (option && typeof option.currentValue === 'string' && option.currentValue) return option.currentValue;
+  return fallback;
+}
+
+export function withConfigValue(
+  configOptions: AgentConfigOption[],
+  id: string,
+  value: string,
+): AgentConfigOption[] {
+  return configOptions.map((option) => (option.id === id ? { ...option, currentValue: value } : option));
 }
 
 export interface ModelOptionGroup {

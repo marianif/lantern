@@ -25,6 +25,8 @@ import {
   buildAgentPrompt,
   buildAgentThread,
   commandPaletteQuery,
+  configOptionsFor,
+  currentConfigValue,
   currentModelFor,
   failAgentTurn,
   filterAgentCommands,
@@ -35,11 +37,13 @@ import {
   normalizeAgentThread,
   openCodeCommandFor,
   parseInlineAgentText,
+  sessionConfigOption,
   splitAgentMessage,
   type AgentConversationState,
   type AgentEvent,
   type AgentHistoryGroup,
   type AgentItem,
+  withConfigValue,
 } from '../model/agent';
 import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
@@ -176,19 +180,27 @@ export function AgentPanel({
   threadWorkspacePath = null,
 }: AgentPanelProps) {
   const ready = Boolean(provider?.available && provider?.acp);
+  const workspaceRoot = threadWorkspacePath?.trim() || null;
+  type ComposerPopover = 'mode' | 'model' | 'effort';
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
   const [activated, setActivated] = useState(active);
   const pendingEventsRef = useRef<AgentEvent[]>([]);
   const flushTimerRef = useRef<number | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(model);
+  const [selectedEffort, setSelectedEffort] = useState<string | null>(null);
+  const [selectedMode, setSelectedMode] = useState<'plan' | 'build'>(workspaceRoot ? 'build' : 'plan');
+  const [popover, setPopover] = useState<ComposerPopover | null>(null);
+  const [modelQuery, setModelQuery] = useState('');
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const modelSearchRef = useRef<HTMLInputElement>(null);
   const [session, setSession] = useState<AgentSessionInfo | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const [initializing, setInitializing] = useState(false);
   const [persistReady, setPersistReady] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
-  const [modelError, setModelError] = useState<string | null>(null);
-  const [modelBusy, setModelBusy] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [configBusy, setConfigBusy] = useState(false);
   const [attached, setAttached] = useState<AgentAttachment | null>(null);
   const [input, setInput] = useState('');
   const [retryTick, setRetryTick] = useState(0);
@@ -213,17 +225,31 @@ export function AgentPanel({
 
   const providerReady = ready;
   const threadScopeKey = threadScope ?? null;
-  const workspaceRoot = threadWorkspacePath?.trim() || null;
   const skillPreamble = pluginSkill?.status === 'ready' ? pluginSkill.bundle?.preamble ?? null : null;
   const skillLoading = pluginSkill?.status === 'loading';
   const groups = useMemo(() => groupModelOptions(modelOptionsFor(session)), [session]);
   const effectiveModel = selectedModel ?? currentModelFor(session, null);
+  const effortOptions = useMemo(() => configOptionsFor(session, 'effort'), [session]);
+  const effectiveEffort = selectedEffort ?? currentConfigValue(session, 'effort');
+  const effortLabel = effortOptions.find((option) => option.value === effectiveEffort)?.name?.trim() || effectiveEffort || 'Effort';
+  const modeOption = sessionConfigOption(session, 'mode');
+  const effectiveMode: 'plan' | 'build' = workspaceRoot ? selectedMode : 'plan';
+  const workspaceName = workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot : '';
+  const currentModelOption = useMemo(() => {
+    const raw = sessionConfigOption(session, 'model')?.options?.find((option) => option.value === effectiveModel);
+    return raw?.name?.trim() || effectiveModel || '';
+  }, [session, effectiveModel]);
+  const modelGroupParts = currentModelOption ? currentModelOption.split(' / ') : [];
+  const modelGroupPrefix = modelGroupParts.length > 1 ? modelGroupParts[0] : '';
+  const modelDisplayName = modelGroupParts.length > 1 ? modelGroupParts.slice(1).join(' / ') : currentModelOption || 'Default model';
+  const modelBadge = /\bgo\b/i.test(modelGroupPrefix) ? 'Go' : /free/i.test(modelGroupPrefix) ? 'Free' : '';
 
   // Flush the latest transcript when switching chat scopes or unmounting, even if the debounce has not fired yet.
   const latestThreadRef = useRef({
     items: conv.items as AgentItem[],
     sessionId: null as string | null,
     model: null as string | null,
+    effort: null as string | null,
     persistReady: false,
     conversationId: null as string | null,
     createdAt: null as number | null,
@@ -232,6 +258,7 @@ export function AgentPanel({
     items: conv.items,
     sessionId,
     model: effectiveModel,
+    effort: effectiveEffort,
     persistReady,
     conversationId: conversationIdRef.current,
     createdAt: conversationCreatedAtRef.current,
@@ -245,7 +272,7 @@ export function AgentPanel({
     && !conv.running
     && !initializing
     && !switching
-    && !modelBusy;
+    && !configBusy;
   const activeCommandIndex = paletteCommands.length ? Math.min(commandIndex, paletteCommands.length - 1) : 0;
 
   useEffect(() => {
@@ -290,11 +317,84 @@ export function AgentPanel({
     };
   }, [repoPath, threadScopeKey]);
 
-  // Only the active writable plugin conversation tells the host which workspace the agent may edit.
+  // Keep the session's write grant and mode aligned: Build is allowed only while a workspace is granted.
   useEffect(() => {
-    if (!sessionId) return;
-    void agentSetSessionGrants(repoPath, sessionId, workspaceRoot ? [workspaceRoot] : []).catch(() => undefined);
-  }, [repoPath, sessionId, workspaceRoot]);
+    setSelectedMode(workspaceRoot ? 'build' : 'plan');
+  }, [workspaceRoot, repoPath, threadScopeKey]);
+
+  useEffect(() => {
+    if (!sessionId || !providerReady) return undefined;
+    let cancelled = false;
+    const desired: 'plan' | 'build' = workspaceRoot && selectedMode === 'build' ? 'build' : 'plan';
+    const current = currentConfigValue(session, 'mode');
+    setConfigBusy(true);
+    const sync = async () => {
+      try {
+        await agentSetSessionGrants(repoPath, sessionId, workspaceRoot ? [workspaceRoot] : []);
+        if (cancelled) return;
+        if (modeOption && current && current !== desired) {
+          await agentSetConfig(repoPath, sessionId, 'mode', desired);
+          if (cancelled) return;
+          setSession((prev) => (prev ? { ...prev, configOptions: withConfigValue(prev.configOptions, 'mode', desired) } : prev));
+        }
+      } catch (error) {
+        if (cancelled) return;
+        setConfigError('Could not switch session mode: ' + errorMessage(error));
+        if (desired === 'build') setSelectedMode('plan');
+      } finally {
+        if (!cancelled) setConfigBusy(false);
+      }
+    };
+    void sync();
+    return () => {
+      cancelled = true;
+    };
+    // session/modeOption are read once to compare the advertised mode; config changes update the session explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady]);
+
+  useEffect(() => {
+    if (!popover) return undefined;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && popoverRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('[data-composer-pop]')) return;
+      setPopover(null);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPopover(null);
+        inputRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [popover]);
+
+  useEffect(() => {
+    if (!popover) return;
+    if (popover === 'model') {
+      requestAnimationFrame(() => modelSearchRef.current?.focus());
+      return;
+    }
+    const first = popoverRef.current?.querySelector<HTMLButtonElement>('.agent-pop-item:not(:disabled)');
+    first?.focus();
+  }, [popover]);
+
+  useEffect(() => {
+    const node = inputRef.current;
+    if (!node) return;
+    node.style.height = 'auto';
+    const maxHeight = 132;
+    const next = Math.min(node.scrollHeight, maxHeight);
+    node.style.height = next + 'px';
+    node.style.overflowY = node.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [input]);
 
   // A plugin cleared or unmounted its context: drop its attached chip from the composer.
   useEffect(() => {
@@ -364,13 +464,14 @@ export function AgentPanel({
       items: AgentItem[];
       sessionId: string | null;
       model: string | null;
+      effort: string | null;
       repoPath: string;
       scope: string | null;
     }): Promise<AgentHistoryIndex | null> => {
       if (!snapshot.id || snapshot.items.length === 0) return null;
       const now = Date.now();
       const createdAt = snapshot.createdAt && snapshot.createdAt > 0 ? snapshot.createdAt : now;
-      const thread = buildAgentThread(snapshot.repoPath, snapshot.sessionId, snapshot.model, snapshot.items, now, snapshot.scope);
+      const thread = buildAgentThread(snapshot.repoPath, snapshot.sessionId, snapshot.model, snapshot.items, now, snapshot.scope, snapshot.effort);
       const meta = buildAgentConversationMeta(snapshot.id, thread, createdAt, now);
       try {
         return await agentHistorySave(snapshot.repoPath, snapshot.scope, snapshot.id, thread, meta);
@@ -390,6 +491,7 @@ export function AgentPanel({
       items: latest.items,
       sessionId: latest.sessionId,
       model: latest.model,
+      effort: latest.effort,
       repoPath,
       scope: threadScopeKey,
     });
@@ -408,6 +510,7 @@ export function AgentPanel({
         items: conv.items,
         sessionId,
         model: effectiveModel,
+        effort: effectiveEffort,
         repoPath,
         scope: threadScopeKey,
       }).then((index) => {
@@ -415,7 +518,7 @@ export function AgentPanel({
       });
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [conv.items, sessionId, effectiveModel, persistReady, conversationId, repoPath, threadScopeKey, saveActiveThread]);
+  }, [conv.items, sessionId, effectiveModel, effectiveEffort, persistReady, conversationId, repoPath, threadScopeKey, saveActiveThread]);
 
   // Scope changes/unmount flush immediately so a just-finished turn never depends on the debounce timer.
   useEffect(() => {
@@ -424,7 +527,7 @@ export function AgentPanel({
       if (!latest.persistReady || !latest.conversationId || latest.items.length === 0) return;
       const now = Date.now();
       const createdAt = latest.createdAt && latest.createdAt > 0 ? latest.createdAt : now;
-      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, now, threadScopeKey);
+      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, now, threadScopeKey, latest.effort);
       const meta = buildAgentConversationMeta(latest.conversationId, thread, createdAt, now);
       void agentHistorySave(repoPath, threadScopeKey, latest.conversationId, thread, meta).catch(() => undefined);
     };
@@ -438,12 +541,17 @@ export function AgentPanel({
     conversationSeqRef.current = seq;
     setConv({ items: [], running: false });
     setSelectedModel(model);
+    setSelectedEffort(null);
+    setSelectedMode(workspaceRoot ? 'build' : 'plan');
+    setPopover(null);
+    setModelQuery('');
+    setConfigBusy(false);
     setSession(null);
     setSessionId(null);
     sessionIdRef.current = null;
     setAttached(null);
     setInput('');
-    setModelError(null);
+    setConfigError(null);
     setSessionError(null);
     setPersistReady(false);
     setCommands([]);
@@ -473,6 +581,7 @@ export function AgentPanel({
     const start = async () => {
       let localItems: AgentItem[] = [];
       let preferredModel: string | null = model;
+      let preferredEffort: string | null = null;
       let storedSessionId: string | null = null;
       let activeId: string | null = null;
       let createdAt: number | null = null;
@@ -489,6 +598,7 @@ export function AgentPanel({
             const stored = normalizeAgentThread(raw, repoPath, threadScopeKey);
             localItems = stored.items;
             preferredModel = stored.model ?? model;
+            preferredEffort = stored.effort ?? null;
             storedSessionId = stored.sessionId;
             createdAt = activeMeta.createdAt;
           } else {
@@ -513,6 +623,7 @@ export function AgentPanel({
         setConversationId(null);
       }
       const prefer = preferredModel;
+      const preferEffort = preferredEffort;
       const adopt = (info: AgentSessionInfo, extraNotice: string | null) => {
         if (cancelled || conversationSeqRef.current !== seq) return;
         sessionIdRef.current = info.sessionId;
@@ -520,11 +631,14 @@ export function AgentPanel({
         setSessionId(info.sessionId);
         setCommands(commandsBySessionRef.current.get(info.sessionId) ?? []);
         const actual = currentModelFor(info, prefer);
+        const actualEffort = currentConfigValue(info, 'effort', preferEffort) ?? currentConfigValue(info, 'effort');
         setSelectedModel(actual);
         onModelChange(actual);
-        if (prefer && actual && prefer !== actual) {
-          setModelError(`Model not available in this session; using ${actual}.`);
-        }
+        setSelectedEffort(actualEffort);
+        const notes: string[] = [];
+        if (prefer && actual && prefer !== actual) notes.push(`Model not available in this session; using ${actual}.`);
+        if (preferEffort && actualEffort && preferEffort !== actualEffort) notes.push(`Effort ${preferEffort} is not available in this session; using ${actualEffort}.`);
+        setConfigError(notes.length ? notes.join(' ') : null);
         if (extraNotice) {
           setConv((prev) => ({ items: localNotice(prev.items, 'info', extraNotice), running: false }));
         }
@@ -532,15 +646,15 @@ export function AgentPanel({
       try {
         if (storedSessionId) {
           try {
-            const info = await agentLoadSession(repoPath, storedSessionId, prefer);
+            const info = await agentLoadSession(repoPath, storedSessionId, prefer, preferEffort);
             adopt(info, null);
           } catch (loadError) {
             if (cancelled || conversationSeqRef.current !== seq) return;
-            const info = await agentNewSession(repoPath, prefer);
+            const info = await agentNewSession(repoPath, prefer, preferEffort);
             adopt(info, `Previous ACP session could not be resumed (${errorMessage(loadError)}). Started a new session; the earlier transcript is kept as history only.`);
           }
         } else {
-          const info = await agentNewSession(repoPath, prefer);
+          const info = await agentNewSession(repoPath, prefer, preferEffort);
           adopt(info, null);
         }
         if (!cancelled && conversationSeqRef.current === seq) setPersistReady(true);
@@ -567,20 +681,21 @@ export function AgentPanel({
 
   const ensureSession = async (): Promise<AgentSessionInfo> => {
     if (session && sessionIdRef.current) return session;
-    const info = await agentNewSession(repoPath, selectedModel);
+    const info = await agentNewSession(repoPath, selectedModel, selectedEffort);
     sessionIdRef.current = info.sessionId;
     setSession(info);
     setSessionId(info.sessionId);
     const actual = currentModelFor(info, selectedModel);
     setSelectedModel(actual);
     onModelChange(actual);
+    setSelectedEffort((prev) => currentConfigValue(info, 'effort', prev));
     setPersistReady(true);
     return info;
   };
 
   const submit = async () => {
     const trimmed = input.trim();
-    if (!trimmed || conv.running || !providerReady || initializing || switching || modelBusy || skillLoading) return;
+    if (!trimmed || conv.running || !providerReady || initializing || switching || configBusy || skillLoading) return;
     const advertised = openCodeCommandFor(trimmed, commands);
     const commandName = advertised ? advertised.name : null;
     const attachmentForTurn = commandName ? null : attached;
@@ -673,7 +788,11 @@ export function AgentPanel({
     conversationSeqRef.current = seq;
     setInitializing(true);
     setSessionError(null);
-    setModelError(null);
+    setConfigError(null);
+    setConfigBusy(false);
+    setPopover(null);
+    setModelQuery('');
+    setSelectedMode(workspaceRoot ? 'build' : 'plan');
     setAttached(null);
     setInput('');
     setCommandIndex(0);
@@ -700,7 +819,7 @@ export function AgentPanel({
       setSessionId(null);
       sessionIdRef.current = null;
       setCommands([]);
-      const info = await agentNewSession(repoPath, effectiveModel);
+      const info = await agentNewSession(repoPath, effectiveModel, effectiveEffort);
       if (conversationSeqRef.current !== seq) return;
       sessionIdRef.current = info.sessionId;
       setSession(info);
@@ -709,6 +828,7 @@ export function AgentPanel({
       const actual = currentModelFor(info, effectiveModel);
       setSelectedModel(actual);
       onModelChange(actual);
+      setSelectedEffort(currentConfigValue(info, 'effort', effectiveEffort));
       setPersistReady(true);
     } catch (error) {
       if (conversationSeqRef.current !== seq) return;
@@ -738,7 +858,11 @@ export function AgentPanel({
     setSessionId(null);
     sessionIdRef.current = null;
     setSessionError(null);
-    setModelError(null);
+    setConfigError(null);
+    setConfigBusy(false);
+    setPopover(null);
+    setModelQuery('');
+    setSelectedMode(workspaceRoot ? 'build' : 'plan');
     setAttached(null);
     setInput('');
     setCommands([]);
@@ -800,7 +924,11 @@ export function AgentPanel({
       if (oldSession) void agentSetSessionGrants(repoPath, oldSession, []).catch(() => undefined);
       setInitializing(true);
       setSessionError(null);
-      setModelError(null);
+      setConfigError(null);
+      setConfigBusy(false);
+      setPopover(null);
+      setModelQuery('');
+      setSelectedMode(workspaceRoot ? 'build' : 'plan');
       setAttached(null);
       setInput('');
       setCommandIndex(0);
@@ -820,6 +948,7 @@ export function AgentPanel({
         // Keep the local selection even if the pointer update fails.
       }
       const prefer = stored.model ?? model;
+      const preferEffort = stored.effort ?? null;
       const adopt = (info: AgentSessionInfo, extraNotice: string | null) => {
         if (conversationSeqRef.current !== seq) return;
         sessionIdRef.current = info.sessionId;
@@ -827,11 +956,14 @@ export function AgentPanel({
         setSessionId(info.sessionId);
         setCommands(commandsBySessionRef.current.get(info.sessionId) ?? []);
         const actual = currentModelFor(info, prefer);
+        const actualEffort = currentConfigValue(info, 'effort', preferEffort) ?? currentConfigValue(info, 'effort');
         setSelectedModel(actual);
         onModelChange(actual);
-        if (prefer && actual && actual !== prefer) {
-          setModelError(`Model not available in this session; using ${actual}.`);
-        }
+        setSelectedEffort(actualEffort);
+        const notes: string[] = [];
+        if (prefer && actual && actual !== prefer) notes.push(`Model not available in this session; using ${actual}.`);
+        if (preferEffort && actualEffort && preferEffort !== actualEffort) notes.push(`Effort ${preferEffort} is not available in this session; using ${actualEffort}.`);
+        setConfigError(notes.length ? notes.join(' ') : null);
         if (extraNotice) {
           setConv((prev) => ({ items: localNotice(prev.items, 'info', extraNotice), running: false }));
         }
@@ -839,15 +971,15 @@ export function AgentPanel({
       try {
         if (stored.sessionId) {
           try {
-            const info = await agentLoadSession(repoPath, stored.sessionId, prefer);
+            const info = await agentLoadSession(repoPath, stored.sessionId, prefer, preferEffort);
             adopt(info, null);
           } catch (loadError) {
             if (conversationSeqRef.current !== seq) return;
-            const info = await agentNewSession(repoPath, prefer);
+            const info = await agentNewSession(repoPath, prefer, preferEffort);
             adopt(info, `Previous ACP session could not be resumed (${errorMessage(loadError)}). Started a new session; the earlier transcript is kept as history only.`);
           }
         } else {
-          const info = await agentNewSession(repoPath, prefer);
+          const info = await agentNewSession(repoPath, prefer, preferEffort);
           adopt(info, null);
         }
         if (conversationSeqRef.current === seq) {
@@ -923,12 +1055,26 @@ export function AgentPanel({
       setHistoryLoading(false);
     }
   };
+  const closeComposerPopover = () => {
+    setPopover(null);
+    inputRef.current?.focus();
+  };
+
+  const togglePopover = (kind: ComposerPopover) => {
+    setPaletteDismissed(true);
+    setModelQuery('');
+    setPopover((current) => (current === kind ? null : kind));
+  };
+
   const handleModelSelect = async (value: string) => {
-    setModelError(null);
+    closeComposerPopover();
+    if (value === effectiveModel) return;
+    setConfigError(null);
+    const previous = effectiveModel;
     setSelectedModel(value);
     onModelChange(value);
     if (!sessionIdRef.current) return;
-    setModelBusy(true);
+    setConfigBusy(true);
     try {
       const options = await agentSetConfig(repoPath, sessionIdRef.current, 'model', value);
       if (options.length > 0) {
@@ -938,14 +1084,52 @@ export function AgentPanel({
         if (actual && actual !== value) {
           setSelectedModel(actual);
           onModelChange(actual);
-          setModelError(`Model not available in this session; using ${actual}.`);
+          setConfigError(`Model not available in this session; using ${actual}.`);
+        }
+        const nextEffort = currentConfigValue(nextSession, 'effort', effectiveEffort);
+        if (nextEffort && nextEffort !== effectiveEffort) setSelectedEffort(nextEffort);
+      }
+    } catch (error) {
+      setConfigError('Could not change model: ' + errorMessage(error));
+      setSelectedModel(previous);
+      onModelChange(previous);
+    } finally {
+      setConfigBusy(false);
+    }
+  };
+
+  const handleEffortSelect = async (value: string) => {
+    closeComposerPopover();
+    if (value === effectiveEffort) return;
+    setConfigError(null);
+    const previous = effectiveEffort;
+    setSelectedEffort(value);
+    if (!sessionIdRef.current) return;
+    setConfigBusy(true);
+    try {
+      const options = await agentSetConfig(repoPath, sessionIdRef.current, 'effort', value);
+      if (options.length > 0) {
+        const nextSession = { ...(session ?? { provider: 'opencode', sessionId: sessionIdRef.current, cwd: repoPath, configOptions: [] }), configOptions: options };
+        setSession(nextSession);
+        const actual = currentConfigValue(nextSession, 'effort', value);
+        if (actual && actual !== value) {
+          setSelectedEffort(actual);
+          setConfigError(`Effort ${value} is not available in this session; using ${actual}.`);
         }
       }
     } catch (error) {
-      setModelError('Could not change model: ' + errorMessage(error));
+      setConfigError('Could not change effort: ' + errorMessage(error));
+      setSelectedEffort(previous);
     } finally {
-      setModelBusy(false);
+      setConfigBusy(false);
     }
+  };
+
+  const chooseMode = (mode: 'plan' | 'build') => {
+    if (mode === 'build' && !workspaceRoot) return;
+    setConfigError(null);
+    setSelectedMode(mode);
+    closeComposerPopover();
   };
 
   const attachCurrent = () => {
@@ -1000,8 +1184,19 @@ export function AgentPanel({
     );
   }
 
-  const selectValue = effectiveModel ?? '';
-  const hasSelectedOption = groups.some((group) => group.options.some((option) => option.value === selectValue));
+  const toolLocked = conv.running || initializing || switching || configBusy;
+  const configLockTitle = conv.running ? 'Available after this turn finishes' : undefined;
+  const modelQueryNorm = modelQuery.trim().toLowerCase();
+  const filteredModelGroups = groups
+    .map((group) => ({
+      group: group.group,
+      options: group.options.filter((option) => !modelQueryNorm
+        || option.label.toLowerCase().includes(modelQueryNorm)
+        || group.group.toLowerCase().includes(modelQueryNorm)
+        || option.value.toLowerCase().includes(modelQueryNorm)),
+    }))
+    .filter((group) => group.options.length > 0);
+  const modelMatchCount = filteredModelGroups.reduce((total, group) => total + group.options.length, 0);
   const historyQueryNorm = historyQuery.trim().toLowerCase();
   const filteredHistory = historyIndex.conversations.filter((item) => {
     if (!historyQueryNorm) return true;
@@ -1055,40 +1250,7 @@ export function AgentPanel({
             </button>
           </div>
         </div>
-        <div className="agent-row2">
-          <label className="agent-model-label" htmlFor="agent-model-select">
-            <span className="visually-hidden">Model</span>
-            <select
-              id="agent-model-select"
-              className="agent-model-select"
-              value={selectValue}
-              onChange={(event) => void handleModelSelect(event.target.value)}
-              disabled={initializing || modelBusy || (groups.length === 0 && !effectiveModel)}
-              title={selectValue || 'OpenCode default model'}
-            >
-              {!selectValue && <option value="">Default model…</option>}
-              {selectValue && !hasSelectedOption && <option value={selectValue}>{selectValue}</option>}
-              {groups.map((group) => (
-                <optgroup label={group.group} key={group.group}>
-                  {group.options.map((option) => (
-                    <option key={option.value} value={option.value} title={option.value}>
-                      {group.group === 'Models' ? option.label : group.group + ' / ' + option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
-          <span
-            className={'readonly-tag' + (workspaceRoot ? ' workspace' : '')}
-            title={workspaceRoot
-              ? 'Edits are allowed only inside the granted plugin workspace; shell, web and subagent tools stay disabled and repository edits are rejected'
-              : 'OpenCode runs in plan mode with shell, edit, web and subagent tools disabled; any remaining permission request is rejected'}
-          >
-            <Icon name="shield" size={11} /> {workspaceRoot ? 'workspace edit' : 'read-only'}
-          </span>
-        </div>
-        {modelError && <div className="agent-inline-note amber" role="status">{modelError}</div>}
+        {configError && <div className="agent-inline-note amber" role="status">{configError}</div>}
       </div>
 
       {historyOpen && (
@@ -1341,46 +1503,230 @@ export function AgentPanel({
             <div className="agent-command-foot">↑↓ move · Enter insert · Esc close · runs without attached context</div>
           </div>
         )}
-        <form className="agent-composer-box" onSubmit={onSubmit}>
-          {pluginSkill?.status === 'ready' && pluginSkill.bundle && (
-            <span className="agent-skill-chip" title="Plugin skill guidance is included in every prompt in this chat">◆ {pluginSkill.bundle.pluginName} skill</span>
-          )}
-          {attached && (
-            <span className="agent-attached-chip">
-              ⌖ Context · {attached.label}
-              <button type="button" onClick={() => setAttached(null)} aria-label="Remove attached context" title="Remove attached context">
-                <Icon name="x" size={11} />
+        {popover === 'mode' && (
+          <div className="agent-composer-pop" role="dialog" aria-label="Session mode" ref={popoverRef}>
+            <div className="agent-pop-head">
+              <div className="agent-pop-title">Session mode</div>
+              <div className="agent-pop-sub">Choose what the agent may do in this chat. Applies to the next turn.</div>
+            </div>
+            <div className="agent-pop-list">
+              <button
+                type="button"
+                className="agent-pop-item"
+                aria-pressed={effectiveMode === 'plan'}
+                onClick={() => chooseMode('plan')}
+              >
+                <span className="agent-pop-item-icon"><Icon name="lock" size={13} /></span>
+                <span className="agent-pop-item-main">
+                  <span className="agent-pop-item-title">Plan</span>
+                  <span className="agent-pop-item-desc">Read-only exploration and planning. No file edits, shell, web or subagents.</span>
+                </span>
+                {effectiveMode === 'plan' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
               </button>
-            </span>
-          )}
+              <button
+                type="button"
+                className="agent-pop-item"
+                aria-pressed={effectiveMode === 'build'}
+                disabled={!workspaceRoot}
+                onClick={() => chooseMode('build')}
+              >
+                <span className="agent-pop-item-icon"><Icon name="edit" size={13} /></span>
+                <span className="agent-pop-item-main">
+                  <span className="agent-pop-item-title">Build</span>
+                  <span className="agent-pop-item-desc">Edits inside the granted plugin workspace. Repository files stay read-only; shell, web and subagents stay off.</span>
+                  {workspaceRoot && <span className="agent-pop-item-meta">Writes only inside <code>{workspaceName}</code> · granted folder</span>}
+                </span>
+                {effectiveMode === 'build' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
+              </button>
+            </div>
+            {!workspaceRoot && (
+              <div className="agent-pop-note">
+                <Icon name="folder" size={13} />
+                <div className="agent-pop-note-main">Grant a writable folder for {scopeLabel ?? 'this plugin'} to unlock Build.</div>
+              </div>
+            )}
+            <div className="agent-pop-footer"><span>Plan is the read-only mode</span></div>
+          </div>
+        )}
+        {popover === 'model' && (
+          <div className="agent-composer-pop" role="dialog" aria-label="Model" ref={popoverRef}>
+            <div className="agent-pop-head"><div className="agent-pop-title">Model</div></div>
+            <label className="agent-pop-field">
+              <Icon name="search" size={12} />
+              <input
+                ref={modelSearchRef}
+                type="text"
+                value={modelQuery}
+                onChange={(event) => setModelQuery(event.target.value)}
+                placeholder="Search models"
+                aria-label="Search models"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <div className="agent-pop-list scroll">
+              {modelMatchCount === 0 ? (
+                <div className="agent-pop-empty">No models match “{modelQuery.trim()}”.</div>
+              ) : filteredModelGroups.map((group) => (
+                <div key={group.group}>
+                  <div className="agent-pop-group">{group.group}</div>
+                  {group.options.map((option) => {
+                    const selected = option.value === effectiveModel;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className="agent-pop-item model"
+                        aria-pressed={selected}
+                        onClick={() => void handleModelSelect(option.value)}
+                        title={option.value}
+                      >
+                        <span className="agent-pop-item-main">
+                          <span className="agent-pop-item-title">{option.label}</span>
+                          {option.description && <span className="agent-pop-item-desc">{option.description}</span>}
+                        </span>
+                        {selected && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {popover === 'effort' && (
+          <div className="agent-composer-pop" role="dialog" aria-label="Effort" ref={popoverRef}>
+            <div className="agent-pop-head">
+              <div className="agent-pop-title">Effort</div>
+              <div className="agent-pop-sub">How much reasoning the model spends before it answers. Applies to the next turn.</div>
+            </div>
+            <div className="agent-pop-list">
+              {effortOptions.map((option) => {
+                const selected = option.value === effectiveEffort;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="agent-pop-item"
+                    aria-pressed={selected}
+                    onClick={() => void handleEffortSelect(option.value)}
+                  >
+                    <span className="agent-pop-item-main">
+                      <span className="agent-pop-item-title">{option.name?.trim() || option.value}</span>
+                      {option.description && <span className="agent-pop-item-desc">{option.description}</span>}
+                    </span>
+                    {selected && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <form className="agent-composer-box" onSubmit={onSubmit}>
+          <div className="agent-composer-chips">
+            {pluginSkill?.status === 'ready' && pluginSkill.bundle && (
+              <span className="agent-skill-chip" title="Plugin skill guidance is included in every prompt in this chat"><Icon name="book" size={11} /> {pluginSkill.bundle.pluginName} skill</span>
+            )}
+            {attached && (
+              <span className="agent-attached-chip">
+                <span className="agent-ctx-label">⌖ Context · {attached.label}</span>
+                <button type="button" onClick={() => setAttached(null)} aria-label="Remove attached context" title="Remove attached context">
+                  <Icon name="x" size={10} />
+                </button>
+              </span>
+            )}
+          </div>
           <textarea
             ref={inputRef}
             className="agent-input"
-            rows={2}
+            rows={1}
             value={input}
             onChange={(event) => {
               setInput(event.target.value);
               setCommandIndex(0);
               setPaletteDismissed(false);
+              setPopover(null);
             }}
             onKeyDown={onInputKeyDown}
             placeholder={initializing
               ? 'Opening OpenCode session…'
-              : (scopeLabel ? 'Ask about ' + scopeLabel + '…' : 'Ask OpenCode about this repository…') + (commands.length > 0 ? ' · / for commands' : '')}
-            disabled={initializing || modelBusy}
+              : (scopeLabel ? 'Ask about ' + scopeLabel + '…' : 'Ask about this repository…') + (commands.length > 0 ? ' · / for commands' : '')}
+            disabled={initializing || configBusy}
             aria-label="Message OpenCode"
             title="Enter to send · Shift+Enter for a new line"
           />
           <div className="agent-composer-foot">
-            <button
-              type="button"
-              className="agent-attach-btn"
-              onClick={attachCurrent}
-              disabled={!attachment || attached?.key === attachment.key || conv.running}
-              title={attachment ? `Attach context: ${attachment.label}` : 'No attachable object is selected in this view'}
-            >
-              + Attach current object
-            </button>
+            <div className="agent-composer-tools" role="group" aria-label="Session configuration">
+              <button
+                type="button"
+                className="agent-tool-btn icon"
+                onClick={attachCurrent}
+                disabled={!attachment || attached?.key === attachment.key || conv.running || initializing || switching}
+                aria-label="Attach current object"
+                title={conv.running
+                  ? configLockTitle
+                  : attached?.key === attachment?.key
+                    ? 'Selected object is already attached'
+                    : attachment
+                      ? `Attach context: ${attachment.label}`
+                      : 'No attachable object is selected in this view'}
+              >
+                <Icon name="plus" size={13} />
+              </button>
+              {modeOption && (
+                <button
+                  type="button"
+                  className={'agent-tool-btn mode mode-' + effectiveMode}
+                  data-composer-pop="mode"
+                  aria-haspopup="dialog"
+                  aria-expanded={popover === 'mode'}
+                  onClick={() => togglePopover('mode')}
+                  disabled={toolLocked}
+                  aria-label={effectiveMode === 'plan' ? 'Session mode: Plan, read-only' : 'Session mode: Build, workspace edits'}
+                  title={configLockTitle ?? (effectiveMode === 'plan' ? 'Plan · read-only — no file edits' : 'Build · edits only inside the granted workspace')}
+                >
+                  <span>{effectiveMode === 'plan' ? 'Plan' : 'Build'}</span>
+                  <Icon name="chevronDown" size={10} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="agent-tool-btn model"
+                data-composer-pop="model"
+                aria-haspopup="dialog"
+                aria-expanded={popover === 'model'}
+                onClick={() => togglePopover('model')}
+                disabled={toolLocked || (groups.length === 0 && !effectiveModel)}
+                aria-label={'Model: ' + (currentModelOption || 'OpenCode default model')}
+                title={configLockTitle ?? (currentModelOption || 'OpenCode default model')}
+              >
+                {modelGroupPrefix && (
+                  <>
+                    <span className="agent-tool-prefix">{modelGroupPrefix}</span>
+                    <span className="agent-tool-slash">/</span>
+                  </>
+                )}
+                <span className="agent-tool-model-name">{modelDisplayName}</span>
+                {modelBadge && <span className="agent-tool-badge">{modelBadge}</span>}
+                <Icon name="chevronDown" size={10} />
+              </button>
+              {effortOptions.length > 0 && (
+                <button
+                  type="button"
+                  className="agent-tool-btn effort"
+                  data-composer-pop="effort"
+                  aria-haspopup="dialog"
+                  aria-expanded={popover === 'effort'}
+                  onClick={() => togglePopover('effort')}
+                  disabled={toolLocked}
+                  aria-label={'Effort: ' + effortLabel}
+                  title={configLockTitle ?? 'Effort: ' + effortLabel}
+                >
+                  <span>{effortLabel}</span>
+                  <Icon name="chevronDown" size={10} />
+                </button>
+              )}
+            </div>
             {conv.running ? (
               <button type="button" className="agent-send-btn stop" onClick={handleStop} title="Stop turn (session/cancel)" aria-label="Stop turn">
                 <span className="agent-stop-square" aria-hidden="true" />
@@ -1389,7 +1735,7 @@ export function AgentPanel({
               <button
                 type="submit"
                 className="agent-send-btn"
-                disabled={!input.trim() || initializing || modelBusy || skillLoading}
+                disabled={!input.trim() || initializing || configBusy || skillLoading}
                 title="Send to OpenCode (Enter)"
                 aria-label="Send to OpenCode"
               >
@@ -1399,7 +1745,11 @@ export function AgentPanel({
           </div>
         </form>
         <p className="agent-hint">
-          <b>OpenCode ACP</b> · {workspaceRoot ? 'edits only in granted workspace' : 'read-only'} · {workspaceRoot ? 'shell/web tools disabled' : 'shell/edit/web tools disabled'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
+          <b>OpenCode ACP</b> · {effectiveMode === 'build'
+            ? 'build · edits only in granted workspace · shell/web tools disabled'
+            : workspaceRoot
+              ? 'plan · read-only · shell/edit/web tools disabled'
+              : 'read-only · shell/edit/web tools disabled'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
         </p>
       </div>
     </aside>

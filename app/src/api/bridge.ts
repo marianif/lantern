@@ -301,12 +301,12 @@ export async function agentProbe(): Promise<import('../types').AgentProviderInfo
   return call<import('../types').AgentProviderInfo>('agent_probe');
 }
 
-export async function agentNewSession(repoPath: string, model?: string | null): Promise<import('../types').AgentSessionInfo> {
-  return call<import('../types').AgentSessionInfo>('agent_new_session', { repoPath, model: model ?? null });
+export async function agentNewSession(repoPath: string, model?: string | null, effort?: string | null): Promise<import('../types').AgentSessionInfo> {
+  return call<import('../types').AgentSessionInfo>('agent_new_session', { repoPath, model: model ?? null, effort: effort ?? null });
 }
 
-export async function agentLoadSession(repoPath: string, sessionId: string, model?: string | null): Promise<import('../types').AgentSessionInfo> {
-  return call<import('../types').AgentSessionInfo>('agent_load_session', { repoPath, sessionId, model: model ?? null });
+export async function agentLoadSession(repoPath: string, sessionId: string, model?: string | null, effort?: string | null): Promise<import('../types').AgentSessionInfo> {
+  return call<import('../types').AgentSessionInfo>('agent_load_session', { repoPath, sessionId, model: model ?? null, effort: effort ?? null });
 }
 
 export async function agentSetConfig(repoPath: string, sessionId: string, configId: string, value: string): Promise<import('../types').AgentConfigOption[]> {

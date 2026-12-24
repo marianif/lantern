@@ -758,17 +758,55 @@ fn config_options_from(value: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn apply_mode_and_model(
+fn config_option_supports(config_options: &[Value], id: &str, value: &str) -> bool {
+    let Some(option) = config_options.iter().find(|option| option.get("id").and_then(Value::as_str) == Some(id)) else {
+        return false;
+    };
+    match option.get("options").and_then(Value::as_array) {
+        Some(options) if !options.is_empty() => options.iter().any(|item| item.get("value").and_then(Value::as_str) == Some(value)),
+        _ => true,
+    }
+}
+
+/// The interactive runtime may leave Plan only for a session with a granted plugin workspace.
+fn mode_change_error(value: &str, granted_roots: usize) -> Option<String> {
+    match value {
+        "plan" => None,
+        "build" if granted_roots > 0 => None,
+        "build" => Some("Build mode requires a granted plugin workspace.".into()),
+        other => Some(format!("Unknown session mode: {other}")),
+    }
+}
+
+fn apply_session_config(
     runtime: &AcpRuntime,
     session_id: &str,
     mut config_options: Vec<Value>,
     model: Option<&str>,
+    effort: Option<&str>,
 ) -> Vec<Value> {
     if let Some(model) = model.filter(|value| !value.trim().is_empty()) {
         if config_option_value(&config_options, "model").as_deref() != Some(model) {
             let result = runtime.shared.request(
                 "session/set_config_option",
                 json!({ "sessionId": session_id, "configId": "model", "value": model }),
+                RPC_TIMEOUT,
+            );
+            if let Ok(result) = result {
+                let next = config_options_from(&result);
+                if !next.is_empty() {
+                    config_options = next;
+                }
+            }
+        }
+    }
+    if let Some(effort) = effort.filter(|value| !value.trim().is_empty()) {
+        if config_option_supports(&config_options, "effort", effort)
+            && config_option_value(&config_options, "effort").as_deref() != Some(effort)
+        {
+            let result = runtime.shared.request(
+                "session/set_config_option",
+                json!({ "sessionId": session_id, "configId": "effort", "value": effort }),
                 RPC_TIMEOUT,
             );
             if let Ok(result) = result {
@@ -806,9 +844,10 @@ pub(crate) async fn agent_new_session(
     app: AppHandle,
     repo_path: String,
     model: Option<String>,
+    effort: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_new_session_blocking(&manager, app, repo_path, model))
+    tauri::async_runtime::spawn_blocking(move || agent_new_session_blocking(&manager, app, repo_path, model, effort))
         .await
         .map_err(|error| format!("agent_new_session failed: {error}"))?
 }
@@ -818,6 +857,7 @@ fn agent_new_session_blocking(
     app: AppHandle,
     repo_path: String,
     model: Option<String>,
+    effort: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     let runtime = manager.runtime_for(&root, &app)?;
@@ -831,7 +871,13 @@ fn agent_new_session_blocking(
         .and_then(Value::as_str)
         .ok_or_else(|| "OpenCode ACP did not return a session id.".to_string())?
         .to_string();
-    let config_options = apply_mode_and_model(&runtime, &session_id, config_options_from(&result), model.as_deref());
+    let config_options = apply_session_config(
+        &runtime,
+        &session_id,
+        config_options_from(&result),
+        model.as_deref(),
+        effort.as_deref(),
+    );
     Ok(session_info(PROVIDER_ID, &session_id, &root, config_options))
 }
 
@@ -842,9 +888,10 @@ pub(crate) async fn agent_load_session(
     repo_path: String,
     session_id: String,
     model: Option<String>,
+    effort: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_load_session_blocking(&manager, app, repo_path, session_id, model))
+    tauri::async_runtime::spawn_blocking(move || agent_load_session_blocking(&manager, app, repo_path, session_id, model, effort))
         .await
         .map_err(|error| format!("agent_load_session failed: {error}"))?
 }
@@ -855,6 +902,7 @@ fn agent_load_session_blocking(
     repo_path: String,
     session_id: String,
     model: Option<String>,
+    effort: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let root = crate::expand_repo_path(&repo_path)?;
     if session_id.trim().is_empty() {
@@ -882,7 +930,13 @@ fn agent_load_session_blocking(
         .and_then(Value::as_str)
         .unwrap_or(&session_id)
         .to_string();
-    let config_options = apply_mode_and_model(&runtime, &loaded_id, config_options_from(&value), model.as_deref());
+    let config_options = apply_session_config(
+        &runtime,
+        &loaded_id,
+        config_options_from(&value),
+        model.as_deref(),
+        effort.as_deref(),
+    );
     Ok(session_info(PROVIDER_ID, &loaded_id, &root, config_options))
 }
 
@@ -915,6 +969,9 @@ fn agent_set_config_blocking(
     let root = crate::expand_repo_path(&repo_path)?;
     let runtime = manager.runtime_for(&root, &app)?;
     let result = if config_id == "mode" {
+        if let Some(error) = mode_change_error(&value, runtime.shared.session_grants_for(&session_id).len()) {
+            return Err(error);
+        }
         runtime
             .shared
             .request(
@@ -3302,6 +3359,18 @@ mod tests {
         assert_eq!(config_option_value(&options, "model").as_deref(), Some("opencode-go/kimi-k3.1-pro-fast"));
         assert!(mode_supports_plan(&options));
         assert_eq!(config_option_value(&options, "missing"), None);
+        let effort = vec![json!({ "id": "effort", "currentValue": "default", "options": [{ "value": "low" }, { "value": "high" }] })];
+        assert!(config_option_supports(&effort, "effort", "high"));
+        assert!(!config_option_supports(&effort, "effort", "max"));
+        assert!(!config_option_supports(&effort, "missing", "high"));
+    }
+
+    #[test]
+    fn mode_changes_require_a_granted_workspace() {
+        assert_eq!(mode_change_error("plan", 0), None);
+        assert!(mode_change_error("build", 0).is_some());
+        assert_eq!(mode_change_error("build", 1), None);
+        assert!(mode_change_error("yolo", 1).is_some());
     }
 
     #[test]

@@ -1770,7 +1770,14 @@ function acpRequest(runtime: DevAcpRuntime, method: string, params: Record<strin
   });
 }
 
-async function acpApplyModeAndModel(runtime: DevAcpRuntime, sessionId: string, initial: DevAgentConfigOption[], model: string | null): Promise<DevAgentConfigOption[]> {
+function acpConfigSupports(options: DevAgentConfigOption[], id: string, value: string): boolean {
+  const option = options.find((item) => item.id === id);
+  if (!option) return false;
+  if (Array.isArray(option.options) && option.options.length > 0) return option.options.some((item) => item.value === value);
+  return true;
+}
+
+async function acpApplySessionConfig(runtime: DevAcpRuntime, sessionId: string, initial: DevAgentConfigOption[], model: string | null, effort: string | null): Promise<DevAgentConfigOption[]> {
   let config = initial;
   if (model && model.trim() && acpConfigValue(config, 'model') !== model) {
     try {
@@ -1779,6 +1786,15 @@ async function acpApplyModeAndModel(runtime: DevAcpRuntime, sessionId: string, i
       if (next.length > 0) config = next;
     } catch {
       // Keep the session's current model; the UI reports the fallback.
+    }
+  }
+  if (effort && effort.trim() && acpConfigSupports(config, 'effort', effort) && acpConfigValue(config, 'effort') !== effort) {
+    try {
+      const result = await acpRequest(runtime, 'session/set_config_option', { sessionId, configId: 'effort', value: effort }, 20_000);
+      const next = acpConfigOptions(result);
+      if (next.length > 0) config = next;
+    } catch {
+      // Keep the session's current effort; the UI reports the fallback.
     }
   }
   if (acpModeSupportsPlan(config) && acpConfigValue(config, 'mode') !== 'plan') {
@@ -1826,17 +1842,17 @@ async function agentRuntimeForDev(rawRepo: string): Promise<{ runtime: DevAcpRun
   return { runtime, repoPath };
 }
 
-async function agentNewSessionDev(rawRepo: string, rawModel: string | null): Promise<Record<string, unknown>> {
+async function agentNewSessionDev(rawRepo: string, rawModel: string | null, rawEffort: string | null = null): Promise<Record<string, unknown>> {
   const { runtime, repoPath } = await agentRuntimeForDev(rawRepo);
   const result = await acpRequest(runtime, 'session/new', { cwd: repoPath, mcpServers: [] }, 45_000);
   const record = result as { sessionId?: unknown; configOptions?: unknown };
   if (typeof record.sessionId !== 'string') throw new Error('OpenCode ACP did not return a session id.');
   const sessionId = record.sessionId;
-  const config = await acpApplyModeAndModel(runtime, sessionId, acpConfigOptions(result), rawModel || null);
+  const config = await acpApplySessionConfig(runtime, sessionId, acpConfigOptions(result), rawModel || null, rawEffort || null);
   return { provider: 'opencode', sessionId, cwd: repoPath, configOptions: config };
 }
 
-async function agentLoadSessionDev(rawRepo: string, rawSessionId: string, rawModel: string | null): Promise<Record<string, unknown>> {
+async function agentLoadSessionDev(rawRepo: string, rawSessionId: string, rawModel: string | null, rawEffort: string | null = null): Promise<Record<string, unknown>> {
   const sessionId = String(rawSessionId ?? '').trim();
   if (!sessionId) throw new Error('A session id is required.');
   const { runtime, repoPath } = await agentRuntimeForDev(rawRepo);
@@ -1849,7 +1865,7 @@ async function agentLoadSessionDev(rawRepo: string, rawSessionId: string, rawMod
   }
   const record = result as { sessionId?: unknown } | null;
   const loadedId = record && typeof record.sessionId === 'string' ? record.sessionId : sessionId;
-  const config = await acpApplyModeAndModel(runtime, loadedId, acpConfigOptions(result), rawModel || null);
+  const config = await acpApplySessionConfig(runtime, loadedId, acpConfigOptions(result), rawModel || null, rawEffort || null);
   return { provider: 'opencode', sessionId: loadedId, cwd: repoPath, configOptions: config };
 }
 
@@ -1857,6 +1873,9 @@ async function agentSetConfigDev(rawRepo: string, rawSessionId: string, configId
   if (!configId.trim()) throw new Error('A config id is required.');
   const { runtime } = await agentRuntimeForDev(rawRepo);
   if (configId === 'mode') {
+    const granted = runtime.sessionGrants.get(rawSessionId)?.length ?? 0;
+    if (value === 'build' && granted === 0) throw new Error('Build mode requires a granted plugin workspace.');
+    if (value !== 'plan' && value !== 'build') throw new Error('Unknown session mode: ' + value);
     await acpRequest(runtime, 'session/set_mode', { sessionId: rawSessionId, modeId: value }, 20_000);
     return [];
   }
@@ -3967,9 +3986,9 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'agent_probe':
           return agentProbeDev();
         case 'agent_new_session':
-          return agentNewSessionDev(String(body.repoPath ?? ''), body.model == null ? null : String(body.model));
+          return agentNewSessionDev(String(body.repoPath ?? ''), body.model == null ? null : String(body.model), body.effort == null ? null : String(body.effort));
         case 'agent_load_session':
-          return agentLoadSessionDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), body.model == null ? null : String(body.model));
+          return agentLoadSessionDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), body.model == null ? null : String(body.model), body.effort == null ? null : String(body.effort));
         case 'agent_set_config':
           return agentSetConfigDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.configId ?? ''), String(body.value ?? ''));
         case 'agent_prompt':
