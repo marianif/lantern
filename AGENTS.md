@@ -48,3 +48,12 @@ The current product is **Lantern V2**, a local, plugin-first desktop workbench i
 - Node 24 / npm; V2 app is Tauri 2.13 + React 19 + TypeScript + Vite with Vitest model tests; icons come from the pinned `reicon-react` package through the single `app/src/components/Icon.tsx` adapter (no icon CDN). The legacy VS Code extension code was removed for the public release; specs 0001–0022 keep its history.
 - UI changes follow `docs/07-ui.md`: tone ladder + tokens in `app/src/styles.css`, rounded panels on the frame, sentence-case labels, no gradients/glass/coloured left borders, dark and light parity.
 - Tested external versions: Trail 0.30.5, OpenCode 2.4.3, Codex CLI 0.163.0 with `@agentclientprotocol/codex-acp` 2.18.0 (live probe + read-only ask), `@agentclientprotocol/claude-agent-acp` 0.119.2 (live probe/session without prompt; Claude not installed on this machine), macOS.
+
+## Versioning: patch only
+
+- **Never bump major or minor versions on your own.** Only patch bumps are autonomous
+  (for example `0.1.2 → 0.1.3`).
+- **Ask the user before any major or minor bump** (for example `0.1.x → 0.2.0` or
+  `0.x → 1.0.0`) and wait for explicit confirmation before changing the version.
+- This applies to package manifests (`package.json`, `Cargo.toml`, plugin `plugin.json`),
+  release tags and notes, and documentation.
