@@ -3923,10 +3923,8 @@ for line in sys.stdin:
         let tmp = std::env::temp_dir().join(format!("lantern-provision-test-{}-{}", std::process::id(), crate::now_millis()));
         let bin_dir = tmp.join("bin");
         let tools_dir = tmp.join("tools");
-        let home_dir = tmp.join("home");
         fs::create_dir_all(&bin_dir).unwrap();
         fs::create_dir_all(&tools_dir).unwrap();
-        fs::create_dir_all(&home_dir).unwrap();
         write_script(
             &bin_dir,
             "npm",
@@ -3943,22 +3941,22 @@ chmod +x "$prefix/node_modules/.bin/codex-acp"
 echo "installed fake codex-acp into $prefix"
 "#,
         );
-        let old_path = std::env::var_os("PATH");
-        let old_home = std::env::var_os("HOME");
         let old_tools = std::env::var_os("LANTERN_TOOLS_DIR");
         let old_codex = std::env::var_os("LANTERN_CODEX_ACP_BIN");
+        let old_claude = std::env::var_os("LANTERN_CLAUDE_AGENT_ACP_BIN");
+        let old_npm = std::env::var_os("LANTERN_NPM_BIN");
         unsafe {
             std::env::remove_var("LANTERN_CODEX_ACP_BIN");
+            std::env::remove_var("LANTERN_CLAUDE_AGENT_ACP_BIN");
             std::env::set_var("LANTERN_TOOLS_DIR", &tools_dir);
-            std::env::set_var("HOME", &home_dir);
-            std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin_dir.to_string_lossy()));
+            std::env::set_var("LANTERN_NPM_BIN", bin_dir.join("npm"));
         }
         let resolved = agent_provider::resolve_binary(ProviderId::Codex);
         unsafe {
-            match old_path { Some(value) => std::env::set_var("PATH", value), None => std::env::remove_var("PATH") }
-            match old_home { Some(value) => std::env::set_var("HOME", value), None => std::env::remove_var("HOME") }
             match old_tools { Some(value) => std::env::set_var("LANTERN_TOOLS_DIR", value), None => std::env::remove_var("LANTERN_TOOLS_DIR") }
             match old_codex { Some(value) => std::env::set_var("LANTERN_CODEX_ACP_BIN", value), None => std::env::remove_var("LANTERN_CODEX_ACP_BIN") }
+            match old_claude { Some(value) => std::env::set_var("LANTERN_CLAUDE_AGENT_ACP_BIN", value), None => std::env::remove_var("LANTERN_CLAUDE_AGENT_ACP_BIN") }
+            match old_npm { Some(value) => std::env::set_var("LANTERN_NPM_BIN", value), None => std::env::remove_var("LANTERN_NPM_BIN") }
         }
         let expected = tools_dir.join("node_modules").join(".bin").join("codex-acp");
         let ok = resolved.as_ref().map(|path| path == &expected && path.is_file()).unwrap_or(false);

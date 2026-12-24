@@ -179,6 +179,16 @@ fn provider_env_path(binary: &Path) -> String {
 }
 
 fn resolve_npm() -> Result<PathBuf, String> {
+    if let Some(explicit) = std::env::var_os("LANTERN_NPM_BIN") {
+        if explicit.is_empty() {
+            return Err("npm was not found on PATH; cannot install the ACP adapter.".to_string());
+        }
+        let candidate = PathBuf::from(explicit);
+        if crate::is_executable_file(&candidate) {
+            return Ok(candidate);
+        }
+        return Err("LANTERN_NPM_BIN does not point to an executable file.".to_string());
+    }
     let mut dirs = crate::path_dirs();
     dirs.extend(crate::extra_bin_dirs());
     dirs.into_iter()
