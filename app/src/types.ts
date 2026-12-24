@@ -289,7 +289,9 @@ export interface CommitFileDiff {
 }
 
 
-/* ---------- V2.2c: OpenCode ACP agent ---------- */
+/* ---------- V2.2c: ACP agent (OpenCode, Codex, Claude) ---------- */
+
+export type AgentProviderId = 'opencode' | 'codex' | 'claude';
 
 export interface AgentProviderInfo {
   id: string;

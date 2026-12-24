@@ -1,5 +1,85 @@
-import type { AgentCommandInfo, AgentConfigOption, AgentConfigOptionValue, AgentConversationMeta, AgentSessionInfo } from '../types';
+import type {
+  AgentCommandInfo,
+  AgentConfigOption,
+  AgentConfigOptionValue,
+  AgentConversationMeta,
+  AgentProviderId,
+  AgentProviderInfo,
+  AgentSessionInfo,
+} from '../types';
 import type { GuideScope } from './guide';
+
+export const AGENT_PROVIDER_IDS: AgentProviderId[] = ['opencode', 'codex', 'claude'];
+
+const AGENT_PROVIDER_NAMES: Record<AgentProviderId, string> = {
+  opencode: 'OpenCode',
+  codex: 'Codex',
+  claude: 'Claude',
+};
+
+/** Coerces an unknown persisted/provider id to a supported provider id (default OpenCode). */
+export function normalizeAgentProviderId(value: unknown): AgentProviderId {
+  return typeof value === 'string' && (AGENT_PROVIDER_IDS as string[]).includes(value)
+    ? (value as AgentProviderId)
+    : 'opencode';
+}
+
+/** Human-readable provider name, preferring the probed provider list over the built-in fallback names. */
+export function agentProviderLabel(providerId: unknown, providers: AgentProviderInfo[] = []): string {
+  const id = normalizeAgentProviderId(providerId);
+  const match = providers.find((provider) => provider.id === id);
+  const name = match?.name?.trim();
+  return name || AGENT_PROVIDER_NAMES[id];
+}
+
+/** Built-in label for a provider id when no probe result is available yet. */
+export function agentProviderDefaultName(providerId: unknown): string {
+  return AGENT_PROVIDER_NAMES[normalizeAgentProviderId(providerId)];
+}
+
+/** Strips the provider prefix some CLI adapters print before the version (e.g. "opencode v2.4.3"). */
+export function agentProviderVersionLabel(version: string | null | undefined): string {
+  if (!version) return '';
+  const trimmed = version.trim();
+  const stripped = trimmed.replace(/^(?:opencode|codex|claude)\s+/i, '').trim();
+  return stripped || trimmed;
+}
+
+/**
+ * Picks the provider to show after a probe: a stored id stays selected when the probe knows it
+ * (even if unavailable, so its off state is visible); otherwise prefer the first ready provider in
+ * OpenCode → Codex → Claude order, falling back to the first entry.
+ */
+export function resolveAgentProviderId(
+  providers: AgentProviderInfo[],
+  storedId?: string | null,
+): AgentProviderId {
+  const stored = typeof storedId === 'string' ? storedId.trim() : '';
+  if (stored && providers.some((provider) => provider.id === stored)) {
+    return normalizeAgentProviderId(stored);
+  }
+  for (const id of AGENT_PROVIDER_IDS) {
+    const provider = providers.find((item) => item.id === id);
+    if (provider && provider.available && provider.acp) return id;
+  }
+  const first = providers[0]?.id;
+  return first ? normalizeAgentProviderId(first) : 'opencode';
+}
+
+/**
+ * History storage scope for a provider. OpenCode keeps the legacy scope unchanged so existing
+ * histories stay attached; other providers get their own suffix ("repo::codex",
+ * "plugin:flow-canvas::codex").
+ */
+export function agentHistoryScope(
+  scope: string | null | undefined,
+  providerId?: AgentProviderId | string | null,
+): string | null {
+  const id = normalizeAgentProviderId(providerId);
+  if (id === 'opencode') return scope ?? null;
+  const base = typeof scope === 'string' && scope.trim() ? scope : 'repo';
+  return base + '::' + id;
+}
 
 export type AgentToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'unknown';
 
@@ -95,7 +175,7 @@ export interface AgentThread {
   version: 1;
   repoPath: string;
   scope?: string | null;
-  provider: 'opencode';
+  provider: AgentProviderId;
   sessionId: string | null;
   model: string | null;
   effort?: string | null;
@@ -108,12 +188,18 @@ export interface AgentConversationState {
   running: boolean;
 }
 
-export function createEmptyAgentThread(repoPath: string, model: string | null = null, scope: string | null = null, effort: string | null = null): AgentThread {
+export function createEmptyAgentThread(
+  repoPath: string,
+  model: string | null = null,
+  scope: string | null = null,
+  effort: string | null = null,
+  provider: AgentProviderId = 'opencode',
+): AgentThread {
   return {
     version: 1,
     repoPath,
     ...(scope ? { scope } : {}),
-    provider: 'opencode',
+    provider: normalizeAgentProviderId(provider),
     sessionId: null,
     model,
     effort,
@@ -342,7 +428,7 @@ export function normalizeAgentThread(value: unknown, repoPath: string, scope: st
     version: 1,
     repoPath,
     ...(scope ? { scope } : {}),
-    provider: 'opencode',
+    provider: normalizeAgentProviderId(raw.provider),
     sessionId: typeof raw.sessionId === 'string' && raw.sessionId.trim() ? raw.sessionId : null,
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model : null,
     effort: typeof raw.effort === 'string' && raw.effort.trim() ? raw.effort : null,
@@ -359,12 +445,13 @@ export function buildAgentThread(
   now: number = Date.now(),
   scope: string | null = null,
   effort: string | null = null,
+  provider: AgentProviderId = 'opencode',
 ): AgentThread {
   return {
     version: 1,
     repoPath,
     ...(scope ? { scope } : {}),
-    provider: 'opencode',
+    provider: normalizeAgentProviderId(provider),
     sessionId,
     model,
     effort,

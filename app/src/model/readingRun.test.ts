@@ -194,6 +194,46 @@ describe('reading model choices', () => {
     expect(readingModelDisplay(null, choices)).toEqual({ name: 'OpenCode default', provider: null });
     expect(readingModelLabel('opencode-go/model-a', choices)).toBe('OpenCode Go / Model A');
     expect(readingModelLabel(null, choices)).toBeNull();
+    const namedOptions: AgentConfigOption[] = [
+      {
+        id: 'model',
+        options: [
+          { value: 'm1', name: 'Model One' },
+          { value: 'opencode-go/m2', name: 'OpenCode Go / Model Two' },
+        ],
+      },
+    ];
+    const codexChoices = readingModelChoices(namedOptions, 'm1', 'Codex');
+    expect(codexChoices.map((choice) => choice.provider)).toEqual(['Codex', 'OpenCode Go']);
+    expect(readingModelDisplay(null, codexChoices)).toEqual({ name: 'OpenCode default', provider: null });
+    expect(readingModelDisplay(null, codexChoices, 'Codex')).toEqual({ name: 'Codex default', provider: null });
+    expect(readingModelLabel(null, codexChoices, 'Codex')).toBeNull();
+  });
+
+  it('names reading phases after the active provider when given one', () => {
+    const phases = buildReadingPhases({
+      stage: 'running',
+      digest: null,
+      hasAgentActivity: false,
+      writingComplete: false,
+      validating: false,
+      saving: false,
+      repoName: 'storyroom',
+      providerName: 'Codex',
+    });
+    expect(phases[1]).toMatchObject({ name: 'Open Codex session', detail: 'A read-only Codex session for this reading' });
+    const stopped = buildReadingPhases({
+      stage: 'failed',
+      digest: DIGEST,
+      hasAgentActivity: true,
+      writingComplete: false,
+      validating: false,
+      saving: false,
+      failureKind: 'runtime',
+      repoName: 'storyroom',
+      providerName: 'Codex',
+    });
+    expect(stopped[2]).toMatchObject({ status: 'failed', detail: 'Codex stopped before finishing' });
   });
 });
 

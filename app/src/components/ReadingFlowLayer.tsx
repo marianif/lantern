@@ -72,6 +72,8 @@ interface ReadingFlowLayerProps {
   hasPreviousReading: boolean;
   previousReading: ReadingRecord | null;
   agentReady: boolean;
+  providerId?: string;
+  providerName?: string;
   onOpenSettings: () => void;
   onClose: (outcome: ReadingFlowOutcome) => void;
   onReadingSaved: (record: ReadingRecord) => void;
@@ -192,6 +194,8 @@ export function ReadingFlowLayer({
   hasPreviousReading,
   previousReading,
   agentReady,
+  providerId = 'opencode',
+  providerName = 'OpenCode',
   onOpenSettings,
   onClose,
   onReadingSaved,
@@ -245,10 +249,13 @@ export function ReadingFlowLayer({
   const incrementalRef = useRef<{ previous: SystemReading; plan: IncrementalReadingPlan } | null>(null);
 
   const choices = useMemo(
-    () => (modelsInfo ? readingModelChoices(modelsInfo.configOptions, modelsInfo.model) : []),
-    [modelsInfo],
+    () => (modelsInfo ? readingModelChoices(modelsInfo.configOptions, modelsInfo.model, providerName) : []),
+    [modelsInfo, providerName],
   );
-  const selectedDisplay = useMemo(() => readingModelDisplay(selectedModel, choices), [selectedModel, choices]);
+  const selectedDisplay = useMemo(
+    () => readingModelDisplay(selectedModel, choices, providerName),
+    [selectedModel, choices, providerName],
+  );
   const selectedLabel = selectedModel
     ? selectedDisplay.provider
       ? selectedDisplay.provider + ' / ' + selectedDisplay.name
@@ -270,11 +277,12 @@ export function ReadingFlowLayer({
         modelLabel: selectedLabel,
         record: result,
         repoName: snapshot.repoName,
+        providerName,
       }),
-    [stage, digest, hasAgentActivity, writingComplete, validating, saving, failure, selectedLabel, result, snapshot.repoName],
+    [stage, digest, hasAgentActivity, writingComplete, validating, saving, failure, selectedLabel, result, snapshot.repoName, providerName],
   );
-  const usedModelLabel = readingModelLabel(selectedModel, choices) ?? 'OpenCode default';
-  const readyModelLabel = readingModelLabel(result?.model ?? selectedModel, choices) ?? 'OpenCode default';
+  const usedModelLabel = readingModelLabel(selectedModel, choices, providerName) ?? providerName + ' default';
+  const readyModelLabel = readingModelLabel(result?.model ?? selectedModel, choices, providerName) ?? providerName + ' default';
   const writingState: 'active' | 'done' | 'invalid' | 'stopped' =
     stage === 'running'
       ? writingComplete || validating || saving
@@ -368,10 +376,10 @@ export function ReadingFlowLayer({
     const request = ++modelsReqRef.current;
     setModelsLoading(true);
     setModelsError(null);
-    readingModels(snapshot.repoPath)
+    readingModels(snapshot.repoPath, providerId)
       .then((info) => {
         if (modelsReqRef.current !== request || !mountRef.current) return;
-        const nextChoices = readingModelChoices(info.configOptions, info.model);
+        const nextChoices = readingModelChoices(info.configOptions, info.model, providerName);
         setModelsInfo(info);
         setSelectedModel((current) => {
           if (current && nextChoices.some((choice) => choice.value === current)) return current;
@@ -513,7 +521,7 @@ export function ReadingFlowLayer({
     void (async () => {
       let start: { runId: string };
       try {
-        start = await readingRunStart(snapshot.repoPath, prompt, selectedModelRef.current);
+        start = await readingRunStart(snapshot.repoPath, prompt, selectedModelRef.current, providerId);
       } catch (error) {
         failRun(seq, 'runtime', errorMessage(error), null);
         return;
@@ -530,7 +538,7 @@ export function ReadingFlowLayer({
   function handleDone(seq: number, runResult: ReadingRunResult | null) {
     const d = digestRef.current;
     if (!runResult || !d) {
-      failRun(seq, 'runtime', 'OpenCode ACP returned no reading.', null);
+      failRun(seq, 'runtime', providerName + ' ACP returned no reading.', null);
       return;
     }
     // Let the Validate anchors phase paint before the (synchronous) parse and save run.
@@ -544,7 +552,7 @@ export function ReadingFlowLayer({
         repoFiles: snapshot.repoFiles,
         graph: snapshot.graph,
         model: runResult.model ?? selectedModelRef.current ?? 'opencode',
-        provider: runResult.provider || 'opencode',
+        provider: runResult.provider || providerId,
         digest: d.manifest,
         promptVersion: READING_PROMPT_VERSION,
         digestHash: readingDigestHash(d.text),
@@ -600,7 +608,7 @@ export function ReadingFlowLayer({
             return;
           }
           if (poll.status === 'failed') {
-            failRun(seq, 'runtime', poll.error || 'OpenCode ACP failed before finishing.', null);
+            failRun(seq, 'runtime', poll.error || providerName + ' ACP failed before finishing.', null);
             return;
           }
           if (elapsedTimerRef.current !== null) {
@@ -681,7 +689,7 @@ export function ReadingFlowLayer({
       void (async () => {
         let start: { runId: string };
         try {
-          start = await readingRunStart(snapshot.repoPath, prompt, runModel);
+          start = await readingRunStart(snapshot.repoPath, prompt, runModel, providerId);
         } catch (error) {
           failRun(seq, 'runtime', errorMessage(error), null);
           return;
@@ -841,7 +849,7 @@ export function ReadingFlowLayer({
                   {!off && <span className="rf-soft-tag blue">Recommended</span>}
                 </div>
                 <p className="rf-choice-desc">
-                  OpenCode reads a bounded digest of the code map and docs, then writes the areas, briefs, orientation and
+                  {providerName} reads a bounded digest of the code map and docs, then writes the areas, briefs, orientation and
                   starting points in plain language.
                 </p>
               </div>
@@ -849,8 +857,8 @@ export function ReadingFlowLayer({
             {off ? (
               <>
                 <div className="rf-notice in-card" role="status">
-                  <b>OpenCode ACP is off</b>
-                  <span>Lantern could not reach the local OpenCode CLI. Install OpenCode or point Lantern to it in Settings, then come back.</span>
+                  <b>{providerName} ACP is off</b>
+                  <span>Lantern could not reach the local {providerName} CLI. Install {providerName} or point Lantern to it in Settings, then come back.</span>
                 </div>
                 <div className="rf-choice-foot">
                   <button type="button" className="btn" onClick={onOpenSettings} id="rf-open-settings">Open Settings</button>
@@ -899,7 +907,7 @@ export function ReadingFlowLayer({
           </section>
         </div>
         <p className="rf-footnote">
-          Read-only and local: nothing is uploaded, and the agent only reads this repository through your own OpenCode setup.
+          Read-only and local: nothing is uploaded, and the agent only reads this repository through your own {providerName} setup.
         </p>
       </div>
     );
@@ -913,7 +921,7 @@ export function ReadingFlowLayer({
             <div className="eyebrow"><span className="dot blue" />Agent reading · {snapshot.repoName}</div>
             <h1 className="rf-title">Read {snapshot.repoName}</h1>
             <p className="rf-lede">
-              Pick a model, then OpenCode reads a bounded digest of the code map and docs and writes the reading. Nothing on
+              Pick a model, then {providerName} reads a bounded digest of the code map and docs and writes the reading. Nothing on
               disk is modified.
             </p>
           </div>
@@ -953,16 +961,16 @@ export function ReadingFlowLayer({
                 <span className="rf-model-ico" aria-hidden="true"><Icon name="book" size={13} /></span>
                 {modelsPending ? (
                   <span className="rf-model-main">
-                    <b>Loading models from OpenCode…</b>
-                    <small>OpenCode ACP</small>
+                    <b>Loading models from {providerName}…</b>
+                    <small>{providerName} ACP</small>
                   </span>
                 ) : (
                   <span className="rf-model-main">
                     <b id="rf-model-btn-name">{selectedChoice ? selectedChoice.label : selectedDisplay.name}</b>
-                    <small id="rf-model-btn-provider">{selectedChoice ? selectedChoice.provider : selectedDisplay.provider ?? 'OpenCode ACP'}</small>
+                    <small id="rf-model-btn-provider">{selectedChoice ? selectedChoice.provider : selectedDisplay.provider ?? providerName + ' ACP'}</small>
                   </span>
                 )}
-                {!modelsPending && selectedChoice?.isDefault && <span className="rf-soft-tag blue" id="rf-default-tag">OpenCode default</span>}
+                {!modelsPending && selectedChoice?.isDefault && <span className="rf-soft-tag blue" id="rf-default-tag">{providerName} default</span>}
                 {!modelsPending && !modelsError && choices.length > 0 && <span className="rf-chev" aria-hidden="true"><Icon name="chevronDown" size={12} /></span>}
               </button>
               {modelMenuOpen && choices.length > 0 && (
@@ -1001,7 +1009,7 @@ export function ReadingFlowLayer({
             </div>
             {modelsError ? (
               <div className="rf-notice amber" id="rf-models-error" role="alert">
-                <b>Could not load models from OpenCode</b>
+                <b>Could not load models from {providerName}</b>
                 <span>{modelsError}</span>
                 <span>
                   <button type="button" className="btn small" onClick={() => loadModels()} id="rf-models-retry">
@@ -1010,25 +1018,25 @@ export function ReadingFlowLayer({
                 </span>
               </div>
             ) : modelsPending ? (
-              <p className="rf-setup-note">Asking OpenCode ACP for the models available in this session…</p>
+              <p className="rf-setup-note">Asking {providerName} ACP for the models available in this session…</p>
             ) : noModelOptions ? (
               <p className="rf-setup-note" id="rf-model-note">
-                OpenCode did not list models for this session; the reading will use its current default model.
+                {providerName} did not list models for this session; the reading will use its current default model.
               </p>
             ) : selectedChoice?.isDefault ? (
               <p className="rf-setup-note" id="rf-model-note">
-                This is OpenCode’s current default. Pick another model if you prefer — the choice applies to this reading only.
+                This is {providerName}’s current default. Pick another model if you prefer — the choice applies to this reading only.
               </p>
             ) : (
               <p className="rf-setup-note" id="rf-model-note">
-                {selectedChoice ? selectedChoice.label + ' from ' + selectedChoice.provider : 'OpenCode default'} is used for this
-                reading only; OpenCode’s default is {readingModelDisplay(defaultModelValue, choices).name}.
+                {selectedChoice ? selectedChoice.label + ' from ' + selectedChoice.provider : providerName + ' default'} is used for this
+                reading only; {providerName}’s default is {readingModelDisplay(defaultModelValue, choices, providerName).name}.
               </p>
             )}
             {!agentReady && (
               <div className="rf-notice amber" role="status">
-                <b>OpenCode ACP is off</b>
-                <span>Open Settings to restore the local OpenCode connection, then try again.</span>
+                <b>{providerName} ACP is off</b>
+                <span>Open Settings to restore the local {providerName} connection, then try again.</span>
               </div>
             )}
           </div>
@@ -1045,7 +1053,7 @@ export function ReadingFlowLayer({
               <li>
                 <span className="rf-next-num">2</span>
                 <div>
-                  <b>OpenCode reads and writes the reading</b>
+                  <b>{providerName} reads and writes the reading</b>
                   <p>Title, summary, areas, links, orientation and starting points, each anchored to real files and symbols.</p>
                 </div>
               </li>
@@ -1070,7 +1078,7 @@ export function ReadingFlowLayer({
                 className="btn primary rf-btn-lg"
                 onClick={() => beginRun()}
                 disabled={setupBlocked}
-                title={setupBlocked ? (modelsError ? 'Models could not be loaded' : modelsPending ? 'Loading models…' : 'OpenCode ACP is off') : 'Start reading with the selected model'}
+                title={setupBlocked ? (modelsError ? 'Models could not be loaded' : modelsPending ? 'Loading models…' : providerName + ' ACP is off') : 'Start reading with the selected model'}
                 id="rf-start"
               >
                 Start reading
@@ -1078,7 +1086,7 @@ export function ReadingFlowLayer({
             </div>
           </div>
         </section>
-        <p className="rf-footnote">You can stop at any time. Stopping cancels the OpenCode turn and saves nothing.</p>
+        <p className="rf-footnote">You can stop at any time. Stopping cancels the {providerName} turn and saves nothing.</p>
       </div>
     );
   }
@@ -1101,7 +1109,7 @@ export function ReadingFlowLayer({
               <div className="rf-timeline-empty">
                 {stage === 'running'
                   ? digest
-                    ? 'Opening the read-only OpenCode session… The agent’s reasoning and file reads will appear here as they happen.'
+                    ? 'Opening the read-only ' + providerName + ' session… The agent’s reasoning and file reads will appear here as they happen.'
                     : 'Preparing the code map digest… The agent’s reasoning and file reads will appear here as they happen.'
                   : 'No agent activity was recorded before the reading stopped.'}
               </div>
@@ -1144,7 +1152,7 @@ export function ReadingFlowLayer({
             </div>
           ) : null,
         )}
-        <p className="rf-footnote">Nothing is saved unless the reading validates. Stop cancels the OpenCode turn and leaves {snapshot.repoName} as it was.</p>
+        <p className="rf-footnote">Nothing is saved unless the reading validates. Stop cancels the {providerName} turn and leaves {snapshot.repoName} as it was.</p>
       </div>
     );
   }
@@ -1195,7 +1203,7 @@ export function ReadingFlowLayer({
       <div className={'rf-outcome-box' + (validation || saveFailure ? ' error' : '')} id="rf-validation-box" role="alert">
         <div className="rf-outcome-title">
           <span aria-hidden="true">{validation || saveFailure ? '×' : '!'}</span>{' '}
-          {saveFailure ? 'Could not save the reading' : validation ? 'Validation failed · ' + failure.message : 'OpenCode ACP failed'}
+          {saveFailure ? 'Could not save the reading' : validation ? 'Validation failed · ' + failure.message : providerName + ' ACP failed'}
         </div>
         <p>
           {saveFailure
@@ -1233,7 +1241,7 @@ export function ReadingFlowLayer({
                 ? 'The reading is valid and kept in memory. Nothing was written to disk yet.'
                 : validation
                   ? 'The model answered, but the result did not pass validation. Nothing was saved.'
-                  : 'OpenCode ACP could not finish the reading. Nothing was saved.'}
+                  : providerName + ' ACP could not finish the reading. Nothing was saved.'}
             </p>
             <div className="rf-actions">
               {saveFailure && canSaveAgain ? (
@@ -1371,7 +1379,7 @@ export function ReadingFlowLayer({
         <span className="rf-sync"><span className="dot blue" /> Code map · {snapshot.codeMap.status === 'in_sync' ? 'In sync' : snapshot.codeMap.status === 'behind' ? 'Behind' : 'Unavailable'}</span>
         <div className="rf-top-spacer" />
         <span className={`rf-acp-pill ${agentReady ? '' : 'off'}`} id="rf-acp-pill">
-          <span className={`dot ${agentReady ? 'green' : 'red'}`} /> {agentReady ? 'OpenCode ACP ready' : 'OpenCode ACP off'}
+          <span className={`dot ${agentReady ? 'green' : 'red'}`} /> {agentReady ? providerName + ' ACP ready' : providerName + ' ACP off'}
         </span>
         <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Settings" title="Settings" id="rf-settings">
           <Icon name="settings" size={16} />

@@ -295,42 +295,46 @@ export async function readCommitFileDiff(
   return call('read_commit_file_diff', { repoPath, hash, path: filePath, oldPath });
 }
 
-/* ---------- V2.2c: OpenCode ACP agent ---------- */
+/* ---------- V2.2c: ACP agent (OpenCode, Codex, Claude) ---------- */
 
-export async function agentProbe(): Promise<import('../types').AgentProviderInfo> {
-  return call<import('../types').AgentProviderInfo>('agent_probe');
+export async function agentProviders(): Promise<import('../types').AgentProviderInfo[]> {
+  return call<import('../types').AgentProviderInfo[]>('agent_providers');
 }
 
-export async function agentNewSession(repoPath: string, model?: string | null, effort?: string | null): Promise<import('../types').AgentSessionInfo> {
-  return call<import('../types').AgentSessionInfo>('agent_new_session', { repoPath, model: model ?? null, effort: effort ?? null });
+export async function agentProbe(provider?: string | null): Promise<import('../types').AgentProviderInfo> {
+  return call<import('../types').AgentProviderInfo>('agent_probe', { provider: provider ?? null });
 }
 
-export async function agentLoadSession(repoPath: string, sessionId: string, model?: string | null, effort?: string | null): Promise<import('../types').AgentSessionInfo> {
-  return call<import('../types').AgentSessionInfo>('agent_load_session', { repoPath, sessionId, model: model ?? null, effort: effort ?? null });
+export async function agentNewSession(repoPath: string, model?: string | null, effort?: string | null, provider?: string | null): Promise<import('../types').AgentSessionInfo> {
+  return call<import('../types').AgentSessionInfo>('agent_new_session', { repoPath, model: model ?? null, effort: effort ?? null, provider: provider ?? null });
 }
 
-export async function agentSetConfig(repoPath: string, sessionId: string, configId: string, value: string): Promise<import('../types').AgentConfigOption[]> {
-  return call<import('../types').AgentConfigOption[]>('agent_set_config', { repoPath, sessionId, configId, value });
+export async function agentLoadSession(repoPath: string, sessionId: string, model?: string | null, effort?: string | null, provider?: string | null): Promise<import('../types').AgentSessionInfo> {
+  return call<import('../types').AgentSessionInfo>('agent_load_session', { repoPath, sessionId, model: model ?? null, effort: effort ?? null, provider: provider ?? null });
 }
 
-export async function agentPrompt(repoPath: string, sessionId: string, text: string): Promise<void> {
-  await call<void>('agent_prompt', { repoPath, sessionId, text });
+export async function agentSetConfig(repoPath: string, sessionId: string, configId: string, value: string, provider?: string | null): Promise<import('../types').AgentConfigOption[]> {
+  return call<import('../types').AgentConfigOption[]>('agent_set_config', { repoPath, sessionId, configId, value, provider: provider ?? null });
 }
 
-export async function agentCancel(repoPath: string, sessionId: string): Promise<void> {
-  await call<void>('agent_cancel', { repoPath, sessionId });
+export async function agentPrompt(repoPath: string, sessionId: string, text: string, provider?: string | null): Promise<void> {
+  await call<void>('agent_prompt', { repoPath, sessionId, text, provider: provider ?? null });
 }
 
-export async function agentClose(repoPath?: string | null): Promise<void> {
-  await call<void>('agent_close', { repoPath: repoPath ?? null });
+export async function agentCancel(repoPath: string, sessionId: string, provider?: string | null): Promise<void> {
+  await call<void>('agent_cancel', { repoPath, sessionId, provider: provider ?? null });
 }
 
-export async function agentDeleteSession(repoPath: string, sessionId: string): Promise<void> {
-  await call<void>('agent_delete_session', { repoPath, sessionId });
+export async function agentClose(repoPath?: string | null, provider?: string | null): Promise<void> {
+  await call<void>('agent_close', { repoPath: repoPath ?? null, provider: provider ?? null });
 }
 
-export async function agentAsk(repoPath: string, prompt: string, model?: string | null): Promise<import('../types').AgentAskResult> {
-  return call<import('../types').AgentAskResult>('agent_ask', { repoPath, prompt, model: model ?? null });
+export async function agentDeleteSession(repoPath: string, sessionId: string, provider?: string | null): Promise<void> {
+  await call<void>('agent_delete_session', { repoPath, sessionId, provider: provider ?? null });
+}
+
+export async function agentAsk(repoPath: string, prompt: string, model?: string | null, provider?: string | null): Promise<import('../types').AgentAskResult> {
+  return call<import('../types').AgentAskResult>('agent_ask', { repoPath, prompt, model: model ?? null, provider: provider ?? null });
 }
 
 export async function agentStoreGet(repoPath: string, scope: string | null = null): Promise<unknown | null> {
@@ -376,8 +380,8 @@ export async function agentHistoryDelete(
 }
 
 /** Set (or clear, with an empty list) the session-scoped writable plugin workspace roots the agent may edit. */
-export async function agentSetSessionGrants(repoPath: string, sessionId: string, roots: string[]): Promise<void> {
-  await call<void>('agent_set_session_grants', { repoPath, sessionId, roots });
+export async function agentSetSessionGrants(repoPath: string, sessionId: string, roots: string[], provider?: string | null): Promise<void> {
+  await call<void>('agent_set_session_grants', { repoPath, sessionId, roots, provider: provider ?? null });
 }
 
 export async function agentPoll(repoPath: string): Promise<import('../model/agent').AgentEvent[]> {
@@ -420,16 +424,17 @@ export async function readingDigest(repoPath: string): Promise<import('../types'
   return call<import('../types').ReadingDigest>('reading_digest', { repoPath });
 }
 
-export async function readingModels(repoPath: string): Promise<import('../types').ReadingModelsInfo> {
-  return call<import('../types').ReadingModelsInfo>('reading_models', { repoPath });
+export async function readingModels(repoPath: string, provider?: string | null): Promise<import('../types').ReadingModelsInfo> {
+  return call<import('../types').ReadingModelsInfo>('reading_models', { repoPath, provider: provider ?? null });
 }
 
 export async function readingRunStart(
   repoPath: string,
   prompt: string,
   model: string | null,
+  provider?: string | null,
 ): Promise<import('../types').ReadingRunStart> {
-  return call<import('../types').ReadingRunStart>('reading_run_start', { repoPath, prompt, model: model ?? null });
+  return call<import('../types').ReadingRunStart>('reading_run_start', { repoPath, prompt, model: model ?? null, provider: provider ?? null });
 }
 
 export async function readingRunPoll(runId: string, since: number): Promise<import('../types').ReadingRunPoll> {

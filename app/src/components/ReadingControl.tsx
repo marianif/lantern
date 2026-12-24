@@ -58,6 +58,7 @@ export interface ReadingControlProps {
   stale: boolean;
   phase: ReadingPhase;
   error: string | null;
+  providerName?: string;
   digest: ReadingDigest | null;
   agentReady: boolean;
   graphStamp?: string;
@@ -70,6 +71,7 @@ export function ReadingControl({
   stale,
   phase,
   error,
+  providerName = 'OpenCode',
   digest,
   agentReady,
   graphStamp,
@@ -130,7 +132,7 @@ export function ReadingControl({
             <>
               <div className="rp-meta">
                 <span className="rb-spinner" aria-hidden="true" />
-                <span>Reading the system via OpenCode ACP…</span>
+                <span>Reading the system via {providerName} ACP…</span>
               </div>
               <p className="rp-note">
                 {digest
@@ -159,11 +161,11 @@ export function ReadingControl({
                   className="btn small secondary"
                   onClick={triggerGenerate}
                   disabled={!agentReady}
-                  title={agentReady ? 'Ask OpenCode ACP to read the Trail digest again' : 'OpenCode ACP is off'}
+                  title={agentReady ? 'Ask ' + providerName + ' ACP to read the Trail digest again' : providerName + ' ACP is off'}
                 >
                   <Icon name="refresh" size={12} /> Read again
                 </button>
-                {!agentReady && <span className="rp-meta">OpenCode ACP is off</span>}
+                {!agentReady && <span className="rp-meta">{providerName} ACP is off</span>}
               </div>
               {error && (
                 <div className="reading-error" role="alert">
@@ -179,12 +181,12 @@ export function ReadingControl({
             <>
               <div className="rp-meta">
                 <span className="rp-chip derived">Derived areas</span>
-                <span>{agentReady ? 'Not narrated · derived map only' : 'OpenCode ACP is off · derived map only'}</span>
+                <span>{agentReady ? 'Not narrated · derived map only' : providerName + ' ACP is off · derived map only'}</span>
               </div>
               <p className="rp-note">
                 {agentReady
                   ? 'Generate a system reading to replace derived path groups with human areas anchored to real files.'
-                  : 'Reading stays deterministic until OpenCode ACP is available.'}
+                  : 'Reading stays deterministic until ' + providerName + ' ACP is available.'}
               </p>
               <div className="rp-actions">
                 {agentReady ? (

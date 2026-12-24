@@ -50,3 +50,23 @@ Reicon's base icons are built from elements of the following icon sets
 - **Zappicon** — subject to the Zappicon License. https://zappicon.com/
 
 Upstream credit questions: hello@reicon.dev
+
+## ACP adapters installed on demand (not bundled)
+
+Lantern does not bundle these packages in the desktop binary. When the user selects Codex or Claude
+in the Agent panel, Lantern installs the pinned package with npm into the app-managed tools folder
+(`app_data_dir()/tools`), where its own dependencies also land. They are third-party packages, not
+published by OpenAI or Anthropic as Lantern components, and their licenses remain with the packages.
+
+- **`@agentclientprotocol/codex-acp` 2.18.0** — Apache-2.0. ACP adapter for the Codex CLI.
+  Upstream: https://github.com/agentclientprotocol/codex-acp · npm package
+  `@agentclientprotocol/codex-acp`. It depends on `@openai/codex` (Apache-2.0) and
+  `@agentclientprotocol/sdk` (Apache-2.0) among other packages.
+- **`@agentclientprotocol/claude-agent-acp` 0.119.2** — Apache-2.0. ACP adapter for Claude Code via
+  the Claude Agent SDK. Upstream: https://github.com/agentclientprotocol/claude-agent-acp · npm
+  package `@agentclientprotocol/claude-agent-acp`. It depends on `@anthropic-ai/claude-agent-sdk`
+  and `@agentclientprotocol/sdk` among other packages.
+
+OpenCode (`opencode acp`) is not bundled or installed by Lantern; it is used from the user's own
+local OpenCode installation. Each provider uses its own local authentication and configuration;
+Lantern stores no provider keys or accounts.

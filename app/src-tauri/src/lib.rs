@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 mod acp;
+mod agent_provider;
 mod guide;
 mod lsp;
 pub mod plugin_host;
@@ -722,6 +723,7 @@ pub fn run() {
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 trail::init_tools_dir(dir.join("tools"));
+                agent_provider::set_managed_tools_dir(dir.join("tools"));
             }
             Ok(())
         })
@@ -766,6 +768,7 @@ pub fn run() {
             terminal::terminal_stop,
             guide::guide_ask,
             acp::agent_probe,
+            acp::agent_providers,
             acp::agent_new_session,
             acp::agent_load_session,
             acp::agent_set_config,

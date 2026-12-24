@@ -144,17 +144,19 @@ export interface ReadingPhasesInput {
   modelLabel?: string | null;
   record?: ReadingRecord | null;
   repoName?: string;
+  providerName?: string;
 }
 
 /** The five real phases of a reading run; statuses follow the actual run, never a timer. */
 export function buildReadingPhases(input: ReadingPhasesInput): ReadingPhase[] {
+  const providerName = input.providerName?.trim() || 'OpenCode';
   const phases: ReadingPhase[] = [
     { key: 'digest', name: 'Prepare the digest', status: 'pending', detail: 'Code map, path groups, outlines, docs, learnings' },
     {
       key: 'session',
-      name: 'Open OpenCode session',
+      name: 'Open ' + providerName + ' session',
       status: 'pending',
-      detail: input.modelLabel ? input.modelLabel + ' · read-only' : 'A read-only OpenCode session for this reading',
+      detail: input.modelLabel ? input.modelLabel + ' · read-only' : 'A read-only ' + providerName + ' session for this reading',
     },
     { key: 'agent', name: 'Agent reading', status: 'pending', detail: 'Reasoning and reading files' },
     { key: 'validate', name: 'Validate anchors', status: 'pending', detail: 'Anchors, targets and links must resolve' },
@@ -261,12 +263,12 @@ export function buildReadingPhases(input: ReadingPhasesInput): ReadingPhase[] {
       if (input.hasAgentActivity) {
         sessionPhase.status = 'done';
         agentPhase.status = 'failed';
-        agentPhase.detail = 'OpenCode stopped before finishing';
+        agentPhase.detail = providerName + ' stopped before finishing';
         validatePhase.status = 'skipped';
         validatePhase.detail = 'Skipped';
       } else {
         sessionPhase.status = 'failed';
-        sessionPhase.detail = 'OpenCode could not be opened';
+        sessionPhase.detail = providerName + ' could not be opened';
         agentPhase.status = 'skipped';
         agentPhase.detail = 'Skipped';
         validatePhase.status = 'skipped';
@@ -338,7 +340,11 @@ export interface ReadingModelChoice {
 }
 
 /** Model choices for the reading picker, grouped from the ACP session's config options. */
-export function readingModelChoices(configOptions: AgentConfigOption[], defaultModel: string | null): ReadingModelChoice[] {
+export function readingModelChoices(
+  configOptions: AgentConfigOption[],
+  defaultModel: string | null,
+  providerName: string = 'OpenCode',
+): ReadingModelChoice[] {
   const session = { provider: 'opencode', sessionId: '', cwd: '', configOptions };
   const choices: ReadingModelChoice[] = [];
   for (const group of groupModelOptions(modelOptionsFor(session))) {
@@ -346,7 +352,7 @@ export function readingModelChoices(configOptions: AgentConfigOption[], defaultM
       choices.push({
         value: option.value,
         label: option.label,
-        provider: group.group === 'Models' ? 'OpenCode' : group.group,
+        provider: group.group === 'Models' ? providerName : group.group,
         isDefault: option.value === defaultModel,
       });
     }
@@ -354,8 +360,12 @@ export function readingModelChoices(configOptions: AgentConfigOption[], defaultM
   return choices;
 }
 
-export function readingModelDisplay(value: string | null | undefined, choices: ReadingModelChoice[]): { name: string; provider: string | null } {
-  if (!value) return { name: 'OpenCode default', provider: null };
+export function readingModelDisplay(
+  value: string | null | undefined,
+  choices: ReadingModelChoice[],
+  providerName: string = 'OpenCode',
+): { name: string; provider: string | null } {
+  if (!value) return { name: providerName + ' default', provider: null };
   const hit = choices.find((choice) => choice.value === value);
   if (hit) return { name: hit.label, provider: hit.provider };
   const parts = value.split('/');
@@ -365,9 +375,13 @@ export function readingModelDisplay(value: string | null | undefined, choices: R
   return { name, provider };
 }
 
-export function readingModelLabel(value: string | null | undefined, choices: ReadingModelChoice[]): string | null {
+export function readingModelLabel(
+  value: string | null | undefined,
+  choices: ReadingModelChoice[],
+  providerName: string = 'OpenCode',
+): string | null {
   if (!value) return null;
-  const display = readingModelDisplay(value, choices);
+  const display = readingModelDisplay(value, choices, providerName);
   return display.provider ? display.provider + ' / ' + display.name : display.name;
 }
 

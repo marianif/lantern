@@ -13,6 +13,7 @@ interface SettingsModalProps {
   onRefresh: () => void;
   localAgents: string[] | null;
   provider: AgentProviderInfo | null;
+  providerName?: string;
   providerProbing: boolean;
   agentReady: boolean;
   onProbe: () => void;
@@ -75,6 +76,7 @@ export function SettingsModal({
   onRefresh,
   localAgents,
   provider,
+  providerName = 'OpenCode',
   providerProbing,
   agentReady,
   onProbe,
@@ -107,6 +109,7 @@ export function SettingsModal({
     }
   };
   const checkingAgent = providerProbing || detecting;
+  const activeProviderName = providerName.trim() || provider?.name?.trim() || 'OpenCode';
 
   const status = snapshot.codeMap.status;
   const statusText = codeMapStatusLabel(status, refreshing);
@@ -195,14 +198,14 @@ export function SettingsModal({
                   <b>
                     <span className={`dot ${readingBusy ? 'amber' : readingRecord ? (readingStale ? 'amber' : 'blue') : 'gray'}`} />{' '}
                     {readingBusy
-                      ? 'Reading the system via OpenCode ACP…'
+                      ? 'Reading the system via ' + activeProviderName + ' ACP…'
                       : readingRecord
                         ? readingStale
                           ? 'Reading is stale'
                           : 'Agent reading ready'
                         : agentReady
                           ? 'Derived areas — no agent reading yet'
-                          : 'Derived areas — OpenCode ACP is off'}
+                          : 'Derived areas — ' + activeProviderName + ' ACP is off'}
                   </b>
                   <small>
                     {readingRecord
@@ -233,7 +236,7 @@ export function SettingsModal({
                       className="btn secondary small"
                       onClick={onGenerateReading}
                       disabled={!agentReady || readingBusy}
-                      title={agentReady ? 'Ask OpenCode ACP to read the Trail digest again' : 'OpenCode ACP is off'}
+                      title={agentReady ? 'Ask ' + activeProviderName + ' ACP to read the Trail digest again' : activeProviderName + ' ACP is off'}
                     >
                       <Icon name="refresh" size={13} /> Read again
                     </button>
@@ -252,7 +255,7 @@ export function SettingsModal({
               )}
               {readingBusy && (
                 <p className="st-reading-note">
-                  <span className="rb-spinner" aria-hidden="true" /> {readingDigest ? 'Digest ready — drafting the reading with OpenCode ACP…' : 'Building the bounded Trail digest first…'}
+                  <span className="rb-spinner" aria-hidden="true" /> {readingDigest ? 'Digest ready — drafting the reading with ' + activeProviderName + ' ACP…' : 'Building the bounded Trail digest first…'}
                 </p>
               )}
               {readingError && (
@@ -269,35 +272,35 @@ export function SettingsModal({
             </section>
 
             <section className="st-group">
-              <div className="st-label">Agent · OpenCode ACP</div>
+              <div className="st-label">Agent · {activeProviderName} ACP</div>
               <div className="st-agent">
                 <div className="a-status">
                   <span className={`dot ${agentReady ? 'blue' : providerProbing ? 'amber' : 'gray'}`} />{' '}
                   {agentReady
-                    ? `Agent ready · OpenCode${provider?.version ? ' ' + provider.version : ''}`
+                    ? `Agent ready · ${activeProviderName}${provider?.version ? ' ' + provider.version : ''}`
                     : checkingAgent || provider === null
-                      ? 'Checking OpenCode ACP…'
+                      ? 'Checking ' + activeProviderName + ' ACP…'
                       : provider.available && !provider.acp
-                        ? 'OpenCode found · ACP unavailable'
-                        : 'Agent off · OpenCode ACP not found'}
+                        ? activeProviderName + ' found · ACP unavailable'
+                        : 'Agent off · ' + activeProviderName + ' ACP not found'}
                 </div>
                 <p>
                   {agentReady
-                    ? 'OpenCode runs locally through ACP (opencode acp) in plan mode. The Agent panel is read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. OpenCode uses your local configuration (including OpenCode Go); Lantern stores no accounts or provider keys.'
+                    ? activeProviderName + ' runs locally through ACP in plan mode. The Agent panel is read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. ' + activeProviderName + ' uses your local configuration; Lantern stores no accounts or provider keys.'
                     : provider?.error
                       ? `${provider.error} The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.`
-                      : 'OpenCode ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.'}
+                      : activeProviderName + ' ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.'}
                 </p>
               </div>
               <div className="st-agent-actions">
                 <button type="button" className="btn secondary small" onClick={() => void detect()} disabled={checkingAgent}>
                   <Icon name="search" size={13} />
-                  {checkingAgent ? 'Checking OpenCode ACP…' : 'Check agent'}
+                  {checkingAgent ? 'Checking ' + activeProviderName + ' ACP…' : 'Check agent'}
                 </button>
                 {localAgents !== null && (
                   <p className="st-detect-result">
                     {localAgents.length > 0
-                      ? `Detected CLI names on this Mac: ${localAgents.join(', ')}. ${agentReady ? 'OpenCode ACP is the primary agent provider.' : 'OpenCode CLI with ACP support is needed for the agent.'}`
+                      ? `Detected CLI names on this Mac: ${localAgents.join(', ')}. ${agentReady ? activeProviderName + ' ACP is the selected agent provider.' : activeProviderName + ' CLI with ACP support is needed for the agent.'}`
                       : 'No local CLI agent found on PATH.'}
                     {provider?.binary ? ` · ${provider.binary}` : ''}
                   </p>

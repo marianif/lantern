@@ -18,6 +18,9 @@ import {
 } from '../api/bridge';
 import {
   agentHistoryGroup,
+  agentHistoryScope,
+  agentProviderDefaultName,
+  agentProviderVersionLabel,
   applyAgentEvent,
   attachmentFromGuideScope,
   beginAgentUserTurn,
@@ -34,6 +37,7 @@ import {
   mergeToolStatusLabel,
   modelOptionsFor,
   newAgentConversationId,
+  normalizeAgentProviderId,
   normalizeAgentThread,
   openCodeCommandFor,
   parseInlineAgentText,
@@ -72,7 +76,10 @@ export interface AgentPanelProps {
   active?: boolean;
   repoPath: string;
   repoFiles: string[];
+  providers?: AgentProviderInfo[];
   provider: AgentProviderInfo | null;
+  providerId?: string;
+  onProviderChange?: (id: string) => void;
   probing: boolean;
   attachment: AgentAttachment | null;
   model: string | null;
@@ -98,6 +105,62 @@ export function attachmentFromScope(scope: GuideScope | null): AgentAttachment |
 
 function localNotice(items: AgentItem[], tone: 'info' | 'error', text: string): AgentItem[] {
   return [...items, { id: `notice-local-${Date.now()}-${items.length}`, kind: 'notice', tone, text }];
+}
+
+function providerDotTone(provider: AgentProviderInfo): string {
+  if (provider.available && provider.acp) return 'green';
+  if (provider.available) return 'amber';
+  return 'gray';
+}
+
+function providerStatusHint(provider: AgentProviderInfo): string {
+  const error = provider.error?.trim();
+  if (error) return error;
+  if (provider.available && provider.acp) return 'ACP ready';
+  if (provider.available) return 'ACP support unavailable in this build';
+  return 'Not found on this machine';
+}
+
+function ProviderOption({
+  info,
+  current,
+  disabled,
+  probing = false,
+  onSelect,
+}: {
+  info: AgentProviderInfo;
+  current: boolean;
+  disabled: boolean;
+  probing?: boolean;
+  onSelect: () => void;
+}) {
+  const name = info.name?.trim() || agentProviderDefaultName(info.id);
+  const version = agentProviderVersionLabel(info.version);
+  return (
+    <button
+      type="button"
+      className="agent-pop-item agent-provider-option"
+      data-provider-id={info.id}
+      data-probing={probing ? 'true' : undefined}
+      aria-pressed={current}
+      aria-busy={probing || undefined}
+      disabled={disabled}
+      onClick={onSelect}
+    >
+      <span className="agent-provider-option-main">
+        <span className="agent-provider-option-title">
+          <span className={`dot ${probing ? 'amber pulse' : providerDotTone(info)}`} />
+          <span>{name}</span>
+          {version && <span className="minor-count">{version}</span>}
+        </span>
+        <span className="agent-pop-item-desc">
+          {probing ? 'Checking ' + name + ' ACP and installing its adapter if needed…' : providerStatusHint(info)}
+        </span>
+      </span>
+      {current && !probing && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
+      {current && probing && <span className="spinner small" aria-hidden="true" />}
+    </button>
+  );
 }
 
 const AgentMessageBody = memo(function AgentMessageBody({
@@ -164,7 +227,10 @@ export function AgentPanel({
   active = true,
   repoPath,
   repoFiles,
+  providers = [],
   provider,
+  providerId = 'opencode',
+  onProviderChange = () => undefined,
   probing,
   attachment,
   model,
@@ -179,6 +245,9 @@ export function AgentPanel({
   pluginSkill = null,
   threadWorkspacePath = null,
 }: AgentPanelProps) {
+  const activeProviderId = normalizeAgentProviderId(providerId);
+  const providerName = provider?.name?.trim() || agentProviderDefaultName(activeProviderId);
+  const providerVersion = agentProviderVersionLabel(provider?.version);
   const ready = Boolean(provider?.available && provider?.acp);
   const workspaceRoot = threadWorkspacePath?.trim() || null;
   type ComposerPopover = 'mode' | 'model' | 'effort';
@@ -190,6 +259,9 @@ export function AgentPanel({
   const [selectedEffort, setSelectedEffort] = useState<string | null>(null);
   const [selectedMode, setSelectedMode] = useState<'plan' | 'build'>(workspaceRoot ? 'build' : 'plan');
   const [popover, setPopover] = useState<ComposerPopover | null>(null);
+  const [providerPopoverOpen, setProviderPopoverOpen] = useState(false);
+  const providerButtonRef = useRef<HTMLButtonElement>(null);
+  const providerPopRef = useRef<HTMLDivElement>(null);
   const [modelQuery, setModelQuery] = useState('');
   const popoverRef = useRef<HTMLDivElement>(null);
   const modelSearchRef = useRef<HTMLInputElement>(null);
@@ -225,6 +297,9 @@ export function AgentPanel({
 
   const providerReady = ready;
   const threadScopeKey = threadScope ?? null;
+  const historyScope = agentHistoryScope(threadScopeKey, activeProviderId);
+  const providerOptions = providers.length > 0 ? providers : provider ? [provider] : [];
+  const providerSwitchLocked = conv.running || initializing || switching;
   const skillPreamble = pluginSkill?.status === 'ready' ? pluginSkill.bundle?.preamble ?? null : null;
   const skillLoading = pluginSkill?.status === 'loading';
   const groups = useMemo(() => groupModelOptions(modelOptionsFor(session)), [session]);
@@ -293,6 +368,32 @@ export function AgentPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [historyOpen]);
 
+  useEffect(() => {
+    if (!providerPopoverOpen) return undefined;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (providerButtonRef.current?.contains(target) || providerPopRef.current?.contains(target))) return;
+      setProviderPopoverOpen(false);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setProviderPopoverOpen(false);
+        providerButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [providerPopoverOpen]);
+
+  useEffect(() => {
+    if (providerSwitchLocked) setProviderPopoverOpen(false);
+  }, [providerSwitchLocked]);
+
   // Ask about this area: attach the current object and focus the composer.
   useEffect(() => {
     if (!focusSignal) return;
@@ -306,21 +407,21 @@ export function AgentPanel({
     if (active) setActivated(true);
   }, [active]);
 
-  // Switching between the repository thread and a plugin-scoped thread cancels the old turn and clears its write grants; the ACP process stays.
+  // Switching scope or provider cancels the old turn and clears its write grants on the provider that owned that session.
   useEffect(() => {
     return () => {
       const activeSession = sessionIdRef.current;
       if (activeSession) {
-        void agentCancel(repoPath, activeSession).catch(() => undefined);
-        void agentSetSessionGrants(repoPath, activeSession, []).catch(() => undefined);
+        void agentCancel(repoPath, activeSession, activeProviderId).catch(() => undefined);
+        void agentSetSessionGrants(repoPath, activeSession, [], activeProviderId).catch(() => undefined);
       }
     };
-  }, [repoPath, threadScopeKey]);
+  }, [repoPath, threadScopeKey, activeProviderId]);
 
   // Keep the session's write grant and mode aligned: Build is allowed only while a workspace is granted.
   useEffect(() => {
     setSelectedMode(workspaceRoot ? 'build' : 'plan');
-  }, [workspaceRoot, repoPath, threadScopeKey]);
+  }, [workspaceRoot, repoPath, threadScopeKey, activeProviderId]);
 
   useEffect(() => {
     if (!sessionId || !providerReady) return undefined;
@@ -330,10 +431,10 @@ export function AgentPanel({
     setConfigBusy(true);
     const sync = async () => {
       try {
-        await agentSetSessionGrants(repoPath, sessionId, workspaceRoot ? [workspaceRoot] : []);
+        await agentSetSessionGrants(repoPath, sessionId, workspaceRoot ? [workspaceRoot] : [], activeProviderId);
         if (cancelled) return;
         if (modeOption && current && current !== desired) {
-          await agentSetConfig(repoPath, sessionId, 'mode', desired);
+          await agentSetConfig(repoPath, sessionId, 'mode', desired, activeProviderId);
           if (cancelled) return;
           setSession((prev) => (prev ? { ...prev, configOptions: withConfigValue(prev.configOptions, 'mode', desired) } : prev));
         }
@@ -351,7 +452,7 @@ export function AgentPanel({
     };
     // session/modeOption are read once to compare the advertised mode; config changes update the session explicitly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady]);
+  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady, activeProviderId]);
 
   useEffect(() => {
     if (!popover) return undefined;
@@ -449,13 +550,13 @@ export function AgentPanel({
     };
   }, [repoPath]);
 
-  // Close this repo's ACP process when the repo changes or the panel unmounts.
+  // Close the active provider's ACP process for this repo when the repo/provider changes or the panel unmounts.
   useEffect(() => {
     const currentRepo = repoPath;
     return () => {
-      void agentClose(currentRepo).catch(() => undefined);
+      void agentClose(currentRepo, activeProviderId).catch(() => undefined);
     };
-  }, [repoPath]);
+  }, [repoPath, activeProviderId]);
 
   const saveActiveThread = useCallback(
     async (snapshot: {
@@ -471,15 +572,15 @@ export function AgentPanel({
       if (!snapshot.id || snapshot.items.length === 0) return null;
       const now = Date.now();
       const createdAt = snapshot.createdAt && snapshot.createdAt > 0 ? snapshot.createdAt : now;
-      const thread = buildAgentThread(snapshot.repoPath, snapshot.sessionId, snapshot.model, snapshot.items, now, snapshot.scope, snapshot.effort);
+      const thread = buildAgentThread(snapshot.repoPath, snapshot.sessionId, snapshot.model, snapshot.items, now, snapshot.scope, snapshot.effort, activeProviderId);
       const meta = buildAgentConversationMeta(snapshot.id, thread, createdAt, now);
       try {
-        return await agentHistorySave(snapshot.repoPath, snapshot.scope, snapshot.id, thread, meta);
+        return await agentHistorySave(snapshot.repoPath, agentHistoryScope(snapshot.scope, activeProviderId), snapshot.id, thread, meta);
       } catch {
         return null;
       }
     },
-    [],
+    [activeProviderId],
   );
 
   const flushCurrentThread = useCallback(async () => {
@@ -496,7 +597,7 @@ export function AgentPanel({
       scope: threadScopeKey,
     });
     if (index && conversationIdRef.current === latest.conversationId) setHistoryIndex(index);
-  }, [repoPath, threadScopeKey, saveActiveThread]);
+  }, [repoPath, threadScopeKey, activeProviderId, saveActiveThread]);
 
   // Debounced history persistence while streaming or after a turn changes state.
   useEffect(() => {
@@ -518,7 +619,7 @@ export function AgentPanel({
       });
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [conv.items, sessionId, effectiveModel, effectiveEffort, persistReady, conversationId, repoPath, threadScopeKey, saveActiveThread]);
+  }, [conv.items, sessionId, effectiveModel, effectiveEffort, persistReady, conversationId, repoPath, threadScopeKey, activeProviderId, historyScope, saveActiveThread]);
 
   // Scope changes/unmount flush immediately so a just-finished turn never depends on the debounce timer.
   useEffect(() => {
@@ -527,11 +628,11 @@ export function AgentPanel({
       if (!latest.persistReady || !latest.conversationId || latest.items.length === 0) return;
       const now = Date.now();
       const createdAt = latest.createdAt && latest.createdAt > 0 ? latest.createdAt : now;
-      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, now, threadScopeKey, latest.effort);
+      const thread = buildAgentThread(repoPath, latest.sessionId, latest.model, latest.items, now, threadScopeKey, latest.effort, activeProviderId);
       const meta = buildAgentConversationMeta(latest.conversationId, thread, createdAt, now);
-      void agentHistorySave(repoPath, threadScopeKey, latest.conversationId, thread, meta).catch(() => undefined);
+      void agentHistorySave(repoPath, historyScope, latest.conversationId, thread, meta).catch(() => undefined);
     };
-  }, [repoPath, threadScopeKey]);
+  }, [repoPath, threadScopeKey, activeProviderId, historyScope]);
 
   // Initialize local history + transcript + ACP session when provider/repo/retry changes.
   useEffect(() => {
@@ -571,7 +672,7 @@ export function AgentPanel({
       };
     }
     if (!providerReady) {
-      setInitializing(Boolean(provider) && probing);
+      setInitializing(false);
       return () => {
         cancelled = true;
       };
@@ -586,13 +687,13 @@ export function AgentPanel({
       let activeId: string | null = null;
       let createdAt: number | null = null;
       try {
-        const index = await agentHistoryList(repoPath, threadScopeKey);
+        const index = await agentHistoryList(repoPath, historyScope);
         if (cancelled || conversationSeqRef.current !== seq) return;
         setHistoryIndex(index);
         activeId = index.activeId;
         const activeMeta = activeId ? index.conversations.find((item) => item.id === activeId) ?? null : null;
         if (activeId && activeMeta) {
-          const raw = await agentHistoryGet(repoPath, threadScopeKey, activeId);
+          const raw = await agentHistoryGet(repoPath, historyScope, activeId);
           if (cancelled || conversationSeqRef.current !== seq) return;
           if (raw) {
             const stored = normalizeAgentThread(raw, repoPath, threadScopeKey);
@@ -646,15 +747,15 @@ export function AgentPanel({
       try {
         if (storedSessionId) {
           try {
-            const info = await agentLoadSession(repoPath, storedSessionId, prefer, preferEffort);
+            const info = await agentLoadSession(repoPath, storedSessionId, prefer, preferEffort, activeProviderId);
             adopt(info, null);
           } catch (loadError) {
             if (cancelled || conversationSeqRef.current !== seq) return;
-            const info = await agentNewSession(repoPath, prefer, preferEffort);
+            const info = await agentNewSession(repoPath, prefer, preferEffort, activeProviderId);
             adopt(info, `Previous ACP session could not be resumed (${errorMessage(loadError)}). Started a new session; the earlier transcript is kept as history only.`);
           }
         } else {
-          const info = await agentNewSession(repoPath, prefer, preferEffort);
+          const info = await agentNewSession(repoPath, prefer, preferEffort, activeProviderId);
           adopt(info, null);
         }
         if (!cancelled && conversationSeqRef.current === seq) setPersistReady(true);
@@ -672,7 +773,7 @@ export function AgentPanel({
     };
     // model is intentionally read as the preferred fallback only when repo/provider/retry changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, threadScopeKey, providerReady, retryTick, activated]);
+  }, [repoPath, threadScopeKey, providerReady, retryTick, activated, activeProviderId, historyScope]);
 
   useEffect(() => {
     const node = transcriptRef.current;
@@ -681,7 +782,7 @@ export function AgentPanel({
 
   const ensureSession = async (): Promise<AgentSessionInfo> => {
     if (session && sessionIdRef.current) return session;
-    const info = await agentNewSession(repoPath, selectedModel, selectedEffort);
+    const info = await agentNewSession(repoPath, selectedModel, selectedEffort, activeProviderId);
     sessionIdRef.current = info.sessionId;
     setSession(info);
     setSessionId(info.sessionId);
@@ -715,7 +816,7 @@ export function AgentPanel({
     try {
       const active = await ensureSession();
       const promptText = commandName ? trimmed : buildAgentPrompt(trimmed, attachmentForTurn, skillPreamble, workspaceRoot);
-      await agentPrompt(repoPath, active.sessionId, promptText);
+      await agentPrompt(repoPath, active.sessionId, promptText, activeProviderId);
     } catch (error) {
       if (conversationSeqRef.current !== seq) return;
       setConv((prev) => failAgentTurn(prev, 'Could not send prompt: ' + errorMessage(error)));
@@ -758,7 +859,7 @@ export function AgentPanel({
   const handleStop = () => {
     const active = sessionIdRef.current;
     if (!active) return;
-    void agentCancel(repoPath, active).catch((error) => {
+    void agentCancel(repoPath, active, activeProviderId).catch((error) => {
       setConv((prev) => failAgentTurn(prev, 'Could not cancel turn: ' + errorMessage(error)));
     });
   };
@@ -800,12 +901,12 @@ export function AgentPanel({
     setHistoryError(null);
     const oldSession = sessionIdRef.current;
     if (oldSession) {
-      void agentCancel(repoPath, oldSession).catch(() => undefined);
-      void agentSetSessionGrants(repoPath, oldSession, []).catch(() => undefined);
+      void agentCancel(repoPath, oldSession, activeProviderId).catch(() => undefined);
+      void agentSetSessionGrants(repoPath, oldSession, [], activeProviderId).catch(() => undefined);
     }
     try {
       try {
-        const index = await agentHistorySetActive(repoPath, threadScopeKey, null);
+        const index = await agentHistorySetActive(repoPath, historyScope, null);
         if (conversationSeqRef.current === seq) setHistoryIndex(index);
       } catch {
         // The active pointer is best-effort; a fresh chat still starts.
@@ -819,7 +920,7 @@ export function AgentPanel({
       setSessionId(null);
       sessionIdRef.current = null;
       setCommands([]);
-      const info = await agentNewSession(repoPath, effectiveModel, effectiveEffort);
+      const info = await agentNewSession(repoPath, effectiveModel, effectiveEffort, activeProviderId);
       if (conversationSeqRef.current !== seq) return;
       sessionIdRef.current = info.sessionId;
       setSession(info);
@@ -847,8 +948,8 @@ export function AgentPanel({
     conversationSeqRef.current = seq;
     const active = sessionIdRef.current;
     if (active) {
-      void agentCancel(repoPath, active).catch(() => undefined);
-      void agentSetSessionGrants(repoPath, active, []).catch(() => undefined);
+      void agentCancel(repoPath, active, activeProviderId).catch(() => undefined);
+      void agentSetSessionGrants(repoPath, active, [], activeProviderId).catch(() => undefined);
     }
     conversationIdRef.current = null;
     conversationCreatedAtRef.current = null;
@@ -872,7 +973,7 @@ export function AgentPanel({
     setHistoryPendingDelete(null);
     if (closeProcess) {
       try {
-        await agentClose(repoPath);
+        await agentClose(repoPath, activeProviderId);
       } catch {
         // The process may already be gone; local state is still cleared.
       }
@@ -887,8 +988,8 @@ export function AgentPanel({
     const liveSession = id ? historyIndex.conversations.find((item) => item.id === id)?.sessionId ?? sessionIdRef.current : sessionIdRef.current;
     try {
       const index = id
-        ? await agentHistoryDelete(repoPath, threadScopeKey, id)
-        : await agentHistorySetActive(repoPath, threadScopeKey, null);
+        ? await agentHistoryDelete(repoPath, historyScope, id)
+        : await agentHistorySetActive(repoPath, historyScope, null);
       setHistoryIndex(index);
       setHistoryError(null);
     } catch (error) {
@@ -896,7 +997,7 @@ export function AgentPanel({
       setSessionError(errorMessage(error));
       return;
     }
-    if (liveSession) await agentDeleteSession(repoPath, liveSession).catch(() => undefined);
+    if (liveSession) await agentDeleteSession(repoPath, liveSession, activeProviderId).catch(() => undefined);
     await resetBlankConversation(true);
   };
 
@@ -912,7 +1013,7 @@ export function AgentPanel({
     setHistoryPendingDelete(null);
     try {
       await flushCurrentThread();
-      const raw = await agentHistoryGet(repoPath, threadScopeKey, id);
+      const raw = await agentHistoryGet(repoPath, historyScope, id);
       if (!raw) throw new Error('That conversation is no longer available.');
       const stored = normalizeAgentThread(raw, repoPath, threadScopeKey);
       if (!stored.items.length) throw new Error('That conversation has no messages.');
@@ -921,7 +1022,7 @@ export function AgentPanel({
       const seq = conversationSeqRef.current + 1;
       conversationSeqRef.current = seq;
       const oldSession = sessionIdRef.current;
-      if (oldSession) void agentSetSessionGrants(repoPath, oldSession, []).catch(() => undefined);
+      if (oldSession) void agentSetSessionGrants(repoPath, oldSession, [], activeProviderId).catch(() => undefined);
       setInitializing(true);
       setSessionError(null);
       setConfigError(null);
@@ -942,7 +1043,7 @@ export function AgentPanel({
       setConversationId(id);
       setConv({ items: stored.items, running: false });
       try {
-        const index = await agentHistorySetActive(repoPath, threadScopeKey, id);
+        const index = await agentHistorySetActive(repoPath, historyScope, id);
         if (conversationSeqRef.current === seq) setHistoryIndex(index);
       } catch {
         // Keep the local selection even if the pointer update fails.
@@ -971,15 +1072,15 @@ export function AgentPanel({
       try {
         if (stored.sessionId) {
           try {
-            const info = await agentLoadSession(repoPath, stored.sessionId, prefer, preferEffort);
+            const info = await agentLoadSession(repoPath, stored.sessionId, prefer, preferEffort, activeProviderId);
             adopt(info, null);
           } catch (loadError) {
             if (conversationSeqRef.current !== seq) return;
-            const info = await agentNewSession(repoPath, prefer, preferEffort);
+            const info = await agentNewSession(repoPath, prefer, preferEffort, activeProviderId);
             adopt(info, `Previous ACP session could not be resumed (${errorMessage(loadError)}). Started a new session; the earlier transcript is kept as history only.`);
           }
         } else {
-          const info = await agentNewSession(repoPath, prefer, preferEffort);
+          const info = await agentNewSession(repoPath, prefer, preferEffort, activeProviderId);
           adopt(info, null);
         }
         if (conversationSeqRef.current === seq) {
@@ -1008,10 +1109,10 @@ export function AgentPanel({
     try {
       const meta = historyIndex.conversations.find((item) => item.id === id);
       const sessionToDelete = meta?.sessionId ?? (id === conversationIdRef.current ? sessionIdRef.current : null);
-      const index = await agentHistoryDelete(repoPath, threadScopeKey, id);
+      const index = await agentHistoryDelete(repoPath, historyScope, id);
       setHistoryIndex(index);
       setHistoryPendingDelete(null);
-      if (sessionToDelete) await agentDeleteSession(repoPath, sessionToDelete).catch(() => undefined);
+      if (sessionToDelete) await agentDeleteSession(repoPath, sessionToDelete, activeProviderId).catch(() => undefined);
       if (id === conversationIdRef.current) {
         await resetBlankConversation(true);
       }
@@ -1024,7 +1125,7 @@ export function AgentPanel({
     setHistoryError(null);
     setHistoryLoading(true);
     try {
-      const index = await agentHistoryList(repoPath, threadScopeKey);
+      const index = await agentHistoryList(repoPath, historyScope);
       setHistoryIndex(index);
     } catch (error) {
       setHistoryError(errorMessage(error));
@@ -1047,7 +1148,7 @@ export function AgentPanel({
     setHistoryLoading(true);
     try {
       await flushCurrentThread();
-      const index = await agentHistoryList(repoPath, threadScopeKey);
+      const index = await agentHistoryList(repoPath, historyScope);
       setHistoryIndex(index);
     } catch (error) {
       setHistoryError(errorMessage(error));
@@ -1076,9 +1177,9 @@ export function AgentPanel({
     if (!sessionIdRef.current) return;
     setConfigBusy(true);
     try {
-      const options = await agentSetConfig(repoPath, sessionIdRef.current, 'model', value);
+      const options = await agentSetConfig(repoPath, sessionIdRef.current, 'model', value, activeProviderId);
       if (options.length > 0) {
-        const nextSession = { ...(session ?? { provider: 'opencode', sessionId: sessionIdRef.current, cwd: repoPath, configOptions: [] }), configOptions: options };
+        const nextSession = { ...(session ?? { provider: activeProviderId, sessionId: sessionIdRef.current, cwd: repoPath, configOptions: [] }), configOptions: options };
         setSession(nextSession);
         const actual = currentModelFor(nextSession, value);
         if (actual && actual !== value) {
@@ -1107,9 +1208,9 @@ export function AgentPanel({
     if (!sessionIdRef.current) return;
     setConfigBusy(true);
     try {
-      const options = await agentSetConfig(repoPath, sessionIdRef.current, 'effort', value);
+      const options = await agentSetConfig(repoPath, sessionIdRef.current, 'effort', value, activeProviderId);
       if (options.length > 0) {
-        const nextSession = { ...(session ?? { provider: 'opencode', sessionId: sessionIdRef.current, cwd: repoPath, configOptions: [] }), configOptions: options };
+        const nextSession = { ...(session ?? { provider: activeProviderId, sessionId: sessionIdRef.current, cwd: repoPath, configOptions: [] }), configOptions: options };
         setSession(nextSession);
         const actual = currentConfigValue(nextSession, 'effort', value);
         if (actual && actual !== value) {
@@ -1156,16 +1257,38 @@ export function AgentPanel({
           <span className="agent-off-icon"><Icon name="code" size={20} /></span>
           {!provider && probing ? (
             <>
-              <b>Checking OpenCode ACP…</b>
-              <p>Looking for an OpenCode CLI that exposes `opencode acp`.</p>
+              <b>Checking {providerName} ACP…</b>
+              <p>Looking for a local {providerName} CLI that exposes ACP.</p>
             </>
           ) : (
             <>
-              <b>OpenCode ACP is off</b>
+              <b>{probing ? 'Checking ' + providerName + ' ACP…' : providerName + ' ACP is off'}</b>
               <p>
-                {provider?.error ??
-                  'OpenCode CLI was not found, or this build lacks `opencode acp`. Install OpenCode or make it available on PATH.'}
+                {probing
+                  ? 'Installing or probing the ' + providerName + ' ACP adapter. This can take a moment the first time.'
+                  : provider?.error ??
+                    providerName + ' CLI was not found, or this build lacks ACP support. Install ' + providerName + ' or make it available on PATH.'}
               </p>
+              {providerOptions.length > 0 && (
+                <div className="agent-off-providers" role="group" aria-label="Agent providers">
+                  <span className="agent-off-providers-label">Agent provider</span>
+                  <div className="agent-pop-list">
+                    {providerOptions.map((item) => (
+                      <ProviderOption
+                        key={item.id}
+                        info={item}
+                        current={item.id === activeProviderId}
+                        disabled={providerSwitchLocked}
+                        probing={probing && item.id === activeProviderId}
+                        onSelect={() => {
+                          setProviderPopoverOpen(false);
+                          onProviderChange(item.id);
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="agent-off-actions">
                 <button type="button" className="btn small secondary" onClick={onProbe} disabled={probing}>
                   <Icon name="refresh" size={13} /> {probing ? 'Checking…' : 'Check again'}
@@ -1211,11 +1334,29 @@ export function AgentPanel({
         <div className="agent-head-top">
           <div className="agent-provider-block">
             <span className="eyebrow">Agent · ACP</span>
-            <div className="agent-provider" title={provider?.binary ?? provider?.name ?? 'OpenCode'}>
-              <span className={`dot ${initializing ? 'amber' : 'green'}`} />
-              <span>{provider?.name ?? 'OpenCode'}</span>
-              {provider?.version && <span className="minor-count">{provider.version.replace(/^opencode\s+/i, '')}</span>}
-            </div>
+            <button
+              type="button"
+              className="agent-provider agent-provider-btn"
+              data-provider-selector
+              data-probing={probing ? 'true' : undefined}
+              ref={providerButtonRef}
+              aria-haspopup="dialog"
+              aria-expanded={providerPopoverOpen}
+              aria-busy={probing || undefined}
+              aria-label={'Agent provider: ' + providerName}
+              title={provider?.binary ?? provider?.name ?? providerName}
+              disabled={providerSwitchLocked}
+              onClick={() => {
+                setHistoryOpen(false);
+                setHistoryPendingDelete(null);
+                setProviderPopoverOpen((open) => !open);
+              }}
+            >
+              <span className={`dot ${probing ? 'amber pulse' : initializing ? 'amber' : providerReady ? 'green' : 'gray'}`} />
+              <span>{providerName}</span>
+              {providerVersion && <span className="minor-count">{providerVersion}</span>}
+              <Icon name="chevronDown" size={10} />
+            </button>
             {scopeLabel && <span className="agent-scope-chip" title="This conversation is scoped to the active plugin"><Icon name="book" size={10} /> {scopeLabel} chat</span>}
           </div>
           <div className="agent-actions">
@@ -1252,6 +1393,30 @@ export function AgentPanel({
         </div>
         {configError && <div className="agent-inline-note amber" role="status">{configError}</div>}
       </div>
+
+      {providerPopoverOpen && (
+        <div className="agent-provider-pop" role="dialog" aria-label="Agent provider" ref={providerPopRef}>
+          <div className="agent-pop-head">
+            <div className="agent-pop-title">Agent provider</div>
+            <div className="agent-pop-sub">Choose which local ACP agent answers here. Each provider keeps its own conversation history.</div>
+          </div>
+          <div className="agent-pop-list">
+            {providerOptions.map((item) => (
+              <ProviderOption
+                key={item.id}
+                info={item}
+                current={item.id === activeProviderId}
+                disabled={providerSwitchLocked}
+                probing={probing && item.id === activeProviderId}
+                onSelect={() => {
+                  setProviderPopoverOpen(false);
+                  onProviderChange(item.id);
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {historyOpen && (
         <div className="agent-history-pop" role="dialog" aria-label="Conversation history">
@@ -1373,7 +1538,7 @@ export function AgentPanel({
       {conv.running && (
         <div className="agent-turn-state" role="status" aria-live="polite">
           <span className="spinner small" aria-hidden="true" />
-          <span><b>OpenCode is working…</b> · turn in progress</span>
+          <span><b>{providerName} is working…</b> · turn in progress</span>
         </div>
       )}
 
@@ -1398,7 +1563,7 @@ export function AgentPanel({
               ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + (workspaceRoot
                 ? '. Edits are allowed only inside the granted workspace folder; repository writes, shell and web tools stay disabled.'
                 : '. The agent stays read-only: shell, edit and web tools are disabled.')
-              : 'OpenCode can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.'}</p>
+              : providerName + ' can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.'}</p>
             <div className="agent-suggestions">
               <button type="button" className="agent-suggestion" onClick={() => useSuggestion('Summarize what this repository does and where reading should start.', false)}>
                 Summarize what this repository does
@@ -1417,7 +1582,7 @@ export function AgentPanel({
                 <div className={'agent-msg-user' + (item.command ? ' command' : '')} key={item.id}>
                   {item.command && (
                     <span className="agent-msg-command">
-                      <Icon name="command" size={10} /> OpenCode command
+                      <Icon name="command" size={10} /> {providerName} command
                     </span>
                   )}
                   <p>{item.text}</p>
@@ -1428,7 +1593,7 @@ export function AgentPanel({
             if (item.kind === 'assistant') {
               return (
                 <div className="agent-msg-assistant" key={item.id}>
-                  <div className="agent-msg-who"><span className="dot blue" /> <b>{provider?.name ?? 'OpenCode'}</b><span>· agent session</span></div>
+                  <div className="agent-msg-who"><span className="dot blue" /> <b>{providerName}</b><span>· agent session</span></div>
                   <AgentMessageBody text={item.text} repoFiles={repoFiles} onOpenFile={onOpenFile} />
                   {item.streaming && <span className="agent-stream-cursor" aria-hidden="true" />}
                 </div>
@@ -1468,14 +1633,14 @@ export function AgentPanel({
         {initializing && (
           <div className="agent-loading-row" role="status">
             <span className="spinner small" aria-hidden="true" />
-            <span>Opening OpenCode ACP session…</span>
+            <span>Opening {providerName} ACP session…</span>
           </div>
         )}
       </div>
 
       <div className="agent-composer">
         {commandPaletteVisible && (
-          <div className="agent-command-palette" role="listbox" aria-label="OpenCode commands and skills">
+          <div className="agent-command-palette" role="listbox" aria-label={providerName + ' commands and skills'}>
             <div className="agent-command-head">
               <span>Commands &amp; skills</span>
               <span className="agent-command-count">
@@ -1496,7 +1661,7 @@ export function AgentPanel({
                   title={'/' + command.name + (command.description ? ' — ' + command.description : '')}
                 >
                   <span className="agent-command-name">/{command.name}</span>
-                  <span className="agent-command-desc">{command.description || 'OpenCode command'}</span>
+                  <span className="agent-command-desc">{command.description || providerName + ' command'}</span>
                 </button>
               ))}
             </div>
@@ -1649,10 +1814,10 @@ export function AgentPanel({
             }}
             onKeyDown={onInputKeyDown}
             placeholder={initializing
-              ? 'Opening OpenCode session…'
+              ? 'Opening ' + providerName + ' session…'
               : (scopeLabel ? 'Ask about ' + scopeLabel + '…' : 'Ask about this repository…') + (commands.length > 0 ? ' · / for commands' : '')}
             disabled={initializing || configBusy}
-            aria-label="Message OpenCode"
+            aria-label={'Message ' + providerName}
             title="Enter to send · Shift+Enter for a new line"
           />
           <div className="agent-composer-foot">
@@ -1697,8 +1862,8 @@ export function AgentPanel({
                 aria-expanded={popover === 'model'}
                 onClick={() => togglePopover('model')}
                 disabled={toolLocked || (groups.length === 0 && !effectiveModel)}
-                aria-label={'Model: ' + (currentModelOption || 'OpenCode default model')}
-                title={configLockTitle ?? (currentModelOption || 'OpenCode default model')}
+                aria-label={'Model: ' + (currentModelOption || providerName + ' default model')}
+                title={configLockTitle ?? (currentModelOption || providerName + ' default model')}
               >
                 {modelGroupPrefix && (
                   <>
@@ -1736,8 +1901,8 @@ export function AgentPanel({
                 type="submit"
                 className="agent-send-btn"
                 disabled={!input.trim() || initializing || configBusy || skillLoading}
-                title="Send to OpenCode (Enter)"
-                aria-label="Send to OpenCode"
+                title={'Send to ' + providerName + ' (Enter)'}
+                aria-label={'Send to ' + providerName}
               >
                 <Icon name="arrowRight" size={14} />
               </button>
@@ -1745,7 +1910,7 @@ export function AgentPanel({
           </div>
         </form>
         <p className="agent-hint">
-          <b>OpenCode ACP</b> · {effectiveMode === 'build'
+          <b>{providerName} ACP</b> · {effectiveMode === 'build'
             ? 'build · edits only in granted workspace · shell/web tools disabled'
             : workspaceRoot
               ? 'plan · read-only · shell/edit/web tools disabled'

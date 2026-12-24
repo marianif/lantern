@@ -636,6 +636,7 @@ function ChangeNarrationBar({
   error,
   dropped,
   model,
+  providerName = 'OpenCode',
   onNarrate,
   onOpenSettings,
 }: {
@@ -644,6 +645,7 @@ function ChangeNarrationBar({
   error: string | null;
   dropped: number;
   model: string | null;
+  providerName?: string;
   onNarrate: () => void;
   onOpenSettings: () => void;
 }) {
@@ -664,7 +666,7 @@ function ChangeNarrationBar({
         {status === 'derived' && (
           <span className="changes-narration-note">Unit titles come from path grouping. Ask the agent to name what these diffs actually change.</span>
         )}
-        {status === 'generating' && <span className="changes-narration-note">Narrating changes via OpenCode ACP…</span>}
+        {status === 'generating' && <span className="changes-narration-note">Narrating changes via {providerName} ACP…</span>}
         {status === 'stale' && (
           <span className="changes-narration-note">Narration stale — the working tree changed. Derived titles are shown until you narrate again.</span>
         )}
@@ -672,13 +674,13 @@ function ChangeNarrationBar({
           <span className="changes-narration-note"><b>Change narration unavailable.</b> {error ?? 'Agent narration could not be validated.'}</span>
         )}
         {status === 'off' && (
-          <span className="changes-narration-note">OpenCode ACP is off · derived unit titles stay visible.</span>
+          <span className="changes-narration-note">{providerName} ACP is off · derived unit titles stay visible.</span>
         )}
       </div>
       <div className="changes-narration-actions">
         {status === 'off' ? (
           <>
-            <button type="button" className="btn small secondary" disabled title="OpenCode ACP is off">Narrate changes</button>
+            <button type="button" className="btn small secondary" disabled title={providerName + ' ACP is off'}>Narrate changes</button>
             <button type="button" className="link-btn" onClick={onOpenSettings}>Open Settings</button>
           </>
         ) : status === 'derived' ? (
@@ -686,12 +688,12 @@ function ChangeNarrationBar({
         ) : status === 'generating' ? (
           <button type="button" className="btn small secondary" disabled>Narrating…</button>
         ) : status === 'narrated' ? (
-          <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? 'OpenCode ACP is off' : undefined}>Narrate again</button>
+          <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? providerName + ' ACP is off' : undefined}>Narrate again</button>
         ) : status === 'stale' ? (
-          <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? 'OpenCode ACP is off' : undefined}>Narrate again</button>
+          <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? providerName + ' ACP is off' : undefined}>Narrate again</button>
         ) : (
           <>
-            <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? 'OpenCode ACP is off' : undefined}><Icon name="refresh" size={12} /> Try again</button>
+            <button type="button" className="btn small secondary" onClick={onNarrate} disabled={!canTrigger} title={!agentReady ? providerName + ' ACP is off' : undefined}><Icon name="refresh" size={12} /> Try again</button>
             {!agentReady && <button type="button" className="link-btn" onClick={onOpenSettings}>Open Settings</button>}
           </>
         )}
@@ -711,6 +713,7 @@ export function ChangeEntryView({
   narrationError,
   narrationDropped,
   narrationModel,
+  providerName = 'OpenCode',
   onNarrate,
   onOpenDiff,
   onRetry,
@@ -728,6 +731,7 @@ export function ChangeEntryView({
   narrationError: string | null;
   narrationDropped: number;
   narrationModel: string | null;
+  providerName?: string;
   onNarrate: () => void;
   onOpenDiff: (filePath: string) => void;
   onRetry: () => void;
@@ -779,6 +783,7 @@ export function ChangeEntryView({
               error={narrationError}
               dropped={narrationDropped}
               model={narrationModel}
+              providerName={providerName}
               onNarrate={onNarrate}
               onOpenSettings={onOpenSettings}
             />

@@ -5,15 +5,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-const PROVIDER_ID: &str = "opencode";
-const PROVIDER_NAME: &str = "OpenCode";
+use crate::agent_provider::{self, PermissionProfile, ProviderId};
+
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(45);
 const DEFAULT_ASK_TIMEOUT_SECS: u64 = 120;
@@ -33,33 +33,14 @@ fn provider_env_path(bin: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn resolve_opencode_bin() -> Result<PathBuf, String> {
-    if let Some(explicit) = std::env::var_os("LANTERN_OPENCODE_BIN") {
-        let candidate = PathBuf::from(explicit);
-        if crate::is_executable_file(&candidate) {
-            return Ok(candidate);
-        }
-        return Err("LANTERN_OPENCODE_BIN does not point to an executable file.".into());
-    }
-    let mut dirs = crate::extra_bin_dirs();
-    dirs.extend(crate::path_dirs());
-    for dir in dirs {
-        let candidate = dir.join("opencode");
-        if crate::is_executable_file(&candidate) {
-            return Ok(candidate);
-        }
-    }
-    Err("OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.".into())
-}
-
-fn run_probe_command(bin: &Path, args: &[&str]) -> Result<String, String> {
+fn run_probe_command(provider: ProviderId, bin: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new(bin)
         .args(args)
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0")
         .env("PATH", provider_env_path(bin))
         .output()
-        .map_err(|error| format!("Could not run OpenCode: {error}"))?;
+        .map_err(|error| format!("Could not run {}: {error}", provider.name()))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if output.status.success() {
@@ -81,60 +62,212 @@ pub struct AgentProviderInfo {
     pub error: Option<String>,
 }
 
+fn unavailable_provider(provider: ProviderId, error: String) -> AgentProviderInfo {
+    AgentProviderInfo {
+        id: provider.id().into(),
+        name: provider.name().into(),
+        available: false,
+        acp: false,
+        binary: None,
+        version: None,
+        error: Some(error),
+    }
+}
+
+fn probe_adapter_handshake(provider: ProviderId, bin: &Path) -> Result<Option<String>, String> {
+    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let mut child = agent_provider::spawn_acp(
+        provider,
+        bin,
+        &root,
+        PermissionProfile::ReadOnly,
+        READ_ONLY_PERMISSIONS_JSON,
+        AGENT_PERMISSIONS_JSON,
+    )?;
+    let mut stdin = child.stdin.take().ok_or_else(|| format!("{} stdin unavailable.", provider.acp_label()))?;
+    let stdout = child.stdout.take().ok_or_else(|| format!("{} stdout unavailable.", provider.acp_label()))?;
+    let (tx, rx) = mpsc::channel::<Value>();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(message) = serde_json::from_str::<Value>(trimmed) {
+                if tx.send(message).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": initialize_params()
+    });
+    let mut line = serde_json::to_string(&initialize).map_err(|error| format!("Could not encode ACP initialize: {error}"))?;
+    line.push('\n');
+    let result = (|| -> Result<Option<String>, String> {
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|error| format!("Could not write ACP initialize: {error}"))?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("{} did not answer initialize in time.", provider.acp_label()));
+            }
+            match rx.recv_timeout(left) {
+                Ok(message) => {
+                    if message.get("id").and_then(Value::as_u64) != Some(1) {
+                        continue;
+                    }
+                    if let Some(error) = message.get("error") {
+                        let text = error.get("message").and_then(Value::as_str).unwrap_or("ACP initialize failed.");
+                        return Err(text.to_string());
+                    }
+                    let version = message
+                        .pointer("/result/agentInfo/version")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    return Ok(version);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(format!("{} did not answer initialize in time.", provider.acp_label()));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(format!("{} closed the connection during initialize.", provider.acp_label()));
+                }
+            }
+        }
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+fn probe_provider_blocking_with_install(provider: ProviderId, allow_install: bool) -> AgentProviderInfo {
+    let bin = if allow_install {
+        agent_provider::resolve_binary(provider)
+    } else {
+        match agent_provider::find_binary(provider) {
+            Ok(Some(bin)) => Ok(bin),
+            Ok(None) => Err(match provider {
+                ProviderId::OpenCode => "OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.".to_string(),
+                ProviderId::Codex => "Codex ACP adapter is not installed yet. Select Codex to install it automatically.".to_string(),
+                ProviderId::Claude => "Claude ACP adapter is not installed yet. Select Claude to install it automatically.".to_string(),
+            }),
+            Err(error) => Err(error),
+        }
+    };
+    let bin = match bin {
+        Ok(bin) => bin,
+        Err(error) => return unavailable_provider(provider, error),
+    };
+    if provider == ProviderId::OpenCode {
+        let version = run_probe_command(provider, &bin, &["--version"]).ok().and_then(|text| {
+            text.lines().next().map(|line| line.trim().to_string()).filter(|line| !line.is_empty())
+        });
+        let acp_help = run_probe_command(provider, &bin, &["acp", "--help"]);
+        let acp = acp_help.is_ok();
+        let error = if acp {
+            None
+        } else {
+            Some(
+                acp_help
+                    .err()
+                    .filter(|text| !text.trim().is_empty())
+                    .unwrap_or_else(|| "This OpenCode build does not expose `opencode acp`.".into()),
+            )
+        };
+        return AgentProviderInfo {
+            id: provider.id().into(),
+            name: provider.name().into(),
+            available: true,
+            acp,
+            binary: Some(bin.to_string_lossy().to_string()),
+            version,
+            error,
+        };
+    }
+    match probe_adapter_handshake(provider, &bin) {
+        Ok(version) => AgentProviderInfo {
+            id: provider.id().into(),
+            name: provider.name().into(),
+            available: true,
+            acp: true,
+            binary: Some(bin.to_string_lossy().to_string()),
+            version,
+            error: None,
+        },
+        Err(error) => AgentProviderInfo {
+            id: provider.id().into(),
+            name: provider.name().into(),
+            available: true,
+            acp: false,
+            binary: Some(bin.to_string_lossy().to_string()),
+            version: None,
+            error: Some(error),
+        },
+    }
+}
+
 #[tauri::command]
-pub(crate) async fn agent_probe() -> AgentProviderInfo {
-    tauri::async_runtime::spawn_blocking(agent_probe_blocking)
-        .await
-        .unwrap_or_else(|_| AgentProviderInfo {
-            id: PROVIDER_ID.into(),
-            name: PROVIDER_NAME.into(),
+pub(crate) async fn agent_probe(provider: Option<String>) -> AgentProviderInfo {
+    let parsed = ProviderId::parse(provider.as_deref());
+    tauri::async_runtime::spawn_blocking(move || match parsed {
+        Ok(id) => probe_provider_blocking(id),
+        Err(error) => AgentProviderInfo {
+            id: "unknown".into(),
+            name: "Unknown".into(),
             available: false,
             acp: false,
             binary: None,
             version: None,
-            error: Some("Provider probe failed.".into()),
+            error: Some(error),
+        },
+    })
+    .await
+    .unwrap_or_else(|_| unavailable_provider(ProviderId::OpenCode, "Provider probe failed.".into()))
+}
+
+#[tauri::command]
+pub(crate) async fn agent_providers() -> Vec<AgentProviderInfo> {
+    tauri::async_runtime::spawn_blocking(agent_providers_blocking)
+        .await
+        .unwrap_or_else(|_| {
+            ProviderId::all()
+                .into_iter()
+                .map(|provider| unavailable_provider(provider, "Provider probe failed.".into()))
+                .collect()
         })
 }
 
+pub(crate) fn agent_providers_blocking() -> Vec<AgentProviderInfo> {
+    let handles: Vec<_> = ProviderId::all()
+        .into_iter()
+        .map(|provider| thread::spawn(move || probe_provider_blocking_with_install(provider, false)))
+        .collect();
+    handles
+        .into_iter()
+        .enumerate()
+        .map(|(index, handle)| {
+            let provider = ProviderId::all()[index];
+            handle.join().unwrap_or_else(|_| unavailable_provider(provider, "Provider probe panicked.".into()))
+        })
+        .collect()
+}
+
+pub(crate) fn probe_provider_blocking(provider: ProviderId) -> AgentProviderInfo {
+    probe_provider_blocking_with_install(provider, true)
+}
+
+#[cfg(test)]
 pub(crate) fn agent_probe_blocking() -> AgentProviderInfo {
-    let bin = match resolve_opencode_bin() {
-        Ok(bin) => bin,
-        Err(error) => {
-            return AgentProviderInfo {
-                id: PROVIDER_ID.into(),
-                name: PROVIDER_NAME.into(),
-                available: false,
-                acp: false,
-                binary: None,
-                version: None,
-                error: Some(error),
-            };
-        }
-    };
-    let version = run_probe_command(&bin, &["--version"]).ok().and_then(|text| {
-        text.lines().next().map(|line| line.trim().to_string()).filter(|line| !line.is_empty())
-    });
-    let acp_help = run_probe_command(&bin, &["acp", "--help"]);
-    let acp = acp_help.is_ok();
-    let error = if acp {
-        None
-    } else {
-        Some(
-            acp_help
-                .err()
-                .filter(|text| !text.trim().is_empty())
-                .unwrap_or_else(|| "This OpenCode build does not expose `opencode acp`.".into()),
-        )
-    };
-    AgentProviderInfo {
-        id: PROVIDER_ID.into(),
-        name: PROVIDER_NAME.into(),
-        available: true,
-        acp,
-        binary: Some(bin.to_string_lossy().to_string()),
-        version,
-        error,
-    }
+    probe_provider_blocking(ProviderId::OpenCode)
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -206,11 +339,12 @@ fn write_json(stdin: &Mutex<ChildStdin>, message: &Value) -> Result<(), String> 
     let mut guard = stdin.lock().map_err(|_| "ACP stdin lock poisoned".to_string())?;
     let mut line = serde_json::to_string(message).map_err(|error| format!("Could not encode ACP message: {error}"))?;
     line.push('\n');
-    guard.write_all(line.as_bytes()).map_err(|error| format!("Could not write to OpenCode ACP: {error}"))?;
-    guard.flush().map_err(|error| format!("Could not flush OpenCode ACP: {error}"))
+    guard.write_all(line.as_bytes()).map_err(|error| format!("Could not write to ACP: {error}"))?;
+    guard.flush().map_err(|error| format!("Could not flush ACP: {error}"))
 }
 
 struct AcpShared {
+    provider: ProviderId,
     repo_path: String,
     stdin: Mutex<ChildStdin>,
     pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -221,6 +355,10 @@ struct AcpShared {
     next_id: AtomicU64,
     /// Session-scoped writable plugin workspace roots; empty for repository sessions.
     session_grants: Mutex<HashMap<String, Vec<PathBuf>>>,
+    /// Logical Lantern session mode (plan/build) per ACP session, independent of provider mode ids.
+    session_modes: Mutex<HashMap<String, String>>,
+    /// Last raw provider configOptions per session (before normalization).
+    session_options: Mutex<HashMap<String, Vec<Value>>>,
 }
 
 impl AcpShared {
@@ -246,6 +384,34 @@ impl AcpShared {
         }
     }
 
+    fn session_mode_for(&self, session_id: &str) -> String {
+        self.session_modes
+            .lock()
+            .ok()
+            .and_then(|modes| modes.get(session_id).cloned())
+            .unwrap_or_else(|| "plan".to_string())
+    }
+
+    fn set_session_mode(&self, session_id: &str, mode: &str) {
+        if let Ok(mut modes) = self.session_modes.lock() {
+            modes.insert(session_id.to_string(), mode.to_string());
+        }
+    }
+
+    fn raw_options_for(&self, session_id: &str) -> Vec<Value> {
+        self.session_options
+            .lock()
+            .ok()
+            .and_then(|options| options.get(session_id).cloned())
+            .unwrap_or_default()
+    }
+
+    fn store_raw_options(&self, session_id: &str, options: Vec<Value>) {
+        if let Ok(mut stored) = self.session_options.lock() {
+            stored.insert(session_id.to_string(), options);
+        }
+    }
+
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
@@ -266,12 +432,12 @@ impl AcpShared {
                 if let Ok(mut pending) = self.pending.lock() {
                     pending.remove(&id);
                 }
-                Err(format!("OpenCode ACP timed out waiting for {method}."))
+                Err(format!("{} timed out waiting for {method}.", self.provider.acp_label()))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let tail = self.stderr_tail.lock().map(|value| value.clone()).unwrap_or_default();
                 let suffix = if tail.trim().is_empty() { String::new() } else { format!(" · {}", tail.trim()) };
-                Err(format!("OpenCode ACP closed the connection while waiting for {method}.{suffix}"))
+                Err(format!("{} closed the connection while waiting for {method}.{suffix}", self.provider.acp_label()))
             }
         }
     }
@@ -387,10 +553,14 @@ fn edit_allowed_under_grants(tool: &Value, allowed_roots: &[PathBuf], repo_root:
 }
 
 fn permission_policy(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> (Value, bool, String) {
+    permission_policy_in_mode(params, allowed_roots, repo_root, true)
+}
+
+fn permission_policy_in_mode(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path, build_mode: bool) -> (Value, bool, String) {
     let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
     let read_only_kind = matches!(kind.as_str(), "read" | "search" | "think");
-    let granted_edit = kind == "edit" && edit_allowed_under_grants(&tool, allowed_roots, repo_root);
+    let granted_edit = build_mode && kind == "edit" && edit_allowed_under_grants(&tool, allowed_roots, repo_root);
     let allowed = read_only_kind || granted_edit;
     let options = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
     let wanted = if allowed {
@@ -546,7 +716,8 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
             if method == "session/request_permission" {
                 let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
                 let roots = shared.session_grants_for(session_id);
-                let (outcome, allowed, reason) = permission_policy(&params, &roots, Path::new(&shared.repo_path));
+                let build_mode = shared.session_mode_for(session_id) == "build";
+                let (outcome, allowed, reason) = permission_policy_in_mode(&params, &roots, Path::new(&shared.repo_path), build_mode);
                 if let Some(id) = id {
                     let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
                 }
@@ -600,9 +771,10 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
         }
     }
     // The agent process ended: wake every waiter with a synthetic error.
+    let closed = format!("{} closed the connection.", shared.provider.acp_label());
     if let Ok(mut pending) = shared.pending.lock() {
         for (_, tx) in pending.drain() {
-            let _ = tx.send(json!({ "error": { "message": "OpenCode ACP closed the connection." } }));
+            let _ = tx.send(json!({ "error": { "message": closed.clone() } }));
         }
     }
     if let Ok(mut prompts) = shared.prompts.lock() {
@@ -612,40 +784,37 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
                 "sessionId": session_id,
                 "type": "turn_finished",
                 "stopReason": null,
-                "error": "OpenCode ACP closed the connection."
+                "error": closed.clone()
             }));
         }
     }
 }
 
 struct AcpRuntime {
+    provider: ProviderId,
     repo_path: String,
     shared: Arc<AcpShared>,
     child: Mutex<Child>,
 }
 
 impl AcpRuntime {
-    fn start(repo_path: &Path, app: &AppHandle) -> Result<Arc<Self>, String> {
+    fn start(repo_path: &Path, provider: ProviderId, app: &AppHandle) -> Result<Arc<Self>, String> {
         let repo = repo_path.to_string_lossy().to_string();
-        let binary = resolve_opencode_bin()?;
-        let mut command = Command::new(&binary);
-        command
-            .arg("acp")
-            .current_dir(repo_path)
-            .env("NO_COLOR", "1")
-            .env("FORCE_COLOR", "0")
-            .env("PATH", provider_env_path(&binary))
-            .env("OPENCODE_CONFIG_CONTENT", AGENT_PERMISSIONS_JSON)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("Could not start OpenCode ACP: {error}"))?;
-        let stdin = child.stdin.take().ok_or_else(|| "OpenCode ACP stdin unavailable.".to_string())?;
-        let stdout = child.stdout.take().ok_or_else(|| "OpenCode ACP stdout unavailable.".to_string())?;
-        let stderr = child.stderr.take().ok_or_else(|| "OpenCode ACP stderr unavailable.".to_string())?;
+        let binary = agent_provider::resolve_binary(provider)?;
+        let mut child = agent_provider::spawn_acp(
+            provider,
+            &binary,
+            repo_path,
+            PermissionProfile::Agent,
+            READ_ONLY_PERMISSIONS_JSON,
+            AGENT_PERMISSIONS_JSON,
+        )?;
+        let label = provider.acp_label();
+        let stdin = child.stdin.take().ok_or_else(|| format!("{label} stdin unavailable."))?;
+        let stdout = child.stdout.take().ok_or_else(|| format!("{label} stdout unavailable."))?;
+        let stderr = child.stderr.take().ok_or_else(|| format!("{label} stderr unavailable."))?;
         let shared = Arc::new(AcpShared {
+            provider,
             repo_path: repo.clone(),
             stdin: Mutex::new(stdin),
             pending: Mutex::new(HashMap::new()),
@@ -655,6 +824,8 @@ impl AcpRuntime {
             emitter: app.clone(),
             next_id: AtomicU64::new(1),
             session_grants: Mutex::new(HashMap::new()),
+            session_modes: Mutex::new(HashMap::new()),
+            session_options: Mutex::new(HashMap::new()),
         });
         let reader_shared = shared.clone();
         thread::spawn(move || reader_loop(stdout, reader_shared));
@@ -666,7 +837,7 @@ impl AcpRuntime {
             let _ = child.wait();
             return Err(error);
         }
-        Ok(Arc::new(Self { repo_path: repo, shared, child: Mutex::new(child) }))
+        Ok(Arc::new(Self { provider, repo_path: repo, shared, child: Mutex::new(child) }))
     }
 
     fn is_alive(&self) -> bool {
@@ -700,18 +871,18 @@ impl AgentManagerInner {
         }
     }
 
-    fn runtime_for(&self, root: &Path, app: &AppHandle) -> Result<Arc<AcpRuntime>, String> {
+    fn runtime_for(&self, provider: ProviderId, root: &Path, app: &AppHandle) -> Result<Arc<AcpRuntime>, String> {
         let repo = root.to_string_lossy().to_string();
         let mut guard = self.runtime.lock().map_err(|_| "Agent lock poisoned".to_string())?;
         if let Some(runtime) = guard.as_ref() {
-            if runtime.repo_path == repo && runtime.is_alive() {
+            if runtime.provider == provider && runtime.repo_path == repo && runtime.is_alive() {
                 return Ok(runtime.clone());
             }
         }
         if let Some(stale) = guard.take() {
             stale.stop();
         }
-        let runtime = AcpRuntime::start(root, app)?;
+        let runtime = AcpRuntime::start(root, provider, app)?;
         *guard = Some(runtime.clone());
         Ok(runtime)
     }
@@ -732,8 +903,8 @@ impl AgentManager {
         self.inner.stop_current();
     }
 
-    fn runtime_for(&self, root: &Path, app: &AppHandle) -> Result<Arc<AcpRuntime>, String> {
-        self.inner.runtime_for(root, app)
+    fn runtime_for(&self, provider: ProviderId, root: &Path, app: &AppHandle) -> Result<Arc<AcpRuntime>, String> {
+        self.inner.runtime_for(provider, root, app)
     }
 
     pub fn stop_all(&self) {
@@ -741,9 +912,9 @@ impl AgentManager {
     }
 }
 
-fn session_info(provider: &str, session_id: &str, cwd: &Path, config_options: Vec<Value>) -> AgentSessionInfo {
+fn session_info(provider: ProviderId, session_id: &str, cwd: &Path, config_options: Vec<Value>) -> AgentSessionInfo {
     AgentSessionInfo {
-        provider: provider.to_string(),
+        provider: provider.id().to_string(),
         session_id: session_id.to_string(),
         cwd: cwd.to_string_lossy().to_string(),
         config_options,
@@ -768,6 +939,55 @@ fn config_option_supports(config_options: &[Value], id: &str, value: &str) -> bo
     }
 }
 
+fn is_effort_option(option: &Value) -> bool {
+    let id = option.get("id").and_then(Value::as_str).unwrap_or("");
+    id == "effort"
+        || id == "reasoning_effort"
+        || option.get("category").and_then(Value::as_str) == Some("thought_level")
+}
+
+fn is_mode_option(option: &Value) -> bool {
+    let id = option.get("id").and_then(Value::as_str).unwrap_or("");
+    id == "mode" || option.get("category").and_then(Value::as_str) == Some("mode")
+}
+
+fn raw_effort_option_id(raw_options: &[Value]) -> String {
+    raw_options
+        .iter()
+        .find(|option| is_effort_option(option))
+        .and_then(|option| option.get("id").and_then(Value::as_str))
+        .unwrap_or("effort")
+        .to_string()
+}
+
+/// Surface only the Lantern composer options (model, effort, mode) with stable ids and Plan/Build semantics.
+fn normalize_config_options(raw_options: &[Value], logical_mode: &str) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for option in raw_options {
+        if option.get("id").and_then(Value::as_str) == Some("model") {
+            out.push(option.clone());
+        } else if is_effort_option(option) {
+            if !out.iter().any(|item| item.get("id").and_then(Value::as_str) == Some("effort")) {
+                let mut copy = option.clone();
+                copy["id"] = json!("effort");
+                out.push(copy);
+            }
+        } else if is_mode_option(option) {
+            if !out.iter().any(|item| item.get("id").and_then(Value::as_str) == Some("mode")) {
+                let mut copy = option.clone();
+                copy["id"] = json!("mode");
+                copy["currentValue"] = json!(logical_mode);
+                copy["options"] = json!([
+                    { "value": "plan", "name": "Plan" },
+                    { "value": "build", "name": "Build" }
+                ]);
+                out.push(copy);
+            }
+        }
+    }
+    out
+}
+
 /// The interactive runtime may leave Plan only for a session with a granted plugin workspace.
 fn mode_change_error(value: &str, granted_roots: usize) -> Option<String> {
     match value {
@@ -778,15 +998,74 @@ fn mode_change_error(value: &str, granted_roots: usize) -> Option<String> {
     }
 }
 
+fn provider_mode_id(provider: ProviderId, logical_mode: &str) -> &'static str {
+    match provider {
+        ProviderId::OpenCode => {
+            if logical_mode == "build" { "build" } else { "plan" }
+        }
+        // Codex stays in read-only sandbox/approval mode even in Build: every write asks ACP permission,
+        // and the host allows only edits inside granted workspace roots. Workspace-write could auto-edit the repository.
+        ProviderId::Codex => "read-only",
+        // Claude Build uses Manual (always ask) so the host permission policy decides each edit.
+        ProviderId::Claude => {
+            if logical_mode == "build" { "default" } else { "plan" }
+        }
+    }
+}
+
+fn can_set_provider_mode(provider: ProviderId, raw_options: &[Value], logical_mode: &str) -> bool {
+    let Some(option) = raw_options.iter().find(|option| is_mode_option(option)) else {
+        return false;
+    };
+    match provider {
+        ProviderId::OpenCode => mode_supports_plan(raw_options)
+            || option
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().any(|item| item.get("value").and_then(Value::as_str) == Some(logical_mode)))
+                .unwrap_or(false),
+        ProviderId::Codex => option
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().any(|item| item.get("value").and_then(Value::as_str) == Some(provider_mode_id(provider, logical_mode))))
+            .unwrap_or(false),
+        ProviderId::Claude => option
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().any(|item| item.get("value").and_then(Value::as_str) == Some(provider_mode_id(provider, logical_mode))))
+            .unwrap_or(false),
+    }
+}
+
+fn send_provider_mode(runtime: &AcpRuntime, session_id: &str, logical_mode: &str, required: bool) -> Result<(), String> {
+    let provider = runtime.provider;
+    if logical_mode == "build" && provider == ProviderId::Codex {
+        // Codex stays read-only at provider level; Build only lifts the host grant gate.
+        return Ok(());
+    }
+    let target = provider_mode_id(provider, logical_mode);
+    let result = runtime.shared.request(
+        "session/set_mode",
+        json!({ "sessionId": session_id, "modeId": target }),
+        RPC_TIMEOUT,
+    );
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) if required => Err(format!("Could not set {} mode: {error}", provider.acp_label())),
+        Err(_) => Ok(()),
+    }
+}
+
 fn apply_session_config(
     runtime: &AcpRuntime,
     session_id: &str,
-    mut config_options: Vec<Value>,
+    mut raw_options: Vec<Value>,
     model: Option<&str>,
     effort: Option<&str>,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, String> {
+    runtime.shared.store_raw_options(session_id, raw_options.clone());
     if let Some(model) = model.filter(|value| !value.trim().is_empty()) {
-        if config_option_value(&config_options, "model").as_deref() != Some(model) {
+        if config_option_value(&raw_options, "model").as_deref() != Some(model) {
             let result = runtime.shared.request(
                 "session/set_config_option",
                 json!({ "sessionId": session_id, "configId": "model", "value": model }),
@@ -795,47 +1074,42 @@ fn apply_session_config(
             if let Ok(result) = result {
                 let next = config_options_from(&result);
                 if !next.is_empty() {
-                    config_options = next;
+                    raw_options = next;
                 }
             }
         }
     }
     if let Some(effort) = effort.filter(|value| !value.trim().is_empty()) {
-        if config_option_supports(&config_options, "effort", effort)
-            && config_option_value(&config_options, "effort").as_deref() != Some(effort)
+        let effort_id = raw_effort_option_id(&raw_options);
+        if config_option_supports(&raw_options, &effort_id, effort)
+            && config_option_value(&raw_options, &effort_id).as_deref() != Some(effort)
         {
             let result = runtime.shared.request(
                 "session/set_config_option",
-                json!({ "sessionId": session_id, "configId": "effort", "value": effort }),
+                json!({ "sessionId": session_id, "configId": effort_id, "value": effort }),
                 RPC_TIMEOUT,
             );
             if let Ok(result) = result {
                 let next = config_options_from(&result);
                 if !next.is_empty() {
-                    config_options = next;
+                    raw_options = next;
                 }
             }
         }
     }
-    if mode_supports_plan(&config_options) && config_option_value(&config_options, "mode").as_deref() != Some("plan") {
-        if runtime
-            .shared
-            .request(
-                "session/set_mode",
-                json!({ "sessionId": session_id, "modeId": "plan" }),
-                RPC_TIMEOUT,
-            )
-            .is_ok()
-        {
-            if let Some(option) = config_options
-                .iter_mut()
-                .find(|option| option.get("id").and_then(Value::as_str) == Some("mode"))
-            {
-                option["currentValue"] = json!("plan");
-            }
+    runtime.shared.set_session_mode(session_id, "plan");
+    if can_set_provider_mode(runtime.provider, &raw_options, "plan") {
+        let needs_mode = match runtime.provider {
+            ProviderId::OpenCode => mode_supports_plan(&raw_options)
+                && config_option_value(&raw_options, "mode").as_deref() != Some("plan"),
+            _ => true,
+        };
+        if needs_mode {
+            send_provider_mode(runtime, session_id, "plan", runtime.provider != ProviderId::OpenCode)?;
         }
     }
-    config_options
+    runtime.shared.store_raw_options(session_id, raw_options.clone());
+    Ok(normalize_config_options(&raw_options, "plan"))
 }
 
 #[tauri::command]
@@ -845,22 +1119,26 @@ pub(crate) async fn agent_new_session(
     repo_path: String,
     model: Option<String>,
     effort: Option<String>,
+    provider: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_new_session_blocking(&manager, app, repo_path, model, effort))
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_new_session_for_blocking(&manager, app, provider, repo_path, model, effort))
         .await
         .map_err(|error| format!("agent_new_session failed: {error}"))?
 }
 
-fn agent_new_session_blocking(
+
+fn agent_new_session_for_blocking(
     manager: &AgentManager,
     app: AppHandle,
+    provider: ProviderId,
     repo_path: String,
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let root = crate::expand_repo_path(&repo_path)?;
-    let runtime = manager.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(provider, &root, &app)?;
     let result = runtime.shared.request(
         "session/new",
         json!({ "cwd": root.to_string_lossy(), "mcpServers": [] }),
@@ -869,7 +1147,7 @@ fn agent_new_session_blocking(
     let session_id = result
         .get("sessionId")
         .and_then(Value::as_str)
-        .ok_or_else(|| "OpenCode ACP did not return a session id.".to_string())?
+        .ok_or_else(|| format!("{} did not return a session id.", provider.acp_label()))?
         .to_string();
     let config_options = apply_session_config(
         &runtime,
@@ -877,8 +1155,8 @@ fn agent_new_session_blocking(
         config_options_from(&result),
         model.as_deref(),
         effort.as_deref(),
-    );
-    Ok(session_info(PROVIDER_ID, &session_id, &root, config_options))
+    )?;
+    Ok(session_info(provider, &session_id, &root, config_options))
 }
 
 #[tauri::command]
@@ -889,16 +1167,20 @@ pub(crate) async fn agent_load_session(
     session_id: String,
     model: Option<String>,
     effort: Option<String>,
+    provider: Option<String>,
 ) -> Result<AgentSessionInfo, String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_load_session_blocking(&manager, app, repo_path, session_id, model, effort))
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_load_session_for_blocking(&manager, app, provider, repo_path, session_id, model, effort))
         .await
         .map_err(|error| format!("agent_load_session failed: {error}"))?
 }
 
-fn agent_load_session_blocking(
+
+fn agent_load_session_for_blocking(
     manager: &AgentManager,
     app: AppHandle,
+    provider: ProviderId,
     repo_path: String,
     session_id: String,
     model: Option<String>,
@@ -908,7 +1190,7 @@ fn agent_load_session_blocking(
     if session_id.trim().is_empty() {
         return Err("A session id is required.".into());
     }
-    let runtime = manager.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(provider, &root, &app)?;
     if let Ok(mut suppress) = runtime.shared.suppress_session.lock() {
         *suppress = Some(session_id.clone());
     }
@@ -936,8 +1218,8 @@ fn agent_load_session_blocking(
         config_options_from(&value),
         model.as_deref(),
         effort.as_deref(),
-    );
-    Ok(session_info(PROVIDER_ID, &loaded_id, &root, config_options))
+    )?;
+    Ok(session_info(provider, &loaded_id, &root, config_options))
 }
 
 #[tauri::command]
@@ -948,16 +1230,20 @@ pub(crate) async fn agent_set_config(
     session_id: String,
     config_id: String,
     value: String,
+    provider: Option<String>,
 ) -> Result<Vec<Value>, String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_set_config_blocking(&manager, app, repo_path, session_id, config_id, value))
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_set_config_for_blocking(&manager, app, provider, repo_path, session_id, config_id, value))
         .await
         .map_err(|error| format!("agent_set_config failed: {error}"))?
 }
 
-fn agent_set_config_blocking(
+
+fn agent_set_config_for_blocking(
     manager: &AgentManager,
     app: AppHandle,
+    provider: ProviderId,
     repo_path: String,
     session_id: String,
     config_id: String,
@@ -967,30 +1253,49 @@ fn agent_set_config_blocking(
         return Err("A config id is required.".into());
     }
     let root = crate::expand_repo_path(&repo_path)?;
-    let runtime = manager.runtime_for(&root, &app)?;
-    let result = if config_id == "mode" {
+    let runtime = manager.runtime_for(provider, &root, &app)?;
+    if config_id == "mode" {
         if let Some(error) = mode_change_error(&value, runtime.shared.session_grants_for(&session_id).len()) {
             return Err(error);
         }
-        runtime
-            .shared
-            .request(
-                "session/set_mode",
-                json!({ "sessionId": session_id, "modeId": value }),
-                RPC_TIMEOUT,
-            )
-            .map(|_| Value::Null)
-    } else {
-        runtime.shared.request(
-            "session/set_config_option",
-            json!({ "sessionId": session_id, "configId": config_id, "value": value }),
-            RPC_TIMEOUT,
-        )
-    }?;
-    if result.is_null() {
-        return Ok(Vec::new());
+        let raw_options = runtime.shared.raw_options_for(&session_id);
+        match provider {
+            ProviderId::Codex => {
+                if value == "plan" && can_set_provider_mode(provider, &raw_options, "plan") {
+                    send_provider_mode(&runtime, &session_id, "plan", true)?;
+                }
+                // Build keeps Codex read-only at provider level; the host grant gate authorizes edits.
+            }
+            ProviderId::OpenCode => {
+                runtime.shared.request(
+                    "session/set_mode",
+                    json!({ "sessionId": session_id, "modeId": value }),
+                    RPC_TIMEOUT,
+                )?;
+            }
+            ProviderId::Claude => {
+                send_provider_mode(&runtime, &session_id, &value, true)?;
+            }
+        }
+        runtime.shared.set_session_mode(&session_id, &value);
+        return Ok(normalize_config_options(&raw_options, &value));
     }
-    Ok(config_options_from(&result))
+    let raw_options = runtime.shared.raw_options_for(&session_id);
+    let actual_id = if config_id == "effort" {
+        raw_effort_option_id(&raw_options)
+    } else {
+        config_id
+    };
+    let result = runtime.shared.request(
+        "session/set_config_option",
+        json!({ "sessionId": session_id, "configId": actual_id, "value": value }),
+        RPC_TIMEOUT,
+    )?;
+    let next_raw = config_options_from(&result);
+    let stored = if next_raw.is_empty() { raw_options } else { next_raw };
+    runtime.shared.store_raw_options(&session_id, stored.clone());
+    let logical_mode = runtime.shared.session_mode_for(&session_id);
+    Ok(normalize_config_options(&stored, &logical_mode))
 }
 
 #[tauri::command]
@@ -1000,25 +1305,29 @@ pub(crate) async fn agent_prompt(
     repo_path: String,
     session_id: String,
     text: String,
+    provider: Option<String>,
 ) -> Result<(), String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_prompt_blocking(&manager, app, repo_path, session_id, text))
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_prompt_for_blocking(&manager, app, provider, repo_path, session_id, text))
         .await
         .map_err(|error| format!("agent_prompt failed: {error}"))?
 }
 
-fn agent_prompt_blocking(
+
+fn agent_prompt_for_blocking(
     manager: &AgentManager,
     app: AppHandle,
+    provider: ProviderId,
     repo_path: String,
     session_id: String,
     text: String,
 ) -> Result<(), String> {
     if text.trim().is_empty() {
-        return Err("Ask OpenCode something first.".into());
+        return Err(format!("Ask {} something first.", provider.name()));
     }
     let root = crate::expand_repo_path(&repo_path)?;
-    let runtime = manager.runtime_for(&root, &app)?;
+    let runtime = manager.runtime_for(provider, &root, &app)?;
     let id = runtime.shared.next_id.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut prompts) = runtime.shared.prompts.lock() {
         prompts.insert(id, session_id.clone());
@@ -1057,15 +1366,19 @@ pub(crate) async fn agent_cancel(
     state: State<'_, AgentManager>,
     repo_path: String,
     session_id: String,
+    provider: Option<String>,
 ) -> Result<(), String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_cancel_blocking(&manager, repo_path, session_id))
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_cancel_for_blocking(&manager, provider, repo_path, session_id))
         .await
         .map_err(|error| format!("agent_cancel failed: {error}"))?
 }
 
-fn agent_cancel_blocking(
+
+fn agent_cancel_for_blocking(
     manager: &AgentManager,
+    provider: ProviderId,
     repo_path: String,
     session_id: String,
 ) -> Result<(), String> {
@@ -1074,7 +1387,7 @@ fn agent_cancel_blocking(
         return Ok(());
     };
     let root = crate::expand_repo_path(&repo_path)?;
-    if runtime.repo_path != root.to_string_lossy() {
+    if runtime.provider != provider || runtime.repo_path != root.to_string_lossy() {
         return Ok(());
     }
     runtime.shared.notify("session/cancel", json!({ "sessionId": session_id }))
@@ -1085,14 +1398,17 @@ pub(crate) async fn agent_delete_session(
     state: State<'_, AgentManager>,
     repo_path: String,
     session_id: String,
+    provider: Option<String>,
 ) -> Result<(), String> {
     let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || agent_delete_session_blocking(&manager, repo_path, session_id))
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_delete_session_for_blocking(&manager, provider, repo_path, session_id))
         .await
         .map_err(|error| format!("agent_delete_session failed: {error}"))?
 }
 
-fn agent_delete_session_blocking(manager: &AgentManager, repo_path: String, session_id: String) -> Result<(), String> {
+
+fn agent_delete_session_for_blocking(manager: &AgentManager, provider: ProviderId, repo_path: String, session_id: String) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Ok(());
     }
@@ -1101,7 +1417,7 @@ fn agent_delete_session_blocking(manager: &AgentManager, repo_path: String, sess
     let Some(runtime) = guard.as_ref() else {
         return Ok(());
     };
-    if runtime.repo_path != root.to_string_lossy() || !runtime.is_alive() {
+    if runtime.provider != provider || runtime.repo_path != root.to_string_lossy() || !runtime.is_alive() {
         return Ok(());
     }
     runtime.shared.request("session/delete", json!({ "sessionId": session_id }), RPC_TIMEOUT)?;
@@ -1109,13 +1425,17 @@ fn agent_delete_session_blocking(manager: &AgentManager, repo_path: String, sess
 }
 
 #[tauri::command]
-pub(crate) async fn agent_close(state: State<'_, AgentManager>, repo_path: Option<String>) -> Result<(), String> {
+pub(crate) async fn agent_close(state: State<'_, AgentManager>, repo_path: Option<String>, provider: Option<String>) -> Result<(), String> {
     let manager = state.inner().clone();
+    let provider = ProviderId::parse(provider.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
         let current_matches = match (manager.inner.runtime.lock(), repo_path.as_deref()) {
             (Ok(guard), Some(path)) => guard
                 .as_ref()
-                .map(|runtime| crate::expand_repo_path(path).map(|root| runtime.repo_path == root.to_string_lossy()).unwrap_or(false))
+                .map(|runtime| {
+                    runtime.provider == provider
+                        && crate::expand_repo_path(path).map(|root| runtime.repo_path == root.to_string_lossy()).unwrap_or(false)
+                })
                 .unwrap_or(false),
             (_, None) => true,
             _ => false,
@@ -1601,9 +1921,11 @@ pub fn agent_history_delete(app: AppHandle, repo_path: String, scope: Option<Str
     history_delete_in_dir(&dir, Some(&legacy), &id)
 }
 
-fn agent_set_session_grants_blocking(
+
+fn agent_set_session_grants_for_blocking(
     manager: &AgentManager,
     app: &AppHandle,
+    provider: ProviderId,
     repo_path: &str,
     session_id: &str,
     roots: Vec<String>,
@@ -1615,7 +1937,7 @@ fn agent_set_session_grants_blocking(
         return Err("At most 4 workspace roots can be granted to a session.".into());
     }
     let repo_root = crate::expand_repo_path(repo_path)?;
-    let runtime = manager.runtime_for(&repo_root, app)?;
+    let runtime = manager.runtime_for(provider, &repo_root, app)?;
     let mut canonical_roots: Vec<PathBuf> = Vec::new();
     for raw in roots {
         let trimmed = raw.trim();
@@ -1642,10 +1964,12 @@ pub(crate) async fn agent_set_session_grants(
     repo_path: String,
     session_id: String,
     roots: Vec<String>,
+    provider: Option<String>,
 ) -> Result<(), String> {
     let manager = state.inner().clone();
+    let provider = ProviderId::parse(provider.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
-        agent_set_session_grants_blocking(&manager, &app, &repo_path, &session_id, roots)
+        agent_set_session_grants_for_blocking(&manager, &app, provider, &repo_path, &session_id, roots)
     })
     .await
     .map_err(|error| format!("agent_set_session_grants failed: {error}"))?
@@ -1663,6 +1987,7 @@ struct AskTurn {
 
 struct AskSession {
     id: u64,
+    provider: ProviderId,
     key: String,
     root: PathBuf,
     child: Arc<Mutex<Child>>,
@@ -1689,7 +2014,7 @@ impl AskSession {
         self.alive.store(false, Ordering::SeqCst);
         if let Ok(mut slot) = self.turn.lock() {
             if let Some(active) = slot.take() {
-                let _ = active.done.send(Err("OpenCode ACP cancelled the request.".into()));
+                let _ = active.done.send(Err(format!("{} cancelled the request.", self.provider.acp_label())));
             }
         }
         if let Ok(mut child) = self.child.lock() {
@@ -1707,6 +2032,7 @@ fn ask_sessions() -> &'static Mutex<HashMap<String, Arc<AskSession>>> {
 static ASK_SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn ask_session_reader_loop(
+    provider: ProviderId,
     stdout: impl Read + Send + 'static,
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
@@ -1789,20 +2115,22 @@ fn ask_session_reader_loop(
         }
     }
     alive.store(false, Ordering::SeqCst);
+    let label = provider.acp_label();
     if let Ok(mut map) = pending.lock() {
         for (_, tx) in map.drain() {
-            let _ = tx.send(json!({ "error": { "message": "OpenCode ACP closed the connection." } }));
+            let _ = tx.send(json!({ "error": { "message": format!("{label} closed the connection.") } }));
         }
     }
     if let Some(active) = turn.lock().ok().and_then(|mut slot| slot.take()) {
-        let _ = active.done.send(Err("OpenCode ACP closed the connection.".into()));
+        let _ = active.done.send(Err(format!("{label} closed the connection.")));
     }
 }
 
-fn spawn_ask_session(root: &Path, binary: &Path, key: &str) -> Result<Arc<AskSession>, String> {
-    let mut child = spawn_readonly_acp(binary, root)?;
-    let stdin_raw = child.stdin.take().ok_or_else(|| "OpenCode ACP stdin unavailable.".to_string())?;
-    let stdout = child.stdout.take().ok_or_else(|| "OpenCode ACP stdout unavailable.".to_string())?;
+fn spawn_ask_session(root: &Path, binary: &Path, key: &str, provider: ProviderId) -> Result<Arc<AskSession>, String> {
+    let label = provider.acp_label();
+    let mut child = spawn_readonly_acp(provider, binary, root)?;
+    let stdin_raw = child.stdin.take().ok_or_else(|| format!("{label} stdin unavailable."))?;
+    let stdout = child.stdout.take().ok_or_else(|| format!("{label} stdout unavailable."))?;
     let stderr = child.stderr.take();
     let stdin = Arc::new(Mutex::new(stdin_raw));
     let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -1821,10 +2149,11 @@ fn spawn_ask_session(root: &Path, binary: &Path, key: &str) -> Result<Arc<AskSes
         let turn = turn.clone();
         let session_id = session_id.clone();
         let alive = alive.clone();
-        thread::spawn(move || ask_session_reader_loop(stdout, stdin, pending, turn, session_id, alive));
+        thread::spawn(move || ask_session_reader_loop(provider, stdout, stdin, pending, turn, session_id, alive));
     }
     Ok(Arc::new(AskSession {
         id: ASK_SESSION_COUNTER.fetch_add(1, Ordering::SeqCst),
+        provider,
         key: key.to_string(),
         root: root.to_path_buf(),
         child: Arc::new(Mutex::new(child)),
@@ -1896,19 +2225,25 @@ fn trim_ask_error(input: &str) -> String {
 }
 
 #[tauri::command]
-pub(crate) async fn agent_ask(repo_path: String, prompt: String, model: Option<String>) -> Result<AgentAskResult, String> {
-    tauri::async_runtime::spawn_blocking(move || agent_ask_blocking(repo_path, prompt, model))
+pub(crate) async fn agent_ask(repo_path: String, prompt: String, model: Option<String>, provider: Option<String>) -> Result<AgentAskResult, String> {
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || agent_ask_for_blocking(provider, repo_path, prompt, model))
         .await
         .map_err(|error| format!("agent_ask failed: {error}"))?
 }
 
+#[cfg(test)]
 pub(crate) fn agent_ask_blocking(repo_path: String, prompt: String, model: Option<String>) -> Result<AgentAskResult, String> {
+    agent_ask_for_blocking(ProviderId::OpenCode, repo_path, prompt, model)
+}
+
+fn agent_ask_for_blocking(provider: ProviderId, repo_path: String, prompt: String, model: Option<String>) -> Result<AgentAskResult, String> {
     if prompt.trim().is_empty() {
         return Err("Ask a question first.".into());
     }
     let root = crate::expand_repo_path(&repo_path)?;
-    let binary = resolve_opencode_bin()?;
-    let key = format!("{}|{}", root.to_string_lossy(), binary.to_string_lossy());
+    let binary = agent_provider::resolve_binary(provider)?;
+    let key = format!("{}|{}|{}", provider.id(), root.to_string_lossy(), binary.to_string_lossy());
     let session = {
         let mut sessions = ask_sessions().lock().map_err(|_| "Ask sessions lock poisoned".to_string())?;
         sessions.retain(|_, item| {
@@ -1930,11 +2265,11 @@ pub(crate) fn agent_ask_blocking(repo_path: String, prompt: String, model: Optio
                 if existing.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
                     existing
                 } else {
-                    return Err("OpenCode ACP is busy with another request.".into());
+                    return Err(format!("{} is busy with another request.", provider.acp_label()));
                 }
             }
             None => {
-                let fresh = spawn_ask_session(&root, &binary, &key)?;
+                let fresh = spawn_ask_session(&root, &binary, &key, provider)?;
                 fresh.busy.store(true, Ordering::SeqCst);
                 sessions.insert(key.clone(), fresh.clone());
                 fresh
@@ -1976,10 +2311,11 @@ fn ask_with_session(
     deadline: Instant,
     started: Instant,
 ) -> Result<AgentAskResult, String> {
+    let label = session.provider.acp_label();
     let request = |method: &str, params: Value, timeout: Duration| -> Result<Value, String> {
         let wait = timeout.min(deadline.saturating_duration_since(Instant::now()));
         if wait.is_zero() {
-            return Err("OpenCode ACP timed out.".into());
+            return Err(format!("{label} timed out."));
         }
         let id = session.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
@@ -1999,9 +2335,9 @@ fn ask_with_session(
                 if let Ok(mut map) = session.pending.lock() {
                     map.remove(&id);
                 }
-                Err(format!("OpenCode ACP timed out waiting for {method}."))
+                Err(format!("{label} timed out waiting for {method}."))
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err("OpenCode ACP closed the connection.".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!("{label} closed the connection.")),
         }
     };
     let existing = session.session_id.lock().ok().and_then(|value| value.clone());
@@ -2017,7 +2353,7 @@ fn ask_with_session(
         let session_id = created
             .get("sessionId")
             .and_then(Value::as_str)
-            .ok_or_else(|| "OpenCode ACP did not return a session id.".to_string())?
+            .ok_or_else(|| format!("{label} did not return a session id."))?
             .to_string();
         if let Ok(mut slot) = session.session_id.lock() {
             *slot = Some(session_id);
@@ -2046,10 +2382,16 @@ fn ask_with_session(
             }
         }
     }
-    if mode_supports_plan(&config_options) && config_option_value(&config_options, "mode").as_deref() != Some("plan") {
-        request("session/set_mode", json!({ "sessionId": session_id, "modeId": "plan" }), RPC_TIMEOUT)?;
+    let target_mode = provider_mode_id(session.provider, "plan");
+    let needs_plan = match session.provider {
+        ProviderId::OpenCode => mode_supports_plan(&config_options) && config_option_value(&config_options, "mode").as_deref() != Some("plan"),
+        _ => can_set_provider_mode(session.provider, &config_options, "plan")
+            && config_option_value(&config_options, "mode").as_deref() != Some(target_mode),
+    };
+    if needs_plan {
+        request("session/set_mode", json!({ "sessionId": session_id, "modeId": target_mode }), RPC_TIMEOUT)?;
         if let Some(option) = config_options.iter_mut().find(|option| option.get("id").and_then(Value::as_str) == Some("mode")) {
-            option["currentValue"] = json!("plan");
+            option["currentValue"] = json!(target_mode);
         }
         if let Ok(mut slot) = session.config_options.lock() {
             *slot = config_options.clone();
@@ -2083,7 +2425,7 @@ fn ask_with_session(
         if let Ok(mut slot) = session.turn.lock() {
             *slot = None;
         }
-        return Err("OpenCode ACP timed out.".into());
+        return Err(format!("{label} timed out."));
     }
     let response = match done_rx.recv_timeout(wait) {
         Ok(value) => value?,
@@ -2091,18 +2433,18 @@ fn ask_with_session(
             if let Ok(mut slot) = session.turn.lock() {
                 *slot = None;
             }
-            return Err("OpenCode ACP timed out.".into());
+            return Err(format!("{label} timed out."));
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => return Err("OpenCode ACP closed the connection.".into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return Err(format!("{label} closed the connection.")),
     };
     parse_result(response)?;
     let answer = text.lock().map(|value| value.trim().to_string()).unwrap_or_default();
     if answer.is_empty() {
-        return Err("OpenCode ACP returned no answer.".into());
+        return Err(format!("{label} returned no answer."));
     }
     Ok(AgentAskResult {
         text: answer,
-        provider: PROVIDER_ID.into(),
+        provider: session.provider.id().to_string(),
         model: config_option_value(&config_options, "model"),
         duration_ms: started.elapsed().as_millis() as u64,
         tool_calls: tool_calls.lock().map(|value| *value).unwrap_or(0),
@@ -2197,19 +2539,15 @@ pub struct ReadingRunPoll {
     pub duration_ms: u64,
 }
 
-fn spawn_readonly_acp(binary: &Path, root: &Path) -> Result<Child, String> {
-    Command::new(binary)
-        .arg("acp")
-        .current_dir(root)
-        .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0")
-        .env("PATH", provider_env_path(binary))
-        .env("OPENCODE_CONFIG_CONTENT", READ_ONLY_PERMISSIONS_JSON)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Could not start OpenCode ACP: {error}"))
+fn spawn_readonly_acp(provider: ProviderId, binary: &Path, root: &Path) -> Result<Child, String> {
+    agent_provider::spawn_acp(
+        provider,
+        binary,
+        root,
+        PermissionProfile::ReadOnly,
+        READ_ONLY_PERMISSIONS_JSON,
+        AGENT_PERMISSIONS_JSON,
+    )
 }
 
 fn reading_stderr_reader(mut stderr: impl Read + Send + 'static, tail: Arc<Mutex<String>>) {
@@ -2299,6 +2637,7 @@ fn reading_event_from_update(update: &Value) -> Option<ReadingRunEvent> {
 }
 
 struct ReadingRunState {
+    provider: ProviderId,
     status: ReadingRunStatus,
     events: Vec<ReadingRunEvent>,
     text: String,
@@ -2315,8 +2654,9 @@ struct ReadingRunState {
 }
 
 impl ReadingRunState {
-    fn new(model: Option<String>) -> Self {
+    fn new(provider: ProviderId, model: Option<String>) -> Self {
         Self {
+            provider,
             status: ReadingRunStatus::Running,
             events: Vec::new(),
             text: String::new(),
@@ -2360,6 +2700,7 @@ struct ReadingTurn {
 /// One warm read-only ACP child + session reused across reading runs (and repair/resume) for a repo.
 struct ReadingSession {
     id: u64,
+    provider: ProviderId,
     repo_key: String,
     child: Arc<Mutex<Child>>,
     stdin: Arc<Mutex<ChildStdin>>,
@@ -2377,7 +2718,7 @@ struct ReadingSession {
 impl ReadingSession {
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         if !self.alive.load(Ordering::SeqCst) {
-            return Err("OpenCode ACP closed the connection.".into());
+            return Err(format!("{} closed the connection.", self.provider.acp_label()));
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
@@ -2397,10 +2738,11 @@ impl ReadingSession {
                 if let Ok(mut map) = self.pending.lock() {
                     map.remove(&id);
                 }
-                Err(format!("OpenCode ACP timed out waiting for {method}."))
+                Err(format!("{} timed out waiting for {method}.", self.provider.acp_label()))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!(
-                "OpenCode ACP closed the connection while waiting for {method}.{}",
+                "{} closed the connection while waiting for {method}.{}",
+                self.provider.acp_label(),
                 reading_stderr_suffix(&self.stderr_tail)
             )),
         }
@@ -2416,7 +2758,7 @@ impl ReadingSession {
         self.alive.store(false, Ordering::SeqCst);
         if let Ok(mut slot) = self.turn.lock() {
             if let Some(active) = slot.take() {
-                let _ = active.done.send(Err("OpenCode ACP cancelled the turn.".into()));
+                let _ = active.done.send(Err(format!("{} cancelled the turn.", self.provider.acp_label())));
             }
         }
         if let Ok(mut child) = self.child.lock() {
@@ -2489,6 +2831,7 @@ fn usage_from_prompt_response(message: &Value) -> Option<Value> {
 }
 
 fn reading_session_reader_loop(
+    provider: ProviderId,
     stdout: impl Read + Send + 'static,
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
@@ -2588,7 +2931,7 @@ fn reading_session_reader_loop(
             let payload = if let Some(error) = error {
                 Err(error)
             } else if stop_reason.as_deref() == Some("cancelled") {
-                Err("OpenCode ACP cancelled the turn before finishing.".into())
+                Err(format!("{} cancelled the turn before finishing.", provider.acp_label()))
             } else {
                 Ok(ReadingPromptSettlement { usage: usage_from_prompt_response(&message) })
             };
@@ -2596,13 +2939,14 @@ fn reading_session_reader_loop(
         }
     }
     alive.store(false, Ordering::SeqCst);
+    let label = provider.acp_label();
     if let Ok(mut map) = pending.lock() {
         for (_, tx) in map.drain() {
-            let _ = tx.send(json!({ "error": { "message": "OpenCode ACP closed the connection." } }));
+            let _ = tx.send(json!({ "error": { "message": format!("{label} closed the connection.") } }));
         }
     }
     if let Some(active) = turn.lock().ok().and_then(|mut slot| slot.take()) {
-        let _ = active.done.send(Err("OpenCode ACP closed the connection.".into()));
+        let _ = active.done.send(Err(format!("{label} closed the connection.")));
     }
 }
 
@@ -2630,7 +2974,7 @@ fn reading_worker(
             let session_id = created
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| "OpenCode ACP did not return a session id.".to_string())?
+                .ok_or_else(|| format!("{} did not return a session id.", session.provider.acp_label()))?
                 .to_string();
             if let Ok(mut slot) = session.session_id.lock() {
                 *slot = Some(session_id.clone());
@@ -2682,8 +3026,14 @@ fn reading_worker(
             }
         }
     }
-    if mode_supports_plan(&config_options) && config_option_value(&config_options, "mode").as_deref() != Some("plan") {
-        if let Err(error) = request("session/set_mode", json!({ "sessionId": session_id, "modeId": "plan" }), RPC_TIMEOUT) {
+    let target_mode = provider_mode_id(session.provider, "plan");
+    let needs_plan = match session.provider {
+        ProviderId::OpenCode => mode_supports_plan(&config_options) && config_option_value(&config_options, "mode").as_deref() != Some("plan"),
+        _ => can_set_provider_mode(session.provider, &config_options, "plan")
+            && config_option_value(&config_options, "mode").as_deref() != Some(target_mode),
+    };
+    if needs_plan {
+        if let Err(error) = request("session/set_mode", json!({ "sessionId": session_id, "modeId": target_mode }), RPC_TIMEOUT) {
             return if reading_run_cancelled(&state) {
                 ReadingWorkerOutcome::Cancelled
             } else {
@@ -2691,7 +3041,7 @@ fn reading_worker(
             };
         }
         if let Some(option) = config_options.iter_mut().find(|option| option.get("id").and_then(Value::as_str) == Some("mode")) {
-            option["currentValue"] = json!("plan");
+            option["currentValue"] = json!(target_mode);
         }
         if let Ok(mut slot) = session.config_options.lock() {
             *slot = config_options.clone();
@@ -2730,6 +3080,7 @@ fn reading_worker(
     let inactivity = reading_inactivity_timeout();
     let ceiling = reading_max_timeout();
     let hard_deadline = Instant::now() + ceiling;
+    let label = session.provider.acp_label();
     let prompt_result = loop {
         if reading_run_cancelled(&state) {
             if let Ok(mut slot) = session.turn.lock() {
@@ -2749,16 +3100,16 @@ fn reading_worker(
                 *slot = None;
             }
             let message = if now >= hard_deadline {
-                format!("OpenCode ACP timed out after {} s.", ceiling.as_secs())
+                format!("{label} timed out after {} s.", ceiling.as_secs())
             } else {
-                format!("OpenCode ACP timed out after {} s with no activity.", inactivity.as_secs())
+                format!("{label} timed out after {} s with no activity.", inactivity.as_secs())
             };
             return ReadingWorkerOutcome::Failed(message);
         }
         match done_rx.recv_timeout(remaining.min(Duration::from_millis(150))) {
             Ok(result) => break result,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return ReadingWorkerOutcome::Failed("OpenCode ACP closed the connection.".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return ReadingWorkerOutcome::Failed(format!("{label} closed the connection.")),
         }
     };
     if reading_run_cancelled(&state) {
@@ -2776,7 +3127,7 @@ fn reading_worker(
         Ok(settlement) => {
             let text = state.lock().map(|current| current.text.trim().to_string()).unwrap_or_default();
             if text.is_empty() {
-                return ReadingWorkerOutcome::Failed("OpenCode ACP returned no answer.".into());
+                return ReadingWorkerOutcome::Failed(format!("{label} returned no answer."));
             }
             let model_used = config_option_value(&config_options, "model").or(requested_model);
             complete_reading_run(&state, text.clone(), model_used.clone(), settlement.usage.clone());
@@ -2796,7 +3147,7 @@ fn complete_reading_run(state: &Arc<Mutex<ReadingRunState>>, text: String, model
     current.duration_ms = current.started.elapsed().as_millis() as u64;
     current.result = Some(ReadingRunResult {
         text,
-        provider: PROVIDER_ID.into(),
+        provider: current.provider.id().to_string(),
         model: model.clone(),
         duration_ms: current.duration_ms,
         tool_calls: current.tool_calls,
@@ -2828,7 +3179,7 @@ fn finish_reading_run(state: &Arc<Mutex<ReadingRunState>>, outcome: ReadingWorke
         ReadingWorkerOutcome::Completed { text, model, usage } => {
             current.result = Some(ReadingRunResult {
                 text,
-                provider: PROVIDER_ID.into(),
+                provider: current.provider.id().to_string(),
                 model: model.clone(),
                 duration_ms: current.duration_ms,
                 tool_calls: current.tool_calls,
@@ -2841,10 +3192,11 @@ fn finish_reading_run(state: &Arc<Mutex<ReadingRunState>>, outcome: ReadingWorke
     }
 }
 
-fn spawn_reading_session(binary: &Path, root: &Path, repo_key: &str, id: u64) -> Result<Arc<ReadingSession>, String> {
-    let mut child = spawn_readonly_acp(binary, root)?;
-    let stdin_raw = child.stdin.take().ok_or_else(|| "OpenCode ACP stdin unavailable.".to_string())?;
-    let stdout = child.stdout.take().ok_or_else(|| "OpenCode ACP stdout unavailable.".to_string())?;
+fn spawn_reading_session(provider: ProviderId, binary: &Path, root: &Path, repo_key: &str, id: u64) -> Result<Arc<ReadingSession>, String> {
+    let label = provider.acp_label();
+    let mut child = spawn_readonly_acp(provider, binary, root)?;
+    let stdin_raw = child.stdin.take().ok_or_else(|| format!("{label} stdin unavailable."))?;
+    let stdout = child.stdout.take().ok_or_else(|| format!("{label} stdout unavailable."))?;
     let stderr = child.stderr.take();
     let stdin = Arc::new(Mutex::new(stdin_raw));
     let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -2863,10 +3215,11 @@ fn spawn_reading_session(binary: &Path, root: &Path, repo_key: &str, id: u64) ->
         let turn = turn.clone();
         let session_id = session_id.clone();
         let alive = alive.clone();
-        thread::spawn(move || reading_session_reader_loop(stdout, stdin, pending, turn, session_id, alive));
+        thread::spawn(move || reading_session_reader_loop(provider, stdout, stdin, pending, turn, session_id, alive));
     }
     Ok(Arc::new(ReadingSession {
         id,
+        provider,
         repo_key: repo_key.to_string(),
         child: Arc::new(Mutex::new(child)),
         stdin,
@@ -2976,14 +3329,20 @@ impl ReadingRunManager {
         }
     }
 
+    #[cfg(test)]
     fn start(&self, repo_path: &str, prompt: &str, model: Option<String>) -> Result<ReadingRunStart, String> {
+        self.start_for(ProviderId::OpenCode, repo_path, prompt, model)
+    }
+
+    fn start_for(&self, provider: ProviderId, repo_path: &str, prompt: &str, model: Option<String>) -> Result<ReadingRunStart, String> {
         if prompt.trim().is_empty() {
             return Err("A reading prompt is required.".into());
         }
         let _start_guard = self.start_gate.lock().map_err(|_| "Reading start lock poisoned".to_string())?;
         let root = crate::expand_repo_path(repo_path)?;
         let root_string = root.to_string_lossy().to_string();
-        let binary = resolve_opencode_bin()?;
+        let session_key = format!("{}|{}", provider.id(), root_string);
+        let binary = agent_provider::resolve_binary(provider)?;
         let existing: Vec<String> = self
             .runs
             .lock()
@@ -2996,7 +3355,7 @@ impl ReadingRunManager {
         let session = {
             let mut sessions = self.sessions.lock().map_err(|_| "Reading sessions lock poisoned".to_string())?;
             self.prune_sessions(&mut sessions);
-            let reusable = sessions.get(&root_string).cloned().filter(|candidate| {
+            let reusable = sessions.get(&session_key).cloned().filter(|candidate| {
                 candidate.alive.load(Ordering::SeqCst)
                     && candidate.turn.lock().map(|slot| slot.is_none()).unwrap_or(false)
                     && candidate.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
@@ -3004,18 +3363,18 @@ impl ReadingRunManager {
             if let Some(session) = reusable {
                 session
             } else {
-                if let Some(old) = sessions.remove(&root_string) {
+                if let Some(old) = sessions.remove(&session_key) {
                     old.close();
                 }
-                let fresh = spawn_reading_session(&binary, &root, &root_string, session_counter)?;
+                let fresh = spawn_reading_session(provider, &binary, &root, &session_key, session_counter)?;
                 fresh.busy.store(true, Ordering::SeqCst);
-                sessions.insert(root_string.clone(), fresh.clone());
+                sessions.insert(session_key.clone(), fresh.clone());
                 fresh
             }
         };
         let request_model = model.filter(|value| !value.trim().is_empty());
         let run_id = format!("reading-{}-{}", std::process::id(), self.counter.fetch_add(1, Ordering::SeqCst) + 1);
-        let state = Arc::new(Mutex::new(ReadingRunState::new(request_model.clone())));
+        let state = Arc::new(Mutex::new(ReadingRunState::new(provider, request_model.clone())));
         let run = Arc::new(ReadingRun {
             id: run_id.clone(),
             repo_path: root_string.clone(),
@@ -3100,16 +3459,22 @@ fn models_cache() -> &'static Mutex<HashMap<String, ModelsCacheEntry>> {
 }
 
 #[tauri::command]
-pub(crate) async fn reading_models(repo_path: String) -> Result<ReadingModelsInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || reading_models_blocking(repo_path))
+pub(crate) async fn reading_models(repo_path: String, provider: Option<String>) -> Result<ReadingModelsInfo, String> {
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || reading_models_for_blocking(provider, repo_path))
         .await
         .map_err(|error| format!("reading_models failed: {error}"))?
 }
 
+#[cfg(test)]
 pub(crate) fn reading_models_blocking(repo_path: String) -> Result<ReadingModelsInfo, String> {
+    reading_models_for_blocking(ProviderId::OpenCode, repo_path)
+}
+
+fn reading_models_for_blocking(provider: ProviderId, repo_path: String) -> Result<ReadingModelsInfo, String> {
     let root = crate::expand_repo_path(&repo_path)?;
-    let binary = resolve_opencode_bin()?;
-    let key = root.to_string_lossy().to_string();
+    let binary = agent_provider::resolve_binary(provider)?;
+    let key = format!("{}|{}", provider.id(), root.to_string_lossy());
     if let Ok(cache) = models_cache().lock() {
         if let Some(entry) = cache.get(&key) {
             if entry.binary == binary && entry.at.elapsed() < Duration::from_secs(60) {
@@ -3117,7 +3482,7 @@ pub(crate) fn reading_models_blocking(repo_path: String) -> Result<ReadingModels
             }
         }
     }
-    let info = reading_models_spawn(&root, &binary)?;
+    let info = reading_models_spawn(provider, &root, &binary)?;
     if let Ok(mut cache) = models_cache().lock() {
         if cache.len() >= 8 {
             cache.clear();
@@ -3127,12 +3492,13 @@ pub(crate) fn reading_models_blocking(repo_path: String) -> Result<ReadingModels
     Ok(info)
 }
 
-fn reading_models_spawn(root: &Path, binary: &Path) -> Result<ReadingModelsInfo, String> {
-    let mut child = spawn_readonly_acp(binary, root)?;
+fn reading_models_spawn(provider: ProviderId, root: &Path, binary: &Path) -> Result<ReadingModelsInfo, String> {
+    let label = provider.acp_label();
+    let mut child = spawn_readonly_acp(provider, binary, root)?;
     let stdin = Arc::new(Mutex::new(
-        child.stdin.take().ok_or_else(|| "OpenCode ACP stdin unavailable.".to_string())?,
+        child.stdin.take().ok_or_else(|| format!("{label} stdin unavailable."))?,
     ));
-    let stdout = child.stdout.take().ok_or_else(|| "OpenCode ACP stdout unavailable.".to_string())?;
+    let stdout = child.stdout.take().ok_or_else(|| format!("{label} stdout unavailable."))?;
     let stderr = child.stderr.take();
     let stderr_tail = Arc::new(Mutex::new(String::new()));
     if let Some(stderr) = stderr {
@@ -3177,7 +3543,7 @@ fn reading_models_spawn(root: &Path, binary: &Path) -> Result<ReadingModelsInfo,
         }
         if let Ok(mut map) = pending_reader.lock() {
             for (_, tx) in map.drain() {
-                let _ = tx.send(json!({ "error": { "message": "OpenCode ACP closed the connection." } }));
+                let _ = tx.send(json!({ "error": { "message": format!("{label} closed the connection.") } }));
             }
         }
     });
@@ -3201,10 +3567,10 @@ fn reading_models_spawn(root: &Path, binary: &Path) -> Result<ReadingModelsInfo,
                 if let Ok(mut map) = pending.lock() {
                     map.remove(&id);
                 }
-                Err(format!("OpenCode ACP timed out waiting for {method}."))
+                Err(format!("{label} timed out waiting for {method}."))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(format!("OpenCode ACP closed the connection while waiting for {method}.{}", reading_stderr_suffix(&stderr_tail)))
+                Err(format!("{label} closed the connection while waiting for {method}.{}", reading_stderr_suffix(&stderr_tail)))
             }
         }
     };
@@ -3215,9 +3581,10 @@ fn reading_models_spawn(root: &Path, binary: &Path) -> Result<ReadingModelsInfo,
             json!({ "cwd": root.to_string_lossy(), "mcpServers": [] }),
             SESSION_TIMEOUT,
         )?;
-        let config_options = config_options_from(&created);
-        let model = config_option_value(&config_options, "model");
-        Ok(ReadingModelsInfo { provider: PROVIDER_ID.into(), model, config_options })
+        let raw_options = config_options_from(&created);
+        let model = config_option_value(&raw_options, "model");
+        let config_options = normalize_config_options(&raw_options, "plan");
+        Ok(ReadingModelsInfo { provider: provider.id().to_string(), model, config_options })
     })();
     let _ = child.kill();
     let _ = child.wait();
@@ -3230,8 +3597,10 @@ pub fn reading_run_start(
     repo_path: String,
     prompt: String,
     model: Option<String>,
+    provider: Option<String>,
 ) -> Result<ReadingRunStart, String> {
-    state.start(&repo_path, &prompt, model)
+    let provider = ProviderId::parse(provider.as_deref())?;
+    state.start_for(provider, &repo_path, &prompt, model)
 }
 
 #[tauri::command]
@@ -3366,6 +3735,53 @@ mod tests {
     }
 
     #[test]
+    fn provider_ids_and_config_normalization_are_stable() {
+        assert_eq!(ProviderId::parse(None).unwrap(), ProviderId::OpenCode);
+        assert_eq!(ProviderId::parse(Some("codex")).unwrap(), ProviderId::Codex);
+        assert_eq!(ProviderId::parse(Some("Claude")).unwrap(), ProviderId::Claude);
+        assert!(ProviderId::parse(Some("gemini")).is_err());
+
+        let codex_raw = vec![
+            json!({ "id": "model", "currentValue": "gpt-6-luna", "options": [{ "value": "gpt-6-luna", "name": "6 Luna" }] }),
+            json!({ "id": "reasoning_effort", "category": "thought_level", "currentValue": "medium", "options": [{ "value": "low" }, { "value": "medium" }] }),
+            json!({ "id": "mode", "category": "mode", "currentValue": "agent", "options": [{ "value": "read-only" }, { "value": "workspace-write" }, { "value": "agent" }] }),
+            json!({ "id": "collaboration_mode", "currentValue": "default", "options": [{ "value": "plan" }] }),
+        ];
+        let normalized = normalize_config_options(&codex_raw, "plan");
+        let ids: Vec<&str> = normalized.iter().filter_map(|item| item.get("id").and_then(Value::as_str)).collect();
+        assert_eq!(ids, vec!["model", "effort", "mode"]);
+        assert_eq!(config_option_value(&normalized, "effort").as_deref(), Some("medium"));
+        assert_eq!(config_option_value(&normalized, "mode").as_deref(), Some("plan"));
+        let mode_values: Vec<&str> = normalized[2]["options"].as_array().unwrap().iter().filter_map(|item| item.get("value").and_then(Value::as_str)).collect();
+        assert_eq!(mode_values, vec!["plan", "build"]);
+        assert_eq!(raw_effort_option_id(&codex_raw), "reasoning_effort");
+
+        // Codex always stays in read-only at provider level; Build only lifts the host grant gate.
+        assert_eq!(provider_mode_id(ProviderId::Codex, "plan"), "read-only");
+        assert_eq!(provider_mode_id(ProviderId::Codex, "build"), "read-only");
+        assert!(can_set_provider_mode(ProviderId::Codex, &codex_raw, "plan"));
+        assert_eq!(provider_mode_id(ProviderId::Claude, "plan"), "plan");
+        assert_eq!(provider_mode_id(ProviderId::Claude, "build"), "default");
+        assert_eq!(provider_mode_id(ProviderId::OpenCode, "build"), "build");
+
+        // A write request in Plan is denied even when a grant exists; it needs the host Build gate.
+        let options = json!([{ "optionId": "once", "kind": "allow_once" }, { "optionId": "reject", "kind": "reject_once" }]);
+        let workspace = std::env::temp_dir().join(format!("lantern-provider-grant-{}-{}", std::process::id(), crate::now_millis()));
+        fs::create_dir_all(&workspace).unwrap();
+        let root = fs::canonicalize(&workspace).unwrap();
+        let request = json!({
+            "sessionId": "s1",
+            "toolCall": { "toolCallId": "e1", "title": "Edit", "kind": "edit", "locations": [{ "path": root.join("file.txt").to_string_lossy() }] },
+            "options": options
+        });
+        let plan_edit = permission_policy_in_mode(&request, &[root.clone()], Path::new("/repo"), false);
+        assert!(!plan_edit.1, "Plan must not allow edits");
+        let build_edit = permission_policy_in_mode(&request, &[root.clone()], Path::new("/repo"), true);
+        assert!(build_edit.1, "Build may allow edits inside the grant");
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
     fn mode_changes_require_a_granted_workspace() {
         assert_eq!(mode_change_error("plan", 0), None);
         assert!(mode_change_error("build", 0).is_some());
@@ -3424,6 +3840,153 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&path, perms).expect("chmod");
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_adapter_ask_probes_and_sets_read_only_mode() {
+        let _env_guard = ACP_TEST_ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let repo = crate::expand_repo_path("~/Developer/lantern").expect("repo");
+        let tmp = std::env::temp_dir().join(format!("lantern-codex-test-{}-{}", std::process::id(), crate::now_millis()));
+        fs::create_dir_all(&tmp).unwrap();
+        let log = tmp.join("codex-modes.log");
+        let log_literal = format!("{:?}", log.to_string_lossy());
+        let script = write_script(
+            &tmp,
+            "fake-codex-acp.py",
+            &format!(r#"#!/usr/bin/env python3
+import sys, json
+LOG = {}
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + '\n'); sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line: continue
+    msg = json.loads(line)
+    mid = msg.get('id'); method = msg.get('method'); params = msg.get('params') or {{}}
+    if method == 'initialize':
+        send({{'jsonrpc':'2.0','id':mid,'result':{{'protocolVersion':1,'agentCapabilities':{{}},'agentInfo':{{'name':'@agentclientprotocol/codex-acp','version':'2.18.0'}}}}}})
+    elif method == 'session/new':
+        send({{'jsonrpc':'2.0','id':mid,'result':{{'sessionId':'ses_codex_1','configOptions':[
+            {{'id':'model','category':'model','currentValue':'gpt-6-luna','options':[{{'value':'gpt-6-luna','name':'6 Luna'}},{{'value':'gpt-5.6-luna','name':'5.6 Luna'}}]}},
+            {{'id':'reasoning_effort','category':'thought_level','currentValue':'medium','options':[{{'value':'low'}},{{'value':'medium'}},{{'value':'high'}}]}},
+            {{'id':'mode','category':'mode','currentValue':'agent','options':[{{'value':'read-only'}},{{'value':'workspace-write'}},{{'value':'agent'}}]}}
+        ]}}}})
+    elif method == 'session/set_mode':
+        open(LOG, 'a').write(str(params.get('modeId')) + '\n')
+        send({{'jsonrpc':'2.0','id':mid,'result':{{}}}})
+    elif method == 'session/set_config_option':
+        send({{'jsonrpc':'2.0','id':mid,'result':{{'configOptions':[
+            {{'id':'model','category':'model','currentValue':params.get('value') if params.get('configId') == 'model' else 'gpt-6-luna'}},
+            {{'id':'reasoning_effort','category':'thought_level','currentValue':params.get('value') if params.get('configId') == 'reasoning_effort' else 'medium'}},
+            {{'id':'mode','category':'mode','currentValue':'read-only','options':[{{'value':'read-only'}},{{'value':'workspace-write'}}]}}
+        ]}}}})
+    elif method == 'session/prompt':
+        send({{'jsonrpc':'2.0','method':'session/update','params':{{'sessionId':'ses_codex_1','update':{{'sessionUpdate':'agent_message_chunk','content':{{'type':'text','text':'Codex fake answer.'}}}}}}}})
+        send({{'jsonrpc':'2.0','id':mid,'result':{{'stopReason':'end_turn'}}}})
+    else:
+        if mid is not None:
+            send({{'jsonrpc':'2.0','id':mid,'error':{{'code':-32601,'message':'unknown method'}}}})
+"#, log_literal),
+        );
+        unsafe {
+            std::env::set_var("LANTERN_CODEX_ACP_BIN", &script);
+            std::env::set_var("LANTERN_AGENT_TIMEOUT_SECS", "10");
+        }
+        let probe = probe_provider_blocking(ProviderId::Codex);
+        let models = reading_models_for_blocking(ProviderId::Codex, repo.to_string_lossy().to_string());
+        let result = agent_ask_for_blocking(ProviderId::Codex, repo.to_string_lossy().to_string(), "Say hi".into(), Some("gpt-6-luna".into()));
+        unsafe {
+            std::env::remove_var("LANTERN_CODEX_ACP_BIN");
+            std::env::remove_var("LANTERN_AGENT_TIMEOUT_SECS");
+        }
+        let modes = fs::read_to_string(&log).unwrap_or_default();
+        let _ = fs::remove_dir_all(&tmp);
+        assert!(probe.available && probe.acp, "fake Codex adapter should probe ready: {:?}", probe.error);
+        assert_eq!(probe.version.as_deref(), Some("2.18.0"));
+        let models = models.expect("fake Codex models");
+        assert_eq!(models.provider, "codex");
+        let model_ids: Vec<&str> = models.config_options.iter().filter_map(|item| item.get("id").and_then(Value::as_str)).collect();
+        assert_eq!(model_ids, vec!["model", "effort", "mode"]);
+        assert_eq!(config_option_value(&models.config_options, "mode").as_deref(), Some("plan"));
+        let answer = result.expect("fake Codex ask");
+        assert_eq!(answer.provider, "codex");
+        assert_eq!(answer.model.as_deref(), Some("gpt-6-luna"));
+        assert!(answer.text.contains("Codex fake answer."));
+        assert!(modes.lines().any(|line| line.trim() == "read-only"), "Codex session must start read-only; modes log: {modes}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn adapter_resolves_via_managed_tools_npm_install() {
+        let _env_guard = ACP_TEST_ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tmp = std::env::temp_dir().join(format!("lantern-provision-test-{}-{}", std::process::id(), crate::now_millis()));
+        let bin_dir = tmp.join("bin");
+        let tools_dir = tmp.join("tools");
+        let home_dir = tmp.join("home");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&tools_dir).unwrap();
+        fs::create_dir_all(&home_dir).unwrap();
+        write_script(
+            &bin_dir,
+            "npm",
+            r#"#!/bin/sh
+prefix=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--prefix" ]; then prefix="$arg"; fi
+  prev="$arg"
+done
+mkdir -p "$prefix/node_modules/.bin"
+printf '#!/bin/sh\nexit 0\n' > "$prefix/node_modules/.bin/codex-acp"
+chmod +x "$prefix/node_modules/.bin/codex-acp"
+echo "installed fake codex-acp into $prefix"
+"#,
+        );
+        let old_path = std::env::var_os("PATH");
+        let old_home = std::env::var_os("HOME");
+        let old_tools = std::env::var_os("LANTERN_TOOLS_DIR");
+        let old_codex = std::env::var_os("LANTERN_CODEX_ACP_BIN");
+        unsafe {
+            std::env::remove_var("LANTERN_CODEX_ACP_BIN");
+            std::env::set_var("LANTERN_TOOLS_DIR", &tools_dir);
+            std::env::set_var("HOME", &home_dir);
+            std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin_dir.to_string_lossy()));
+        }
+        let resolved = agent_provider::resolve_binary(ProviderId::Codex);
+        unsafe {
+            match old_path { Some(value) => std::env::set_var("PATH", value), None => std::env::remove_var("PATH") }
+            match old_home { Some(value) => std::env::set_var("HOME", value), None => std::env::remove_var("HOME") }
+            match old_tools { Some(value) => std::env::set_var("LANTERN_TOOLS_DIR", value), None => std::env::remove_var("LANTERN_TOOLS_DIR") }
+            match old_codex { Some(value) => std::env::set_var("LANTERN_CODEX_ACP_BIN", value), None => std::env::remove_var("LANTERN_CODEX_ACP_BIN") }
+        }
+        let expected = tools_dir.join("node_modules").join(".bin").join("codex-acp");
+        let ok = resolved.as_ref().map(|path| path == &expected && path.is_file()).unwrap_or(false);
+        let _ = fs::remove_dir_all(&tmp);
+        assert!(ok, "adapter should resolve via managed tools npm install, got: {resolved:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn live_codex_probe_and_ask_via_acp() {
+        let probe = probe_provider_blocking(ProviderId::Codex);
+        if !(probe.available && probe.acp) {
+            eprintln!("Skipping live Codex ACP test: provider unavailable: {:?}", probe.error);
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("lantern-codex-live-{}-{}", std::process::id(), crate::now_millis()));
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(tmp.join("README.md"), "# Live fixture\n").unwrap();
+        let result = agent_ask_for_blocking(
+            ProviderId::Codex,
+            tmp.to_string_lossy().to_string(),
+            "Reply with exactly one word: pong".into(),
+            None,
+        );
+        let _ = fs::remove_dir_all(&tmp);
+        let answer = result.expect("live Codex ask");
+        assert_eq!(answer.provider, "codex");
+        assert!(answer.text.to_lowercase().contains("pong"), "answer was: {}", answer.text);
     }
 
     #[cfg(unix)]

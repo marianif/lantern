@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentHistoryGroup,
+  agentHistoryScope,
+  agentProviderDefaultName,
+  agentProviderLabel,
+  agentProviderVersionLabel,
   applyAgentEvent,
   attachmentFromGuideScope,
   beginAgentUserTurn,
@@ -9,6 +13,7 @@ import {
   buildAgentThread,
   commandPaletteQuery,
   configOptionsFor,
+  createEmptyAgentThread,
   currentConfigValue,
   currentModelFor,
   failAgentTurn,
@@ -17,10 +22,12 @@ import {
   makeAgentAttachment,
   modelOptionsFor,
   newAgentConversationId,
+  normalizeAgentProviderId,
   normalizeAgentThread,
   normalizeToolStatus,
   openCodeCommandFor,
   parseInlineAgentText,
+  resolveAgentProviderId,
   resolveCitationPath,
   sessionConfigOption,
   splitAgentMessage,
@@ -28,7 +35,7 @@ import {
   type AgentEvent,
   withConfigValue,
 } from './agent';
-import type { AgentSessionInfo } from '../types';
+import type { AgentProviderInfo, AgentSessionInfo } from '../types';
 
 const REPO = '/repo';
 const FILES = ['apps/api/routes.py', 'apps/api/store.py', 'apps/web/src/App.tsx', 'docs/notes.md'];
@@ -353,5 +360,110 @@ describe('OpenCode commands, history metadata and grouping', () => {
     expect(agentHistoryGroup(new Date(2026, 11, 23, 23, 55, 0).getTime(), now)).toBe('Yesterday');
     expect(agentHistoryGroup(new Date(2026, 11, 20, 12, 0, 0).getTime(), now)).toBe('Previous 7 days');
     expect(agentHistoryGroup(new Date(2026, 11, 10, 12, 0, 0).getTime(), now)).toBe('Older');
+  });
+});
+
+function providerInfo(
+  id: AgentProviderInfo['id'],
+  overrides: Partial<AgentProviderInfo> = {},
+): AgentProviderInfo {
+  const names: Record<string, string> = { opencode: 'OpenCode', codex: 'Codex', claude: 'Claude' };
+  return {
+    id,
+    name: names[id] ?? id,
+    available: true,
+    acp: true,
+    binary: '/usr/local/bin/' + id,
+    version: id === 'opencode' ? 'opencode v2.4.3' : id === 'codex' ? '2.18.0' : '1.0.0',
+    error: null,
+    ...overrides,
+  };
+}
+
+describe('agent providers', () => {
+  it('normalizes provider ids, labels and versions while keeping OpenCode defaults', () => {
+    expect(normalizeAgentProviderId('opencode')).toBe('opencode');
+    expect(normalizeAgentProviderId('codex')).toBe('codex');
+    expect(normalizeAgentProviderId('claude')).toBe('claude');
+    expect(normalizeAgentProviderId('gemini')).toBe('opencode');
+    expect(normalizeAgentProviderId(undefined)).toBe('opencode');
+    expect(agentProviderDefaultName('codex')).toBe('Codex');
+    expect(agentProviderDefaultName('unknown')).toBe('OpenCode');
+    expect(agentProviderLabel('claude')).toBe('Claude');
+    expect(agentProviderLabel('codex', [providerInfo('codex', { name: 'Codex CLI' })])).toBe('Codex CLI');
+    expect(agentProviderLabel('codex', [providerInfo('codex', { name: '  ' })])).toBe('Codex');
+    expect(agentProviderVersionLabel('opencode v2.4.3')).toBe('v2.4.3');
+    expect(agentProviderVersionLabel('codex 2.18.0')).toBe('2.18.0');
+    expect(agentProviderVersionLabel('Claude 1.0.0')).toBe('1.0.0');
+    expect(agentProviderVersionLabel('2.18.0')).toBe('2.18.0');
+    expect(agentProviderVersionLabel(null)).toBe('');
+  });
+
+  it('resolves the active provider from stored preference, ready order and first entry', () => {
+    const list = [
+      providerInfo('opencode', { available: false, acp: false, binary: null, error: 'missing' }),
+      providerInfo('codex'),
+      providerInfo('claude'),
+    ];
+    expect(resolveAgentProviderId(list, null)).toBe('codex');
+    expect(resolveAgentProviderId(list, '')).toBe('codex');
+    expect(resolveAgentProviderId(list, 'opencode')).toBe('opencode');
+    expect(resolveAgentProviderId(list, 'claude')).toBe('claude');
+    expect(resolveAgentProviderId(list, 'gemini')).toBe('codex');
+    const preferred = [providerInfo('claude'), providerInfo('opencode'), providerInfo('codex')];
+    expect(resolveAgentProviderId(preferred, null)).toBe('opencode');
+    const unsupportedAcp = [
+      providerInfo('opencode'),
+      providerInfo('codex', { acp: false }),
+      providerInfo('claude'),
+    ];
+    expect(resolveAgentProviderId(unsupportedAcp, null)).toBe('opencode');
+    const noneReady = [providerInfo('codex', { available: false, acp: false }), providerInfo('claude', { available: false, acp: false })];
+    expect(resolveAgentProviderId(noneReady, null)).toBe('codex');
+    expect(resolveAgentProviderId(noneReady, 'claude')).toBe('claude');
+    expect(resolveAgentProviderId([], 'codex')).toBe('opencode');
+  });
+
+  it('stores provider on threads and normalizes legacy or invalid values to OpenCode', () => {
+    const codex = buildAgentThread(
+      REPO,
+      'ses_codex',
+      'gpt-5-codex',
+      [{ id: 'u1', kind: 'user', text: 'Hi' }],
+      123,
+      'plugin:flow-canvas',
+      'high',
+      'codex',
+    );
+    expect(codex.provider).toBe('codex');
+    expect(codex.scope).toBe('plugin:flow-canvas');
+    const restored = normalizeAgentThread(JSON.parse(JSON.stringify(codex)), REPO, 'plugin:flow-canvas');
+    expect(restored).toMatchObject({ provider: 'codex', sessionId: 'ses_codex', effort: 'high', model: 'gpt-5-codex' });
+    expect(restored.items).toHaveLength(1);
+
+    const legacy = buildAgentThread(REPO, 'ses_legacy', 'opencode-go/test', [], 123);
+    expect(legacy.provider).toBe('opencode');
+    const legacyRaw = { version: 1, repoPath: REPO, sessionId: 'ses_old', model: null, items: [] } as Record<string, unknown>;
+    expect(normalizeAgentThread(legacyRaw, REPO).provider).toBe('opencode');
+    expect(normalizeAgentThread({ ...legacyRaw, provider: 'gemini' }, REPO).provider).toBe('opencode');
+    expect(normalizeAgentThread({ ...legacyRaw, provider: 'claude' }, REPO).provider).toBe('claude');
+    expect(createEmptyAgentThread(REPO).provider).toBe('opencode');
+    expect(createEmptyAgentThread(REPO, 'm', 'plugin:flow-canvas', 'max', 'claude')).toMatchObject({
+      provider: 'claude',
+      scope: 'plugin:flow-canvas',
+      effort: 'max',
+    });
+  });
+
+  it('scopes history separately per provider without breaking existing OpenCode scopes', () => {
+    expect(agentHistoryScope('plugin:flow-canvas', 'opencode')).toBe('plugin:flow-canvas');
+    expect(agentHistoryScope(null, 'opencode')).toBeNull();
+    expect(agentHistoryScope('plugin:flow-canvas', null)).toBe('plugin:flow-canvas');
+    expect(agentHistoryScope('plugin:flow-canvas', 'codex')).toBe('plugin:flow-canvas::codex');
+    expect(agentHistoryScope('plugin:flow-canvas', 'claude')).toBe('plugin:flow-canvas::claude');
+    expect(agentHistoryScope(null, 'codex')).toBe('repo::codex');
+    expect(agentHistoryScope(null, 'claude')).toBe('repo::claude');
+    expect(agentHistoryScope('', 'codex')).toBe('repo::codex');
+    expect(agentHistoryScope(undefined, 'opencode')).toBeNull();
   });
 });

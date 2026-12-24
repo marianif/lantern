@@ -3,6 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   agentAsk,
   agentProbe,
+  agentProviders as fetchAgentProviders,
   clearPluginHostData,
   detectLocalAgents,
   isTauriRuntime,
@@ -28,6 +29,7 @@ import {
 import {
   DEFAULT_APP_STATE,
   normalizeAppState,
+  type AgentProviderId,
   type AgentProviderInfo,
   type AppState,
   type ChangeSet,
@@ -48,7 +50,15 @@ import { buildSystemAreas, visibleAreas } from './model/areas';
 import { isReadingStale, loadReadingRecord } from './model/reading';
 import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } from './model/state';
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
-import { attachmentFromGuideScope, makeAgentAttachment, type AgentAttachment } from './model/agent';
+import {
+  AGENT_PROVIDER_IDS,
+  agentProviderLabel,
+  attachmentFromGuideScope,
+  makeAgentAttachment,
+  normalizeAgentProviderId,
+  resolveAgentProviderId,
+  type AgentAttachment,
+} from './model/agent';
 import { buildPluginSkillBundle, type PluginSkillState } from './model/pluginSkills';
 import {
   buildNarrative,
@@ -254,6 +264,51 @@ function readStoredZoomLevel(): number {
   }
 }
 
+const AGENT_PROVIDER_STORAGE_KEY = 'lantern-agent-provider-v1';
+
+function readStoredAgentProviderId(): string | null {
+  try {
+    return window.localStorage.getItem(AGENT_PROVIDER_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function persistAgentProviderId(id: AgentProviderId): void {
+  try {
+    window.localStorage.setItem(AGENT_PROVIDER_STORAGE_KEY, id);
+  } catch {
+    // Persisting the preference is best-effort.
+  }
+}
+
+function fallbackAgentProviders(message: string): AgentProviderInfo[] {
+  return AGENT_PROVIDER_IDS.map((id) => ({
+    id,
+    name: agentProviderLabel(id),
+    available: false,
+    acp: false,
+    binary: null,
+    version: null,
+    error: message,
+  }));
+}
+
+function updateAgentProvider(
+  list: AgentProviderInfo[],
+  id: AgentProviderId,
+  update: (existing: AgentProviderInfo | null) => AgentProviderInfo,
+): AgentProviderInfo[] {
+  let found = false;
+  const next = list.map((item) => {
+    if (item.id !== id) return item;
+    found = true;
+    return update(item);
+  });
+  if (!found) next.push(update(null));
+  return next;
+}
+
 export default function App() {
   const [appState, setAppState] = useState<AppState>(DEFAULT_APP_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
@@ -325,9 +380,11 @@ export default function App() {
   const [activeScenarioId, setActiveScenarioId] = useState<BlastScenario['id']>('return_shape');
 
   const [localAgents, setLocalAgents] = useState<string[] | null>(null);
-  const [agentProvider, setAgentProvider] = useState<AgentProviderInfo | null>(null);
+  const [agentProviders, setAgentProviders] = useState<AgentProviderInfo[]>([]);
+  const [agentProviderId, setAgentProviderId] = useState<AgentProviderId>(() => normalizeAgentProviderId(readStoredAgentProviderId()));
   const [agentProbing, setAgentProbing] = useState(false);
-  const [agentModel, setAgentModel] = useState<string | null>(null);
+  const agentProbeSeqRef = useRef(0);
+  const [agentModels, setAgentModels] = useState<Partial<Record<AgentProviderId, string | null>>>({});
   const [agentDockOpen, setAgentDockOpen] = useState<boolean>(() => readAgentDockPrefs().open);
   const [agentDockWidth, setAgentDockWidth] = useState<number>(() => readAgentDockPrefs().width);
   const dockPrefsRef = useRef({ open: agentDockOpen, width: agentDockWidth });
@@ -377,24 +434,63 @@ export default function App() {
     }
   };
 
-  const refreshAgentProvider = async (): Promise<void> => {
+  // Fast initial list: reports which adapters are present without installing or probing anything.
+  const loadAgentProviders = async (): Promise<void> => {
+    setAgentProbing(true);
+    const stored = readStoredAgentProviderId();
+    try {
+      const providers = await fetchAgentProviders();
+      setAgentProviders(providers);
+      const nextId = resolveAgentProviderId(providers, stored);
+      setAgentProviderId(nextId);
+      if (stored !== nextId) persistAgentProviderId(nextId);
+    } catch (error) {
+      const fallback = fallbackAgentProviders(errorMessage(error));
+      setAgentProviders(fallback);
+      const nextId = resolveAgentProviderId(fallback, stored);
+      setAgentProviderId(nextId);
+      if (stored && stored !== nextId) persistAgentProviderId(nextId);
+    } finally {
+      setAgentProbing(false);
+    }
+  };
+
+  // Explicit probe of one provider: installs a missing adapter on demand and replaces its entry.
+  const probeAgentProvider = async (id: AgentProviderId): Promise<void> => {
+    const seq = ++agentProbeSeqRef.current;
     setAgentProbing(true);
     try {
-      const info = await agentProbe();
-      setAgentProvider(info);
+      const info = await agentProbe(id);
+      setAgentProviders((prev) => updateAgentProvider(prev, id, (existing) => ({
+        ...(existing ?? { id, name: agentProviderLabel(id), available: false, acp: false, binary: null, version: null, error: null }),
+        ...info,
+        id,
+      })));
     } catch (error) {
-      setAgentProvider({
-        id: 'opencode',
-        name: 'OpenCode',
+      const message = errorMessage(error);
+      setAgentProviders((prev) => updateAgentProvider(prev, id, (existing) => ({
+        ...(existing ?? { id, name: agentProviderLabel(id), available: false, acp: false, binary: null, version: null, error: null }),
+        id,
         available: false,
         acp: false,
         binary: null,
         version: null,
-        error: errorMessage(error),
-      });
+        error: message,
+      })));
     } finally {
-      setAgentProbing(false);
+      if (agentProbeSeqRef.current === seq) setAgentProbing(false);
     }
+  };
+
+  const refreshAgentProvider = async (): Promise<void> => {
+    await probeAgentProvider(agentProviderId);
+  };
+
+  const changeAgentProvider = (id: string): void => {
+    const nextId = normalizeAgentProviderId(id);
+    persistAgentProviderId(nextId);
+    setAgentProviderId(nextId);
+    void probeAgentProvider(nextId);
   };
 
   // Load local app state once.
@@ -415,10 +511,10 @@ export default function App() {
     };
   }, []);
 
-  // Detect local CLI agents and probe the primary OpenCode ACP provider (no session is launched here).
+  // Detect local CLI agents and load the fast ACP provider list (no adapter install or session starts here).
   useEffect(() => {
     void refreshLocalAgents();
-    void refreshAgentProvider();
+    void loadAgentProviders();
   }, []);
 
   // Persist after user changes or initial hydration.
@@ -1098,7 +1194,13 @@ export default function App() {
 
   /* ---------- agent scope and right-dock Agent panel ---------- */
 
-  const agentReady = Boolean(agentProvider?.available && agentProvider?.acp);
+  const activeAgentProvider = agentProviders.find((item) => item.id === agentProviderId) ?? null;
+  const activeAgentProviderName = agentProviderLabel(agentProviderId, agentProviders);
+  const activeAgentModel = agentModels[agentProviderId] ?? null;
+  const setActiveAgentModel = (model: string | null): void => {
+    setAgentModels((prev) => ({ ...prev, [agentProviderId]: model }));
+  };
+  const agentReady = Boolean(activeAgentProvider?.available && activeAgentProvider?.acp);
   const changeNarrationViewStatus = changeNarrationStatus({
     agentReady,
     phase: changeNarration.phase,
@@ -1222,12 +1324,12 @@ export default function App() {
     const repoName = snapshot.repoName;
     const units = changeEntry.units;
     const fingerprint = changeFingerprint;
-    const model = agentModel;
+    const model = activeAgentModel;
     const seq = changeNarrationSeqRef.current + 1;
     changeNarrationSeqRef.current = seq;
     setChangeNarration((prev) => ({ ...prev, phase: 'generating', error: null, dropped: 0 }));
     const digest = buildChangeDigest(changeEntry, changeSet, repoName);
-    void agentAsk(repoPath, buildChangeNarrationPrompt(digest), model)
+    void agentAsk(repoPath, buildChangeNarrationPrompt(digest), model, agentProviderId)
       .then((result) => {
         if (changeNarrationSeqRef.current !== seq) return;
         changeNarrateInFlightRef.current = false;
@@ -1236,7 +1338,7 @@ export default function App() {
           fingerprint,
           units,
           model: result.model || model || 'opencode',
-          provider: result.provider || 'opencode',
+          provider: result.provider || agentProviderId,
         });
         if (!parsed.ok || !parsed.record) {
           setChangeNarration((prev) => ({ ...prev, phase: 'idle', error: parsed.error ?? 'Agent narration could not be validated.' }));
@@ -1453,7 +1555,7 @@ export default function App() {
       commitFileCacheRef.current.clear();
       setBlastAnchorId(null);
       setActiveScenarioId('return_shape');
-      setAgentModel(null);
+      setAgentModels({});
       let storedReading: ReadingRecord | null = null;
       try {
         const loaded = loadReadingRecord(await readingStoreGet(next.repoPath));
@@ -1718,7 +1820,7 @@ export default function App() {
   const readFromProgramme = () => {
     if (!snapshot) return;
     if (!agentReady) {
-      showToast('OpenCode ACP is off — open Settings to enable the agent reading.');
+      showToast(activeAgentProviderName + ' ACP is off — open Settings to enable the agent reading.');
       return;
     }
     openReadingFlow('setup');
@@ -2517,6 +2619,7 @@ export default function App() {
                 error={readingError}
                 digest={readingDigestState}
                 agentReady={agentReady}
+                providerName={activeAgentProviderName}
                 graphStamp={snapshot.codeMap.graphStamp ?? undefined}
                 onGenerateReading={() => openReadingFlow('setup')}
                 onOpenSettings={() => setSettingsOpen(true)}
@@ -2935,6 +3038,7 @@ export default function App() {
                     loading={changeLoading}
                     error={changeError}
                     agentReady={agentReady}
+                    providerName={activeAgentProviderName}
                     narrationStatus={changeNarrationViewStatus}
                     narrationError={changeNarration.error}
                     narrationDropped={changeNarration.dropped}
@@ -3128,11 +3232,14 @@ export default function App() {
                 active={agentDockOpen}
                 repoPath={snapshot.repoPath}
                 repoFiles={snapshot.repoFiles}
-                provider={agentProvider}
+                providers={agentProviders}
+                provider={activeAgentProvider}
+                providerId={agentProviderId}
+                onProviderChange={changeAgentProvider}
                 probing={agentProbing}
                 attachment={agentAttachment}
-                model={agentModel}
-                onModelChange={setAgentModel}
+                model={activeAgentModel}
+                onModelChange={setActiveAgentModel}
                 onProbe={() => void refreshAgentProvider()}
                 onOpenSettings={() => setSettingsOpen(true)}
                 onOpenFile={openFile}
@@ -3163,6 +3270,7 @@ export default function App() {
             refreshing={refreshing}
             panel={bottomPanel}
             agentReady={agentReady}
+            providerName={activeAgentProviderName}
             problemsCount={lspProblems.length}
             onTogglePanel={togglePanel}
             onPlanned={planned}
@@ -3176,7 +3284,8 @@ export default function App() {
               onPatch={patchAppState}
               onRefresh={() => void handleRefresh()}
               localAgents={localAgents}
-              provider={agentProvider}
+              provider={activeAgentProvider}
+              providerName={activeAgentProviderName}
               providerProbing={agentProbing}
               agentReady={agentReady}
               onProbe={() => void refreshAgentProvider()}
@@ -3244,6 +3353,8 @@ export default function App() {
           hasPreviousReading={Boolean(activeReadingRecord)}
           previousReading={activeReadingRecord}
           agentReady={agentReady}
+          providerId={agentProviderId}
+          providerName={activeAgentProviderName}
           onOpenSettings={() => setSettingsOpen(true)}
           onClose={closeReadingFlow}
           onReadingSaved={handleReadingSaved}
