@@ -661,7 +661,7 @@ const DEV_WORKSPACE_MAX_DEPTH = 8;
 const DEV_WORKSPACE_READ_MAX_BYTES = 1024 * 1024;
 const DEV_WORKSPACE_WRITE_MAX_BYTES = 1024 * 1024;
 const DEV_PLUGIN_ASSET_PREFIX = '/__lantern-plugin-assets/';
-const DEV_WORKSPACE_ASSETS = new Map<string, string>();
+const DEV_WORKSPACE_ASSETS = new Map<string, { root: string; web: boolean }>();
 const DEV_PLUGIN_ASSET_TOKENS = new Map<string, string>();
 const DEV_ASSET_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -932,16 +932,38 @@ async function devWorkspaceWriteText(pluginId: string, rawPath: string, text: st
   return null;
 }
 
-async function devWorkspaceAssetBase(pluginId: string): Promise<string | null> {
+async function devWorkspaceAssetBase(pluginId: string, web = false): Promise<string | null> {
   const info = await devWorkspaceInfo(pluginId);
   if (!info.granted || !info.path) return null;
   const root = realpathSync(info.path);
-  const token = crypto.createHash('sha256').update('asset\0' + pluginId + '\0' + root).digest('hex').slice(0, 32);
+  const token = crypto.createHash('sha256').update('asset\0' + pluginId + '\0' + root + (web ? '\0web' : '\0static')).digest('hex').slice(0, 32);
   const previous = DEV_PLUGIN_ASSET_TOKENS.get(pluginId);
   if (previous && previous !== token) DEV_WORKSPACE_ASSETS.delete(previous);
   DEV_PLUGIN_ASSET_TOKENS.set(pluginId, token);
-  DEV_WORKSPACE_ASSETS.set(token, root);
+  DEV_WORKSPACE_ASSETS.set(token, { root, web });
   return DEV_PLUGIN_ASSET_PREFIX + token + '/';
+}
+
+async function devWorkspaceAgentRoot(pluginId: string, rawFolder: string): Promise<string> {
+  const { root, write } = await devGrantRoot(pluginId);
+  if (!write) throw new Error('This plugin only has read access to the workspace folder.');
+  const rel = devNormalizeRel(rawFolder, false);
+  const parts = rel.split('/');
+  if (parts.length > 4) throw new Error('Agent folder is too deep.');
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    if (existsSync(current)) {
+      const real = realpathSync(current);
+      if (!real.startsWith(root + path.sep)) throw new Error('Agent folder leaves the workspace folder.');
+      if (!statSync(real).isDirectory()) throw new Error('Agent folder path is not a folder.');
+    } else {
+      await fs.mkdir(current);
+    }
+  }
+  const real = realpathSync(current);
+  if (!real.startsWith(root + path.sep)) throw new Error('Agent folder leaves the workspace folder.');
+  return real;
 }
 
 async function devPluginDataClear(pluginId: string): Promise<null> {
@@ -961,13 +983,14 @@ const servePluginAssetsDev: Connect.NextHandleFunction = (req, res, next) => {
   const rawSegments = req.url.slice(DEV_PLUGIN_ASSET_PREFIX.length).split('?')[0].split('/');
   let token = '';
   try { token = decodeURIComponent(rawSegments.shift() ?? ''); } catch { token = ''; }
-  const root = DEV_WORKSPACE_ASSETS.get(token);
-  if (!root) {
+  const entry = DEV_WORKSPACE_ASSETS.get(token);
+  if (!entry) {
     res.statusCode = 404;
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.end('Workspace asset not found.');
     return;
   }
+  const root = entry.root;
   const parts: string[] = [];
   for (const segment of rawSegments) {
     if (!segment) continue;
@@ -1022,9 +1045,12 @@ const servePluginAssetsDev: Connect.NextHandleFunction = (req, res, next) => {
     };
     if (contentType.startsWith('text/html')) {
       const scope = 'http://' + (req.headers.host || '127.0.0.1:5216') + DEV_PLUGIN_ASSET_PREFIX + token + '/';
-      headers['Content-Security-Policy'] =
-        "sandbox; default-src 'none'; style-src " + scope + " 'unsafe-inline'; img-src " + scope + " data: blob:; font-src " + scope +
-        " data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+      headers['Content-Security-Policy'] = entry.web
+        ? "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src " + scope + " 'unsafe-inline' 'unsafe-eval' https:; style-src " + scope +
+          " 'unsafe-inline' https:; img-src " + scope + " data: blob: https:; font-src " + scope + " data: https:; media-src " + scope +
+          " data: blob: https:; connect-src " + scope + " https:; frame-src https:; object-src 'none'; base-uri 'none'; form-action " + scope + " https:"
+        : "sandbox; default-src 'none'; style-src " + scope + " 'unsafe-inline'; img-src " + scope + " data: blob:; font-src " + scope +
+          " data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
     }
     res.writeHead(200, headers);
     if (req.method === 'HEAD') res.end();
@@ -1061,7 +1087,9 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
     case 'plugin_workspace_write_text':
       return devWorkspaceWriteText(pluginId, String(body.path ?? ''), String(body.text ?? ''));
     case 'plugin_workspace_asset_base':
-      return devWorkspaceAssetBase(pluginId);
+      return devWorkspaceAssetBase(pluginId, body.web === true);
+    case 'plugin_workspace_agent_root':
+      return devWorkspaceAgentRoot(pluginId, String(body.folder ?? ''));
     case 'plugin_data_clear':
       return devPluginDataClear(pluginId);
     default:
@@ -4451,6 +4479,7 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'plugin_workspace_read_text':
         case 'plugin_workspace_write_text':
         case 'plugin_workspace_asset_base':
+        case 'plugin_workspace_agent_root':
         case 'plugin_data_clear':
           return pluginCommandDev(command, body);
         default:

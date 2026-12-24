@@ -161,9 +161,10 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
       if (typeof value !== 'string') throw new Error(key + ' must be a string.');
       return value;
     };
+    const networkAllowed = current.permissions.network.length > 0;
     const statusFor = async (extra: Record<string, unknown> = {}) => {
       const info = await pluginWorkspaceInfo(pluginId);
-      const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId) : null;
+      const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId, networkAllowed) : null;
       return {
         granted: info.granted,
         missing: info.missing,
@@ -223,7 +224,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
             break;
           }
           const info = await pluginWorkspaceGrant(pluginId, chosen, requestedWrite);
-          const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId) : null;
+          const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId, networkAllowed) : null;
           result = {
             cancelled: false,
             granted: info.granted,
@@ -254,7 +255,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
         }
         case 'workspace.assetBase': {
           requireWorkspaceRead();
-          const baseUrl = await pluginWorkspaceAssetBase(pluginId);
+          const baseUrl = await pluginWorkspaceAssetBase(pluginId, networkAllowed);
           result = { baseUrl: baseUrl ?? null };
           break;
         }

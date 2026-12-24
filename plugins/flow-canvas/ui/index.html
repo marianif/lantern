@@ -51,6 +51,15 @@
               <button type="button" id="ins-rename-btn">Rename</button>
             </span>
           </div>
+          <label id="ins-preset-wrap" class="ins-field" hidden>Frame
+            <select id="ins-preset">
+              <option value="desktop">Desktop · 1440×900</option>
+              <option value="laptop">Laptop · 1280×800</option>
+              <option value="tablet">Tablet · 768×1024</option>
+              <option value="mobile">Mobile · 390×844</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
           <label id="ins-text-wrap" class="ins-field" hidden>Text
             <textarea id="ins-text" rows="3" spellcheck="false"></textarea>
           </label>
@@ -71,6 +80,7 @@
             </div>
           </div>
           <div class="ins-actions" id="ins-actions">
+            <button type="button" class="secondary" id="ins-interact" hidden>Interact</button>
             <button type="button" class="primary" id="ins-apply" hidden>Apply text</button>
             <button type="button" class="secondary" id="ins-send">Send to Agent</button>
           </div>
@@ -103,7 +113,7 @@
           <div>
             <div class="eyebrow">History</div>
             <h2>Revisions</h2>
-            <p>Every meaningful change saves a snapshot in <code>flow-canvas/revisions/</code>. Restoring a revision creates a new revision.</p>
+            <p>Every meaningful change saves a snapshot in <code>flow-canvas/revisions/</code>, plus copies of each artifact's HTML/CSS/JS text files in <code>flow-canvas/revision-files/</code>. Restoring a revision brings those files back and creates a new revision.</p>
           </div>
           <button type="button" class="tool" id="rev-refresh">Refresh</button>
         </div>

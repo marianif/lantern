@@ -309,7 +309,8 @@ export function AgentPanel({
   const effortLabel = effortOptions.find((option) => option.value === effectiveEffort)?.name?.trim() || effectiveEffort || 'Effort';
   const modeOption = sessionConfigOption(session, 'mode');
   const effectiveMode: 'plan' | 'build' = workspaceRoot ? selectedMode : 'plan';
-  const workspaceName = workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot : '';
+  const workspaceParts = workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean) : [];
+  const workspaceName = workspaceParts.length ? workspaceParts.slice(-2).join('/') : '';
   const currentModelOption = useMemo(() => {
     const raw = sessionConfigOption(session, 'model')?.options?.find((option) => option.value === effectiveModel);
     return raw?.name?.trim() || effectiveModel || '';
@@ -1699,7 +1700,7 @@ export function AgentPanel({
                 <span className="agent-pop-item-main">
                   <span className="agent-pop-item-title">Build</span>
                   <span className="agent-pop-item-desc">Edits inside the granted plugin workspace. Repository files stay read-only; shell, web and subagents stay off.</span>
-                  {workspaceRoot && <span className="agent-pop-item-meta">Writes only inside <code>{workspaceName}</code> · granted folder</span>}
+                  {workspaceRoot && <span className="agent-pop-item-meta">Writes only inside <code>{workspaceName}</code> · plugin folder</span>}
                 </span>
                 {effectiveMode === 'build' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
               </button>

@@ -14,6 +14,7 @@ import {
   narrationStoreSet,
   openRepo,
   pickFolder,
+  pluginWorkspaceAgentRoot,
   pluginWorkspaceInfo,
   readChangeSet,
   readingStoreGet,
@@ -1928,11 +1929,26 @@ export default function App() {
       setActivePluginWorkspacePath(null);
       return;
     }
+    const agentFolder = definition.capabilities.workspace.agentFolder;
     let cancelled = false;
     void pluginWorkspaceInfo(definition.id)
-      .then((info) => {
+      .then(async (info) => {
         if (cancelled) return;
-        setActivePluginWorkspacePath(info.granted && info.write && info.path ? info.path : null);
+        if (!info.granted || !info.write || !info.path) {
+          setActivePluginWorkspacePath(null);
+          return;
+        }
+        // A plugin may scope agent writes to one folder inside the granted workspace.
+        if (agentFolder) {
+          try {
+            const scoped = await pluginWorkspaceAgentRoot(definition.id, agentFolder);
+            if (!cancelled) setActivePluginWorkspacePath(scoped);
+          } catch {
+            if (!cancelled) setActivePluginWorkspacePath(null);
+          }
+          return;
+        }
+        setActivePluginWorkspacePath(info.path);
       })
       .catch(() => { if (!cancelled) setActivePluginWorkspacePath(null); });
     return () => { cancelled = true; };

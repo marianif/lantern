@@ -100,7 +100,7 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           <div>
             <b>Uses a folder you choose</b>
             <span>{definition.capabilities.workspace.write
-              ? 'Can read and write files only inside a folder you explicitly grant in Plugin access. Nothing is read until you grant it.'
+              ? 'Can read and write files only inside a folder you explicitly grant in Plugin access. Nothing is read until you grant it.' + (definition.capabilities.workspace.agentFolder ? ' Its Agent chat can write only inside ' + definition.capabilities.workspace.agentFolder + '/ inside that folder.' : '')
               : 'Can read files only inside a folder you explicitly grant in Plugin access. Read-only.'}</span>
           </div>
         </div>
@@ -128,7 +128,9 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           <span className="pg-perm-ic"><Icon name="download" size={15} /></span>
           <div>
             <b>Uses the network</b>
-            <span>Only to {definition.permissions.network.join(', ')}, as declared in the manifest.</span>
+            <span>{definition.permissions.network.includes('*')
+              ? 'Its HTML artifacts can load external assets such as fonts, styles, images and scripts over the network, as declared in the manifest. The plugin interface itself stays offline.'
+              : 'Only to ' + definition.permissions.network.join(', ') + ', as declared in the manifest.'}</span>
           </div>
         </div>
       ) : (

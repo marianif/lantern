@@ -108,6 +108,9 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
               <>
                 <span className="pg-access-name">{info.name}{info.write ? ' · Read & write' : ' · Read only'}</span>
                 <span className="pg-mono pg-access-path" title={info.path ?? undefined}>{info.path}</span>
+                {capabilities?.workspace.agentFolder && (
+                  <span className="pg-access-name">Agent writes only in <code>{capabilities.workspace.agentFolder}/</code></span>
+                )}
               </>
             ) : info?.missing ? (
               <>

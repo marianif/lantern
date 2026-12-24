@@ -4,7 +4,7 @@
 
 <h1 align="center">Lantern</h1>
 
-<p align="center"><strong>Every surface is a plugin. Every plugin gets the agent.</strong></p>
+<p align="center"><strong>Make your workbench yours.</strong><br>Every surface is a plugin. Every plugin gets the agent.</p>
 
 <p align="center">
   A local, plugin-first desktop workbench for real codebases and the agents that work on them.
@@ -27,7 +27,7 @@
 
 ![Lantern — the System map plugin reading a real codebase, with the native Agent dock open](media/screenshots/overview-dark.png)
 
-Lantern is a **local, plugin-first desktop workbench** for real codebases and the agents that work on them. The System map, Files, Git and Coverage &amp; syllabus ship as first-party plugins in the same registry as anything you add. Flow canvas is a local plugin built on the same public contract — with its own interface, data format, skill and permissions, and zero app-code special cases. All of them share one native Agent dock running OpenCode, Codex or Claude over ACP.
+Keep the System map. Turn off Git. Add the release board your team invented. Lantern is a **local, plugin-first desktop workbench** where every surface is a plugin — swap them, build your own, and keep one native agent beside all of them. The System map, Files, Git and Coverage &amp; syllabus ship as first-party plugins in the same registry as anything you add. Flow canvas is a local plugin built on the same public contract — with its own interface, data format, skill and permissions, and zero app-code special cases. All of them share one native Agent dock running OpenCode, Codex or Claude over ACP.
 
 > **Status: v0.1.0 public alpha.** The core workbench, plugin runtime and agent dock are real and tested. The online plugin marketplace is marked *coming soon* — local plugins install from a folder today.
 

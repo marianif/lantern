@@ -18,6 +18,8 @@ export interface PluginPermissions {
 export interface PluginWorkspaceCapabilities {
   read: boolean;
   write: boolean;
+  /** Relative folder inside the granted workspace where the plugin's Agent chat may write. */
+  agentFolder?: string;
 }
 
 /** Real runtime capabilities declared by a local plugin (enforced by the UI host bridge). */
@@ -242,6 +244,9 @@ function normalizeNetwork(value: unknown): string[] {
   const hosts: string[] = [];
   for (const entry of value.slice(0, 5)) {
     const host = textValue(entry, 120).toLowerCase();
+    if (host === '*') {
+      return ['*'];
+    }
     if (/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) && !hosts.includes(host)) hosts.push(host);
   }
   return hosts;
@@ -334,6 +339,22 @@ export function localPluginKind(definition: PluginDefinition): 'ui' | 'entry' | 
 
 const NO_CAPABILITIES: PluginCapabilities = { storage: false, workspace: { read: false, write: false }, agent: false };
 
+function validatePluginFolderPath(value: unknown, field: string): { folder?: string; error?: string } {
+  if (typeof value !== 'string') return { error: field + ' must be a relative folder path.' };
+  const trimmed = value.trim();
+  if (!trimmed) return { error: field + ' needs a relative folder path.' };
+  if (trimmed.length > 120) return { error: field + ' is longer than 120 characters.' };
+  if (trimmed.includes('\\') || trimmed.includes('\0') || trimmed.startsWith('/')) return { error: field + ' must be a relative path inside the workspace folder.' };
+  const parts = trimmed.split('/');
+  if (parts.length > 4) return { error: field + ' can be at most 4 folders deep.' };
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || !/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(part)) {
+      return { error: field + ' segments must start with a letter, digit or underscore and use only letters, digits, dots, underscores and hyphens.' };
+    }
+  }
+  return { folder: parts.join('/') };
+}
+
 function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilities; error?: string } {
   if (raw === undefined || raw === null) return { capabilities: { ...NO_CAPABILITIES, workspace: { ...NO_CAPABILITIES.workspace } } };
   if (!isRecord(raw)) return { error: 'capabilities must be a JSON object.' };
@@ -346,7 +367,14 @@ function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilitie
   const read = workspaceRaw.read === true;
   const write = workspaceRaw.write === true;
   if (write && !read) return { error: 'capabilities.workspace.write requires capabilities.workspace.read.' };
-  return { capabilities: { storage: raw.storage === true, workspace: { read, write }, agent: raw.agent === true } };
+  const workspace: PluginWorkspaceCapabilities = { read, write };
+  if (workspaceRaw.agentFolder !== undefined && workspaceRaw.agentFolder !== null) {
+    const checked = validatePluginFolderPath(workspaceRaw.agentFolder, 'capabilities.workspace.agentFolder');
+    if (checked.error) return { error: checked.error };
+    if (!read || !write) return { error: 'capabilities.workspace.agentFolder requires capabilities.workspace.read and capabilities.workspace.write.' };
+    if (checked.folder) workspace.agentFolder = checked.folder;
+  }
+  return { capabilities: { storage: raw.storage === true, workspace, agent: raw.agent === true } };
 }
 
 const SKILL_PATH_MAX_CHARS = 120;
@@ -632,7 +660,9 @@ export function permissionSummary(definition: PluginDefinition): string {
   const parts: string[] = [];
   if (definition.permissions.repository) parts.push('Reads repo');
   if (definition.permissions.storage) parts.push('Local data');
-  if (definition.permissions.network.length) parts.push('Network (' + definition.permissions.network.join(', ') + ')');
+  if (definition.permissions.network.length) {
+    parts.push('Network (' + (definition.permissions.network.includes('*') ? 'any host' : definition.permissions.network.join(', ')) + ')');
+  }
   const capabilities = definition.capabilities;
   if (capabilities?.storage) parts.push('Plugin data');
   if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Folder read/write' : 'Folder read');

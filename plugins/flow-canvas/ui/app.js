@@ -26,54 +26,38 @@
   request('surface.setTitle', { title: 'Flow canvas' });
 
   /* ---------- constants and helpers ---------- */
+  const ROOT_DIR = 'flow-canvas/';
   const PROJECT_PATH = 'flow-canvas/project.json';
   const REVISIONS_DIR = 'flow-canvas/revisions/';
+  const ARTIFACTS_DIR = 'flow-canvas/artifacts/';
+  const REVISION_FILES_DIR = 'flow-canvas/revision-files/';
+  const REVISION_PATH_RE = /^flow-canvas\/revisions\/[^/]+\.json$/;
+  const ARTIFACTS_REL_DIR = 'artifacts/';
   const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption'];
   const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption' };
   const WIDTH_MIN = 160;
-  const WIDTH_MAX = 520;
+  const WIDTH_MAX = 1600;
   const HEIGHT_MIN = 140;
-  const HEIGHT_MAX = 680;
-  const COORD_MIN = -2000;
-  const COORD_MAX = 6000;
+  const HEIGHT_MAX = 1200;
+  const HTML_WIDTH = 1440;
+  const HTML_HEIGHT = 900;
+  const WIRE_WIDTH = 260;
+  const WIRE_HEIGHT = 300;
+  const REV_MAX = 1000000000;
+  const COORD_MIN = -10000;
+  const COORD_MAX = 30000;
+  const ZOOM_MIN = 0.1;
+  const ZOOM_MAX = 1.8;
   const DRAG_THRESHOLD = 3;
   const AGENT_TEXT_LIMIT = 6000;
   const AGENT_MAX_ARTIFACTS = 8;
-
-  // Legacy demo artifacts produced by older Flow canvas builds. They are removed
-  // once from existing project.json files on load/reload. x/y are ignored when
-  // matching so moved demo artifacts are still recognized.
-  const LEGACY_DEMO_ARTIFACTS = [
-    {
-      id: 'home', title: 'Home', x: 40, y: 140, width: 230, height: 270, stage: 'designed',
-      elements: [
-        { id: 'home-eyebrow', kind: 'eyebrow', text: 'Late summer' },
-        { id: 'home-heading', kind: 'heading', text: 'Go somewhere worth the train.' },
-        { id: 'home-body', kind: 'body', text: 'Slow routes, long weekends, small hotels.' },
-        { id: 'home-button', kind: 'button', text: 'Plan a trip' },
-        { id: 'home-card', kind: 'card', text: 'Three days in the hills, by rail.' },
-      ],
-    },
-    {
-      id: 'planner', title: 'Planner', x: 330, y: 110, width: 280, height: 340, stage: 'designed',
-      elements: [
-        { id: 'planner-eyebrow', kind: 'eyebrow', text: 'Your week' },
-        { id: 'planner-heading', kind: 'heading', text: 'Four days in Lisbon, lightly planned.' },
-        { id: 'planner-body', kind: 'body', text: 'Jun 12 – Jun 16 · 2 travellers' },
-        { id: 'planner-card-1', kind: 'card', text: 'Thu · Arrive & wander' },
-        { id: 'planner-card-2', kind: 'card', text: 'Fri · Coast by train' },
-        { id: 'planner-button', kind: 'button', text: 'Save trip' },
-      ],
-    },
-    {
-      id: 'trip', title: 'Trip detail', x: 680, y: 150, width: 210, height: 290, stage: 'designed',
-      elements: [
-        { id: 'trip-image', kind: 'image', text: '' },
-        { id: 'trip-heading', kind: 'heading', text: 'Coast by train' },
-        { id: 'trip-body', kind: 'body', text: 'Friday · 09:10 · 2h 20m' },
-        { id: 'trip-button', kind: 'button', text: 'Add to plan' },
-      ],
-    },
+  const REVISION_FILES_MAX = 120;
+  const REVISION_TEXT_LIMIT = 3000000;
+  const FRAME_PRESETS = [
+    { id: 'desktop', label: 'Desktop', width: 1440, height: 900 },
+    { id: 'laptop', label: 'Laptop', width: 1280, height: 800 },
+    { id: 'tablet', label: 'Tablet', width: 768, height: 1024 },
+    { id: 'mobile', label: 'Mobile', width: 390, height: 844 },
   ];
 
   const root = document.getElementById('app');
@@ -98,9 +82,12 @@
     insRenameWrap: document.getElementById('ins-rename-wrap'),
     insTitleInput: document.getElementById('ins-title-input'),
     insRenameBtn: document.getElementById('ins-rename-btn'),
+    insPresetWrap: document.getElementById('ins-preset-wrap'),
+    insPreset: document.getElementById('ins-preset'),
     insTextWrap: document.getElementById('ins-text-wrap'),
     insText: document.getElementById('ins-text'),
     insApply: document.getElementById('ins-apply'),
+    insInteract: document.getElementById('ins-interact'),
     insSend: document.getElementById('ins-send'),
     insHint: document.getElementById('ins-hint'),
     insClose: document.getElementById('ins-close'),
@@ -134,6 +121,7 @@
     granted: false,
     write: false,
     info: null,
+    assetBaseUrl: null,
     project: null,
     savedText: null,
     lastSeenText: null,
@@ -158,6 +146,10 @@
     toastTimer: null,
     prefsTimer: null,
     revisionSeq: 0,
+    renderNonce: 0,
+    previewArtifactId: null,
+    missingSources: new Set(),
+    renameCommittedAt: 0,
   };
 
   const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -193,6 +185,10 @@
   function clickSuppressed() {
     return Date.now() < state.suppressClickUntil;
   }
+  function clipLabel(text) {
+    const value = String(text || '').replace(/\s+/g, ' ').trim();
+    return value.length > 80 ? value.slice(0, 79) + '…' : value;
+  }
 
   function showToast(message, isError) {
     el.toast.textContent = message;
@@ -203,53 +199,78 @@
   }
   function setSaved(text) { el.saved.textContent = text || ''; }
 
-  /* ---------- project model ---------- */
+  /* ---------- project model (schema v2) ---------- */
   function emptyProject() {
-    return { version: 1, title: 'Untitled flow', viewMode: 'design', artifacts: [], links: [] };
+    return { version: 2, title: 'Untitled flow', viewMode: 'design', artifacts: [], links: [] };
   }
-  function elementsEqual(a, b) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      const left = a[i];
-      const right = b[i];
-      if (!left || !right) return false;
-      if (left.id !== right.id || left.kind !== right.kind || (left.text || '') !== (right.text || '')) return false;
+  function presetById(id) {
+    return FRAME_PRESETS.find((preset) => preset.id === id) || null;
+  }
+  function presetForFrame(width, height) {
+    return FRAME_PRESETS.find((preset) => preset.width === width && preset.height === height) || null;
+  }
+  // Artifact source paths are relative to the flow-canvas/ folder and must stay
+  // inside artifacts/: safe segments only, no traversal, ending in .html.
+  function normalizeSource(rawSource, id) {
+    const fallback = ARTIFACTS_REL_DIR + id + '/index.html';
+    if (typeof rawSource !== 'string') return fallback;
+    const source = rawSource.trim();
+    if (!source || source.length > 200) return fallback;
+    if (source.charAt(0) === '/' || source.indexOf('\\') !== -1) return fallback;
+    if (/[\u0000-\u001f\u007f]/.test(source)) return fallback;
+    const segments = source.split('/');
+    if (segments.length < 2 || segments.length > 8) return fallback;
+    if (segments[0] !== 'artifacts') return fallback;
+    for (const segment of segments) {
+      if (!segment || segment === '.' || segment === '..') return fallback;
+      if (!/^[A-Za-z0-9._-]+$/.test(segment)) return fallback;
     }
-    return true;
+    if (!segments[segments.length - 1].endsWith('.html')) return fallback;
+    return source;
   }
-  function isLegacyDemoArtifact(artifact) {
-    if (!artifact) return false;
-    return LEGACY_DEMO_ARTIFACTS.some((demo) => demo.id === artifact.id &&
-      demo.title === artifact.title &&
-      demo.width === artifact.width &&
-      demo.height === artifact.height &&
-      demo.stage === artifact.stage &&
-      elementsEqual(demo.elements, artifact.elements));
-  }
-  function removeLegacyDemoArtifacts(project) {
-    if (!project || !Array.isArray(project.artifacts)) return { project, removedCount: 0 };
-    const removed = new Set();
-    for (const artifact of project.artifacts) {
-      if (isLegacyDemoArtifact(artifact)) removed.add(artifact.id);
-    }
-    if (!removed.size) return { project, removedCount: 0 };
-    const next = Object.assign({}, project, {
-      artifacts: project.artifacts.filter((artifact) => !removed.has(artifact.id)),
-      links: (Array.isArray(project.links) ? project.links : []).filter((link) => !removed.has(link.from) && !removed.has(link.to)),
-    });
-    return { project: next, removedCount: removed.size };
+  function isSafeArtifactRelPath(relPath) {
+    if (typeof relPath !== 'string' || !relPath || relPath.length > 220) return false;
+    if (relPath.indexOf('..') !== -1 || relPath.indexOf('\\') !== -1) return false;
+    if (!relPath.startsWith(ARTIFACTS_REL_DIR)) return false;
+    return /^artifacts\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(relPath);
   }
 
   function normalizeProject(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Project JSON must be an object.');
-    if (Number(raw.version) !== 1) throw new Error('Project version must be 1.');
+    if (raw.version !== 2) throw new Error('Project version must be 2.');
     if (!Array.isArray(raw.artifacts)) throw new Error('Project artifacts must be an array.');
     const ids = Object.create(null);
     const artifacts = raw.artifacts.map((item, index) => {
-      if (!item || typeof item !== 'object') throw new Error('Artifact ' + index + ' is not an object.');
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Artifact ' + index + ' is not an object.');
       const id = String(item.id || '').trim();
       if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || ids[id]) throw new Error('Artifact ids must be unique kebab-case slugs.');
       ids[id] = true;
+      let type;
+      if (item.type === undefined || item.type === null) {
+        type = Array.isArray(item.elements) ? 'wireframe' : 'html';
+      } else if (item.type === 'html' || item.type === 'wireframe') {
+        type = item.type;
+      } else {
+        throw new Error('Artifact "' + id + '" has an invalid type.');
+      }
+      const title = String(item.title || id).slice(0, 80);
+      const x = num(item.x, 40 + index * 40, COORD_MIN, COORD_MAX);
+      const y = num(item.y, 100 + index * 20, COORD_MIN, COORD_MAX);
+      if (type === 'html') {
+        const revRaw = Number(item.rev);
+        const rev = isFinite(revRaw) ? clamp(Math.trunc(revRaw), 0, REV_MAX) : 0;
+        return {
+          id,
+          title,
+          type: 'html',
+          x,
+          y,
+          width: num(item.width, HTML_WIDTH, WIDTH_MIN, WIDTH_MAX),
+          height: num(item.height, HTML_HEIGHT, HEIGHT_MIN, HEIGHT_MAX),
+          source: normalizeSource(item.source, id),
+          rev,
+        };
+      }
       const elementIds = Object.create(null);
       const elements = (Array.isArray(item.elements) ? item.elements : []).map((element) => {
         if (!element || typeof element !== 'object') throw new Error('Artifact "' + id + '" has an invalid element.');
@@ -261,12 +282,12 @@
       });
       return {
         id,
-        title: String(item.title || id).slice(0, 80),
-        x: num(item.x, 40 + index * 40, COORD_MIN, COORD_MAX),
-        y: num(item.y, 100 + index * 20, COORD_MIN, COORD_MAX),
-        width: num(item.width, 260, WIDTH_MIN, WIDTH_MAX),
-        height: num(item.height, 300, HEIGHT_MIN, HEIGHT_MAX),
-        stage: item.stage === 'wireframe' ? 'wireframe' : 'designed',
+        title,
+        type: 'wireframe',
+        x,
+        y,
+        width: num(item.width, WIRE_WIDTH, WIDTH_MIN, WIDTH_MAX),
+        height: num(item.height, WIRE_HEIGHT, HEIGHT_MIN, HEIGHT_MAX),
         elements,
       };
     });
@@ -282,7 +303,7 @@
       }
     }
     return {
-      version: 1,
+      version: 2,
       title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 80) : 'Untitled flow',
       viewMode: raw.viewMode === 'wireframe' ? 'wireframe' : 'design',
       artifacts,
@@ -312,14 +333,57 @@
     state.lastSeenText = text;
     state.lastInvalidText = null;
   }
+
+  // A revision snapshots project.json AND copies every text file under
+  // flow-canvas/artifacts/ (HTML/CSS/JS) into flow-canvas/revision-files/<base>/.
+  // The revision JSON (metadata) is always written last.
   async function createRevision(label, project) {
     const at = Date.now();
     state.revisionSeq += 1;
-    const fileName = REVISIONS_DIR + String(at).padStart(14, '0') + '-' + String(state.revisionSeq).padStart(3, '0') + '-' + slug(label) + '.json';
-    const payload = JSON.stringify({ at, label, project }, null, 2) + '\n';
+    const base = String(at).padStart(14, '0') + '-' + String(state.revisionSeq).padStart(3, '0') + '-' + slug(label);
+    const fileName = REVISIONS_DIR + base + '.json';
+
+    let listedPaths = [];
+    try {
+      const listed = await request('workspace.files', { subpath: 'flow-canvas/artifacts' });
+      if (listed && listed.ok && listed.result && Array.isArray(listed.result.files)) {
+        listedPaths = listed.result.files
+          .map((file) => (file && typeof file.path === 'string' ? file.path : ''))
+          .filter((path) => path.startsWith(ARTIFACTS_DIR))
+          .slice(0, REVISION_FILES_MAX);
+      }
+    } catch (error) {
+      listedPaths = [];
+    }
+
+    const files = {};
+    let totalChars = 0;
+    for (const path of listedPaths) {
+      if (totalChars > REVISION_TEXT_LIMIT) break;
+      let read;
+      try {
+        read = await request('workspace.readText', { path });
+      } catch (error) {
+        continue;
+      }
+      if (!read || !read.ok) continue;
+      const text = read.result && typeof read.result.text === 'string' ? read.result.text : null;
+      if (typeof text !== 'string') continue;
+      totalChars += text.length;
+      const relPath = path.slice(ROOT_DIR.length);
+      const copyPath = REVISION_FILES_DIR + base + '/' + relPath;
+      const write = await request('workspace.writeText', { path: copyPath, text });
+      if (!write || !write.ok) throw new Error((write && write.error) || 'Could not copy artifact file into the revision.');
+      files[relPath] = copyPath;
+      if (totalChars > REVISION_TEXT_LIMIT) break;
+    }
+
+    const meta = { at, label, project, files };
+    const payload = JSON.stringify(meta, null, 2) + '\n';
     const response = await request('workspace.writeText', { path: fileName, text: payload });
     if (!response.ok) throw new Error(response.error || 'Could not write revision.');
   }
+
   function saveProject(label, options) {
     const opts = options || {};
     const snapshot = clone(state.project);
@@ -337,6 +401,31 @@
     }, 350);
   }
 
+  // Checks which HTML artifact source files exist in the workspace. Errors that
+  // mean "missing file" mark the artifact as missing; other errors (too large,
+  // unreadable but present) keep the iframe.
+  async function refreshMissingSources() {
+    const project = state.project;
+    const missing = new Set();
+    if (!project) { state.missingSources = missing; return missing; }
+    const targets = project.artifacts.filter((artifact) => artifact.type === 'html');
+    await Promise.all(targets.map(async (artifact) => {
+      if (!state.assetBaseUrl) { missing.add(artifact.id); return; }
+      let response;
+      try {
+        response = await request('workspace.readText', { path: ROOT_DIR + artifact.source });
+      } catch (error) {
+        return;
+      }
+      if (response && response.ok) return;
+      const error = String((response && response.error) || '');
+      if (/not found/i.test(error)) missing.add(artifact.id);
+    }));
+    if (state.project !== project) return state.missingSources;
+    state.missingSources = missing;
+    return missing;
+  }
+
   /* ---------- rendering ---------- */
   function artifactById(id) {
     return state.project ? state.project.artifacts.find((item) => item.id === id) || null : null;
@@ -344,14 +433,12 @@
   function frameNode(id) {
     return el.frames.querySelector('.artboard[data-artifact-id="' + id + '"]');
   }
-  function isElementSelected(artifactId, elementId) {
-    return state.selectedArtifacts.length === 1 && state.selectedArtifacts[0] === artifactId && state.selectedElementId === elementId;
-  }
   function selectedInfo() {
     if (!state.project || state.selectedArtifacts.length !== 1) return null;
     const artifact = artifactById(state.selectedArtifacts[0]);
     if (!artifact) return null;
-    const element = state.selectedElementId ? artifact.elements.find((item) => item.id === state.selectedElementId) || null : null;
+    const elementAllowed = artifact.type === 'wireframe' && state.project.viewMode === 'wireframe' && state.selectedElementId;
+    const element = elementAllowed ? artifact.elements.find((item) => item.id === state.selectedElementId) || null : null;
     return { artifact, element };
   }
   function selectedArtifactsList() {
@@ -364,7 +451,12 @@
     return out;
   }
   function pruneSelection() {
-    if (!state.project) { state.selectedArtifacts = []; state.selectedElementId = null; return; }
+    if (!state.project) {
+      state.selectedArtifacts = [];
+      state.selectedElementId = null;
+      state.previewArtifactId = null;
+      return;
+    }
     const existing = new Set(state.project.artifacts.map((item) => item.id));
     const next = [];
     for (const id of state.selectedArtifacts) {
@@ -375,7 +467,13 @@
       state.selectedElementId = null;
     } else if (state.selectedElementId) {
       const artifact = artifactById(next[0]);
-      if (!artifact || !artifact.elements.some((item) => item.id === state.selectedElementId)) state.selectedElementId = null;
+      const allowed = Boolean(artifact && artifact.type === 'wireframe' && state.project.viewMode === 'wireframe');
+      if (!allowed || !artifact.elements.some((item) => item.id === state.selectedElementId)) state.selectedElementId = null;
+    }
+    if (state.previewArtifactId) {
+      const previewed = artifactById(state.previewArtifactId);
+      const keep = Boolean(previewed && previewed.type === 'html' && state.project.viewMode === 'design' && next.length === 1 && next[0] === state.previewArtifactId);
+      if (!keep) state.previewArtifactId = null;
     }
     state.deleteConfirm = false;
   }
@@ -384,68 +482,145 @@
     return clamp(46 + length * 2.2, min, max);
   }
 
-  function wireElementHtml(artifact, element) {
-    const selected = isElementSelected(artifact.id, element.id) ? ' selected' : '';
-    const attrs = 'class="el wf-' + element.kind + selected + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"';
-    if (element.kind === 'eyebrow') return '<div ' + attrs + ' class="el wf-kicker' + selected + '" data-element-id="' + esc(element.id) + '"></div>';
-    if (element.kind === 'heading') return '<div class="el wf-heading tall' + selected + '" style="width:' + Math.round(widthPercent(element.text, 58, 94)) + '%" data-element-id="' + esc(element.id) + '"></div>';
-    if (element.kind === 'body' || element.kind === 'caption') return '<div class="el wf-body' + selected + '" style="width:' + Math.round(widthPercent(element.text, 40, 88)) + '%" data-element-id="' + esc(element.id) + '"></div>';
-    if (element.kind === 'button') return '<div class="el wf-button' + selected + '" data-element-id="' + esc(element.id) + '"></div>';
-    if (element.kind === 'image') return '<div class="el wf-image' + selected + '" data-element-id="' + esc(element.id) + '"></div>';
-    return '<div class="el wf-card' + selected + '" data-element-id="' + esc(element.id) + '"><i></i><i></i></div>';
+  function wireElementHtml(element) {
+    const classes = ['el', 'wf-' + element.kind];
+    let style = '';
+    if (element.kind === 'eyebrow') classes.push('wf-kicker');
+    else if (element.kind === 'heading') { classes.push('tall'); style = ' style="width:' + Math.round(widthPercent(element.text, 58, 94)) + '%"'; }
+    else if (element.kind === 'body') { classes.push('wf-body'); style = ' style="width:' + Math.round(widthPercent(element.text, 40, 88)) + '%"'; }
+    else if (element.kind === 'caption') { classes.push('wf-caption', 'wf-body'); style = ' style="width:' + Math.round(widthPercent(element.text, 40, 88)) + '%"'; }
+    else if (element.kind === 'button') classes.push('wf-button');
+    else if (element.kind === 'image') classes.push('wf-image');
+    else classes.push('wf-card');
+    const attrs = ' class="' + classes.join(' ') + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"' + style;
+    if (element.kind === 'card') return '<div' + attrs + '><i></i><i></i></div>';
+    return '<div' + attrs + '></div>';
   }
   function wirePage(artifact) {
-    const elements = artifact.elements.map((element) => wireElementHtml(artifact, element)).join('');
-    const note = artifact.stage === 'wireframe' ? 'Wireframe draft' : 'Archived wireframe · read-only reference';
-    return '<div class="wire-page">' + elements + '<div class="wire-note">' + esc(note) + '</div></div>';
+    const elements = artifact.elements.map((element) => wireElementHtml(element)).join('');
+    return '<div class="wire-page">' + elements + '<div class="wire-note">Wireframe draft</div></div>';
   }
-  function designPage(artifact) {
-    const elements = artifact.elements.map((element) => {
-      const selected = isElementSelected(artifact.id, element.id) ? ' selected' : '';
-      const attrs = 'class="el el-' + element.kind + selected + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"';
-      if (element.kind === 'image') return '<div ' + attrs + '></div>';
-      const fallback = element.kind === 'card' ? 'Card' : element.kind === 'button' ? 'Continue' : '';
-      return '<div ' + attrs + '>' + esc(element.text || fallback) + '</div>';
-    }).join('');
-    return '<div class="page">' + elements + '</div>';
+  // HTML artifacts cannot be wireframed: show a grayscale stand-in, never the iframe.
+  function wireHtmlPage() {
+    return '<div class="wire-page wire-html">' +
+      '<div class="wf-kicker"></div>' +
+      '<div class="wf-heading tall" style="width:72%"></div>' +
+      '<div class="wf-body" style="width:88%"></div>' +
+      '<div class="wf-body" style="width:64%"></div>' +
+      '<div class="wf-image"></div>' +
+      '<div class="wf-card"><i></i><i></i></div>' +
+      '<div class="wire-note">HTML design · view in Design</div>' +
+      '</div>';
   }
   function ctaPage(artifact) {
     return '<div class="page cta-page">' +
       '<span class="cta-icon">◇</span>' +
       '<div class="cta-title">This artifact is still a wireframe</div>' +
-      '<div class="cta-copy">No visual design yet. Turn the wireframe into a designed screen.</div>' +
-      '<button type="button" class="cta-btn" data-design-artifact="' + esc(artifact.id) + '">Design from wireframe →</button>' +
+      '<div class="cta-copy">No HTML design yet. Ask the Agent to build this screen as a real HTML artifact.</div>' +
+      '<button type="button" class="cta-btn" data-design-artifact="' + esc(artifact.id) + '">Ask Agent to design →</button>' +
+      '</div>';
+  }
+  function missingHtml(artifact) {
+    return '<div class="html-missing">' +
+      '<div class="missing-icon">◇</div>' +
+      '<div class="missing-title">No HTML yet</div>' +
+      '<code class="missing-path">' + esc(ROOT_DIR + artifact.source) + '</code>' +
+      '<div class="missing-hint">Ask the Agent to build this screen inside <code>flow-canvas/</code>.</div>' +
       '</div>';
   }
   function labelFor(artifact) {
-    if (state.project.viewMode === 'wireframe') {
-      return artifact.title + (artifact.stage === 'wireframe' ? ' · wireframe draft' : ' · wireframe reference');
+    const wire = state.project.viewMode === 'wireframe';
+    if (artifact.type === 'html') return artifact.title + (wire ? ' · design (hidden in wireframe)' : ' · design');
+    return artifact.title + ' · wireframe';
+  }
+  function isMissingHtml(artifact) {
+    return artifact.type === 'html' && (state.missingSources.has(artifact.id) || !state.assetBaseUrl);
+  }
+  function htmlAssetUrl(artifact) {
+    if (!state.assetBaseUrl) return '';
+    return state.assetBaseUrl + ROOT_DIR + artifact.source + '?rev=' + artifact.rev + '&r=' + state.renderNonce;
+  }
+  // Frame key: as long as it matches, an artboard keeps its DOM node (and its
+  // iframe, so selection/rename/save never reload the HTML).
+  function frameKeyFor(artifact) {
+    const viewMode = state.project.viewMode;
+    const preview = artifact.type === 'html' && state.previewArtifactId === artifact.id ? 1 : 0;
+    const missing = isMissingHtml(artifact) ? 1 : 0;
+    const source = artifact.type === 'html' ? artifact.source : '';
+    const rev = artifact.type === 'html' ? artifact.rev : '';
+    return [artifact.type, viewMode, source, rev, missing, state.renderNonce, preview].join('|');
+  }
+  function artboardClasses(artifact) {
+    const wireView = state.project.viewMode === 'wireframe';
+    const classes = ['artboard', artifact.type === 'html' ? 'html-artifact' : 'wireframe-artifact'];
+    if (wireView || artifact.type === 'wireframe') classes.push('wire');
+    if (state.selectedArtifacts.includes(artifact.id)) classes.push('selected');
+    if (state.linkFrom === artifact.id) classes.push('link-source');
+    if (artifact.type === 'html' && state.previewArtifactId === artifact.id) classes.push('previewing');
+    return classes;
+  }
+  function labelHtml(artifact) {
+    return '<div class="card-label" data-drag-artifact="' + esc(artifact.id) + '"><span class="grip"></span>' + esc(labelFor(artifact)) + '</div>';
+  }
+  function frameInnerHtml(artifact) {
+    const viewMode = state.project.viewMode;
+    const label = labelHtml(artifact);
+    if (artifact.type === 'html') {
+      if (viewMode === 'wireframe') return label + wireHtmlPage();
+      const previewing = state.previewArtifactId === artifact.id;
+      const missing = isMissingHtml(artifact);
+      const inner = missing
+        ? missingHtml(artifact)
+        : '<iframe class="artifact-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="' + esc(artifact.title) + '" src="' + esc(htmlAssetUrl(artifact)) + '"></iframe>';
+      const shield = previewing ? '' : '<div class="frame-shield" data-drag-artifact="' + esc(artifact.id) + '"></div>';
+      return label + '<div class="html-frame-wrap">' + inner + shield + '</div>';
     }
-    return artifact.title + (artifact.stage === 'wireframe' ? ' · wireframe only' : ' · design');
+    if (viewMode === 'wireframe') return label + wirePage(artifact);
+    return label + ctaPage(artifact);
   }
   function resizeHandlesHtml() {
     return ['nw', 'ne', 'sw', 'se'].map((dir) => '<span class="resize-handle" data-resize="' + dir + '"></span>').join('');
   }
   function renderFrames() {
     if (!state.project) { el.frames.innerHTML = ''; return; }
-    const html = state.project.artifacts.map((artifact) => {
-      const selected = state.selectedArtifacts.includes(artifact.id);
-      const wire = state.project.viewMode === 'wireframe';
-      const wireLike = wire || (state.project.viewMode === 'design' && artifact.stage === 'wireframe');
-      const classes = ['artboard'];
-      if (selected) classes.push('selected');
-      if (wireLike) classes.push('wire');
-      if (state.linkFrom === artifact.id) classes.push('link-source');
-      let content;
-      if (wire) content = wirePage(artifact);
-      else if (artifact.stage === 'wireframe') content = ctaPage(artifact);
-      else content = designPage(artifact);
-      return '<article class="' + classes.join(' ') + '" data-artifact-id="' + esc(artifact.id) + '" style="left:' + artifact.x + 'px;top:' + artifact.y + 'px;width:' + artifact.width + 'px;height:' + artifact.height + 'px;">' +
-        '<div class="card-label" data-drag-artifact="' + esc(artifact.id) + '"><span class="grip"></span>' + esc(labelFor(artifact)) + '</div>' +
-        content +
-        '</article>';
-    }).join('');
-    el.frames.innerHTML = html;
+    const existing = new Map();
+    Array.prototype.slice.call(el.frames.children).forEach((node) => {
+      if (!node || !node.classList || !node.classList.contains('artboard') || !node.dataset.artifactId) {
+        if (node && node.parentNode) node.remove();
+        return;
+      }
+      existing.set(node.dataset.artifactId, node);
+    });
+    const keep = new Set();
+    const ordered = [];
+    state.project.artifacts.forEach((artifact) => {
+      const key = frameKeyFor(artifact);
+      let node = existing.get(artifact.id) || null;
+      if (!node || node.dataset.frameKey !== key) {
+        const fresh = document.createElement('article');
+        fresh.innerHTML = frameInnerHtml(artifact);
+        fresh.dataset.artifactId = artifact.id;
+        fresh.dataset.frameKey = key;
+        node = fresh;
+      }
+      node.className = artboardClasses(artifact).join(' ');
+      const labelEl = node.querySelector('.card-label');
+      if (labelEl) labelEl.innerHTML = '<span class="grip"></span>' + esc(labelFor(artifact));
+      const frameEl = node.querySelector('.artifact-frame');
+      if (frameEl) frameEl.title = artifact.title;
+      node.style.left = artifact.x + 'px';
+      node.style.top = artifact.y + 'px';
+      node.style.width = artifact.width + 'px';
+      node.style.height = artifact.height + 'px';
+      keep.add(artifact.id);
+      ordered.push(node);
+    });
+    existing.forEach((node, id) => { if (!keep.has(id)) node.remove(); });
+    ordered.forEach((node, index) => {
+      const current = el.frames.children[index] || null;
+      if (current !== node) el.frames.insertBefore(node, current);
+    });
+    while (el.frames.children.length > ordered.length) el.frames.lastElementChild.remove();
   }
   // Keeps selection visuals (outline, element highlight, resize handles) in sync
   // without rebuilding frames; used by marquee selection and light updates.
@@ -500,7 +675,8 @@
     const artifacts = selectedArtifactsList();
     if (!artifacts.length || state.view !== 'canvas' || !state.ready) { el.inspector.hidden = true; return; }
     el.inspector.hidden = false;
-    const modeLabel = state.project.viewMode === 'wireframe' ? 'Wireframe' : 'Design';
+    const viewMode = state.project.viewMode;
+    const modeLabel = viewMode === 'wireframe' ? 'Wireframe' : 'Design';
     const confirming = Boolean(state.deleteConfirm);
     const single = artifacts.length === 1;
     const info = single ? selectedInfo() : null;
@@ -512,39 +688,65 @@
     el.insEditActions.hidden = confirming;
     el.insActions.hidden = confirming;
     el.insAlignWrap.hidden = confirming || single;
+    el.insRenameWrap.hidden = confirming;
+    el.insPresetWrap.hidden = true;
+    el.insTextWrap.hidden = true;
+    el.insApply.hidden = true;
+    el.insInteract.hidden = true;
+    el.insInteract.classList.remove('active');
 
     if (single && artifact) {
-      el.insEyebrow.textContent = element ? 'Element · ' + artifact.title : 'Artifact';
-      el.insTitle.textContent = element ? (KIND_LABELS[element.kind] || element.kind) : artifact.title;
-      el.insMeta.textContent = element
-        ? 'id ' + element.id + ' · ' + modeLabel
-        : artifact.id + ' · ' + (artifact.stage === 'designed' ? 'designed' : 'wireframe only') + ' · ' + modeLabel + ' view';
-      el.insRenameWrap.hidden = confirming;
-      if (document.activeElement !== el.insTitleInput) el.insTitleInput.value = artifact.title;
       el.insTitleInput.disabled = false;
-      if (element && !confirming) {
-        el.insTextWrap.hidden = false;
+      if (document.activeElement !== el.insTitleInput) el.insTitleInput.value = artifact.title;
+
+      if (artifact.type === 'html') {
+        const previewing = state.previewArtifactId === artifact.id;
+        el.insEyebrow.textContent = 'HTML artifact';
+        el.insTitle.textContent = artifact.title;
+        el.insMeta.innerHTML =
+          '<div class="ins-meta-line"><code>' + esc(ROOT_DIR + artifact.source) + '</code></div>' +
+          '<div class="ins-meta-line">' + artifact.width + ' × ' + artifact.height + ' · rev ' + artifact.rev + '</div>';
+        el.insPresetWrap.hidden = confirming;
+        const preset = presetForFrame(artifact.width, artifact.height);
+        if (document.activeElement !== el.insPreset) el.insPreset.value = preset ? preset.id : 'custom';
+        el.insPreset.disabled = confirming;
+        el.insInteract.hidden = confirming || viewMode !== 'design';
+        el.insInteract.textContent = previewing ? 'Done' : 'Interact';
+        el.insInteract.classList.toggle('active', previewing);
+        el.insSend.textContent = 'Send artifact to Agent';
+        el.insHint.textContent = previewing
+          ? 'Interact mode · clicks and scroll go to the HTML. Press Esc or Done to move the artifact.'
+          : viewMode === 'design'
+            ? 'Drag to move · Interact to click inside the HTML · Arrows nudge · Delete removes.'
+            : 'HTML artifacts render in Design view. Switch to Design to preview and interact.';
+      } else if (element) {
+        el.insEyebrow.textContent = 'Element · ' + artifact.title;
+        el.insTitle.textContent = KIND_LABELS[element.kind] || element.kind;
+        el.insMeta.innerHTML = '<div class="ins-meta-line">id ' + esc(element.id) + ' · ' + esc(element.kind) + ' · ' + esc(modeLabel) + ' view</div>';
+        el.insTextWrap.hidden = confirming;
         if (document.activeElement !== el.insText) el.insText.value = element.text || '';
         el.insText.disabled = false;
-        el.insApply.hidden = false;
+        el.insSend.textContent = 'Send to Agent';
+        el.insHint.textContent = 'Edit the text, then Apply (⌘/Ctrl+Enter). Send this element as context to the chat.';
       } else {
-        el.insTextWrap.hidden = true;
-        el.insApply.hidden = true;
+        const elementCount = artifact.elements.length;
+        el.insEyebrow.textContent = 'Wireframe artifact';
+        el.insTitle.textContent = artifact.title;
+        el.insMeta.innerHTML =
+          '<div class="ins-meta-line">' + esc(artifact.id) + ' · wireframe</div>' +
+          '<div class="ins-meta-line">' + artifact.width + ' × ' + artifact.height + ' · ' + elementCount + (elementCount === 1 ? ' element' : ' elements') + ' · ' + esc(modeLabel) + ' view</div>';
+        el.insSend.textContent = 'Send artifact to Agent';
+        el.insHint.textContent = viewMode === 'wireframe'
+          ? 'Select an element to edit its text · Drag to move · Arrows nudge · Delete removes.'
+          : 'Wireframe only · Ask the Agent to build it as HTML, or switch to Wireframe to edit elements.';
       }
-      el.insSend.textContent = element ? 'Send to Agent' : 'Send artifact to Agent';
       el.insDelete.textContent = 'Delete artifact';
       el.insDuplicate.textContent = 'Duplicate';
-      el.insHint.textContent = element
-        ? 'Edit the text, then Apply (⌘/Ctrl+Enter). Send this element as context to the chat.'
-        : 'Drag to move · Shift/⌘-click multi-select · Space+drag pan · Arrows nudge · Delete removes.';
       el.insConfirmText.textContent = 'Delete "' + artifact.title + '"? Links connected to it are removed. You can restore it from Revisions.';
     } else {
       el.insEyebrow.textContent = 'Selection';
       el.insTitle.textContent = count + ' artifacts selected';
       el.insMeta.innerHTML = artifacts.map((item, index) => '<div class="ins-meta-row"><span class="idx">' + (index + 1) + '</span><span>' + esc(item.title) + '</span></div>').join('');
-      el.insRenameWrap.hidden = true;
-      el.insTextWrap.hidden = true;
-      el.insApply.hidden = true;
       el.insSend.textContent = 'Send to Agent';
       el.insDelete.textContent = 'Delete ' + count + ' artifacts';
       el.insDuplicate.textContent = 'Duplicate';
@@ -635,22 +837,27 @@
       const id = String(raw || '');
       if (existing.has(id) && !next.includes(id)) next.push(id);
     }
+    const before = selectionKey();
+    const previewBefore = state.previewArtifactId;
     let nextElement = elementId || null;
     if (next.length !== 1) {
       nextElement = null;
     } else {
       const artifact = artifactById(next[0]);
-      if (!artifact || !nextElement || !artifact.elements.some((item) => item.id === nextElement)) nextElement = null;
+      const elementAllowed = Boolean(artifact && artifact.type === 'wireframe' && state.project && state.project.viewMode === 'wireframe');
+      if (!elementAllowed || !nextElement || !artifact.elements.some((item) => item.id === nextElement)) nextElement = null;
     }
-    const before = selectionKey();
     state.selectedArtifacts = next;
     state.selectedElementId = nextElement;
+    if (state.previewArtifactId && (next.length !== 1 || next[0] !== state.previewArtifactId)) state.previewArtifactId = null;
     const changed = before !== selectionKey();
-    if (changed) state.deleteConfirm = false;
+    const previewChanged = previewBefore !== state.previewArtifactId;
+    if (changed || previewChanged) state.deleteConfirm = false;
     if (!state.ready || !state.project) return;
     if (opts.light) {
+      if (previewChanged) renderFrames();
       syncSelectionDom();
-      if (changed) renderInspector();
+      if (changed || previewChanged) renderInspector();
       return;
     }
     renderFrames();
@@ -699,7 +906,7 @@
     if (!isFinite(minX)) return;
     const bw = Math.max(1, maxX - minX);
     const bh = Math.max(1, maxY - minY);
-    const zoom = clamp(Math.min((rect.width - 70) / bw, (rect.height - 96) / bh), 0.35, 1.05);
+    const zoom = clamp(Math.min((rect.width - 70) / bw, (rect.height - 96) / bh), ZOOM_MIN, 1.0);
     state.viewport = { zoom, x: (rect.width - bw * zoom) / 2 - minX * zoom, y: (rect.height - bh * zoom) / 2 - minY * zoom };
     applyViewport();
     schedulePrefsSave();
@@ -709,7 +916,7 @@
     const cx = centerX === undefined ? rect.width / 2 : centerX;
     const cy = centerY === undefined ? rect.height / 2 : centerY;
     const old = state.viewport.zoom;
-    const next = clamp(old * factor, 0.3, 1.8);
+    const next = clamp(old * factor, ZOOM_MIN, ZOOM_MAX);
     const ratio = next / old;
     state.viewport = { zoom: next, x: cx - (cx - state.viewport.x) * ratio, y: cy - (cy - state.viewport.y) * ratio };
     applyViewport();
@@ -728,12 +935,12 @@
     const copy = missing
       ? 'The granted workspace folder is no longer available. Choose it again to continue.'
       : grantedReadOnly
-        ? 'This folder is granted read-only. Flow canvas needs read & write to save its project and revisions — choose a folder to grant access, or change it in Plugin access.'
-        : 'Flow canvas saves its project and revisions in a folder you choose. The agent can edit files only inside that folder.';
+        ? 'This folder is granted read-only. Flow canvas needs read & write to save its project, HTML artifacts and revisions — choose a folder to grant access, or change it in Plugin access.'
+        : 'Flow canvas saves its project, HTML artifacts and revisions inside a folder you choose. The Agent can write only inside its flow-canvas/ folder.';
     const button = grantedReadOnly ? 'Choose another folder' : missing ? 'Choose folder again' : 'Choose workspace folder';
     return '<div class="onboard-card" data-onboard="' + (missing ? 'missing' : grantedReadOnly ? 'readonly' : 'choose') + '"><div class="ob-icon">◇</div><h2>Choose a workspace folder</h2><p>' + esc(copy) + '</p>' +
       '<button type="button" id="ob-choose">' + button + '</button>' +
-      '<p class="ob-note">Project file: <code>flow-canvas/project.json</code> · revisions: <code>flow-canvas/revisions/</code></p></div>';
+      '<p class="ob-note">Project <code>flow-canvas/project.json</code> · artifacts <code>flow-canvas/artifacts/</code> · revisions <code>flow-canvas/revisions/</code></p></div>';
   }
   function renderOnboarding(info, error) {
     el.onboarding.innerHTML = onboardingCard(info, error);
@@ -751,9 +958,12 @@
     state.info = null;
     state.ready = false;
     state.project = null;
+    state.assetBaseUrl = null;
     state.selectedArtifacts = [];
     state.selectedElementId = null;
     state.deleteConfirm = false;
+    state.previewArtifactId = null;
+    state.missingSources = new Set();
     el.onboarding.hidden = true;
     el.loading.hidden = false;
     renderViewState();
@@ -764,6 +974,7 @@
     state.info = info;
     state.granted = Boolean(info.granted);
     state.write = Boolean(info.write);
+    state.assetBaseUrl = typeof info.assetBaseUrl === 'string' && info.assetBaseUrl ? info.assetBaseUrl : null;
     if (!info.granted || !info.write) {
       renderOnboarding(info, null);
       renderViewState();
@@ -785,24 +996,25 @@
     const read = await request('workspace.readText', { path: PROJECT_PATH });
     let project;
     let existed = false;
+    let legacy = false;
     let originalText = null;
     if (read.ok) {
       const text = read.result && typeof read.result.text === 'string' ? read.result.text : '';
       let parsed;
       try { parsed = JSON.parse(text); } catch (error) { throw new Error('project.json is not valid JSON: ' + errText(error)); }
-      project = normalizeProject(parsed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.version === 1) {
+        // Legacy v1 projects are cleaned on load: the old structured artifacts are dropped.
+        legacy = true;
+        project = emptyProject();
+      } else {
+        project = normalizeProject(parsed);
+      }
       originalText = text;
       existed = true;
     } else if (/not found/i.test(String(read.error || ''))) {
       project = emptyProject();
     } else {
       throw new Error(read.error || 'Could not read project.json.');
-    }
-    let removedCount = 0;
-    if (existed) {
-      const cleaned = removeLegacyDemoArtifacts(project);
-      project = cleaned.project;
-      removedCount = cleaned.removedCount;
     }
     state.project = project;
     state.ready = true;
@@ -812,35 +1024,41 @@
     state.selectedArtifacts = [];
     state.selectedElementId = null;
     state.deleteConfirm = false;
+    state.previewArtifactId = null;
     state.lastInvalidText = null;
     state.savedText = originalText;
     state.lastSeenText = originalText;
+    state.renderNonce += 1;
     const vp = prefs && prefs.viewport;
     let hasPrefs = false;
     if (vp && isFinite(Number(vp.x)) && isFinite(Number(vp.y)) && isFinite(Number(vp.zoom))) {
-      state.viewport = { x: Number(vp.x), y: Number(vp.y), zoom: clamp(Number(vp.zoom), 0.3, 1.8) };
+      state.viewport = { x: Number(vp.x), y: Number(vp.y), zoom: clamp(Number(vp.zoom), ZOOM_MIN, ZOOM_MAX) };
       hasPrefs = true;
     }
-    renderAll();
     if (!existed) {
+      await refreshMissingSources();
+      renderAll();
+      if (!hasPrefs) fitView(); else applyViewport();
       const snapshot = clone(project);
       await enqueue(async () => {
         await writeProjectText(serializeProject(snapshot));
         await createRevision('Initial project', snapshot);
         setSaved('Revision saved');
       });
-      fitView();
       setSaved('Loaded');
-    } else if (removedCount > 0) {
+    } else if (legacy) {
+      renderAll();
       if (!hasPrefs) fitView(); else applyViewport();
       const snapshot = clone(project);
       await enqueue(async () => {
         await writeProjectText(serializeProject(snapshot));
-        await createRevision('Removed demo artifacts', snapshot);
+        await createRevision('Removed legacy artifacts', snapshot);
         setSaved('Revision saved');
       });
-      showToast('Removed demo artifacts');
+      showToast('Removed legacy artifacts');
     } else {
+      await refreshMissingSources();
+      renderAll();
       if (!hasPrefs) fitView(); else applyViewport();
       setSaved('Loaded');
     }
@@ -853,8 +1071,8 @@
     const filesResponse = await request('workspace.files', { subpath: 'flow-canvas/revisions' });
     const revisions = [];
     if (filesResponse.ok) {
-      const files = (filesResponse.result.files || [])
-        .filter((file) => typeof file.path === 'string' && file.path.startsWith(REVISIONS_DIR) && file.path.endsWith('.json'))
+      const files = ((filesResponse.result && filesResponse.result.files) || [])
+        .filter((file) => file && typeof file.path === 'string' && REVISION_PATH_RE.test(file.path))
         .sort((a, b) => b.path.localeCompare(a.path))
         .slice(0, 16);
       for (const file of files) {
@@ -888,16 +1106,50 @@
     if (!read.ok) { showToast('Could not read revision: ' + read.error, true); return; }
     let snapshot;
     try { snapshot = JSON.parse(read.result.text); } catch (error) { showToast('This revision file is not valid JSON.', true); return; }
+    if (!snapshot || !snapshot.project || snapshot.project.version !== 2) {
+      showToast("Legacy revisions can't be restored after the HTML artifact upgrade", true);
+      return;
+    }
     let project;
     try { project = normalizeProject(snapshot.project); } catch (error) { showToast('This revision cannot be restored: ' + errText(error), true); return; }
+    const files = snapshot.files && typeof snapshot.files === 'object' && !Array.isArray(snapshot.files) ? snapshot.files : {};
+    const entries = Object.keys(files).map((relPath) => [relPath, files[relPath]]);
+    for (const [relPath, copyPath] of entries) {
+      if (!isSafeArtifactRelPath(relPath) || typeof copyPath !== 'string' || !copyPath) {
+        showToast('This revision has an invalid file list and cannot be restored.', true);
+        return;
+      }
+    }
+    // Read every copied text file first: if any read fails, abort before
+    // writing anything or touching project.json.
+    const pendingFiles = [];
+    for (const [relPath, copyPath] of entries) {
+      const copyRead = await request('workspace.readText', { path: copyPath });
+      if (!copyRead.ok) {
+        showToast('Could not restore ' + relPath + ': ' + (copyRead.error || 'file missing'), true);
+        return;
+      }
+      const text = copyRead.result && typeof copyRead.result.text === 'string' ? copyRead.result.text : '';
+      pendingFiles.push([relPath, text]);
+    }
+    for (const [relPath, text] of pendingFiles) {
+      const write = await request('workspace.writeText', { path: ROOT_DIR + relPath, text });
+      if (!write.ok) {
+        showToast('Could not restore ' + relPath + ': ' + (write.error || 'write failed'), true);
+        return;
+      }
+    }
     state.project = project;
     state.selectedArtifacts = [];
     state.selectedElementId = null;
     state.deleteConfirm = false;
     state.linkFrom = null;
+    state.previewArtifactId = null;
     state.lastSeenText = null;
     state.savedText = null;
     state.view = 'canvas';
+    state.renderNonce += 1;
+    await refreshMissingSources();
     renderAll();
     fitView();
     await saveProject('Restored ' + (snapshot.label || 'revision'));
@@ -914,45 +1166,102 @@
   function setViewMode(mode) {
     if (!state.ready || !state.project || state.project.viewMode === mode) return;
     state.project.viewMode = mode;
+    state.selectedElementId = null;
+    if (mode !== 'design') state.previewArtifactId = null;
     renderAll();
     void saveProject('View: ' + (mode === 'wireframe' ? 'Wireframe' : 'Design'), { revision: false });
+  }
+  function togglePreview() {
+    const info = selectedInfo();
+    if (!info || !state.project || state.project.viewMode !== 'design' || info.artifact.type !== 'html') return;
+    const id = info.artifact.id;
+    state.previewArtifactId = state.previewArtifactId === id ? null : id;
+    renderAll();
   }
   function addArtifact() {
     if (!state.ready || !state.project) return;
     let n = 1;
     while (artifactById('new-screen-' + n)) n += 1;
+    const id = 'new-screen-' + n;
+    const title = 'New screen ' + n;
     const maxX = state.project.artifacts.reduce((value, item) => Math.max(value, item.x + item.width), 0);
-    const wireframe = state.project.viewMode === 'wireframe';
     const first = state.project.artifacts.length === 0;
-    const artifact = {
-      id: 'new-screen-' + n,
-      title: 'New screen ' + n,
-      x: first ? 80 : maxX + 44,
-      y: 120,
-      width: 260,
-      height: 300,
-      stage: wireframe ? 'wireframe' : 'designed',
-      elements: [
-        { id: 'new-screen-' + n + '-eyebrow', kind: 'eyebrow', text: 'New screen' },
-        { id: 'new-screen-' + n + '-heading', kind: 'heading', text: 'What this screen is for' },
-        { id: 'new-screen-' + n + '-body', kind: 'body', text: 'Describe the content and the next action.' },
-        { id: 'new-screen-' + n + '-button', kind: 'button', text: 'Continue' },
-        { id: 'new-screen-' + n + '-card', kind: 'card', text: 'A first card' },
-      ],
-    };
+    const x = first ? 80 : maxX + 44;
+    const y = 120;
+    const wireframe = state.project.viewMode === 'wireframe';
+    let artifact;
+    if (wireframe) {
+      artifact = {
+        id,
+        title,
+        type: 'wireframe',
+        x,
+        y,
+        width: WIRE_WIDTH,
+        height: WIRE_HEIGHT,
+        elements: [
+          { id: id + '-eyebrow', kind: 'eyebrow', text: 'New screen' },
+          { id: id + '-heading', kind: 'heading', text: 'What this screen is for' },
+          { id: id + '-body', kind: 'body', text: 'Describe the content and the next action.' },
+          { id: id + '-button', kind: 'button', text: 'Continue' },
+          { id: id + '-card', kind: 'card', text: 'A first card' },
+        ],
+      };
+    } else {
+      artifact = {
+        id,
+        title,
+        type: 'html',
+        x,
+        y,
+        width: HTML_WIDTH,
+        height: HTML_HEIGHT,
+        source: ARTIFACTS_REL_DIR + id + '/index.html',
+        rev: 0,
+      };
+      state.missingSources.add(id);
+    }
     state.project.artifacts.push(artifact);
     setSelection([artifact.id], null, { silent: true });
     renderAll();
     fitView();
     void saveProject('Added ' + artifact.title);
+    if (wireframe) {
+      showToast('Added ' + artifact.title);
+    } else {
+      showToast('Added ' + artifact.title + ' · ask the Agent to build its HTML');
+      void refreshMissingSources().then(() => {
+        if (!state.ready || !state.project) return;
+        if (state.view === 'canvas') { renderFrames(); syncSelectionDom(); }
+      });
+    }
   }
-  function designFromWireframe(artifactId) {
+  function sendWireframeToAgent(artifactId) {
     const artifact = artifactById(artifactId);
-    if (!artifact || artifact.stage !== 'wireframe') return;
-    artifact.stage = 'designed';
-    renderAll();
-    void saveProject('Designed ' + artifact.title);
-    showToast('Designed ' + artifact.title);
+    if (!artifact || !state.project || artifact.type !== 'wireframe') return;
+    const key = 'design:' + artifact.id;
+    const label = clipLabel(artifact.title + ' · Wireframe');
+    const elements = artifact.elements.length
+      ? artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n')
+      : '  (no elements)';
+    const links = state.project.links
+      .filter((link) => link.from === artifact.id || link.to === artifact.id)
+      .map((link) => link.from + ' → ' + link.to + ' (' + link.label + ')')
+      .join('; ') || 'none';
+    const text = [
+      'Flow canvas project: ' + state.project.title,
+      'Project file: project.json (in the granted Flow canvas folder)',
+      'Canvas view: ' + (state.project.viewMode === 'wireframe' ? 'Wireframe' : 'Design'),
+      'Wireframe artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+      'Elements:',
+      elements,
+      'Links: ' + links,
+      'Request: design this wireframe as a real HTML artifact. Write its HTML/CSS/JS files under artifacts/' + artifact.id + '/ (entry artifacts/' + artifact.id + '/index.html), then change the artifact to type "html" with source "artifacts/' + artifact.id + '/index.html" and rev 1, and save project.json.',
+    ].join('\n');
+    request('agent.attachContext', { key, label, text }).then((response) => {
+      if (response.ok) showToast('Wireframe sent to the Agent');
+      else showToast('Agent context failed: ' + (response.error || 'unknown'), true);
+    });
   }
   function toggleLinkTool() {
     if (!state.ready) return;
@@ -989,6 +1298,7 @@
   function applyElementText() {
     const info = selectedInfo();
     if (!info || !info.element) return;
+    if (info.artifact.type !== 'wireframe' || state.project.viewMode !== 'wireframe') return;
     const next = el.insText.value.trim();
     if (info.element.text === next) { showToast('Nothing changed'); return; }
     info.element.text = next;
@@ -1008,13 +1318,32 @@
     }
     if (next === artifact.title) {
       el.insTitleInput.value = artifact.title;
-      if (!fromBlur) showToast('Nothing changed');
+      // Clicking Rename blurs the input first, which already committed the new title.
+      const justCommitted = Date.now() - state.renameCommittedAt < 400;
+      if (!fromBlur && !justCommitted) showToast('Nothing changed');
       return;
     }
+    state.renameCommittedAt = Date.now();
     artifact.title = next;
     renderAll();
     void saveProject('Renamed artifact to ' + next);
     showToast('Renamed artifact to ' + next);
+  }
+  function applyPreset(value) {
+    const info = selectedInfo();
+    if (!info || info.artifact.type !== 'html') return;
+    const artifact = info.artifact;
+    const preset = presetById(value);
+    if (!preset) {
+      renderInspector();
+      return;
+    }
+    if (artifact.width === preset.width && artifact.height === preset.height) return;
+    artifact.width = preset.width;
+    artifact.height = preset.height;
+    renderAll();
+    void saveProject('Resized ' + artifact.title);
+    showToast('Frame set to ' + preset.label + ' · ' + preset.width + '×' + preset.height);
   }
   function sendSelectionToAgent() {
     const selected = selectedArtifactsList();
@@ -1028,28 +1357,41 @@
       if (!info) return;
       const artifact = info.artifact;
       const element = info.element;
+      const links = state.project.links
+        .filter((link) => link.from === artifact.id || link.to === artifact.id)
+        .map((link) => link.from + ' → ' + link.to + ' (' + link.label + ')')
+        .join('; ') || 'none';
       if (element) {
         key = artifact.id + ':' + element.id;
-        label = artifact.title + ' · ' + modeLabel + ' › ' + (KIND_LABELS[element.kind] || element.kind);
-        if (label.length > 80) label = label.slice(0, 79) + '…';
+        label = clipLabel(artifact.title + ' · ' + modeLabel + ' › ' + (KIND_LABELS[element.kind] || element.kind));
         text = [
           'Flow canvas project: ' + state.project.title,
-          'Workspace project file: ' + PROJECT_PATH,
+          'Project file: project.json (in the granted Flow canvas folder)',
           'Canvas view: ' + modeLabel,
-          'Artifact: "' + artifact.title + '" (id: ' + artifact.id + ', stage: ' + artifact.stage + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+          'Artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
           'Selected element: "' + element.id + '" (' + element.kind + ')',
           'Current text: ' + (element.text ? '"' + element.text + '"' : '(empty)'),
         ].join('\n');
-      } else {
+      } else if (artifact.type === 'html') {
         key = artifact.id + ':artifact';
-        label = artifact.title + ' · ' + (artifact.stage === 'designed' ? 'Designed' : 'Wireframe');
-        const elements = artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n');
-        const links = state.project.links.filter((link) => link.from === artifact.id || link.to === artifact.id).map((link) => link.from + ' → ' + link.to + ' (' + link.label + ')').join('; ') || 'none';
+        label = clipLabel(artifact.title + ' · Design');
         text = [
           'Flow canvas project: ' + state.project.title,
-          'Workspace project file: ' + PROJECT_PATH,
+          'Project file: project.json (in the granted Flow canvas folder)',
           'Canvas view: ' + modeLabel,
-          'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', stage: ' + artifact.stage + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+          'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+          "Edit the artifact's HTML/CSS/JS files inside its source folder, bump rev, and save project.json.",
+          'Links: ' + links,
+        ].join('\n');
+      } else {
+        key = artifact.id + ':artifact';
+        label = clipLabel(artifact.title + ' · Wireframe');
+        const elements = artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n');
+        text = [
+          'Flow canvas project: ' + state.project.title,
+          'Project file: project.json (in the granted Flow canvas folder)',
+          'Canvas view: ' + modeLabel,
+          'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
           'Elements:',
           elements,
           'Links: ' + links,
@@ -1058,17 +1400,22 @@
     } else {
       const ids = selected.map((item) => item.id);
       key = 'selection:' + ids.length + '-' + hashKey(ids.join('|'));
-      label = selected.length + ' Flow canvas artifacts';
-      if (label.length > 80) label = label.slice(0, 79) + '…';
+      label = clipLabel(selected.length + ' Flow canvas artifacts');
       const shown = selected.slice(0, AGENT_MAX_ARTIFACTS);
       const lines = [
         'Flow canvas project: ' + state.project.title,
-        'Workspace project file: ' + PROJECT_PATH,
+        'Project file: project.json (in the granted Flow canvas folder)',
         'Canvas view: ' + modeLabel,
         'Selected artifacts: ' + selected.length,
       ];
       shown.forEach((artifact, index) => {
-        lines.push((index + 1) + '. "' + artifact.title + '" (id: ' + artifact.id + ', stage: ' + artifact.stage + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ', ' + artifact.elements.length + (artifact.elements.length === 1 ? ' element' : ' elements') + ')');
+        const frame = 'frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height;
+        if (artifact.type === 'html') {
+          lines.push((index + 1) + '. "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', ' + frame + ')');
+        } else {
+          const n = artifact.elements.length;
+          lines.push((index + 1) + '. "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, ' + frame + ', ' + n + (n === 1 ? ' element' : ' elements') + ')');
+        }
       });
       if (selected.length > shown.length) lines.push('… and ' + (selected.length - shown.length) + ' more (not listed).');
       text = lines.join('\n');
@@ -1100,6 +1447,7 @@
     state.project.links = state.project.links.filter((link) => !ids.has(link.from) && !ids.has(link.to));
     state.selectedArtifacts = [];
     state.selectedElementId = null;
+    if (state.previewArtifactId && ids.has(state.previewArtifactId)) state.previewArtifactId = null;
     state.deleteConfirm = false;
     renderAll();
     const message = selected.length === 1 ? 'Deleted ' + selected[0].title : 'Deleted ' + selected.length + ' artifacts';
@@ -1126,16 +1474,16 @@
       const id = copyArtifactId(original.id, taken);
       taken.add(id);
       idMap.set(original.id, id);
-      copies.push({
-        id,
-        title: (original.title + ' copy').slice(0, 80),
-        x: clamp(original.x + 32, COORD_MIN, COORD_MAX),
-        y: clamp(original.y + 32, COORD_MIN, COORD_MAX),
-        width: original.width,
-        height: original.height,
-        stage: original.stage,
-        elements: clone(original.elements),
-      });
+      const title = (original.title + ' copy').slice(0, 80);
+      const x = clamp(original.x + 32, COORD_MIN, COORD_MAX);
+      const y = clamp(original.y + 32, COORD_MIN, COORD_MAX);
+      if (original.type === 'html') {
+        // Duplicates share the same source file and revision.
+        if (state.missingSources.has(original.id)) state.missingSources.add(id);
+        copies.push({ id, title, type: 'html', x, y, width: original.width, height: original.height, source: original.source, rev: original.rev });
+      } else {
+        copies.push({ id, title, type: 'wireframe', x, y, width: original.width, height: original.height, elements: clone(original.elements) });
+      }
     });
     const newLinks = [];
     state.project.links.forEach((link) => {
@@ -1222,6 +1570,14 @@
     showToast(message);
   }
 
+  function artifactSourceSignature(project) {
+    if (!project) return '';
+    return project.artifacts
+      .filter((artifact) => artifact.type === 'html')
+      .map((artifact) => artifact.id + '|' + artifact.source + '|' + artifact.rev)
+      .join(',');
+  }
+
   async function reloadFromDisk(manual) {
     if (!state.ready || !state.project || !state.granted || !state.write) return;
     const active = document.activeElement;
@@ -1231,39 +1587,62 @@
     const read = await request('workspace.readText', { path: PROJECT_PATH });
     if (!read.ok) { if (manual) showToast('Could not reload: ' + read.error, true); return; }
     const text = read.result && typeof read.result.text === 'string' ? read.result.text : '';
-    if (text === state.lastSeenText) { if (manual) showToast('Project is already up to date'); return; }
+    if (text === state.lastSeenText) {
+      if (manual) {
+        await refreshMissingSources();
+        state.renderNonce += 1;
+        renderAll();
+        showToast('Project reloaded');
+      }
+      return;
+    }
     if (text === state.lastInvalidText) { if (manual) showToast('project.json is still invalid', true); return; }
-    let project;
+    let parsed;
     try {
-      project = normalizeProject(JSON.parse(text));
+      parsed = JSON.parse(text);
     } catch (error) {
       state.lastInvalidText = text;
       showToast('project.json is invalid: ' + errText(error), true);
       return;
     }
-    const cleaned = removeLegacyDemoArtifacts(project);
-    project = cleaned.project;
-    const removedCount = cleaned.removedCount;
+    let project;
+    let legacy = false;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.version === 1) {
+      // Legacy v1 project written externally: clean it to an empty v2 project.
+      legacy = true;
+      project = emptyProject();
+    } else {
+      try {
+        project = normalizeProject(parsed);
+      } catch (error) {
+        state.lastInvalidText = text;
+        showToast('project.json is invalid: ' + errText(error), true);
+        return;
+      }
+    }
     if (state.nudgeDirty) { state.nudgeDirty = false; state.nudgeLabel = null; }
+    const previousSignature = artifactSourceSignature(state.project);
     state.project = project;
     state.lastSeenText = text;
     state.savedText = text;
     state.lastInvalidText = null;
     pruneSelection();
     if (state.view === 'revisions') state.view = 'canvas';
+    await refreshMissingSources();
+    if (legacy || manual || artifactSourceSignature(project) !== previousSignature) state.renderNonce += 1;
     renderAll();
-    if (removedCount > 0) {
-      const snapshot = clone(project);
+    const snapshot = clone(project);
+    if (legacy) {
       await enqueue(async () => {
         await writeProjectText(serializeProject(snapshot));
-        await createRevision('Removed demo artifacts', snapshot);
+        await createRevision('Removed legacy artifacts', snapshot);
         setSaved('Revision saved');
       });
-      showToast('Removed demo artifacts');
+      showToast('Removed legacy artifacts');
       return;
     }
     await enqueue(async () => {
-      await createRevision(manual ? 'Reloaded project.json' : 'External update', project);
+      await createRevision(manual ? 'Reloaded project.json' : 'External update', snapshot);
       setSaved('Revision saved');
     });
     showToast(manual ? 'Reloaded project.json' : 'Project updated from project.json');
@@ -1356,9 +1735,9 @@
       return;
     }
     if (event.target.closest('.cta-btn')) return;
-    const ctaOnly = state.project.viewMode === 'design' && artifact.stage === 'wireframe';
-    const elementNode = event.target.closest('[data-element-id]');
-    if (elementNode && !ctaOnly) {
+    const wire = state.project.viewMode === 'wireframe';
+    const elementNode = wire && artifact.type === 'wireframe' ? event.target.closest('[data-element-id]') : null;
+    if (elementNode) {
       event.preventDefault();
       setSelection([artifact.id], elementNode.dataset.elementId);
       return;
@@ -1565,7 +1944,8 @@
     if (clickSuppressed()) return;
     const designButton = event.target.closest('[data-design-artifact]');
     if (designButton) {
-      designFromWireframe(designButton.dataset.designArtifact);
+      event.preventDefault();
+      sendWireframeToAgent(designButton.dataset.designArtifact);
       return;
     }
     if (state.tool === 'link') {
@@ -1602,6 +1982,12 @@
     if (key === 'Escape') {
       if (state.deleteConfirm) { event.preventDefault(); cancelDeleteConfirm(); return; }
       if (state.tool === 'link') { event.preventDefault(); exitLinkTool(); return; }
+      if (state.previewArtifactId) {
+        event.preventDefault();
+        state.previewArtifactId = null;
+        renderAll();
+        return;
+      }
       if (state.selectedArtifacts.length) { event.preventDefault(); setSelection([], null); }
       return;
     }
@@ -1721,6 +2107,7 @@
   el.zoomOut.addEventListener('click', () => zoomBy(1 / 1.14));
   el.zoomFit.addEventListener('click', fitView);
   el.insApply.addEventListener('click', applyElementText);
+  el.insInteract.addEventListener('click', togglePreview);
   el.insSend.addEventListener('click', sendSelectionToAgent);
   el.insClose.addEventListener('click', () => setSelection([], null));
   el.insDuplicate.addEventListener('click', duplicateSelection);
@@ -1729,6 +2116,7 @@
   el.insDelete.addEventListener('click', openDeleteConfirm);
   el.insConfirmCancel.addEventListener('click', cancelDeleteConfirm);
   el.insConfirmDelete.addEventListener('click', confirmDelete);
+  el.insPreset.addEventListener('change', () => applyPreset(el.insPreset.value));
   el.insAlignRow.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-align]');
     if (button && !button.disabled) alignSelection(button.dataset.align);

@@ -753,6 +753,7 @@ pub fn run() {
             plugin_data::plugin_workspace_read_text,
             plugin_data::plugin_workspace_write_text,
             plugin_data::plugin_workspace_asset_base,
+            plugin_data::plugin_workspace_agent_root,
             plugin_data::plugin_data_clear,
             get_app_state,
             set_app_state,

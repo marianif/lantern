@@ -68,6 +68,7 @@ pub struct WorkspaceFiles {
 #[derive(Clone, Debug)]
 struct AssetRoot {
     root: PathBuf,
+    web: bool,
 }
 
 fn asset_roots() -> &'static Mutex<HashMap<String, AssetRoot>> {
@@ -544,12 +545,17 @@ pub fn plugin_workspace_write_text(app: AppHandle, plugin_id: String, path: Stri
     workspace_write_text_at(&dir, &plugin_id, &path, &text)
 }
 
-fn make_asset_token(plugin_id: &str, root: &Path) -> String {
+fn make_asset_token(plugin_id: &str, root: &Path, web: bool) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"asset\0");
     hasher.update(plugin_id.as_bytes());
     hasher.update([0]);
     hasher.update(root.to_string_lossy().as_bytes());
+    if web {
+        hasher.update(b"\0web");
+    } else {
+        hasher.update(b"\0static");
+    }
     let digest = hasher.finalize();
     let mut token = String::with_capacity(32);
     for byte in digest.iter().take(16) {
@@ -566,13 +572,13 @@ fn asset_base_for(token: &str) -> String {
     }
 }
 
-pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str) -> Result<Option<String>, String> {
+pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str, web: bool) -> Result<Option<String>, String> {
     validate_plugin_id(plugin_id)?;
     let dir = plugin_data_dir(app)?;
     let Some((root, _write)) = grant_root_at(&dir, plugin_id)? else {
         return Ok(None);
     };
-    let token = make_asset_token(plugin_id, &root);
+    let token = make_asset_token(plugin_id, &root, web);
     if let Ok(mut tokens) = plugin_asset_tokens().lock() {
         if let Some(previous) = tokens.insert(plugin_id.to_string(), token.clone()) {
             if previous != token {
@@ -588,14 +594,56 @@ pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str) -> Resu
                 roots.remove(&oldest);
             }
         }
-        roots.insert(token.clone(), AssetRoot { root });
+        roots.insert(token.clone(), AssetRoot { root, web });
     }
     Ok(Some(asset_base_for(&token)))
 }
 
 #[tauri::command]
-pub fn plugin_workspace_asset_base(app: AppHandle, plugin_id: String) -> Result<Option<String>, String> {
-    plugin_workspace_asset_base_for(&app, &plugin_id)
+pub fn plugin_workspace_asset_base(app: AppHandle, plugin_id: String, web: Option<bool>) -> Result<Option<String>, String> {
+    plugin_workspace_asset_base_for(&app, &plugin_id, web.unwrap_or(false))
+}
+
+/// Resolve a plugin-declared subfolder inside the granted workspace, creating it when needed.
+/// The Agent chat for that plugin receives this folder as its only writable root.
+fn workspace_agent_root_at(dir: &Path, plugin_id: &str, raw_folder: &str) -> Result<String, String> {
+    let Some((root, write)) = grant_root_at(dir, plugin_id)? else {
+        return Err("No workspace folder is granted to this plugin.".into());
+    };
+    if !write {
+        return Err("This plugin only has read access to the workspace folder.".into());
+    }
+    let rel = normalize_rel_path(raw_folder, false)?;
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.len() > 4 {
+        return Err("Agent folder is too deep.".into());
+    }
+    let mut current = root.clone();
+    for part in parts {
+        current.push(part);
+        if current.exists() {
+            let canonical = fs::canonicalize(&current).map_err(|_| "Could not resolve the agent folder.".to_string())?;
+            if !canonical.starts_with(&root) {
+                return Err("Agent folder leaves the workspace folder.".into());
+            }
+            if !canonical.is_dir() {
+                return Err("Agent folder path is not a folder.".into());
+            }
+        } else {
+            fs::create_dir(&current).map_err(|error| format!("Could not create agent folder: {error}"))?;
+        }
+    }
+    let canonical = fs::canonicalize(&current).map_err(|_| "Could not resolve the agent folder.".to_string())?;
+    if !canonical.starts_with(&root) {
+        return Err("Agent folder leaves the workspace folder.".into());
+    }
+    Ok(canonical.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn plugin_workspace_agent_root(app: AppHandle, plugin_id: String, folder: String) -> Result<String, String> {
+    let dir = plugin_data_dir(&app)?;
+    workspace_agent_root_at(&dir, &plugin_id, &folder)
 }
 
 fn percent_decode(input: &str) -> Option<String> {
@@ -643,19 +691,39 @@ fn decode_asset_rel(raw: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn asset_csp(token: &str) -> String {
-    let origin = if cfg!(target_os = "windows") {
+fn asset_origin() -> &'static str {
+    if cfg!(target_os = "windows") {
         "http://lantern-asset.localhost"
     } else {
         "lantern-asset://localhost"
-    };
-    let scope = format!("{origin}/{token}/");
+    }
+}
+
+fn asset_csp(token: &str) -> String {
+    let scope = format!("{}/{token}/", asset_origin());
     format!(
         "sandbox; default-src 'none'; style-src {scope} 'unsafe-inline'; img-src {scope} data: blob:; font-src {scope} data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     )
 }
 
-fn serve_asset_from(root: &Path, token: &str, rel_raw: &str) -> Response<Vec<u8>> {
+/// Web-enabled artifact CSP: scripts, forms and external https assets (fonts, CDN styles/images)
+/// are allowed for plugins that declare network permission; the frame stays sandboxed and opaque.
+fn asset_web_csp(token: &str) -> String {
+    let scope = format!("{}/{token}/", asset_origin());
+    format!(
+        "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src {scope} 'unsafe-inline' 'unsafe-eval' https:; style-src {scope} 'unsafe-inline' https:; img-src {scope} data: blob: https:; font-src {scope} data: https:; media-src {scope} data: blob: https:; connect-src {scope} https:; frame-src https:; object-src 'none'; base-uri 'none'; form-action {scope} https:"
+    )
+}
+
+fn asset_csp_for(token: &str, web: bool) -> String {
+    if web {
+        asset_web_csp(token)
+    } else {
+        asset_csp(token)
+    }
+}
+
+fn serve_asset_from(root: &Path, token: &str, rel_raw: &str, web: bool) -> Response<Vec<u8>> {
     let Some(rel) = decode_asset_rel(rel_raw) else {
         return crate::plugin_ui::error_response(StatusCode::BAD_REQUEST, "Invalid workspace asset path.");
     };
@@ -678,7 +746,7 @@ fn serve_asset_from(root: &Path, token: &str, rel_raw: &str) -> Response<Vec<u8>
         Err(_) => return crate::plugin_ui::error_response(StatusCode::NOT_FOUND, "Workspace asset not readable."),
     };
     let content_type = crate::plugin_ui::content_type_for(&canonical);
-    let csp = if content_type.starts_with("text/html") { Some(asset_csp(token)) } else { None };
+    let csp = if content_type.starts_with("text/html") { Some(asset_csp_for(token, web)) } else { None };
     crate::plugin_ui::response_with(StatusCode::OK, content_type, bytes, csp.as_deref())
 }
 
@@ -699,7 +767,7 @@ pub fn handle_asset_request(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(entry) = root else {
         return crate::plugin_ui::error_response(StatusCode::NOT_FOUND, "Workspace asset not found.");
     };
-    serve_asset_from(&entry.root, &token, rel)
+    serve_asset_from(&entry.root, &token, rel, entry.web)
 }
 
 #[cfg(test)]
@@ -816,24 +884,58 @@ mod tests {
         fs::write(outside.join("secret.txt"), "secret").unwrap();
         let root = fs::canonicalize(&workspace).unwrap();
         let token = "token123";
-        let html = serve_asset_from(&root, token, "index.html");
+        let html = serve_asset_from(&root, token, "index.html", false);
         assert_eq!(html.status(), StatusCode::OK);
         let csp = html.headers().get("content-security-policy").unwrap().to_str().unwrap();
         assert!(csp.starts_with("sandbox;"));
         assert!(csp.contains("script-src 'none'"));
         assert!(csp.contains("connect-src 'none'"));
         assert!(csp.contains("style-src lantern-asset://localhost/token123/ 'unsafe-inline'"));
-        let css = serve_asset_from(&root, token, "screens/a.css");
+        let web_html = serve_asset_from(&root, token, "index.html", true);
+        let web_csp = web_html.headers().get("content-security-policy").unwrap().to_str().unwrap();
+        assert!(web_csp.starts_with("sandbox allow-scripts allow-forms allow-popups;"));
+        assert!(web_csp.contains("script-src lantern-asset://localhost/token123/ 'unsafe-inline' 'unsafe-eval' https:"));
+        assert!(web_csp.contains("font-src lantern-asset://localhost/token123/ data: https:"));
+        let css = serve_asset_from(&root, token, "screens/a.css", false);
         assert_eq!(css.status(), StatusCode::OK);
         assert!(css.headers().get("content-security-policy").is_none());
-        assert_eq!(serve_asset_from(&root, token, "../outside/secret.txt").status(), StatusCode::BAD_REQUEST);
-        assert_eq!(serve_asset_from(&root, token, "%2e%2e/outside/secret.txt").status(), StatusCode::BAD_REQUEST);
-        assert_eq!(serve_asset_from(&root, token, "missing.html").status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve_asset_from(&root, token, "../outside/secret.txt", false).status(), StatusCode::BAD_REQUEST);
+        assert_eq!(serve_asset_from(&root, token, "%2e%2e/outside/secret.txt", false).status(), StatusCode::BAD_REQUEST);
+        assert_eq!(serve_asset_from(&root, token, "missing.html", false).status(), StatusCode::NOT_FOUND);
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
             symlink(outside.join("secret.txt"), workspace.join("leak.txt")).unwrap();
-            assert_eq!(serve_asset_from(&root, token, "leak.txt").status(), StatusCode::FORBIDDEN);
+            assert_eq!(serve_asset_from(&root, token, "leak.txt", false).status(), StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[test]
+    fn agent_root_creates_and_confines_the_declared_subfolder() {
+        let temp = TempDir::new("agentroot");
+        let data = temp.root.join("data");
+        let workspace = temp.root.join("workspace");
+        let outside = temp.root.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        assert!(workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").is_err());
+        workspace_grant_at(&data, "workspace-demo", workspace.to_str().unwrap(), false).unwrap();
+        assert!(workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").unwrap_err().contains("read access"));
+        workspace_grant_at(&data, "workspace-demo", workspace.to_str().unwrap(), true).unwrap();
+        let created = workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").unwrap();
+        let expected = fs::canonicalize(workspace.join("flow-canvas")).unwrap();
+        assert_eq!(created, expected.to_string_lossy());
+        assert!(expected.is_dir());
+        assert_eq!(workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").unwrap(), created);
+        assert!(workspace_agent_root_at(&data, "workspace-demo", "../outside").is_err());
+        assert!(workspace_agent_root_at(&data, "workspace-demo", "/abs").is_err());
+        assert!(workspace_agent_root_at(&data, "workspace-demo", "").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&outside, workspace.join("escape")).unwrap();
+            assert!(workspace_agent_root_at(&data, "workspace-demo", "escape").is_err());
+            assert!(workspace_agent_root_at(&data, "workspace-demo", "escape/inner").is_err());
         }
     }
 }

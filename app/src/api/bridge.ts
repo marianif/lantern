@@ -154,8 +154,12 @@ export async function pluginWorkspaceWriteText(pluginId: string, path: string, t
   return call<null>('plugin_workspace_write_text', { pluginId, path, text });
 }
 
-export async function pluginWorkspaceAssetBase(pluginId: string): Promise<string | null> {
-  return call<string | null>('plugin_workspace_asset_base', { pluginId });
+export async function pluginWorkspaceAssetBase(pluginId: string, web = false): Promise<string | null> {
+  return call<string | null>('plugin_workspace_asset_base', { pluginId, web });
+}
+
+export async function pluginWorkspaceAgentRoot(pluginId: string, folder: string): Promise<string> {
+  return call<string>('plugin_workspace_agent_root', { pluginId, folder });
 }
 
 export async function clearPluginHostData(pluginId: string): Promise<null> {

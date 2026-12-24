@@ -140,6 +140,9 @@ describe('local plugin manifest validation', () => {
     );
     const plugin = parsed.plugin as PluginDefinition;
     expect(plugin.permissions.network).toEqual(['example.com']);
+    const anyHost = parseLocalPluginManifest(JSON.stringify(localManifest({ permissions: { repository: false, storage: true, network: ['*'] } })));
+    expect(anyHost.plugin?.permissions.network).toEqual(['*']);
+    expect(permissionSummary(anyHost.plugin as PluginDefinition)).toContain('Network (any host)');
     expect(permissionSummary(plugin)).toBe('Reads repo · Network (example.com)');
     expect(parseLocalPluginManifest(JSON.stringify(localManifest({ blocks: { title: 'x', sections: [] } }))).error).toContain('blocks');
     const rowsDropped = parseLocalPluginManifest(
@@ -205,6 +208,15 @@ describe('code-bearing local plugins and host documents', () => {
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { agent: 'yes' } })).error).toContain('agent');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: [] })).error).toContain('capabilities');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: 'no' } } })).error).toContain('write');
+    const scoped = parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: true, workspace: { read: true, write: true, agentFolder: 'flow-canvas' }, agent: true } }));
+    expect(scoped.error).toBeUndefined();
+    expect(scoped.plugin?.capabilities?.workspace.agentFolder).toBe('flow-canvas');
+    expect(scoped.plugin?.capabilities?.workspace.write).toBe(true);
+    for (const bad of ['', '/flow', '../flow', 'flow/../x', 'a\\b', 'a/b/c/d/e', 'bad folder', 'flow//canvas']) {
+      expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: true, agentFolder: bad } } })).error, bad).toBeTruthy();
+    }
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: false, agentFolder: 'flow' } } })).error).toContain('agentFolder');
+    expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: true, agentFolder: 4 } } })).error).toContain('agentFolder');
     const stored = normalizePluginsState({
       installed: [{ id: 'workspace-demo', version: '0.1.0', enabled: true, source: 'local', installedAt: 1, path: '/tmp/plugin', manifest: { ...base, capabilities: { storage: true, workspace: { read: true, write: true } } } }],
     });
