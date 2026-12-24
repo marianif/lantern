@@ -11,7 +11,7 @@ You are helping inside the **Flow canvas** plugin. The project is one JSON file 
 ```json
 {
   "version": 1,
-  "title": "Summer app",
+  "title": "Untitled flow",
   "viewMode": "design",
   "artifacts": [
     {
@@ -34,7 +34,8 @@ You are helping inside the **Flow canvas** plugin. The project is one JSON file 
 - Keep `version: 1`. Preserve existing ids for untouched artifacts and elements; invent stable kebab-case ids for new ones.
 - `stage` is `"wireframe"` or `"designed"`. A wireframe artifact shows a call-to-action in Design view until its stage becomes `"designed"`.
 - Element kinds: `eyebrow`, `heading`, `body`, `button`, `image`, `card`, `caption`. `image` uses no text; the others carry short plain text.
-- Keep frames inside positive coordinates; width 200–320 and height 240–380 fit the canvas. `links` only connect existing artifact ids.
+- A new project starts empty (`"artifacts": []`, `"links": []`); empty arrays are valid. Keep frames inside −2000..6000 coordinates; width 160–520 and height 140–680 are valid sizes. `links` only connect existing artifact ids.
+- Preserve existing artifact positions/sizes and titles unless the user asks to move, resize, rename or delete them.
 
 ## Workflow
 

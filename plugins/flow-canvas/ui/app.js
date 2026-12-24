@@ -30,6 +30,52 @@
   const REVISIONS_DIR = 'flow-canvas/revisions/';
   const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption'];
   const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption' };
+  const WIDTH_MIN = 160;
+  const WIDTH_MAX = 520;
+  const HEIGHT_MIN = 140;
+  const HEIGHT_MAX = 680;
+  const COORD_MIN = -2000;
+  const COORD_MAX = 6000;
+  const DRAG_THRESHOLD = 3;
+  const AGENT_TEXT_LIMIT = 6000;
+  const AGENT_MAX_ARTIFACTS = 8;
+
+  // Legacy demo artifacts produced by older Flow canvas builds. They are removed
+  // once from existing project.json files on load/reload. x/y are ignored when
+  // matching so moved demo artifacts are still recognized.
+  const LEGACY_DEMO_ARTIFACTS = [
+    {
+      id: 'home', title: 'Home', x: 40, y: 140, width: 230, height: 270, stage: 'designed',
+      elements: [
+        { id: 'home-eyebrow', kind: 'eyebrow', text: 'Late summer' },
+        { id: 'home-heading', kind: 'heading', text: 'Go somewhere worth the train.' },
+        { id: 'home-body', kind: 'body', text: 'Slow routes, long weekends, small hotels.' },
+        { id: 'home-button', kind: 'button', text: 'Plan a trip' },
+        { id: 'home-card', kind: 'card', text: 'Three days in the hills, by rail.' },
+      ],
+    },
+    {
+      id: 'planner', title: 'Planner', x: 330, y: 110, width: 280, height: 340, stage: 'designed',
+      elements: [
+        { id: 'planner-eyebrow', kind: 'eyebrow', text: 'Your week' },
+        { id: 'planner-heading', kind: 'heading', text: 'Four days in Lisbon, lightly planned.' },
+        { id: 'planner-body', kind: 'body', text: 'Jun 12 – Jun 16 · 2 travellers' },
+        { id: 'planner-card-1', kind: 'card', text: 'Thu · Arrive & wander' },
+        { id: 'planner-card-2', kind: 'card', text: 'Fri · Coast by train' },
+        { id: 'planner-button', kind: 'button', text: 'Save trip' },
+      ],
+    },
+    {
+      id: 'trip', title: 'Trip detail', x: 680, y: 150, width: 210, height: 290, stage: 'designed',
+      elements: [
+        { id: 'trip-image', kind: 'image', text: '' },
+        { id: 'trip-heading', kind: 'heading', text: 'Coast by train' },
+        { id: 'trip-body', kind: 'body', text: 'Friday · 09:10 · 2h 20m' },
+        { id: 'trip-button', kind: 'button', text: 'Add to plan' },
+      ],
+    },
+  ];
+
   const root = document.getElementById('app');
   const el = {
     count: document.getElementById('count'),
@@ -43,15 +89,34 @@
     world: document.getElementById('world'),
     wires: document.getElementById('wires'),
     frames: document.getElementById('frames'),
+    emptyCanvas: document.getElementById('empty-canvas'),
+    emptyAdd: document.getElementById('empty-add'),
     inspector: document.getElementById('inspector'),
     insEyebrow: document.getElementById('ins-eyebrow'),
     insTitle: document.getElementById('ins-title'),
     insMeta: document.getElementById('ins-meta'),
+    insRenameWrap: document.getElementById('ins-rename-wrap'),
+    insTitleInput: document.getElementById('ins-title-input'),
+    insRenameBtn: document.getElementById('ins-rename-btn'),
     insTextWrap: document.getElementById('ins-text-wrap'),
     insText: document.getElementById('ins-text'),
     insApply: document.getElementById('ins-apply'),
     insSend: document.getElementById('ins-send'),
     insHint: document.getElementById('ins-hint'),
+    insClose: document.getElementById('ins-close'),
+    insActions: document.getElementById('ins-actions'),
+    insAlignWrap: document.getElementById('ins-align-wrap'),
+    insAlignRow: document.getElementById('ins-align-row'),
+    insDistributeRow: document.getElementById('ins-distribute-row'),
+    insEditActions: document.getElementById('ins-edit-actions'),
+    insDuplicate: document.getElementById('ins-duplicate'),
+    insFront: document.getElementById('ins-front'),
+    insBack: document.getElementById('ins-back'),
+    insDelete: document.getElementById('ins-delete'),
+    insConfirm: document.getElementById('ins-confirm'),
+    insConfirmText: document.getElementById('ins-confirm-text'),
+    insConfirmCancel: document.getElementById('ins-confirm-cancel'),
+    insConfirmDelete: document.getElementById('ins-confirm-delete'),
     zoomLabel: document.getElementById('zoom-label'),
     zoomIn: document.getElementById('zoom-in'),
     zoomOut: document.getElementById('zoom-out'),
@@ -73,7 +138,8 @@
     savedText: null,
     lastSeenText: null,
     lastInvalidText: null,
-    selected: null,
+    selectedArtifacts: [],
+    selectedElementId: null,
     view: 'canvas',
     tool: 'select',
     linkFrom: null,
@@ -81,7 +147,14 @@
     revisions: [],
     revisionsLoading: false,
     dragging: null,
+    resizing: null,
     panning: null,
+    marquee: null,
+    spaceDown: false,
+    suppressClickUntil: 0,
+    deleteConfirm: false,
+    nudgeDirty: false,
+    nudgeLabel: null,
     toastTimer: null,
     prefsTimer: null,
     revisionSeq: 0,
@@ -94,6 +167,33 @@
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const num = (value, fallback, min, max) => { const parsed = Number(value); return isFinite(parsed) ? clamp(parsed, min, max) : fallback; };
 
+  function hashKey(text) {
+    const value = String(text || '');
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(36);
+  }
+  function isTypingTarget(target) {
+    let node = target;
+    if (!node || node.nodeType !== 1) node = document.activeElement;
+    if (!node || node.nodeType !== 1) return false;
+    const tag = node.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return Boolean(node.isContentEditable);
+  }
+  function typingNow(event) {
+    return isTypingTarget(event && event.target) || isTypingTarget(document.activeElement);
+  }
+  function markClickSuppressed() {
+    state.suppressClickUntil = Date.now() + 400;
+  }
+  function clickSuppressed() {
+    return Date.now() < state.suppressClickUntil;
+  }
+
   function showToast(message, isError) {
     el.toast.textContent = message;
     el.toast.className = 'toast' + (isError ? ' error' : '');
@@ -104,54 +204,46 @@
   function setSaved(text) { el.saved.textContent = text || ''; }
 
   /* ---------- project model ---------- */
-  function seedProject() {
-    return {
-      version: 1,
-      title: 'Summer app',
-      viewMode: 'design',
-      artifacts: [
-        {
-          id: 'home', title: 'Home', x: 40, y: 140, width: 230, height: 270, stage: 'designed',
-          elements: [
-            { id: 'home-eyebrow', kind: 'eyebrow', text: 'Late summer' },
-            { id: 'home-heading', kind: 'heading', text: 'Go somewhere worth the train.' },
-            { id: 'home-body', kind: 'body', text: 'Slow routes, long weekends, small hotels.' },
-            { id: 'home-button', kind: 'button', text: 'Plan a trip' },
-            { id: 'home-card', kind: 'card', text: 'Three days in the hills, by rail.' },
-          ],
-        },
-        {
-          id: 'planner', title: 'Planner', x: 330, y: 110, width: 280, height: 340, stage: 'designed',
-          elements: [
-            { id: 'planner-eyebrow', kind: 'eyebrow', text: 'Your week' },
-            { id: 'planner-heading', kind: 'heading', text: 'Four days in Lisbon, lightly planned.' },
-            { id: 'planner-body', kind: 'body', text: 'Jun 12 – Jun 16 · 2 travellers' },
-            { id: 'planner-card-1', kind: 'card', text: 'Thu · Arrive & wander' },
-            { id: 'planner-card-2', kind: 'card', text: 'Fri · Coast by train' },
-            { id: 'planner-button', kind: 'button', text: 'Save trip' },
-          ],
-        },
-        {
-          id: 'trip', title: 'Trip detail', x: 680, y: 150, width: 210, height: 290, stage: 'designed',
-          elements: [
-            { id: 'trip-image', kind: 'image', text: '' },
-            { id: 'trip-heading', kind: 'heading', text: 'Coast by train' },
-            { id: 'trip-body', kind: 'body', text: 'Friday · 09:10 · 2h 20m' },
-            { id: 'trip-button', kind: 'button', text: 'Add to plan' },
-          ],
-        },
-      ],
-      links: [
-        { from: 'home', to: 'planner', label: 'on continue' },
-        { from: 'planner', to: 'trip', label: 'on card' },
-      ],
-    };
+  function emptyProject() {
+    return { version: 1, title: 'Untitled flow', viewMode: 'design', artifacts: [], links: [] };
+  }
+  function elementsEqual(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const left = a[i];
+      const right = b[i];
+      if (!left || !right) return false;
+      if (left.id !== right.id || left.kind !== right.kind || (left.text || '') !== (right.text || '')) return false;
+    }
+    return true;
+  }
+  function isLegacyDemoArtifact(artifact) {
+    if (!artifact) return false;
+    return LEGACY_DEMO_ARTIFACTS.some((demo) => demo.id === artifact.id &&
+      demo.title === artifact.title &&
+      demo.width === artifact.width &&
+      demo.height === artifact.height &&
+      demo.stage === artifact.stage &&
+      elementsEqual(demo.elements, artifact.elements));
+  }
+  function removeLegacyDemoArtifacts(project) {
+    if (!project || !Array.isArray(project.artifacts)) return { project, removedCount: 0 };
+    const removed = new Set();
+    for (const artifact of project.artifacts) {
+      if (isLegacyDemoArtifact(artifact)) removed.add(artifact.id);
+    }
+    if (!removed.size) return { project, removedCount: 0 };
+    const next = Object.assign({}, project, {
+      artifacts: project.artifacts.filter((artifact) => !removed.has(artifact.id)),
+      links: (Array.isArray(project.links) ? project.links : []).filter((link) => !removed.has(link.from) && !removed.has(link.to)),
+    });
+    return { project: next, removedCount: removed.size };
   }
 
   function normalizeProject(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Project JSON must be an object.');
     if (Number(raw.version) !== 1) throw new Error('Project version must be 1.');
-    if (!Array.isArray(raw.artifacts) || raw.artifacts.length === 0) throw new Error('Project needs at least one artifact.');
+    if (!Array.isArray(raw.artifacts)) throw new Error('Project artifacts must be an array.');
     const ids = Object.create(null);
     const artifacts = raw.artifacts.map((item, index) => {
       if (!item || typeof item !== 'object') throw new Error('Artifact ' + index + ' is not an object.');
@@ -170,10 +262,10 @@
       return {
         id,
         title: String(item.title || id).slice(0, 80),
-        x: num(item.x, 40 + index * 40, -2000, 6000),
-        y: num(item.y, 100 + index * 20, -2000, 6000),
-        width: num(item.width, 260, 180, 380),
-        height: num(item.height, 300, 160, 520),
+        x: num(item.x, 40 + index * 40, COORD_MIN, COORD_MAX),
+        y: num(item.y, 100 + index * 20, COORD_MIN, COORD_MAX),
+        width: num(item.width, 260, WIDTH_MIN, WIDTH_MAX),
+        height: num(item.height, 300, HEIGHT_MIN, HEIGHT_MAX),
         stage: item.stage === 'wireframe' ? 'wireframe' : 'designed',
         elements,
       };
@@ -200,10 +292,14 @@
 
   /* ---------- persistence ---------- */
   let saveQueue = Promise.resolve();
+  let pendingSaves = 0;
   function enqueue(task) {
+    pendingSaves += 1;
     saveQueue = saveQueue.then(task).catch((error) => {
       showToast('Could not save: ' + errText(error), true);
       setSaved('Save failed');
+    }).finally(() => {
+      pendingSaves -= 1;
     });
     return saveQueue;
   }
@@ -245,15 +341,43 @@
   function artifactById(id) {
     return state.project ? state.project.artifacts.find((item) => item.id === id) || null : null;
   }
+  function frameNode(id) {
+    return el.frames.querySelector('.artboard[data-artifact-id="' + id + '"]');
+  }
+  function isElementSelected(artifactId, elementId) {
+    return state.selectedArtifacts.length === 1 && state.selectedArtifacts[0] === artifactId && state.selectedElementId === elementId;
+  }
   function selectedInfo() {
-    if (!state.project || !state.selected) return null;
-    const artifact = artifactById(state.selected.artifactId);
+    if (!state.project || state.selectedArtifacts.length !== 1) return null;
+    const artifact = artifactById(state.selectedArtifacts[0]);
     if (!artifact) return null;
-    const element = state.selected.elementId ? artifact.elements.find((item) => item.id === state.selected.elementId) || null : null;
+    const element = state.selectedElementId ? artifact.elements.find((item) => item.id === state.selectedElementId) || null : null;
     return { artifact, element };
   }
+  function selectedArtifactsList() {
+    if (!state.project) return [];
+    const out = [];
+    for (const id of state.selectedArtifacts) {
+      const artifact = artifactById(id);
+      if (artifact) out.push(artifact);
+    }
+    return out;
+  }
   function pruneSelection() {
-    if (!selectedInfo()) state.selected = null;
+    if (!state.project) { state.selectedArtifacts = []; state.selectedElementId = null; return; }
+    const existing = new Set(state.project.artifacts.map((item) => item.id));
+    const next = [];
+    for (const id of state.selectedArtifacts) {
+      if (existing.has(id) && !next.includes(id)) next.push(id);
+    }
+    state.selectedArtifacts = next;
+    if (next.length !== 1) {
+      state.selectedElementId = null;
+    } else if (state.selectedElementId) {
+      const artifact = artifactById(next[0]);
+      if (!artifact || !artifact.elements.some((item) => item.id === state.selectedElementId)) state.selectedElementId = null;
+    }
+    state.deleteConfirm = false;
   }
   function widthPercent(text, min, max) {
     const length = String(text || '').length;
@@ -261,7 +385,7 @@
   }
 
   function wireElementHtml(artifact, element) {
-    const selected = state.selected && state.selected.artifactId === artifact.id && state.selected.elementId === element.id ? ' selected' : '';
+    const selected = isElementSelected(artifact.id, element.id) ? ' selected' : '';
     const attrs = 'class="el wf-' + element.kind + selected + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"';
     if (element.kind === 'eyebrow') return '<div ' + attrs + ' class="el wf-kicker' + selected + '" data-element-id="' + esc(element.id) + '"></div>';
     if (element.kind === 'heading') return '<div class="el wf-heading tall' + selected + '" style="width:' + Math.round(widthPercent(element.text, 58, 94)) + '%" data-element-id="' + esc(element.id) + '"></div>';
@@ -277,7 +401,7 @@
   }
   function designPage(artifact) {
     const elements = artifact.elements.map((element) => {
-      const selected = state.selected && state.selected.artifactId === artifact.id && state.selected.elementId === element.id ? ' selected' : '';
+      const selected = isElementSelected(artifact.id, element.id) ? ' selected' : '';
       const attrs = 'class="el el-' + element.kind + selected + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"';
       if (element.kind === 'image') return '<div ' + attrs + '></div>';
       const fallback = element.kind === 'card' ? 'Card' : element.kind === 'button' ? 'Continue' : '';
@@ -299,10 +423,13 @@
     }
     return artifact.title + (artifact.stage === 'wireframe' ? ' · wireframe only' : ' · design');
   }
+  function resizeHandlesHtml() {
+    return ['nw', 'ne', 'sw', 'se'].map((dir) => '<span class="resize-handle" data-resize="' + dir + '"></span>').join('');
+  }
   function renderFrames() {
     if (!state.project) { el.frames.innerHTML = ''; return; }
     const html = state.project.artifacts.map((artifact) => {
-      const selected = state.selected && state.selected.artifactId === artifact.id;
+      const selected = state.selectedArtifacts.includes(artifact.id);
       const wire = state.project.viewMode === 'wireframe';
       const wireLike = wire || (state.project.viewMode === 'design' && artifact.stage === 'wireframe');
       const classes = ['artboard'];
@@ -319,6 +446,25 @@
         '</article>';
     }).join('');
     el.frames.innerHTML = html;
+  }
+  // Keeps selection visuals (outline, element highlight, resize handles) in sync
+  // without rebuilding frames; used by marquee selection and light updates.
+  function syncSelectionDom() {
+    if (!state.project) return;
+    const singleId = state.selectedArtifacts.length === 1 ? state.selectedArtifacts[0] : null;
+    el.frames.querySelectorAll('.resize-handle').forEach((node) => node.remove());
+    el.frames.querySelectorAll('.artboard').forEach((node) => {
+      node.classList.toggle('selected', state.selectedArtifacts.includes(node.dataset.artifactId));
+    });
+    if (singleId) {
+      const node = frameNode(singleId);
+      if (node) node.insertAdjacentHTML('beforeend', resizeHandlesHtml());
+    }
+    el.frames.querySelectorAll('.el').forEach((node) => {
+      const card = node.closest('.artboard');
+      const on = Boolean(singleId && card && card.dataset.artifactId === singleId && state.selectedElementId && node.dataset.elementId === state.selectedElementId);
+      node.classList.toggle('selected', on);
+    });
   }
   function svgNode(tag, attrs, text) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -351,32 +497,66 @@
     }
   }
   function renderInspector() {
-    const info = selectedInfo();
-    if (!info || state.view !== 'canvas' || !state.ready) { el.inspector.hidden = true; return; }
+    const artifacts = selectedArtifactsList();
+    if (!artifacts.length || state.view !== 'canvas' || !state.ready) { el.inspector.hidden = true; return; }
     el.inspector.hidden = false;
     const modeLabel = state.project.viewMode === 'wireframe' ? 'Wireframe' : 'Design';
-    if (info.element) {
-      el.insEyebrow.textContent = 'Element · ' + info.artifact.title;
-      el.insTitle.textContent = KIND_LABELS[info.element.kind] || info.element.kind;
-      el.insMeta.textContent = 'id ' + info.element.id + ' · ' + modeLabel;
-      el.insTextWrap.hidden = false;
-      if (document.activeElement !== el.insText) el.insText.value = info.element.text || '';
-      el.insText.disabled = false;
-      el.insApply.hidden = false;
-      el.insSend.textContent = 'Send to Agent';
-      el.insHint.textContent = 'Edit the text, or send this element as context to the Flow canvas chat.';
+    const confirming = Boolean(state.deleteConfirm);
+    const single = artifacts.length === 1;
+    const info = single ? selectedInfo() : null;
+    const artifact = info ? info.artifact : null;
+    const element = info ? info.element : null;
+    const count = artifacts.length;
+
+    el.insConfirm.hidden = !confirming;
+    el.insEditActions.hidden = confirming;
+    el.insActions.hidden = confirming;
+    el.insAlignWrap.hidden = confirming || single;
+
+    if (single && artifact) {
+      el.insEyebrow.textContent = element ? 'Element · ' + artifact.title : 'Artifact';
+      el.insTitle.textContent = element ? (KIND_LABELS[element.kind] || element.kind) : artifact.title;
+      el.insMeta.textContent = element
+        ? 'id ' + element.id + ' · ' + modeLabel
+        : artifact.id + ' · ' + (artifact.stage === 'designed' ? 'designed' : 'wireframe only') + ' · ' + modeLabel + ' view';
+      el.insRenameWrap.hidden = confirming;
+      if (document.activeElement !== el.insTitleInput) el.insTitleInput.value = artifact.title;
+      el.insTitleInput.disabled = false;
+      if (element && !confirming) {
+        el.insTextWrap.hidden = false;
+        if (document.activeElement !== el.insText) el.insText.value = element.text || '';
+        el.insText.disabled = false;
+        el.insApply.hidden = false;
+      } else {
+        el.insTextWrap.hidden = true;
+        el.insApply.hidden = true;
+      }
+      el.insSend.textContent = element ? 'Send to Agent' : 'Send artifact to Agent';
+      el.insDelete.textContent = 'Delete artifact';
+      el.insDuplicate.textContent = 'Duplicate';
+      el.insHint.textContent = element
+        ? 'Edit the text, then Apply (⌘/Ctrl+Enter). Send this element as context to the chat.'
+        : 'Drag to move · Shift/⌘-click multi-select · Space+drag pan · Arrows nudge · Delete removes.';
+      el.insConfirmText.textContent = 'Delete "' + artifact.title + '"? Links connected to it are removed. You can restore it from Revisions.';
     } else {
-      el.insEyebrow.textContent = 'Artifact';
-      el.insTitle.textContent = info.artifact.title;
-      el.insMeta.textContent = info.artifact.id + ' · ' + (info.artifact.stage === 'designed' ? 'designed' : 'wireframe only') + ' · ' + modeLabel + ' view';
+      el.insEyebrow.textContent = 'Selection';
+      el.insTitle.textContent = count + ' artifacts selected';
+      el.insMeta.innerHTML = artifacts.map((item, index) => '<div class="ins-meta-row"><span class="idx">' + (index + 1) + '</span><span>' + esc(item.title) + '</span></div>').join('');
+      el.insRenameWrap.hidden = true;
       el.insTextWrap.hidden = true;
       el.insApply.hidden = true;
-      el.insSend.textContent = 'Send artifact to Agent';
-      el.insHint.textContent = 'Drag the label to move it on the canvas. Send it to the Flow canvas chat as context.';
+      el.insSend.textContent = 'Send to Agent';
+      el.insDelete.textContent = 'Delete ' + count + ' artifacts';
+      el.insDuplicate.textContent = 'Duplicate';
+      const canDistribute = count >= 3;
+      el.insAlignRow.querySelectorAll('button').forEach((button) => { button.disabled = count < 2; });
+      el.insDistributeRow.querySelectorAll('button').forEach((button) => { button.disabled = !canDistribute; });
+      el.insHint.textContent = 'Drag to move the group · Shift/⌘-click to toggle · Space+drag pan · Delete removes.';
+      el.insConfirmText.textContent = 'Delete ' + count + ' artifacts? Links connected to them are removed. You can restore from Revisions.';
     }
   }
   function renderViewState() {
-    const ready = state.ready && state.project;
+    const ready = Boolean(state.ready && state.project);
     root.dataset.state = ready ? 'ready' : (state.info ? 'onboarding' : 'loading');
     root.dataset.view = state.view;
     if (state.project) root.dataset.viewmode = state.project.viewMode;
@@ -386,6 +566,7 @@
     el.revisionsView.hidden = !ready || state.view !== 'revisions';
     el.onboarding.hidden = Boolean(ready) || !state.info;
     el.inspector.hidden = true;
+    el.emptyCanvas.hidden = !(ready && state.view === 'canvas' && state.project.artifacts.length === 0);
     const disabled = !ready;
     el.addArtifact.disabled = disabled;
     el.linkBtn.disabled = disabled || state.view !== 'canvas';
@@ -411,6 +592,7 @@
       el.wires.hidden = state.view !== 'canvas';
       if (state.view === 'canvas') {
         renderFrames();
+        syncSelectionDom();
         renderWires();
         renderInspector();
       }
@@ -418,9 +600,93 @@
     }
   }
 
+  /* ---------- selection ---------- */
+  function selectionKey() {
+    return state.selectedArtifacts.join('\u0001') + '\u0002' + (state.selectedElementId || '');
+  }
+  function flushNudge() {
+    if (!state.nudgeDirty) return;
+    const label = state.nudgeLabel || 'Moved selection';
+    state.nudgeDirty = false;
+    state.nudgeLabel = null;
+    renderAll();
+    void saveProject(label);
+  }
+  function commitTitleInput() {
+    if (document.activeElement === el.insTitleInput) {
+      el.insTitleInput.blur();
+      if (document.activeElement === el.insTitleInput && typeof el.insTitleInput.blur === 'function') el.insTitleInput.blur();
+    }
+  }
+  function releaseActiveFocus() {
+    const active = document.activeElement;
+    if (!active || active === document.body) return;
+    if (typeof active.blur === 'function') active.blur();
+  }
+  function setSelection(ids, elementId, options) {
+    const opts = options || {};
+    if (!opts.silent) {
+      if (state.nudgeDirty) flushNudge();
+      if (state.ready) commitTitleInput();
+    }
+    const existing = new Set(state.project ? state.project.artifacts.map((item) => item.id) : []);
+    const next = [];
+    for (const raw of ids || []) {
+      const id = String(raw || '');
+      if (existing.has(id) && !next.includes(id)) next.push(id);
+    }
+    let nextElement = elementId || null;
+    if (next.length !== 1) {
+      nextElement = null;
+    } else {
+      const artifact = artifactById(next[0]);
+      if (!artifact || !nextElement || !artifact.elements.some((item) => item.id === nextElement)) nextElement = null;
+    }
+    const before = selectionKey();
+    state.selectedArtifacts = next;
+    state.selectedElementId = nextElement;
+    const changed = before !== selectionKey();
+    if (changed) state.deleteConfirm = false;
+    if (!state.ready || !state.project) return;
+    if (opts.light) {
+      syncSelectionDom();
+      if (changed) renderInspector();
+      return;
+    }
+    renderFrames();
+    syncSelectionDom();
+    renderWires();
+    renderInspector();
+  }
+  function applyNudgeLabel(artifacts) {
+    if (artifacts.length === 1) return 'Moved ' + artifacts[0].title;
+    return 'Moved ' + artifacts.length + ' artifacts';
+  }
+  function nudgeSelection(dx, dy) {
+    const artifacts = selectedArtifactsList();
+    if (!artifacts.length) return;
+    if (!state.nudgeDirty) {
+      state.nudgeDirty = true;
+      state.nudgeLabel = applyNudgeLabel(artifacts);
+    }
+    artifacts.forEach((artifact) => {
+      artifact.x = clamp(artifact.x + dx, COORD_MIN, COORD_MAX);
+      artifact.y = clamp(artifact.y + dy, COORD_MIN, COORD_MAX);
+      const node = frameNode(artifact.id);
+      if (node) { node.style.left = artifact.x + 'px'; node.style.top = artifact.y + 'px'; }
+    });
+    renderWires();
+  }
+
   /* ---------- fit, zoom, pan ---------- */
   function fitView() {
     if (!state.project) return;
+    if (state.project.artifacts.length === 0) {
+      state.viewport = { zoom: 0.85, x: 60, y: 80 };
+      applyViewport();
+      schedulePrefsSave();
+      return;
+    }
     const rect = el.canvasView.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -485,7 +751,9 @@
     state.info = null;
     state.ready = false;
     state.project = null;
-    state.selected = null;
+    state.selectedArtifacts = [];
+    state.selectedElementId = null;
+    state.deleteConfirm = false;
     el.onboarding.hidden = true;
     el.loading.hidden = false;
     renderViewState();
@@ -517,44 +785,65 @@
     const read = await request('workspace.readText', { path: PROJECT_PATH });
     let project;
     let existed = false;
+    let originalText = null;
     if (read.ok) {
       const text = read.result && typeof read.result.text === 'string' ? read.result.text : '';
       let parsed;
       try { parsed = JSON.parse(text); } catch (error) { throw new Error('project.json is not valid JSON: ' + errText(error)); }
       project = normalizeProject(parsed);
-      state.lastSeenText = text;
-      state.savedText = text;
+      originalText = text;
       existed = true;
     } else if (/not found/i.test(String(read.error || ''))) {
-      project = seedProject();
+      project = emptyProject();
     } else {
       throw new Error(read.error || 'Could not read project.json.');
+    }
+    let removedCount = 0;
+    if (existed) {
+      const cleaned = removeLegacyDemoArtifacts(project);
+      project = cleaned.project;
+      removedCount = cleaned.removedCount;
     }
     state.project = project;
     state.ready = true;
     state.view = 'canvas';
     state.tool = 'select';
     state.linkFrom = null;
-    state.selected = null;
+    state.selectedArtifacts = [];
+    state.selectedElementId = null;
+    state.deleteConfirm = false;
     state.lastInvalidText = null;
+    state.savedText = originalText;
+    state.lastSeenText = originalText;
     const vp = prefs && prefs.viewport;
+    let hasPrefs = false;
     if (vp && isFinite(Number(vp.x)) && isFinite(Number(vp.y)) && isFinite(Number(vp.zoom))) {
       state.viewport = { x: Number(vp.x), y: Number(vp.y), zoom: clamp(Number(vp.zoom), 0.3, 1.8) };
+      hasPrefs = true;
     }
     renderAll();
     if (!existed) {
+      const snapshot = clone(project);
       await enqueue(async () => {
-        await writeProjectText(serializeProject(project));
-        await createRevision('Initial project', project);
+        await writeProjectText(serializeProject(snapshot));
+        await createRevision('Initial project', snapshot);
         setSaved('Revision saved');
       });
       fitView();
-    } else if (!prefs) {
-      fitView();
+      setSaved('Loaded');
+    } else if (removedCount > 0) {
+      if (!hasPrefs) fitView(); else applyViewport();
+      const snapshot = clone(project);
+      await enqueue(async () => {
+        await writeProjectText(serializeProject(snapshot));
+        await createRevision('Removed demo artifacts', snapshot);
+        setSaved('Revision saved');
+      });
+      showToast('Removed demo artifacts');
     } else {
-      applyViewport();
+      if (!hasPrefs) fitView(); else applyViewport();
+      setSaved('Loaded');
     }
-    setSaved('Loaded');
   }
 
   /* ---------- revisions ---------- */
@@ -602,9 +891,12 @@
     let project;
     try { project = normalizeProject(snapshot.project); } catch (error) { showToast('This revision cannot be restored: ' + errText(error), true); return; }
     state.project = project;
-    state.selected = null;
+    state.selectedArtifacts = [];
+    state.selectedElementId = null;
+    state.deleteConfirm = false;
     state.linkFrom = null;
     state.lastSeenText = null;
+    state.savedText = null;
     state.view = 'canvas';
     renderAll();
     fitView();
@@ -625,22 +917,17 @@
     renderAll();
     void saveProject('View: ' + (mode === 'wireframe' ? 'Wireframe' : 'Design'), { revision: false });
   }
-  function select(artifactId, elementId) {
-    state.selected = artifactId ? { artifactId, elementId: elementId || null } : null;
-    renderFrames();
-    renderWires();
-    renderInspector();
-  }
   function addArtifact() {
-    if (!state.ready) return;
+    if (!state.ready || !state.project) return;
     let n = 1;
     while (artifactById('new-screen-' + n)) n += 1;
     const maxX = state.project.artifacts.reduce((value, item) => Math.max(value, item.x + item.width), 0);
     const wireframe = state.project.viewMode === 'wireframe';
+    const first = state.project.artifacts.length === 0;
     const artifact = {
       id: 'new-screen-' + n,
       title: 'New screen ' + n,
-      x: maxX + 44,
+      x: first ? 80 : maxX + 44,
       y: 120,
       width: 260,
       height: 300,
@@ -654,7 +941,7 @@
       ],
     };
     state.project.artifacts.push(artifact);
-    state.selected = { artifactId: artifact.id, elementId: null };
+    setSelection([artifact.id], null, { silent: true });
     renderAll();
     fitView();
     void saveProject('Added ' + artifact.title);
@@ -671,14 +958,21 @@
     if (!state.ready) return;
     state.tool = state.tool === 'link' ? 'select' : 'link';
     state.linkFrom = null;
-    state.selected = null;
+    setSelection([], null);
     renderAll();
     if (state.tool === 'link') showToast('Link tool · click a source artifact, then its target');
+  }
+  function exitLinkTool() {
+    if (state.tool !== 'link') return;
+    state.tool = 'select';
+    state.linkFrom = null;
+    renderAll();
   }
   function handleLinkClick(artifactId) {
     if (!state.linkFrom) {
       state.linkFrom = artifactId;
       renderFrames();
+      syncSelectionDom();
       showToast('Now click the target artifact');
       return;
     }
@@ -702,46 +996,238 @@
     void saveProject('Edited ' + (KIND_LABELS[info.element.kind] || 'element').toLowerCase() + ' in ' + info.artifact.title);
     showToast('Text updated');
   }
+  function applyRename(fromBlur) {
+    const artifacts = selectedArtifactsList();
+    if (artifacts.length !== 1) return;
+    const artifact = artifacts[0];
+    const next = String(el.insTitleInput.value || '').trim().slice(0, 80);
+    if (!next) {
+      el.insTitleInput.value = artifact.title;
+      if (!fromBlur) showToast('Title cannot be empty', true);
+      return;
+    }
+    if (next === artifact.title) {
+      el.insTitleInput.value = artifact.title;
+      if (!fromBlur) showToast('Nothing changed');
+      return;
+    }
+    artifact.title = next;
+    renderAll();
+    void saveProject('Renamed artifact to ' + next);
+    showToast('Renamed artifact to ' + next);
+  }
   function sendSelectionToAgent() {
-    const info = selectedInfo();
-    if (!info) return;
+    const selected = selectedArtifactsList();
+    if (!selected.length) return;
     const modeLabel = state.project.viewMode === 'wireframe' ? 'Wireframe' : 'Design';
+    let key;
     let label;
     let text;
-    if (info.element) {
-      label = info.artifact.title + ' · ' + modeLabel + ' › ' + (KIND_LABELS[info.element.kind] || info.element.kind);
-      if (label.length > 80) label = label.slice(0, 79) + '…';
-      text = [
-        'Flow canvas project: ' + state.project.title,
-        'Workspace project file: ' + PROJECT_PATH,
-        'Canvas view: ' + modeLabel,
-        'Artifact: "' + info.artifact.title + '" (id: ' + info.artifact.id + ', stage: ' + info.artifact.stage + ', frame ' + info.artifact.x + ',' + info.artifact.y + ' ' + info.artifact.width + '×' + info.artifact.height + ')',
-        'Selected element: "' + info.element.id + '" (' + info.element.kind + ')',
-        'Current text: ' + (info.element.text ? '"' + info.element.text + '"' : '(empty)'),
-      ].join('\n');
+    if (selected.length === 1) {
+      const info = selectedInfo();
+      if (!info) return;
+      const artifact = info.artifact;
+      const element = info.element;
+      if (element) {
+        key = artifact.id + ':' + element.id;
+        label = artifact.title + ' · ' + modeLabel + ' › ' + (KIND_LABELS[element.kind] || element.kind);
+        if (label.length > 80) label = label.slice(0, 79) + '…';
+        text = [
+          'Flow canvas project: ' + state.project.title,
+          'Workspace project file: ' + PROJECT_PATH,
+          'Canvas view: ' + modeLabel,
+          'Artifact: "' + artifact.title + '" (id: ' + artifact.id + ', stage: ' + artifact.stage + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+          'Selected element: "' + element.id + '" (' + element.kind + ')',
+          'Current text: ' + (element.text ? '"' + element.text + '"' : '(empty)'),
+        ].join('\n');
+      } else {
+        key = artifact.id + ':artifact';
+        label = artifact.title + ' · ' + (artifact.stage === 'designed' ? 'Designed' : 'Wireframe');
+        const elements = artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n');
+        const links = state.project.links.filter((link) => link.from === artifact.id || link.to === artifact.id).map((link) => link.from + ' → ' + link.to + ' (' + link.label + ')').join('; ') || 'none';
+        text = [
+          'Flow canvas project: ' + state.project.title,
+          'Workspace project file: ' + PROJECT_PATH,
+          'Canvas view: ' + modeLabel,
+          'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', stage: ' + artifact.stage + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+          'Elements:',
+          elements,
+          'Links: ' + links,
+        ].join('\n');
+      }
     } else {
-      label = info.artifact.title + ' · ' + (info.artifact.stage === 'designed' ? 'Designed' : 'Wireframe');
-      const elements = info.artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n');
-      const links = state.project.links.filter((link) => link.from === info.artifact.id || link.to === info.artifact.id).map((link) => link.from + ' → ' + link.to + ' (' + link.label + ')').join('; ') || 'none';
-      text = [
+      const ids = selected.map((item) => item.id);
+      key = 'selection:' + ids.length + '-' + hashKey(ids.join('|'));
+      label = selected.length + ' Flow canvas artifacts';
+      if (label.length > 80) label = label.slice(0, 79) + '…';
+      const shown = selected.slice(0, AGENT_MAX_ARTIFACTS);
+      const lines = [
         'Flow canvas project: ' + state.project.title,
         'Workspace project file: ' + PROJECT_PATH,
         'Canvas view: ' + modeLabel,
-        'Selected artifact: "' + info.artifact.title + '" (id: ' + info.artifact.id + ', stage: ' + info.artifact.stage + ', frame ' + info.artifact.x + ',' + info.artifact.y + ' ' + info.artifact.width + '×' + info.artifact.height + ')',
-        'Elements:',
-        elements,
-        'Links: ' + links,
-      ].join('\n');
+        'Selected artifacts: ' + selected.length,
+      ];
+      shown.forEach((artifact, index) => {
+        lines.push((index + 1) + '. "' + artifact.title + '" (id: ' + artifact.id + ', stage: ' + artifact.stage + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ', ' + artifact.elements.length + (artifact.elements.length === 1 ? ' element' : ' elements') + ')');
+      });
+      if (selected.length > shown.length) lines.push('… and ' + (selected.length - shown.length) + ' more (not listed).');
+      text = lines.join('\n');
+      if (text.length > AGENT_TEXT_LIMIT) text = text.slice(0, AGENT_TEXT_LIMIT - 1) + '…';
     }
-    request('agent.attachContext', { key: info.artifact.id + ':' + (info.element ? info.element.id : 'artifact'), label, text }).then((response) => {
+    request('agent.attachContext', { key, label, text }).then((response) => {
       if (response.ok) showToast('Selection sent to the Agent composer');
       else showToast('Agent context failed: ' + (response.error || 'unknown'), true);
     });
   }
 
+  /* ---------- delete, duplicate, align, reorder ---------- */
+  function openDeleteConfirm() {
+    if (!selectedArtifactsList().length) return;
+    state.deleteConfirm = true;
+    renderInspector();
+  }
+  function cancelDeleteConfirm() {
+    if (!state.deleteConfirm) return;
+    state.deleteConfirm = false;
+    renderInspector();
+  }
+  function confirmDelete() {
+    if (!state.deleteConfirm) return;
+    const selected = selectedArtifactsList();
+    if (!selected.length) { state.deleteConfirm = false; renderInspector(); return; }
+    const ids = new Set(selected.map((item) => item.id));
+    state.project.artifacts = state.project.artifacts.filter((item) => !ids.has(item.id));
+    state.project.links = state.project.links.filter((link) => !ids.has(link.from) && !ids.has(link.to));
+    state.selectedArtifacts = [];
+    state.selectedElementId = null;
+    state.deleteConfirm = false;
+    renderAll();
+    const message = selected.length === 1 ? 'Deleted ' + selected[0].title : 'Deleted ' + selected.length + ' artifacts';
+    void saveProject(message);
+    showToast(message);
+  }
+  function copyArtifactId(originalId, taken) {
+    const base = String(originalId || 'artifact').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'artifact';
+    for (let n = 1; n < 10000; n += 1) {
+      const suffix = n === 1 ? '-copy' : '-copy-' + n;
+      const head = base.slice(0, 48 - suffix.length).replace(/-+$/g, '') || 'artifact';
+      const candidate = head + suffix;
+      if (!taken.has(candidate)) return candidate;
+    }
+    return 'artifact-copy-' + Date.now().toString(36);
+  }
+  function duplicateSelection() {
+    const originals = selectedArtifactsList();
+    if (!originals.length) return;
+    const taken = new Set(state.project.artifacts.map((item) => item.id));
+    const idMap = new Map();
+    const copies = [];
+    originals.forEach((original) => {
+      const id = copyArtifactId(original.id, taken);
+      taken.add(id);
+      idMap.set(original.id, id);
+      copies.push({
+        id,
+        title: (original.title + ' copy').slice(0, 80),
+        x: clamp(original.x + 32, COORD_MIN, COORD_MAX),
+        y: clamp(original.y + 32, COORD_MIN, COORD_MAX),
+        width: original.width,
+        height: original.height,
+        stage: original.stage,
+        elements: clone(original.elements),
+      });
+    });
+    const newLinks = [];
+    state.project.links.forEach((link) => {
+      if (!idMap.has(link.from) || !idMap.has(link.to)) return;
+      const from = idMap.get(link.from);
+      const to = idMap.get(link.to);
+      if (state.project.links.some((item) => item.from === from && item.to === to)) return;
+      if (newLinks.some((item) => item.from === from && item.to === to)) return;
+      newLinks.push({ from, to, label: link.label });
+    });
+    state.project.artifacts.push(...copies);
+    state.project.links.push(...newLinks);
+    setSelection(copies.map((item) => item.id), null, { silent: true });
+    renderAll();
+    const message = copies.length === 1 ? 'Duplicated ' + copies[0].title : 'Duplicated ' + copies.length + ' artifacts';
+    void saveProject(message);
+    showToast(message);
+  }
+  function alignSelection(mode) {
+    const artifacts = selectedArtifactsList();
+    if (artifacts.length < 2) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    artifacts.forEach((item) => {
+      minX = Math.min(minX, item.x);
+      minY = Math.min(minY, item.y);
+      maxX = Math.max(maxX, item.x + item.width);
+      maxY = Math.max(maxY, item.y + item.height);
+    });
+    artifacts.forEach((item) => {
+      if (mode === 'left') item.x = Math.round(minX);
+      else if (mode === 'right') item.x = Math.round(maxX - item.width);
+      else if (mode === 'hcenter') item.x = Math.round(minX + (maxX - minX - item.width) / 2);
+      else if (mode === 'top') item.y = Math.round(minY);
+      else if (mode === 'bottom') item.y = Math.round(maxY - item.height);
+      else if (mode === 'vmiddle') item.y = Math.round(minY + (maxY - minY - item.height) / 2);
+      item.x = clamp(item.x, COORD_MIN, COORD_MAX);
+      item.y = clamp(item.y, COORD_MIN, COORD_MAX);
+    });
+    const message = 'Aligned ' + artifacts.length + ' artifacts';
+    renderAll();
+    void saveProject(message);
+    showToast(message);
+  }
+  function distributeSelection(axis) {
+    const artifacts = selectedArtifactsList();
+    if (artifacts.length < 3) return;
+    const horizontal = axis !== 'v';
+    const centerOf = (item) => (horizontal ? item.x + item.width / 2 : item.y + item.height / 2);
+    const sorted = artifacts.slice().sort((a, b) => centerOf(a) - centerOf(b));
+    const start = centerOf(sorted[0]);
+    const end = centerOf(sorted[sorted.length - 1]);
+    const step = (end - start) / (sorted.length - 1);
+    for (let i = 1; i < sorted.length - 1; i += 1) {
+      const item = sorted[i];
+      const center = start + step * i;
+      if (horizontal) item.x = clamp(Math.round(center - item.width / 2), COORD_MIN, COORD_MAX);
+      else item.y = clamp(Math.round(center - item.height / 2), COORD_MIN, COORD_MAX);
+    }
+    const message = 'Distributed ' + artifacts.length + ' artifacts';
+    renderAll();
+    void saveProject(message);
+    showToast(message);
+  }
+  function reorderSelection(direction) {
+    const artifacts = selectedArtifactsList();
+    if (!artifacts.length) return;
+    const ids = new Set(artifacts.map((item) => item.id));
+    const all = state.project.artifacts;
+    const rest = all.filter((item) => !ids.has(item.id));
+    const movers = all.filter((item) => ids.has(item.id));
+    const next = direction === 'front' ? rest.concat(movers) : movers.concat(rest);
+    let changed = false;
+    for (let i = 0; i < next.length; i += 1) {
+      if (next[i] !== all[i]) { changed = true; break; }
+    }
+    if (!changed) {
+      showToast(direction === 'front' ? 'Already at the front' : 'Already at the back');
+      return;
+    }
+    state.project.artifacts = next;
+    const message = 'Reordered ' + artifacts.length + ' artifacts';
+    renderAll();
+    void saveProject(message);
+    showToast(message);
+  }
+
   async function reloadFromDisk(manual) {
     if (!state.ready || !state.project || !state.granted || !state.write) return;
-    if (!manual && (state.dragging || (document.activeElement && document.activeElement === el.insText))) return;
+    const active = document.activeElement;
+    const typing = active === el.insText || active === el.insTitleInput || isTypingTarget(active);
+    if (!manual && (state.dragging || state.resizing || state.marquee || state.panning || state.deleteConfirm || state.nudgeDirty || pendingSaves > 0 || typing)) return;
+    if (manual && pendingSaves > 0) await saveQueue.catch(() => undefined);
     const read = await request('workspace.readText', { path: PROJECT_PATH });
     if (!read.ok) { if (manual) showToast('Could not reload: ' + read.error, true); return; }
     const text = read.result && typeof read.result.text === 'string' ? read.result.text : '';
@@ -755,6 +1241,10 @@
       showToast('project.json is invalid: ' + errText(error), true);
       return;
     }
+    const cleaned = removeLegacyDemoArtifacts(project);
+    project = cleaned.project;
+    const removedCount = cleaned.removedCount;
+    if (state.nudgeDirty) { state.nudgeDirty = false; state.nudgeLabel = null; }
     state.project = project;
     state.lastSeenText = text;
     state.savedText = text;
@@ -762,11 +1252,417 @@
     pruneSelection();
     if (state.view === 'revisions') state.view = 'canvas';
     renderAll();
+    if (removedCount > 0) {
+      const snapshot = clone(project);
+      await enqueue(async () => {
+        await writeProjectText(serializeProject(snapshot));
+        await createRevision('Removed demo artifacts', snapshot);
+        setSaved('Revision saved');
+      });
+      showToast('Removed demo artifacts');
+      return;
+    }
     await enqueue(async () => {
       await createRevision(manual ? 'Reloaded project.json' : 'External update', project);
       setSaved('Revision saved');
     });
     showToast(manual ? 'Reloaded project.json' : 'Project updated from project.json');
+  }
+
+  /* ---------- pointer interactions: move, resize, marquee, pan ---------- */
+  function startArtifactDrag(event, artifact, additive) {
+    event.preventDefault();
+    const wasSelected = state.selectedArtifacts.includes(artifact.id);
+    const drag = {
+      startX: event.clientX,
+      startY: event.clientY,
+      anchorId: artifact.id,
+      additive,
+      moved: false,
+      pendingAdd: !wasSelected && additive,
+      pendingToggle: wasSelected && additive,
+      pendingCollapse: wasSelected && !additive,
+      group: new Map(),
+    };
+    if (!wasSelected && !additive) {
+      setSelection([artifact.id], null);
+    } else if (wasSelected && !additive && state.selectedElementId) {
+      state.selectedElementId = null;
+      syncSelectionDom();
+      renderInspector();
+    }
+    const groupIds = drag.pendingAdd ? [artifact.id] : state.selectedArtifacts.slice();
+    groupIds.forEach((id) => {
+      const item = artifactById(id);
+      if (item) drag.group.set(id, { x: item.x, y: item.y });
+    });
+    if (!drag.group.size) {
+      drag.group.set(artifact.id, { x: artifact.x, y: artifact.y });
+      drag.pendingAdd = false;
+    }
+    state.dragging = drag;
+  }
+  function startResize(event, artifact, dir) {
+    event.preventDefault();
+    event.stopPropagation();
+    state.resizing = {
+      id: artifact.id,
+      dir,
+      startX: event.clientX,
+      startY: event.clientY,
+      orig: { x: artifact.x, y: artifact.y, width: artifact.width, height: artifact.height },
+      moved: false,
+    };
+  }
+  function startPan(event) {
+    event.preventDefault();
+    state.panning = {
+      startX: event.clientX,
+      startY: event.clientY,
+      x: state.viewport.x,
+      y: state.viewport.y,
+      moved: false,
+    };
+    el.canvasView.classList.add('panning');
+  }
+  function startMarquee(event) {
+    event.preventDefault();
+    const additive = Boolean(event.shiftKey || event.metaKey || event.ctrlKey);
+    state.marquee = {
+      startX: event.clientX,
+      startY: event.clientY,
+      rect: el.canvasView.getBoundingClientRect(),
+      additive,
+      base: additive ? state.selectedArtifacts.slice() : [],
+      moved: false,
+      node: null,
+    };
+  }
+  function onFramesPointerDown(event) {
+    if (!state.ready || !state.project) return;
+    state.suppressClickUntil = 0;
+    if (event.button !== 0) return;
+    if (state.spaceDown) return; // let Space+drag bubble to the pan handler
+    const card = event.target.closest('.artboard');
+    if (!card) return;
+    const artifact = artifactById(card.dataset.artifactId);
+    if (!artifact) return;
+    if (state.tool === 'link') return;
+    releaseActiveFocus();
+    const handle = event.target.closest('.resize-handle');
+    if (handle) {
+      if (state.selectedArtifacts.length !== 1 || state.selectedArtifacts[0] !== artifact.id) return;
+      startResize(event, artifact, handle.dataset.resize || 'se');
+      return;
+    }
+    if (event.target.closest('.cta-btn')) return;
+    const ctaOnly = state.project.viewMode === 'design' && artifact.stage === 'wireframe';
+    const elementNode = event.target.closest('[data-element-id]');
+    if (elementNode && !ctaOnly) {
+      event.preventDefault();
+      setSelection([artifact.id], elementNode.dataset.elementId);
+      return;
+    }
+    const additive = Boolean(event.shiftKey || event.metaKey || event.ctrlKey);
+    startArtifactDrag(event, artifact, additive);
+  }
+  function onPointerMove(event) {
+    if (state.resizing) {
+      const resize = state.resizing;
+      const artifact = artifactById(resize.id);
+      if (!artifact) return;
+      if (!resize.moved) {
+        if (Math.hypot(event.clientX - resize.startX, event.clientY - resize.startY) < 1) return;
+        resize.moved = true;
+      }
+      const dx = (event.clientX - resize.startX) / state.viewport.zoom;
+      const dy = (event.clientY - resize.startY) / state.viewport.zoom;
+      let x = resize.orig.x;
+      let y = resize.orig.y;
+      let width = resize.orig.width;
+      let height = resize.orig.height;
+      if (resize.dir.indexOf('e') !== -1) width = clamp(resize.orig.width + dx, WIDTH_MIN, WIDTH_MAX);
+      if (resize.dir.indexOf('s') !== -1) height = clamp(resize.orig.height + dy, HEIGHT_MIN, HEIGHT_MAX);
+      if (resize.dir.indexOf('w') !== -1) {
+        width = clamp(resize.orig.width - dx, WIDTH_MIN, WIDTH_MAX);
+        x = resize.orig.x + (resize.orig.width - width);
+      }
+      if (resize.dir.indexOf('n') !== -1) {
+        height = clamp(resize.orig.height - dy, HEIGHT_MIN, HEIGHT_MAX);
+        y = resize.orig.y + (resize.orig.height - height);
+      }
+      artifact.x = clamp(Math.round(x), COORD_MIN, COORD_MAX);
+      artifact.y = clamp(Math.round(y), COORD_MIN, COORD_MAX);
+      artifact.width = Math.round(width);
+      artifact.height = Math.round(height);
+      const node = frameNode(artifact.id);
+      if (node) {
+        node.style.left = artifact.x + 'px';
+        node.style.top = artifact.y + 'px';
+        node.style.width = artifact.width + 'px';
+        node.style.height = artifact.height + 'px';
+      }
+      renderWires();
+      return;
+    }
+    if (state.dragging) {
+      const drag = state.dragging;
+      if (!drag.moved) {
+        if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        drag.pendingToggle = false;
+        drag.pendingCollapse = false;
+        if (drag.pendingAdd) {
+          drag.pendingAdd = false;
+          setSelection([drag.anchorId], null);
+        }
+      }
+      const dx = (event.clientX - drag.startX) / state.viewport.zoom;
+      const dy = (event.clientY - drag.startY) / state.viewport.zoom;
+      drag.group.forEach((origin, id) => {
+        const artifact = artifactById(id);
+        if (!artifact) return;
+        artifact.x = clamp(Math.round(origin.x + dx), COORD_MIN, COORD_MAX);
+        artifact.y = clamp(Math.round(origin.y + dy), COORD_MIN, COORD_MAX);
+        const node = frameNode(id);
+        if (node) { node.style.left = artifact.x + 'px'; node.style.top = artifact.y + 'px'; }
+      });
+      renderWires();
+      return;
+    }
+    if (state.panning) {
+      const pan = state.panning;
+      if (!pan.moved && Math.hypot(event.clientX - pan.startX, event.clientY - pan.startY) >= 2) pan.moved = true;
+      state.viewport.x = pan.x + (event.clientX - pan.startX);
+      state.viewport.y = pan.y + (event.clientY - pan.startY);
+      applyViewport();
+      return;
+    }
+    if (state.marquee) {
+      const marquee = state.marquee;
+      const sx = event.clientX;
+      const sy = event.clientY;
+      if (!marquee.moved) {
+        if (Math.hypot(sx - marquee.startX, sy - marquee.startY) < DRAG_THRESHOLD) return;
+        marquee.moved = true;
+        const node = document.createElement('div');
+        node.className = 'marquee';
+        el.canvasView.appendChild(node);
+        marquee.node = node;
+      }
+      const left = Math.min(marquee.startX, sx) - marquee.rect.left;
+      const top = Math.min(marquee.startY, sy) - marquee.rect.top;
+      const width = Math.abs(sx - marquee.startX);
+      const height = Math.abs(sy - marquee.startY);
+      if (marquee.node) {
+        marquee.node.style.left = left + 'px';
+        marquee.node.style.top = top + 'px';
+        marquee.node.style.width = width + 'px';
+        marquee.node.style.height = height + 'px';
+      }
+      const zoom = state.viewport.zoom || 1;
+      const wx1 = (Math.min(marquee.startX, sx) - marquee.rect.left - state.viewport.x) / zoom;
+      const wy1 = (Math.min(marquee.startY, sy) - marquee.rect.top - state.viewport.y) / zoom;
+      const wx2 = (Math.max(marquee.startX, sx) - marquee.rect.left - state.viewport.x) / zoom;
+      const wy2 = (Math.max(marquee.startY, sy) - marquee.rect.top - state.viewport.y) / zoom;
+      const ids = [];
+      const seen = new Set();
+      const push = (id) => {
+        if (!seen.has(id) && artifactById(id)) { seen.add(id); ids.push(id); }
+      };
+      if (marquee.additive) marquee.base.forEach(push);
+      state.project.artifacts.forEach((artifact) => {
+        if (artifact.x < wx2 && artifact.x + artifact.width > wx1 && artifact.y < wy2 && artifact.y + artifact.height > wy1) push(artifact.id);
+      });
+      setSelection(ids, null, { light: true });
+    }
+  }
+  function onPointerUp() {
+    if (state.resizing) {
+      const resize = state.resizing;
+      state.resizing = null;
+      if (resize.moved) {
+        markClickSuppressed();
+        renderAll();
+        const artifact = artifactById(resize.id);
+        if (artifact) void saveProject('Resized ' + artifact.title);
+      }
+      return;
+    }
+    if (state.dragging) {
+      const drag = state.dragging;
+      state.dragging = null;
+      if (drag.moved) {
+        markClickSuppressed();
+        renderAll();
+        let label;
+        if (drag.group.size === 1) {
+          const onlyId = drag.group.keys().next().value;
+          const only = artifactById(onlyId);
+          label = 'Moved ' + (only ? only.title : onlyId);
+        } else {
+          label = 'Moved ' + drag.group.size + ' artifacts';
+        }
+        void saveProject(label);
+      } else if (drag.pendingToggle) {
+        setSelection(state.selectedArtifacts.filter((id) => id !== drag.anchorId), null);
+      } else if (drag.pendingAdd) {
+        setSelection(state.selectedArtifacts.concat([drag.anchorId]), null);
+      } else if (drag.pendingCollapse) {
+        setSelection([drag.anchorId], null);
+      }
+      return;
+    }
+    if (state.panning) {
+      const pan = state.panning;
+      state.panning = null;
+      el.canvasView.classList.remove('panning');
+      if (pan.moved) markClickSuppressed();
+      schedulePrefsSave();
+      return;
+    }
+    if (state.marquee) {
+      const marquee = state.marquee;
+      state.marquee = null;
+      if (marquee.node && marquee.node.parentNode) marquee.node.parentNode.removeChild(marquee.node);
+      marquee.node = null;
+      if (marquee.moved) {
+        markClickSuppressed();
+      } else if (!marquee.additive) {
+        setSelection([], null);
+      }
+    }
+  }
+  function onCanvasPointerDown(event) {
+    if (!state.ready || !state.project || state.view !== 'canvas') return;
+    state.suppressClickUntil = 0;
+    if (event.target.closest('.inspector, .zoom-pill, .toast, .empty-card, .resize-handle')) return;
+    const isMiddle = event.button === 1;
+    const isLeft = event.button === 0;
+    if (!isLeft && !isMiddle) return;
+    if (isMiddle || (isLeft && state.spaceDown)) {
+      releaseActiveFocus();
+      startPan(event);
+      return;
+    }
+    if (event.target.closest('.artboard')) return;
+    if (!isLeft) return;
+    if (state.tool === 'link') {
+      const additive = Boolean(event.shiftKey || event.metaKey || event.ctrlKey);
+      if (!additive) setSelection([], null);
+      if (state.linkFrom) {
+        state.linkFrom = null;
+        renderFrames();
+        syncSelectionDom();
+      }
+      return;
+    }
+    releaseActiveFocus();
+    startMarquee(event);
+  }
+  function onFramesClick(event) {
+    if (!state.ready || !state.project) return;
+    if (clickSuppressed()) return;
+    const designButton = event.target.closest('[data-design-artifact]');
+    if (designButton) {
+      designFromWireframe(designButton.dataset.designArtifact);
+      return;
+    }
+    if (state.tool === 'link') {
+      const card = event.target.closest('.artboard');
+      if (card) handleLinkClick(card.dataset.artifactId);
+    }
+  }
+  function onCanvasClick(event) {
+    if (!state.ready || !state.project) return;
+    if (clickSuppressed()) return;
+    if (state.tool === 'link' && state.linkFrom) {
+      if (event.target.closest('.artboard, .inspector, .zoom-pill, .toast, .empty-card')) return;
+      state.linkFrom = null;
+      renderFrames();
+      syncSelectionDom();
+    }
+  }
+  function onWindowKeyDown(event) {
+    const typing = typingNow(event);
+    if (event.code === 'Space' || event.key === ' ') {
+      if (typing) return;
+      if (!state.ready || state.view !== 'canvas') return;
+      event.preventDefault();
+      if (!state.spaceDown) {
+        state.spaceDown = true;
+        el.canvasView.classList.add('space-pan');
+      }
+      return;
+    }
+    if (typing) return;
+    if (!state.ready || !state.project || state.view !== 'canvas') return;
+    const mod = Boolean(event.metaKey || event.ctrlKey);
+    const key = event.key;
+    if (key === 'Escape') {
+      if (state.deleteConfirm) { event.preventDefault(); cancelDeleteConfirm(); return; }
+      if (state.tool === 'link') { event.preventDefault(); exitLinkTool(); return; }
+      if (state.selectedArtifacts.length) { event.preventDefault(); setSelection([], null); }
+      return;
+    }
+    if (key === 'Delete' || key === 'Backspace') {
+      if (state.deleteConfirm) {
+        event.preventDefault();
+        if (!event.repeat) confirmDelete();
+        return;
+      }
+      if (event.repeat) return;
+      if (state.selectedArtifacts.length) {
+        event.preventDefault();
+        openDeleteConfirm();
+      }
+      return;
+    }
+    if (mod && (key === 'd' || key === 'D')) {
+      event.preventDefault();
+      if (state.deleteConfirm) cancelDeleteConfirm();
+      duplicateSelection();
+      return;
+    }
+    if (mod && (key === 'a' || key === 'A')) {
+      event.preventDefault();
+      if (state.deleteConfirm) cancelDeleteConfirm();
+      setSelection(state.project.artifacts.map((item) => item.id), null);
+      return;
+    }
+    if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
+      if (mod || event.altKey) return;
+      if (!state.selectedArtifacts.length) return;
+      if (state.dragging || state.resizing || state.marquee || state.panning || state.deleteConfirm) return;
+      event.preventDefault();
+      const step = event.shiftKey ? 10 : 1;
+      let dx = 0;
+      let dy = 0;
+      if (key === 'ArrowLeft') dx = -step;
+      else if (key === 'ArrowRight') dx = step;
+      else if (key === 'ArrowUp') dy = -step;
+      else dy = step;
+      nudgeSelection(dx, dy);
+    }
+  }
+  function onWindowKeyUp(event) {
+    if (event.code === 'Space' || event.key === ' ') {
+      if (state.spaceDown) {
+        state.spaceDown = false;
+        el.canvasView.classList.remove('space-pan');
+      }
+      return;
+    }
+    if (typingNow(event)) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      flushNudge();
+    }
+  }
+  function clearSpaceState() {
+    if (state.spaceDown) {
+      state.spaceDown = false;
+      el.canvasView.classList.remove('space-pan');
+    }
   }
 
   /* ---------- event wiring ---------- */
@@ -790,75 +1686,22 @@
     if (event.target.closest('#ob-choose')) void chooseWorkspace();
     if (event.target.closest('#ob-retry')) void refreshWorkspace();
   });
-  el.frames.addEventListener('click', (event) => {
-    const designButton = event.target.closest('[data-design-artifact]');
-    if (designButton) { designFromWireframe(designButton.dataset.designArtifact); return; }
-    if (state.dragging && state.dragging.moved) return;
-    const card = event.target.closest('.artboard');
-    if (!card) return;
-    const artifactId = card.dataset.artifactId;
-    if (state.tool === 'link') { handleLinkClick(artifactId); return; }
-    const elementNode = event.target.closest('[data-element-id]');
-    const ctaOnly = state.project.viewMode === 'design' && artifactById(artifactId)?.stage === 'wireframe';
-    if (elementNode && !ctaOnly) {
-      select(artifactId, elementNode.dataset.elementId);
-    } else {
-      select(artifactId, null);
-    }
+  el.emptyCanvas.addEventListener('click', (event) => {
+    if (event.target.closest('#empty-add')) addArtifact();
   });
-  el.frames.addEventListener('pointerdown', (event) => {
-    const label = event.target.closest('[data-drag-artifact]');
-    if (!label || !state.ready) return;
-    if (state.tool === 'link') return;
-    const artifact = artifactById(label.dataset.dragArtifact);
-    if (!artifact) return;
-    event.preventDefault();
-    state.dragging = { id: artifact.id, startX: event.clientX, startY: event.clientY, origX: artifact.x, origY: artifact.y, moved: false };
-  });
-  window.addEventListener('pointermove', (event) => {
-    if (state.dragging) {
-      const drag = state.dragging;
-      const dx = (event.clientX - drag.startX) / state.viewport.zoom;
-      const dy = (event.clientY - drag.startY) / state.viewport.zoom;
-      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-      const artifact = artifactById(drag.id);
-      if (artifact) {
-        artifact.x = Math.round(drag.origX + dx);
-        artifact.y = Math.round(drag.origY + dy);
-        const node = el.frames.querySelector('[data-artifact-id="' + drag.id + '"]');
-        if (node) { node.style.left = artifact.x + 'px'; node.style.top = artifact.y + 'px'; }
-        renderWires();
-      }
-      return;
-    }
-    if (state.panning) {
-      const pan = state.panning;
-      state.viewport.x = pan.x + (event.clientX - pan.startX);
-      state.viewport.y = pan.y + (event.clientY - pan.startY);
-      applyViewport();
-    }
-  });
-  window.addEventListener('pointerup', () => {
-    if (state.dragging) {
-      const drag = state.dragging;
-      state.dragging = null;
-      if (drag.moved) {
-        const artifact = artifactById(drag.id);
-        renderAll();
-        if (artifact) void saveProject('Moved ' + artifact.title);
-      }
-    }
-    if (state.panning) {
-      state.panning = null;
-      el.canvasView.classList.remove('panning');
-      schedulePrefsSave();
-    }
-  });
-  el.canvasView.addEventListener('pointerdown', (event) => {
-    if (!state.ready || event.button !== 0) return;
-    if (event.target.closest('.artboard, .inspector, .zoom-pill, .toast')) return;
-    state.panning = { startX: event.clientX, startY: event.clientY, x: state.viewport.x, y: state.viewport.y };
-    el.canvasView.classList.add('panning');
+  el.frames.addEventListener('pointerdown', onFramesPointerDown);
+  el.frames.addEventListener('click', onFramesClick);
+  el.canvasView.addEventListener('pointerdown', onCanvasPointerDown);
+  el.canvasView.addEventListener('click', onCanvasClick);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+  window.addEventListener('keydown', onWindowKeyDown);
+  window.addEventListener('keyup', onWindowKeyUp);
+  window.addEventListener('blur', () => {
+    clearSpaceState();
+    if (state.dragging || state.resizing || state.marquee || state.panning) onPointerUp();
+    flushNudge();
   });
   el.canvasView.addEventListener('wheel', (event) => {
     if (!state.ready) return;
@@ -879,7 +1722,30 @@
   el.zoomFit.addEventListener('click', fitView);
   el.insApply.addEventListener('click', applyElementText);
   el.insSend.addEventListener('click', sendSelectionToAgent);
-  document.getElementById('ins-close').addEventListener('click', () => select(null, null));
+  el.insClose.addEventListener('click', () => setSelection([], null));
+  el.insDuplicate.addEventListener('click', duplicateSelection);
+  el.insFront.addEventListener('click', () => reorderSelection('front'));
+  el.insBack.addEventListener('click', () => reorderSelection('back'));
+  el.insDelete.addEventListener('click', openDeleteConfirm);
+  el.insConfirmCancel.addEventListener('click', cancelDeleteConfirm);
+  el.insConfirmDelete.addEventListener('click', confirmDelete);
+  el.insAlignRow.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-align]');
+    if (button && !button.disabled) alignSelection(button.dataset.align);
+  });
+  el.insDistributeRow.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-distribute]');
+    if (button && !button.disabled) distributeSelection(button.dataset.distribute);
+  });
+  el.insRenameBtn.addEventListener('click', () => applyRename(false));
+  el.insTitleInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      applyRename(false);
+      el.insTitleInput.blur();
+    }
+  });
+  el.insTitleInput.addEventListener('blur', () => { applyRename(true); });
   el.insText.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); applyElementText(); }
   });

@@ -342,6 +342,7 @@ pub(crate) async fn reading_digest(repo_path: String) -> Result<ReadingDigest, S
 
 pub(crate) fn reading_digest_blocking(repo_path: String) -> Result<ReadingDigest, String> {
     let root = crate::expand_repo_path(&repo_path)?;
+    crate::trail::ensure_trail_ready(&root)?;
     let repo_name = root
         .file_name()
         .map(|name| name.to_string_lossy().to_string())

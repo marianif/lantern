@@ -16,6 +16,7 @@ mod plugin_data;
 mod plugin_ui;
 mod reading;
 mod terminal;
+mod trail;
 mod vcs;
 
 const MAX_READ_BYTES: u64 = 1_000_000;
@@ -147,11 +148,16 @@ pub(crate) fn extra_bin_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn resolve_trail() -> Option<PathBuf> {
+pub(crate) fn resolve_trail() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("LANTERN_TRAIL_BIN") {
         let candidate = PathBuf::from(explicit);
         if is_executable_file(&candidate) {
             return Some(candidate);
+        }
+    }
+    if let Some(managed) = trail::managed_trail_bin() {
+        if is_executable_file(&managed) {
+            return Some(managed);
         }
     }
     let mut candidates: Vec<PathBuf> = path_dirs().iter().map(|dir| dir.join("trail")).collect();
@@ -159,10 +165,15 @@ fn resolve_trail() -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| is_executable_file(candidate))
 }
 
-fn env_with_trail_path(trail: &Path) -> String {
+pub(crate) fn env_with_trail_path(trail: &Path) -> String {
     let mut parts: Vec<PathBuf> = Vec::new();
     if let Some(parent) = trail.parent() {
         parts.push(parent.to_path_buf());
+    }
+    if let Some(managed) = trail::managed_trail_bin() {
+        if let Some(parent) = managed.parent() {
+            parts.push(parent.to_path_buf());
+        }
     }
     parts.extend(path_dirs());
     parts.extend(extra_bin_dirs());
@@ -415,12 +426,15 @@ fn open_repo_blocking(path: String) -> Result<RepoSnapshot, String> {
         .unwrap_or(0);
     let repo_files = walk_repo_files(&root);
 
-    let Some(trail) = resolve_trail() else {
-        return Ok(unavailable_snapshot(
-            &root, repo_name, branch, repo_files, working_tree_changes,
-            "Trail CLI not found. Install Trail, make it available on PATH, then try again.".into(),
-            false,
-        ));
+    let trail = match trail::ensure_trail_ready(&root) {
+        Ok(trail) => trail,
+        Err(message) => {
+            return Ok(unavailable_snapshot(
+                &root, repo_name, branch, repo_files, working_tree_changes,
+                message,
+                resolve_trail().is_some(),
+            ));
+        }
     };
 
     let status_output = Command::new(&trail)
@@ -551,23 +565,8 @@ async fn refresh_code_map(path: String) -> Result<RepoSnapshot, String> {
 
 fn refresh_code_map_blocking(path: String) -> Result<RepoSnapshot, String> {
     let root = expand_repo_path(&path)?;
-    let Some(trail) = resolve_trail() else {
-        return Err("Trail CLI not found. Install Trail and try again.".into());
-    };
-    let output = Command::new(&trail)
-        .arg("build")
-        .current_dir(&root)
-        .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0")
-        .env("PATH", env_with_trail_path(&trail))
-        .output()
-        .map_err(|error| format!("Could not start trail build: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
-        return Err(format!("trail build failed: {detail}"));
-    }
+    let trail = trail::ensure_trail_ready(&root)?;
+    trail::run_trail_build(&trail, &root)?;
     open_repo_blocking(root.to_string_lossy().to_string())
 }
 
@@ -720,6 +719,12 @@ fn detect_local_agents_blocking() -> Vec<String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_data_dir() {
+                trail::init_tools_dir(dir.join("tools"));
+            }
+            Ok(())
+        })
         .register_uri_scheme_protocol(plugin_ui::PLUGIN_UI_SCHEME, |_ctx, request| plugin_ui::handle_protocol_request(request))
         .register_uri_scheme_protocol(plugin_data::PLUGIN_ASSET_SCHEME, |_ctx, request| plugin_data::handle_asset_request(request))
         .manage(lsp::LspManager::default())

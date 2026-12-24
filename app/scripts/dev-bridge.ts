@@ -40,10 +40,27 @@ function expandHome(input: string): string {
   return input;
 }
 
+const DEFAULT_TRAIL_PACKAGE = '@trailhq/trail-code@0.32.0';
+
+function trailToolsDir(): string {
+  const explicit = process.env.LANTERN_TRAIL_TOOLS_DIR?.trim();
+  return explicit || path.join(process.cwd(), '.lantern-dev-tools');
+}
+
+function managedTrailBin(): string {
+  return path.join(trailToolsDir(), 'node_modules', '.bin', 'trail');
+}
+
+function trailPackage(): string {
+  return process.env.LANTERN_TRAIL_PACKAGE?.trim() || DEFAULT_TRAIL_PACKAGE;
+}
+
 function resolveTrail(): string | null {
   if (process.env.LANTERN_TRAIL_BIN && existsSync(process.env.LANTERN_TRAIL_BIN)) {
     return process.env.LANTERN_TRAIL_BIN;
   }
+  const managed = managedTrailBin();
+  if (existsSync(managed) && statSync(managed).isFile()) return managed;
   const candidates: string[] = [];
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (dir) candidates.push(path.join(dir, 'trail'));
@@ -79,13 +96,89 @@ function execCommand(command: string, args: string[], options: { cwd?: string; t
 }
 
 function trailEnv(trail: string): NodeJS.ProcessEnv {
-  const binDir = path.dirname(trail);
+  const parts = [path.dirname(trail), path.dirname(managedTrailBin()), ...(process.env.PATH ?? '').split(path.delimiter), ...toolSearchDirs()];
+  const unique = [...new Set(parts.filter(Boolean))];
   return {
     ...process.env,
     NO_COLOR: '1',
     FORCE_COLOR: '0',
-    PATH: binDir + path.delimiter + (process.env.PATH ?? ''),
+    PATH: unique.join(path.delimiter),
   };
+}
+
+function resolveNpmDev(): string | null {
+  const explicit = process.env.LANTERN_NPM_BIN;
+  if (explicit && existsSync(explicit) && statSync(explicit).isFile()) return explicit;
+  for (const dir of toolSearchDirs()) {
+    const candidate = path.join(dir, 'npm');
+    try {
+      if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    } catch {
+      // keep searching
+    }
+  }
+  return null;
+}
+
+async function codeMapReadyDev(root: string): Promise<boolean> {
+  try {
+    const raw = await fs.readFile(path.join(root, '.trail', 'cache', '.graph', 'wiring.json'));
+    const graph = JSON.parse(raw.toString('utf8'));
+    return Array.isArray(graph?.nodes) && graph.nodes.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function prepareTrailLayoutDev(root: string): Promise<void> {
+  const trailDir = path.join(root, '.trail');
+  await fs.mkdir(path.join(trailDir, 'cache'), { recursive: true });
+  const gitignore = path.join(trailDir, '.gitignore');
+  if (!existsSync(gitignore)) await fs.writeFile(gitignore, 'cache/\n', 'utf8');
+}
+
+async function trailBuildDev(trail: string, root: string): Promise<void> {
+  await prepareTrailLayoutDev(root);
+  try {
+    await execCommand(trail, ['build'], { cwd: root, env: trailEnv(trail), timeout: 180_000 });
+  } catch (error) {
+    throw new Error('trail build failed: ' + (error instanceof Error ? error.message : String(error)));
+  }
+  if (!(await codeMapReadyDev(root))) {
+    throw new Error('trail build finished without writing a readable .trail/cache/.graph/wiring.json.');
+  }
+}
+
+async function installTrailDev(): Promise<void> {
+  const npm = resolveNpmDev();
+  if (!npm) {
+    throw new Error('Trail is not installed and npm was not found, so Lantern cannot install it automatically. Install Node.js/npm and try again.');
+  }
+  const tools = trailToolsDir();
+  await fs.mkdir(tools, { recursive: true });
+  const env = { ...trailEnv(npm), PATH: path.dirname(npm) + path.delimiter + trailEnv(npm).PATH };
+  try {
+    await execCommand(npm, ['install', '--prefix', tools, '--no-audit', '--no-fund', '--loglevel=error', trailPackage()], { env, timeout: 240_000 });
+  } catch (error) {
+    throw new Error('Trail installation failed (' + trailPackage() + '): ' + (error instanceof Error ? error.message : String(error)));
+  }
+  if (!existsSync(managedTrailBin())) throw new Error('npm finished but the Trail executable was not created.');
+}
+
+let devTrailEnsureTail: Promise<unknown> = Promise.resolve();
+function ensureTrailReadyDev(root: string): Promise<string> {
+  const run = devTrailEnsureTail.then(async () => {
+    let trail = resolveTrail();
+    if (!trail) {
+      await installTrailDev();
+      trail = resolveTrail();
+      if (!trail) throw new Error('Trail was installed but its executable could not be found.');
+    }
+    if (!(await codeMapReadyDev(root))) await trailBuildDev(trail, root);
+    return trail;
+  });
+  devTrailEnsureTail = run.catch(() => undefined);
+  return run;
 }
 
 async function walkRepoFiles(root: string): Promise<string[]> {
@@ -199,10 +292,12 @@ async function openRepoDev(rawPath: string): Promise<DevSnapshot> {
   }
 
   const repoFiles = await walkRepoFiles(root);
-  const trail = resolveTrail();
-  if (!trail) {
+  let trail: string;
+  try {
+    trail = await ensureTrailReadyDev(root);
+  } catch (error) {
     return unavailable(root, repoName, branch, repoFiles, workingTreeChanges,
-      'Trail CLI not found. Install Trail, make it available on PATH, then try again.', false);
+      error instanceof Error ? error.message : String(error), Boolean(resolveTrail()));
   }
 
   let statusJson: { codeMap?: { inSync?: boolean; nodes?: number } } | null = null;
@@ -284,13 +379,8 @@ async function openRepoDev(rawPath: string): Promise<DevSnapshot> {
 
 async function refreshCodeMapDev(rawPath: string): Promise<DevSnapshot> {
   const root = await fs.realpath(path.resolve(expandHome(String(rawPath ?? '').trim())));
-  const trail = resolveTrail();
-  if (!trail) throw new Error('Trail CLI not found. Install Trail and try again.');
-  try {
-    await execCommand(trail, ['build'], { cwd: root, env: trailEnv(trail), timeout: 180_000 });
-  } catch (error) {
-    throw new Error('trail build failed: ' + (error instanceof Error ? error.message : String(error)));
-  }
+  const trail = await ensureTrailReadyDev(root);
+  await trailBuildDev(trail, root);
   return openRepoDev(root);
 }
 
@@ -3477,6 +3567,7 @@ interface DevDigestPartAcc {
 
 async function readingDigestDev(rawRepo: string): Promise<Record<string, unknown>> {
   const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  await ensureTrailReadyDev(root);
   const repoName = path.basename(root);
   const wiringPath = path.join(root, '.trail', 'cache', '.graph', 'wiring.json');
   let raw: Buffer;

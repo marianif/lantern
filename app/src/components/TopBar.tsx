@@ -363,15 +363,6 @@ export function TopBar({
 
       <div className="top-actions">
         {readingSlot}
-        <button
-          type="button"
-          className={`pill-btn ${view === 'coverage' || view === 'syllabus' || view === 'chapter' || view === 'tour' ? 'active' : ''}`}
-          onClick={onCoverage}
-          title="Coverage dashboard · syllabus (⌘3)"
-        >
-          <Icon name="coverage" size={14} />
-          <span>Coverage</span>
-        </button>
         <button type="button" className="search-trigger" onClick={onPalette} aria-label="Open command palette" title="Command palette">
           <Icon name="search" size={14} />
           <span>Jump to…</span>

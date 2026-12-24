@@ -32,16 +32,60 @@
           <svg id="wires" class="wires" aria-hidden="true"></svg>
           <div id="frames"></div>
         </div>
+        <div id="empty-canvas" class="empty-canvas" hidden>
+          <div class="empty-card">
+            <div class="empty-icon">◇</div>
+            <div class="empty-title">Start with an artifact</div>
+            <p class="empty-copy">This flow is empty. Click <b>+ Artifact</b> in the toolbar, or add your first screen here.</p>
+            <button type="button" id="empty-add">+ Artifact</button>
+          </div>
+        </div>
         <aside id="inspector" class="inspector" hidden>
           <div class="ins-head"><span id="ins-eyebrow">Selection</span><button type="button" class="x" id="ins-close" aria-label="Clear selection">×</button></div>
           <div class="ins-title" id="ins-title"></div>
           <div class="ins-meta" id="ins-meta"></div>
+          <div id="ins-rename-wrap" class="ins-field" hidden>
+            <label for="ins-title-input">Title</label>
+            <span class="ins-inline">
+              <input id="ins-title-input" type="text" maxlength="80" spellcheck="false" autocomplete="off">
+              <button type="button" id="ins-rename-btn">Rename</button>
+            </span>
+          </div>
           <label id="ins-text-wrap" class="ins-field" hidden>Text
             <textarea id="ins-text" rows="3" spellcheck="false"></textarea>
           </label>
-          <div class="ins-actions">
+          <div id="ins-align-wrap" class="ins-section" hidden>
+            <div class="ins-section-label">Align</div>
+            <div class="ins-btn-row ins-align-row" id="ins-align-row">
+              <button type="button" data-align="left" title="Align left">Left</button>
+              <button type="button" data-align="hcenter" title="Align horizontal centers">H center</button>
+              <button type="button" data-align="right" title="Align right">Right</button>
+              <button type="button" data-align="top" title="Align top">Top</button>
+              <button type="button" data-align="vmiddle" title="Align vertical middles">V center</button>
+              <button type="button" data-align="bottom" title="Align bottom">Bottom</button>
+            </div>
+            <div class="ins-section-label" id="ins-distribute-label">Distribute</div>
+            <div class="ins-btn-row ins-distribute-row" id="ins-distribute-row">
+              <button type="button" data-distribute="h" title="Distribute horizontally">Horizontally</button>
+              <button type="button" data-distribute="v" title="Distribute vertically">Vertically</button>
+            </div>
+          </div>
+          <div class="ins-actions" id="ins-actions">
             <button type="button" class="primary" id="ins-apply" hidden>Apply text</button>
             <button type="button" class="secondary" id="ins-send">Send to Agent</button>
+          </div>
+          <div class="ins-actions ins-edit-actions" id="ins-edit-actions">
+            <button type="button" class="secondary" id="ins-duplicate">Duplicate</button>
+            <button type="button" class="secondary" id="ins-front">Bring to front</button>
+            <button type="button" class="secondary" id="ins-back">Send to back</button>
+            <button type="button" class="danger" id="ins-delete">Delete artifact</button>
+          </div>
+          <div class="ins-confirm" id="ins-confirm" hidden>
+            <div class="ins-confirm-text" id="ins-confirm-text"></div>
+            <div class="ins-actions">
+              <button type="button" class="secondary" id="ins-confirm-cancel">Cancel</button>
+              <button type="button" class="danger solid" id="ins-confirm-delete">Delete</button>
+            </div>
           </div>
           <div class="ins-hint" id="ins-hint"></div>
         </aside>
