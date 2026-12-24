@@ -11,6 +11,7 @@
   --blue-soft: rgba(91, 149, 255, .13);
   --paper: #f4f2ec;
   --ink: #1c1e22;
+  --device-bezel: 12px;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -182,6 +183,24 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .frame-shield { position: absolute; inset: 0; z-index: 2; cursor: grab; background: transparent; }
 .frame-shield:active { cursor: grabbing; }
 .canvas-view.panning .frame-shield { cursor: grabbing; }
+/* Device shell — presentation only around a Mobile HTML artifact; the iframe viewport stays the frame size. */
+.artboard.html-artifact.device-iphone { border-radius: 46px; }
+.artboard.html-artifact.device-iphone.selected { outline-offset: 13px; }
+.artboard.html-artifact.device-iphone .card-label { top: -34px; }
+.html-frame-wrap.device-iphone { border-radius: 46px; z-index: 2; }
+.device-shell {
+  position: absolute; inset: calc(-1 * var(--device-bezel)); z-index: 1; pointer-events: none;
+  border-radius: calc(46px + var(--device-bezel)); background: linear-gradient(150deg, #3a3f47, #0c0e11 52%, #1d2126);
+  box-shadow: 0 0 0 1.5px #454b55, 0 26px 58px rgba(0, 0, 0, .58), inset 0 0 0 2px rgba(0, 0, 0, .55);
+}
+.device-shell::before, .device-shell::after { content: ''; position: absolute; width: 3px; background: #2d3239; border-radius: 2px; }
+.device-shell::before { left: -2px; top: 118px; height: 34px; box-shadow: 0 46px 0 #2d3239, 0 -64px 0 #2d3239; }
+.device-shell::after { right: -2px; top: 150px; height: 58px; }
+.device-island {
+  position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 92px; height: 26px;
+  border-radius: 14px; background: #050607; z-index: 3; pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .05);
+}
 .html-missing {
   height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   text-align: center; padding: 16px; background: #12161b; color: var(--muted);
@@ -388,9 +407,26 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 }
 .preview[data-mode="actual"] .preview-body { display: block; overflow: auto; padding: 20px; text-align: center; }
 .preview-art {
+  position: relative;
   width: 1440px; height: 900px; flex: none; background: #fff; border-radius: 8px; overflow: hidden;
   box-shadow: 0 30px 70px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .09);
   transform-origin: center center;
 }
 .preview[data-mode="actual"] .preview-art { margin: 0 auto; transform: none !important; text-align: left; }
 .preview-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.preview-device, .preview-island { display: none; }
+.preview-art.device-iphone { overflow: visible; background: transparent; border-radius: calc(46px + var(--device-bezel)); box-shadow: none; }
+.preview-art.device-iphone .preview-device {
+  display: block; position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: calc(46px + var(--device-bezel));
+  background: linear-gradient(150deg, #3a3f47, #0c0e11 52%, #1d2126);
+  box-shadow: 0 0 0 1.5px #454b55, 0 30px 70px rgba(0, 0, 0, .6), inset 0 0 0 2px rgba(0, 0, 0, .55);
+}
+.preview-art.device-iphone .preview-frame {
+  position: absolute; left: var(--device-bezel); top: var(--device-bezel);
+  width: calc(100% - 2 * var(--device-bezel)); height: calc(100% - 2 * var(--device-bezel)); border-radius: 46px; z-index: 1;
+}
+.preview-art.device-iphone .preview-island {
+  display: block; position: absolute; top: calc(var(--device-bezel) + 11px); left: 50%; transform: translateX(-50%);
+  width: 92px; height: 26px; border-radius: 14px; background: #050607; z-index: 2; pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .05);
+}

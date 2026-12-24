@@ -49,7 +49,7 @@ HTML artifacts are complete HTML documents you author freely: layout, typography
 ```
 
 - Keep `version: 2`. `viewMode` is `"design"` or `"wireframe"`. Artifact ids are unique kebab-case slugs.
-- **HTML artifacts** (`type: "html"`): `source` is the entry HTML file relative to the flow-canvas folder, inside `artifacts/` and ending in `.html` (default `artifacts/<id>/index.html`). `rev` is a non-negative integer. Frame presets: Desktop 1440×900, Laptop 1280×800, Tablet 768×1024, Mobile 390×844; any width 160–1600 and height 140–1200 is valid. Coordinates clamp to −10000..30000.
+- **HTML artifacts** (`type: "html"`): `source` is the entry HTML file relative to the flow-canvas folder, inside `artifacts/` and ending in `.html` (default `artifacts/<id>/index.html`). `rev` is a non-negative integer. Frame presets: Desktop 1440×900, Laptop 1280×800, Tablet 768×1024, Mobile 390×844; any width 160–1600 and height 140–1200 is valid. Coordinates clamp to −10000..30000. Optional `device: "iphone"` draws an iPhone shell around the frame for mobile mockups: presentation only, pair it with the Mobile 390×844 frame (setting it also sets that frame), do not change the HTML for it; omit `device` for plain frames.
 - **Wireframe artifacts** (`type: "wireframe"`): the only structured artifacts. `elements` have ids unique within the artifact and kinds `eyebrow`, `heading`, `body`, `button`, `image`, `card`, `caption`; `image` uses no text. Wireframes are drafts for review, not finished designs.
 - **Links** connect existing distinct artifact ids: `{ "from", "to", "label" }` (label ≤ 60 chars).
 - Preserve ids, positions, sizes and titles of artifacts you are not asked to change.

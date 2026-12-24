@@ -59,6 +59,13 @@
     { id: 'tablet', label: 'Tablet', width: 768, height: 1024 },
     { id: 'mobile', label: 'Mobile', width: 390, height: 844 },
   ];
+  const DEVICE_SHELLS = ['iphone'];
+  const DEVICE_LABELS = { iphone: 'iPhone' };
+  // Keep in sync with --device-bezel / the device CSS for the canvas and preview overlay.
+  const DEVICE_BEZEL = 12;
+  function normalizeDevice(value) {
+    return DEVICE_SHELLS.includes(value) ? value : null;
+  }
 
   const root = document.getElementById('app');
   const el = {
@@ -99,6 +106,8 @@
     insRenameBtn: document.getElementById('ins-rename-btn'),
     insPresetWrap: document.getElementById('ins-preset-wrap'),
     insPreset: document.getElementById('ins-preset'),
+    insDeviceWrap: document.getElementById('ins-device-wrap'),
+    insDevice: document.getElementById('ins-device'),
     insTextWrap: document.getElementById('ins-text-wrap'),
     insText: document.getElementById('ins-text'),
     insApply: document.getElementById('ins-apply'),
@@ -283,6 +292,7 @@
       if (type === 'html') {
         const revRaw = Number(item.rev);
         const rev = isFinite(revRaw) ? clamp(Math.trunc(revRaw), 0, REV_MAX) : 0;
+        const device = normalizeDevice(item.device);
         return {
           id,
           title,
@@ -293,6 +303,7 @@
           height: num(item.height, HTML_HEIGHT, HEIGHT_MIN, HEIGHT_MAX),
           source: normalizeSource(item.source, id),
           rev,
+          ...(device ? { device } : {}),
         };
       }
       const elementIds = Object.create(null);
@@ -572,7 +583,8 @@
     const missing = isMissingHtml(artifact) ? 1 : 0;
     const source = artifact.type === 'html' ? artifact.source : '';
     const rev = artifact.type === 'html' ? artifact.rev : '';
-    return [artifact.type, viewMode, source, rev, missing, state.renderNonce, preview].join('|');
+    const device = artifact.type === 'html' ? artifact.device || '' : '';
+    return [artifact.type, viewMode, source, rev, device, missing, state.renderNonce, preview].join('|');
   }
   function artboardClasses(artifact) {
     const wireView = state.project.viewMode === 'wireframe';
@@ -581,6 +593,7 @@
     if (state.selectedArtifacts.includes(artifact.id)) classes.push('selected');
     if (state.linkFrom === artifact.id) classes.push('link-source');
     if (artifact.type === 'html' && state.previewArtifactId === artifact.id) classes.push('previewing');
+    if (artifact.type === 'html' && artifact.device) classes.push('device-' + artifact.device);
     return classes;
   }
   function labelHtml(artifact) {
@@ -593,11 +606,14 @@
       if (viewMode === 'wireframe') return label + wireHtmlPage();
       const previewing = state.previewArtifactId === artifact.id;
       const missing = isMissingHtml(artifact);
+      const device = artifact.device || '';
       const inner = missing
         ? missingHtml(artifact)
         : '<iframe class="artifact-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="' + esc(artifact.title) + '" src="' + esc(htmlAssetUrl(artifact)) + '"></iframe>';
       const shield = previewing ? '' : '<div class="frame-shield" data-drag-artifact="' + esc(artifact.id) + '"></div>';
-      return label + '<div class="html-frame-wrap">' + inner + shield + '</div>';
+      const shell = device ? '<div class="device-shell device-' + device + '" aria-hidden="true"></div>' : '';
+      const island = device && !missing ? '<span class="device-island" aria-hidden="true"></span>' : '';
+      return label + shell + '<div class="html-frame-wrap' + (device ? ' device-screen device-' + device : '') + '">' + inner + shield + island + '</div>';
     }
     if (viewMode === 'wireframe') return label + wirePage(artifact);
     return label + ctaPage(artifact);
@@ -714,6 +730,7 @@
     el.insAlignWrap.hidden = confirming || single;
     el.insRenameWrap.hidden = confirming;
     el.insPresetWrap.hidden = true;
+    el.insDeviceWrap.hidden = true;
     el.insTextWrap.hidden = true;
     el.insApply.hidden = true;
     el.insInteract.hidden = true;
@@ -728,13 +745,17 @@
         const previewing = state.previewArtifactId === artifact.id;
         el.insEyebrow.textContent = 'HTML artifact';
         el.insTitle.textContent = artifact.title;
+        const device = normalizeDevice(artifact.device);
         el.insMeta.innerHTML =
           '<div class="ins-meta-line"><code>' + esc(ROOT_DIR + artifact.source) + '</code></div>' +
-          '<div class="ins-meta-line">' + artifact.width + ' × ' + artifact.height + ' · rev ' + artifact.rev + '</div>';
+          '<div class="ins-meta-line">' + artifact.width + ' × ' + artifact.height + ' · rev ' + artifact.rev + (device ? ' · ' + esc(DEVICE_LABELS[device]) + ' shell' : '') + '</div>';
         el.insPresetWrap.hidden = confirming;
         const preset = presetForFrame(artifact.width, artifact.height);
         if (document.activeElement !== el.insPreset) el.insPreset.value = preset ? preset.id : 'custom';
         el.insPreset.disabled = confirming;
+        el.insDeviceWrap.hidden = confirming || viewMode !== 'design';
+        if (document.activeElement !== el.insDevice) el.insDevice.value = device || 'none';
+        el.insDevice.disabled = confirming;
         el.insInteract.hidden = confirming || viewMode !== 'design';
         el.insInteract.textContent = previewing ? 'Done' : 'Interact';
         el.insInteract.classList.toggle('active', previewing);
@@ -1245,6 +1266,11 @@
     const artifact = artifactById(state.fullPreviewId);
     return artifact && artifact.type === 'html' ? artifact : null;
   }
+  function deviceOuterSize(artifact) {
+    const device = artifact.type === 'html' ? normalizeDevice(artifact.device) : null;
+    const bezel = device ? DEVICE_BEZEL : 0;
+    return { width: artifact.width + bezel * 2, height: artifact.height + bezel * 2, device };
+  }
   function fitFullPreview() {
     const artifact = fullPreviewTarget();
     if (!artifact) return;
@@ -1255,7 +1281,8 @@
     const rect = el.previewBody.getBoundingClientRect();
     const availW = Math.max(120, rect.width - 36);
     const availH = Math.max(120, rect.height - 36);
-    const scale = Math.max(0.05, Math.min(1, availW / artifact.width, availH / artifact.height));
+    const outer = deviceOuterSize(artifact);
+    const scale = Math.max(0.05, Math.min(1, availW / outer.width, availH / outer.height));
     el.previewArt.style.transform = 'scale(' + scale.toFixed(4) + ')';
   }
   function applyFullPreviewMode(mode) {
@@ -1276,10 +1303,12 @@
     commitTitleInput();
     state.previewArtifactId = null;
     state.fullPreviewId = artifact.id;
+    const outer = deviceOuterSize(artifact);
     el.previewTitle.textContent = artifact.title;
-    el.previewMeta.textContent = 'HTML artifact · ' + artifact.width + ' × ' + artifact.height + ' · ' + ROOT_DIR + artifact.source;
-    el.previewArt.style.width = artifact.width + 'px';
-    el.previewArt.style.height = artifact.height + 'px';
+    el.previewMeta.textContent = 'HTML artifact' + (outer.device ? ' · ' + DEVICE_LABELS[outer.device] + ' shell' : '') + ' · ' + artifact.width + ' × ' + artifact.height + ' · ' + ROOT_DIR + artifact.source;
+    el.previewArt.classList.toggle('device-iphone', outer.device === 'iphone');
+    el.previewArt.style.width = outer.width + 'px';
+    el.previewArt.style.height = outer.height + 'px';
     el.previewArt.style.transform = 'none';
     el.previewFrame.title = artifact.title;
     el.previewFrame.src = htmlAssetUrl(artifact);
@@ -1294,6 +1323,7 @@
     state.fullPreviewId = null;
     state.fullPreviewMode = 'fit';
     el.previewLayer.hidden = true;
+    el.previewArt.classList.remove('device-iphone');
     el.previewFrame.src = 'about:blank';
     renderAll();
   }
@@ -1457,12 +1487,37 @@
       renderInspector();
       return;
     }
-    if (artifact.width === preset.width && artifact.height === preset.height) return;
+    const hadDevice = Boolean(normalizeDevice(artifact.device));
+    const removeDevice = preset.id !== 'mobile' && hadDevice;
+    if (!removeDevice && artifact.width === preset.width && artifact.height === preset.height) return;
     artifact.width = preset.width;
     artifact.height = preset.height;
+    if (removeDevice) delete artifact.device;
     renderAll();
     void saveProject('Resized ' + artifact.title);
-    showToast('Frame set to ' + preset.label + ' · ' + preset.width + '×' + preset.height);
+    showToast('Frame set to ' + preset.label + ' · ' + preset.width + '×' + preset.height + (removeDevice ? ' · shell removed' : ''));
+  }
+  function applyDevice(value) {
+    const info = selectedInfo();
+    if (!info || info.artifact.type !== 'html' || state.project.viewMode !== 'design') return;
+    const artifact = info.artifact;
+    const device = normalizeDevice(value);
+    if ((normalizeDevice(artifact.device) || null) === device) {
+      renderInspector();
+      return;
+    }
+    if (device) {
+      artifact.device = device;
+      const mobile = presetById('mobile');
+      artifact.width = mobile.width;
+      artifact.height = mobile.height;
+      showToast(DEVICE_LABELS[device] + ' shell · ' + mobile.width + '×' + mobile.height + ' frame');
+    } else {
+      delete artifact.device;
+      showToast('Device shell removed');
+    }
+    renderAll();
+    void saveProject(device ? 'Device shell: ' + DEVICE_LABELS[device] + ' · ' + artifact.title : 'Removed device shell · ' + artifact.title);
   }
   function sendSelectionToAgent() {
     const selected = selectedArtifactsList();
@@ -1599,7 +1654,7 @@
       if (original.type === 'html') {
         // Duplicates share the same source file and revision.
         if (state.missingSources.has(original.id)) state.missingSources.add(id);
-        copies.push({ id, title, type: 'html', x, y, width: original.width, height: original.height, source: original.source, rev: original.rev });
+        copies.push({ id, title, type: 'html', x, y, width: original.width, height: original.height, source: original.source, rev: original.rev, ...(original.device ? { device: original.device } : {}) });
       } else {
         copies.push({ id, title, type: 'wireframe', x, y, width: original.width, height: original.height, elements: clone(original.elements) });
       }
@@ -2271,6 +2326,7 @@
   el.insConfirmCancel.addEventListener('click', cancelDeleteConfirm);
   el.insConfirmDelete.addEventListener('click', confirmDelete);
   el.insPreset.addEventListener('change', () => applyPreset(el.insPreset.value));
+  el.insDevice.addEventListener('change', () => applyDevice(el.insDevice.value));
   el.insAlignRow.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-align]');
     if (button && !button.disabled) alignSelection(button.dataset.align);

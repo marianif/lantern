@@ -89,6 +89,12 @@
               <option value="custom">Custom</option>
             </select>
           </label>
+          <label id="ins-device-wrap" class="ins-field" hidden>Device shell
+            <select id="ins-device">
+              <option value="none">None · plain frame</option>
+              <option value="iphone">iPhone · Mobile 390×844</option>
+            </select>
+          </label>
           <label id="ins-text-wrap" class="ins-field" hidden>Text
             <textarea id="ins-text" rows="3" spellcheck="false"></textarea>
           </label>
@@ -170,6 +176,8 @@
       </div>
       <div class="preview-body" id="preview-body">
         <div class="preview-art" id="preview-art">
+          <div class="preview-device" aria-hidden="true"></div>
+          <span class="preview-island" aria-hidden="true"></span>
           <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Artifact preview"></iframe>
         </div>
       </div>
