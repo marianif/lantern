@@ -813,9 +813,10 @@ interface RowProps {
   onUninstallRequest: (definition: PluginDefinition) => void;
   onUpdate: (id: string) => void;
   onOpenPlugin: (id: string) => void;
+  onReloadLocal: (id: string) => void;
 }
 
-function InstalledRow({ definition, state, onDetail, onToggle, onUninstallRequest, onUpdate, onOpenPlugin }: RowProps) {
+function InstalledRow({ definition, state, onDetail, onToggle, onUninstallRequest, onUpdate, onOpenPlugin, onReloadLocal }: RowProps) {
   const record = installedRecord(state, definition.id);
   const status = pluginStatus(state, definition.id);
   const enabled = status === 'installed-enabled';
@@ -838,6 +839,11 @@ function InstalledRow({ definition, state, onDetail, onToggle, onUninstallReques
       <div className="pg-inst-actions">
         {updatable && (
           <button type="button" className="btn secondary small" onClick={() => onUpdate(definition.id)}>Update</button>
+        )}
+        {local && (
+          <button type="button" className="btn secondary small" title="Reload manifest from folder" onClick={() => onReloadLocal(definition.id)}>
+            <Icon name="refresh" size={12} /> Reload
+          </button>
         )}
         <button type="button" className="btn secondary small" disabled={!enabled} onClick={() => onOpenPlugin(definition.id)}>
           <Icon name="play" size={12} /> Open
@@ -988,7 +994,7 @@ export function PluginsStage(props: PluginsStageProps) {
           {bundled.length ? (
             <div className="pg-inst-list">
               {bundled.map((def) => (
-                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} />
+                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
               ))}
             </div>
           ) : (
@@ -1005,7 +1011,7 @@ export function PluginsStage(props: PluginsStageProps) {
           {local.length ? (
             <div className="pg-inst-list">
               {local.map((def) => (
-                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} />
+                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
               ))}
             </div>
           ) : (
@@ -1100,7 +1106,7 @@ export function PluginsStage(props: PluginsStageProps) {
           {localDefinitions.length ? (
             <div className="pg-inst-list">
               {localDefinitions.map((def) => (
-                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} />
+                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
               ))}
             </div>
           ) : (
