@@ -59,8 +59,17 @@
           </div>
         </div>
 
-        <!-- Interactive workbench preview -->
-        <div class="workbench" id="workbench" data-theme="dark" data-active="flow" aria-label="Interactive preview of the Lantern workbench and its plugins">
+        <!-- Launch film, then the live workbench -->
+        <div class="hero-stage" id="hero-stage">
+          <video id="hero-film" class="hero-video" muted playsinline preload="auto" poster="assets/demo/lantern-film-poster.webp" width="1920" height="1080" tabindex="-1" aria-label="Launch film: the Lantern workbench assembles surface by surface, a local Flow canvas plugin arrives with its own agent skill and context, then surfaces are toggled off and back on.">
+            <source src="assets/demo/lantern-film-hero.mp4" type="video/mp4">
+          </video>
+          <div class="hero-film-ui" id="hero-film-ui">
+            <button type="button" class="hero-skip" id="hero-skip">Try it now <span aria-hidden="true">→</span></button>
+            <button type="button" class="hero-sound" id="hero-sound" aria-pressed="false"><span aria-hidden="true">♪</span> <span id="hero-sound-label">Play sound</span></button>
+          </div>
+          <div class="hero-live" id="hero-live">
+            <div class="workbench" id="workbench" data-theme="dark" data-active="flow" aria-label="Interactive preview of the Lantern workbench and its plugins">
           <div class="wb-top">
             <div class="wb-title">
               <span class="wb-logo" aria-hidden="true"><svg viewBox="0 0 32 32" width="18" height="18"><rect width="32" height="32" rx="8" fill="#2f80e8"/><path d="M16 6.2L24.2 16 16 25.8 7.8 16z" fill="#fff"/><circle cx="16" cy="16" r="3.1" fill="#2f80e8"/></svg></span>
@@ -112,8 +121,10 @@
             <div class="wb-shelf-list" id="wb-shelf" role="group" aria-label="Toggle plugins"></div>
             <span class="wb-shelf-hint mono">toggle here · open from the rail</span>
           </div>
+            </div>
+          </div>
         </div>
-        <p class="wb-caption">This is a live preview of the plugin model — toggle plugins, switch surfaces from the rail, change theme. The real app is in the <a href="#demo">40s demo below</a>.</p>
+        <p class="wb-caption">The film plays once, then the workbench is yours: toggle plugins, switch surfaces from the rail, change theme. The real app is in the <a href="#demo">40s demo below</a>.</p>
       </div>
     </section>
 

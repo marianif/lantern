@@ -1,0 +1,81 @@
+<template>
+  <style>
+    @font-face { font-family: 'FilmSF'; src: local('SF Pro Display'); font-weight: 400 900; font-style: normal; }
+    @font-face { font-family: 'FilmMono'; src: local('SF Mono'); font-weight: 400 700; font-style: normal; }
+    #endcard { position: absolute; inset: 0; overflow: hidden; background: #101011; color: #eeedef; font-family: 'FilmSF', -apple-system, 'Helvetica Neue', sans-serif; -webkit-font-smoothing: antialiased; }
+    #ec-bg { position: absolute; inset: 0; background: radial-gradient(circle at 50% 42%, rgba(47, 128, 232, 0.075) 0%, rgba(16, 16, 17, 0) 48%), #101011; }
+    #ec-inner { position: absolute; inset: 0; }
+    #ec-lockup { position: absolute; left: 0; right: 0; top: 232px; display: flex; align-items: center; justify-content: center; gap: 24px; }
+    #ec-mark { width: 92px; height: 92px; display: block; }
+    #ec-word { font-size: 68px; font-weight: 700; letter-spacing: -0.035em; line-height: 1; color: #eeedef; }
+    #ec-head { position: absolute; left: 0; right: 0; top: 418px; margin: 0; text-align: center; font-size: 88px; line-height: 1.02; font-weight: 700; letter-spacing: -0.048em; white-space: nowrap; }
+    #ec-head .w { display: inline-block; }
+    #ec-head .wi { display: inline-block; }
+    #ec-head .acc { color: #6faaf9; }
+    #ec-tag { position: absolute; left: 0; right: 0; top: 546px; margin: 0; text-align: center; font-size: 31px; line-height: 1.3; font-weight: 500; letter-spacing: -0.015em; color: #b4b3bb; }
+    #ec-cta { position: absolute; left: 0; right: 0; top: 668px; display: flex; align-items: center; justify-content: center; gap: 26px; }
+    #ec-btn { display: inline-flex; align-items: center; gap: 14px; height: 68px; padding: 0 30px; border-radius: 14px; background: #2f80e8; color: #ffffff; font-size: 27px; font-weight: 600; letter-spacing: -0.02em; box-shadow: 0 14px 34px rgba(47, 128, 232, 0.22); }
+    #ec-btn span.ar { font-size: 25px; line-height: 1; display: inline-block; position: relative; top: 1px; }
+    #ec-repo { font-family: 'FilmMono', ui-monospace, Menlo, monospace; font-size: 26px; letter-spacing: -0.01em; color: #b4b3bb; }
+    #ec-meta { position: absolute; left: 0; right: 0; top: 782px; margin: 0; text-align: center; font-family: 'FilmMono', ui-monospace, Menlo, monospace; font-size: 21px; letter-spacing: 0.02em; color: #86858e; }
+    #ec-meta b { color: #6faaf9; font-weight: 500; }
+    #ec-meta i { font-style: normal; opacity: 0.45; margin: 0 10px; }
+    #ec-rule { position: absolute; left: 860px; top: 878px; width: 200px; height: 1px; background: rgba(255, 255, 255, 0.12); transform-origin: 50% 50%; }
+  </style>
+  <div id="endcard" data-composition-id="endcard" data-width="1920" data-height="1080">
+    <div id="ec-bg"></div>
+    <div id="ec-inner">
+      <div id="ec-lockup">
+        <svg id="ec-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f80e8"/><path id="ec-diamond" d="M16 6.2L24.2 16 16 25.8 7.8 16z" fill="#fff"/><circle id="ec-dot" cx="16" cy="16" r="3.1" fill="#2f80e8"/></svg>
+        <div id="ec-word">Lantern</div>
+      </div>
+      <h1 id="ec-head"><span class="w"><span class="wi">Make</span></span> <span class="w"><span class="wi">your</span></span> <span class="w"><span class="wi">workbench</span></span> <span class="w acc"><span class="wi">yours.</span></span></h1>
+      <p id="ec-tag">Every surface is a plugin. Every plugin gets the agent.</p>
+      <div id="ec-cta">
+        <div id="ec-btn">Get Lantern v0.1.0 <span class="ar" aria-hidden="true">↓</span></div>
+        <div id="ec-repo">github.com/marianif/lantern</div>
+      </div>
+      <p id="ec-meta"><b>lantern-ide.pages.dev</b><i>·</i>MIT<i>·</i>macOS unsigned build</p>
+      <div id="ec-rule"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      let built = false;
+      const start = () => {
+        if (built) return; built = true;
+        const tl = gsap.timeline({ paused: true });
+        gsap.set('#ec-mark', { scale: 0.5, rotate: -18, opacity: 0.3, transformOrigin: '50% 50%' });
+        gsap.set('#ec-diamond', { scale: 0.3, opacity: 0, transformOrigin: '50% 50%' });
+        gsap.set('#ec-dot', { scale: 0, opacity: 0, transformOrigin: '50% 50%' });
+        gsap.set('#ec-word', { clipPath: 'inset(0% 100% 0% 0%)', x: -16, opacity: 0 });
+        gsap.set('#ec-head .wi', { opacity: 0, filter: 'blur(10px)' });
+        gsap.set('#ec-tag', { opacity: 0, filter: 'blur(8px)', y: 8 });
+        gsap.set('#ec-btn', { opacity: 0, y: 16, scale: 0.94 });
+        gsap.set('#ec-repo', { clipPath: 'inset(0% 100% 0% 0%)', opacity: 0 });
+        gsap.set('#ec-meta', { opacity: 0, y: 8 });
+        gsap.set('#ec-rule', { scaleX: 0, opacity: 0 });
+
+        tl.to('#ec-mark', { scale: 1, rotate: 0, opacity: 1, duration: 0.5, ease: 'back.out(1.6)', immediateRender: false }, 0);
+        tl.fromTo('#ec-diamond', { scale: 0.3, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.42, ease: 'back.out(2.2)', immediateRender: false }, 0.14);
+        tl.fromTo('#ec-dot', { scale: 0, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.3, ease: 'back.out(3)', immediateRender: false }, 0.28);
+        tl.fromTo('#ec-word', { clipPath: 'inset(0% 100% 0% 0%)', x: -16, opacity: 0 }, { clipPath: 'inset(0% 0% 0% 0%)', x: 0, opacity: 1, duration: 0.5, ease: 'power3.out', immediateRender: false }, 0.18);
+
+        tl.fromTo('#ec-head .wi', { opacity: 0, filter: 'blur(10px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.24, ease: 'power2.out', stagger: 0.075, immediateRender: false }, 0.46);
+
+        tl.fromTo('#ec-tag', { opacity: 0, filter: 'blur(8px)', y: 8 }, { opacity: 1, filter: 'blur(0px)', y: 0, duration: 0.42, ease: 'power3.out', immediateRender: false }, 0.92);
+
+        tl.fromTo('#ec-btn', { opacity: 0, y: 16, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.46, ease: 'back.out(1.7)', immediateRender: false }, 1.3);
+        tl.fromTo('#ec-repo', { clipPath: 'inset(0% 100% 0% 0%)', opacity: 0 }, { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, duration: 0.44, ease: 'power3.out', immediateRender: false }, 1.48);
+        tl.fromTo('#ec-meta', { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.4, ease: 'power3.out', immediateRender: false }, 1.66);
+        tl.fromTo('#ec-rule', { scaleX: 0, opacity: 0 }, { scaleX: 1, opacity: 1, duration: 0.6, ease: 'power3.out', immediateRender: false }, 1.74);
+
+        // small late life: the CTA arrow nudges once
+        tl.to('#ec-btn .ar', { y: 4, duration: 0.18, ease: 'power2.inOut', yoyo: true, repeat: 1, immediateRender: false }, 2.6);
+
+        window.__timelines['endcard'] = tl;
+      };
+      if (document.fonts && document.fonts.ready) { document.fonts.ready.then(start, start); } else { start(); }
+    })();
+  </script>
+</template>

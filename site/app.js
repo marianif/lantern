@@ -19,6 +19,102 @@
     });
   }
 
+
+  /* ---------- Hero launch film -> live workbench handoff ---------- */
+  const heroStage = document.getElementById('hero-stage');
+  const heroFilm = document.getElementById('hero-film');
+  const heroLive = document.getElementById('hero-live');
+  const heroSkip = document.getElementById('hero-skip');
+  const heroSound = document.getElementById('hero-sound');
+  const heroSoundLabel = document.getElementById('hero-sound-label');
+  if (heroStage && heroFilm && heroLive && heroSkip && heroSound && heroSoundLabel) {
+    const desktopQuery = window.matchMedia('(min-width: 1021px)');
+    const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    const saveData = !!(connection && connection.saveData);
+    const HANDOFF_AT = 23.96;
+    let filmOn = false;
+    let finished = false;
+    let skipTimer = 0;
+
+    const sizeStage = () => {
+      if (!desktopQuery.matches) return;
+      const width = heroStage.clientWidth || 1160;
+      heroStage.style.setProperty('--wb-s', (width / 1200).toFixed(5));
+    };
+
+    const endFilm = (instant) => {
+      if (finished) return;
+      finished = true;
+      filmOn = false;
+      window.clearTimeout(skipTimer);
+      if (instant) {
+        heroFilm.pause();
+        heroStage.classList.remove('film-on', 'film-fade');
+        heroSkip.classList.remove('show');
+      } else {
+        heroStage.classList.add('film-fade');
+        window.setTimeout(() => {
+          heroFilm.pause();
+          heroStage.classList.remove('film-on', 'film-fade');
+          heroSkip.classList.remove('show');
+        }, 540);
+      }
+      heroLive.removeAttribute('inert');
+      heroLive.removeAttribute('aria-hidden');
+      heroFilm.setAttribute('tabindex', '-1');
+    };
+
+    const startFilm = () => {
+      sizeStage();
+      finished = false;
+      filmOn = true;
+      heroStage.classList.add('film-on');
+      heroStage.classList.remove('no-film');
+      heroLive.setAttribute('inert', '');
+      heroLive.setAttribute('aria-hidden', 'true');
+      heroSkip.classList.remove('show');
+      skipTimer = window.setTimeout(() => { if (filmOn) heroSkip.classList.add('show'); }, 2400);
+      const play = heroFilm.play();
+      if (play && typeof play.catch === 'function') play.catch(() => endFilm(true));
+      const tick = () => {
+        if (!filmOn) return;
+        if (heroFilm.ended || heroFilm.currentTime >= HANDOFF_AT) { endFilm(false); return; }
+        window.requestAnimationFrame(tick);
+      };
+      window.requestAnimationFrame(tick);
+    };
+
+    if (desktopQuery.matches && !reduceQuery.matches && !saveData) {
+      startFilm();
+    } else {
+      heroStage.classList.add('no-film');
+    }
+
+    heroSkip.addEventListener('click', () => endFilm(false));
+    heroSound.addEventListener('click', () => {
+      const wasMuted = heroFilm.muted;
+      heroFilm.muted = !wasMuted;
+      heroSound.setAttribute('aria-pressed', String(wasMuted));
+      heroSoundLabel.textContent = wasMuted ? 'Mute' : 'Play sound';
+    });
+    heroFilm.addEventListener('ended', () => endFilm(false));
+    heroFilm.addEventListener('error', () => endFilm(true), true);
+    desktopQuery.addEventListener('change', () => {
+      if (!desktopQuery.matches) {
+        if (filmOn || !finished) endFilm(true);
+        heroStage.classList.remove('no-film');
+      } else {
+        sizeStage();
+      }
+    });
+    reduceQuery.addEventListener('change', () => {
+      if (reduceQuery.matches) { if (filmOn) endFilm(true); heroStage.classList.add('no-film'); }
+    });
+    window.addEventListener('resize', sizeStage, { passive: true });
+    sizeStage();
+  }
+
   /* ---------- Copy code blocks ---------- */
   document.querySelectorAll('.copy-btn').forEach((button) => {
     button.addEventListener('click', async () => {
@@ -105,7 +201,7 @@
     active: 'flow',
     theme: 'dark',
     flowMode: 'design',
-    selectedArtifact: 'story-desk',
+    selectedArtifact: 'storyboard',
     plugins: {
       system: { installed: true, enabled: true },
       files: { installed: true, enabled: true },

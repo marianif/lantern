@@ -83,6 +83,7 @@ A plugin is a folder with a validated `plugin.json`. It never touches the workbe
   </a>
 </p>
 <p align="center"><sub><a href="https://lantern-ide.pages.dev/#demo">Watch the 40s demo</a> · also in the repo: <a href="media/demo/lantern-demo.mp4">MP4</a> / <a href="media/demo/lantern-demo.webm">WebM</a></sub></p>
+<p align="center"><sub><a href="https://lantern-ide.pages.dev">Watch the 30s launch film</a> (it opens the landing page and hands off to the live workbench) · also in the repo: <a href="media/demo/lantern-launch-30s.mp4">MP4</a> · source in <a href="media/launch-film/">media/launch-film/</a></sub></p>
 
 Recorded from the real app on a sample repository with a fake ACP provider: open a repository → select an area on the System map → follow a flow to its proof → switch to a local plugin → send a selection to its own Agent chat.
 
@@ -106,7 +107,7 @@ npm run tauri:release  # release .app bundle
 
 No accounts, no keys stored in Lantern. Lantern itself only uses the network for on-demand, pinned npm installs of the Trail CLI and Codex/Claude ACP adapters into its app-data `tools/` folder; a plugin whose manifest declares network permission (Flow canvas declares `["*"]`) can render workspace HTML artifact frames that load external https fonts/CDNs inside a sandboxed iframe. Repository source stays read-only unless you grant a writable workspace to a plugin chat, and plugin Agent writes stay inside its scoped folder.
 
-Working on the landing page? It is plain static HTML/CSS/JS in [`site/`](site/):
+Working on the landing page? It is plain static HTML/CSS/JS in [`site/`](site/) and its hero film is a HyperFrames project in [`media/launch-film/`](media/launch-film/):
 
 ```bash
 cd site
