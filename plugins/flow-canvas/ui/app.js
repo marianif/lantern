@@ -66,6 +66,21 @@
     viewSeg: document.getElementById('view-seg'),
     modeSeg: document.getElementById('mode-seg'),
     saved: document.getElementById('saved-status'),
+    savedWrap: document.getElementById('saved-wrap'),
+    savedIcon: document.getElementById('saved-icon'),
+    countNum: document.getElementById('count-num'),
+    countWord: document.getElementById('count-word'),
+    previewBtn: document.getElementById('preview-btn'),
+    insPreview: document.getElementById('ins-preview'),
+    previewLayer: document.getElementById('preview-layer'),
+    previewTitle: document.getElementById('preview-title'),
+    previewMeta: document.getElementById('preview-meta'),
+    previewBody: document.getElementById('preview-body'),
+    previewArt: document.getElementById('preview-art'),
+    previewFrame: document.getElementById('preview-frame'),
+    previewFit: document.getElementById('preview-fit'),
+    previewActual: document.getElementById('preview-actual'),
+    previewClose: document.getElementById('preview-close'),
     addArtifact: document.getElementById('add-artifact'),
     linkBtn: document.getElementById('link-btn'),
     reloadBtn: document.getElementById('reload-btn'),
@@ -148,6 +163,8 @@
     revisionSeq: 0,
     renderNonce: 0,
     previewArtifactId: null,
+    fullPreviewId: null,
+    fullPreviewMode: 'fit',
     missingSources: new Set(),
     renameCommittedAt: 0,
   };
@@ -197,7 +214,14 @@
     if (state.toastTimer) clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => { el.toast.hidden = true; }, isError ? 5200 : 2800);
   }
-  function setSaved(text) { el.saved.textContent = text || ''; }
+  function setSaved(text) {
+    const value = text || '';
+    el.saved.textContent = value;
+    const failed = /fail/i.test(value);
+    el.savedWrap.classList.toggle('failed', failed);
+    el.savedWrap.setAttribute('data-tip', value || 'Saved');
+    if (el.savedIcon) el.savedIcon.setAttribute('href', failed ? '#i-failed' : '#i-check');
+  }
 
   /* ---------- project model (schema v2) ---------- */
   function emptyProject() {
@@ -694,6 +718,7 @@
     el.insApply.hidden = true;
     el.insInteract.hidden = true;
     el.insInteract.classList.remove('active');
+    el.insPreview.hidden = true;
 
     if (single && artifact) {
       el.insTitleInput.disabled = false;
@@ -713,6 +738,7 @@
         el.insInteract.hidden = confirming || viewMode !== 'design';
         el.insInteract.textContent = previewing ? 'Done' : 'Interact';
         el.insInteract.classList.toggle('active', previewing);
+        el.insPreview.hidden = confirming || viewMode !== 'design' || isMissingHtml(artifact);
         el.insSend.textContent = 'Send artifact to Agent';
         el.insHint.textContent = previewing
           ? 'Interact mode · clicks and scroll go to the HTML. Press Esc or Done to move the artifact.'
@@ -765,7 +791,10 @@
     root.dataset.view = state.view;
     if (state.project) root.dataset.viewmode = state.project.viewMode;
     el.loading.hidden = Boolean(state.info);
-    el.count.textContent = state.project ? state.project.artifacts.length + (state.project.artifacts.length === 1 ? ' artifact' : ' artifacts') : '0 artifacts';
+    const count = state.project ? state.project.artifacts.length : 0;
+    el.countNum.textContent = String(count);
+    el.countWord.textContent = count === 1 ? ' artifact' : ' artifacts';
+    el.count.title = count + (count === 1 ? ' artifact' : ' artifacts');
     el.canvasView.hidden = !ready || state.view !== 'canvas';
     el.revisionsView.hidden = !ready || state.view !== 'revisions';
     el.onboarding.hidden = Boolean(ready) || !state.info;
@@ -776,14 +805,22 @@
     el.linkBtn.disabled = disabled || state.view !== 'canvas';
     el.reloadBtn.disabled = disabled;
     el.viewSeg.querySelectorAll('button').forEach((button) => {
-      button.classList.toggle('on', button.dataset.view === state.view);
+      const on = button.dataset.view === state.view;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
       button.disabled = disabled;
     });
     el.modeSeg.querySelectorAll('button').forEach((button) => {
-      button.classList.toggle('on', Boolean(state.project) && button.dataset.mode === state.project.viewMode);
+      const on = Boolean(state.project) && button.dataset.mode === state.project.viewMode;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
       button.disabled = disabled;
     });
     el.linkBtn.classList.toggle('active', state.tool === 'link' && ready);
+    const candidate = previewCandidate();
+    el.previewBtn.disabled = disabled || !candidate;
+    el.previewBtn.classList.toggle('active', Boolean(state.fullPreviewId));
+    el.previewBtn.title = candidate ? 'Full preview' : 'Select an HTML artifact with an HTML file to preview';
   }
   function applyViewport() {
     el.world.style.transform = 'translate(' + state.viewport.x + 'px, ' + state.viewport.y + 'px) scale(' + state.viewport.zoom + ')';
@@ -965,6 +1002,10 @@
     state.selectedElementId = null;
     state.deleteConfirm = false;
     state.previewArtifactId = null;
+    state.fullPreviewId = null;
+    state.fullPreviewMode = 'fit';
+    el.previewLayer.hidden = true;
+    el.previewFrame.src = 'about:blank';
     state.missingSources = new Set();
     el.onboarding.hidden = true;
     el.loading.hidden = false;
@@ -1178,6 +1219,77 @@
     if (!info || !state.project || state.project.viewMode !== 'design' || info.artifact.type !== 'html') return;
     const id = info.artifact.id;
     state.previewArtifactId = state.previewArtifactId === id ? null : id;
+    renderAll();
+  }
+
+  /* ---------- full preview overlay (HTML artifacts only) ---------- */
+  function previewCandidate() {
+    if (!state.project || !state.ready) return null;
+    if (state.selectedArtifacts.length === 1) {
+      const artifact = artifactById(state.selectedArtifacts[0]);
+      return artifact && artifact.type === 'html' && !isMissingHtml(artifact) ? artifact : null;
+    }
+    if (state.selectedArtifacts.length === 0) {
+      const html = state.project.artifacts.filter((item) => item.type === 'html' && !isMissingHtml(item));
+      return html.length === 1 ? html[0] : null;
+    }
+    return null;
+  }
+  function fullPreviewTarget() {
+    if (!state.fullPreviewId || !state.project) return null;
+    const artifact = artifactById(state.fullPreviewId);
+    return artifact && artifact.type === 'html' ? artifact : null;
+  }
+  function fitFullPreview() {
+    const artifact = fullPreviewTarget();
+    if (!artifact) return;
+    if (state.fullPreviewMode !== 'fit') {
+      el.previewArt.style.transform = 'none';
+      return;
+    }
+    const rect = el.previewBody.getBoundingClientRect();
+    const availW = Math.max(120, rect.width - 36);
+    const availH = Math.max(120, rect.height - 36);
+    const scale = Math.max(0.05, Math.min(1, availW / artifact.width, availH / artifact.height));
+    el.previewArt.style.transform = 'scale(' + scale.toFixed(4) + ')';
+  }
+  function applyFullPreviewMode(mode) {
+    state.fullPreviewMode = mode === 'actual' ? 'actual' : 'fit';
+    el.previewLayer.dataset.mode = state.fullPreviewMode;
+    const fit = state.fullPreviewMode === 'fit';
+    el.previewFit.classList.toggle('on', fit);
+    el.previewActual.classList.toggle('on', !fit);
+    el.previewFit.setAttribute('aria-pressed', fit ? 'true' : 'false');
+    el.previewActual.setAttribute('aria-pressed', fit ? 'false' : 'true');
+    fitFullPreview();
+  }
+  function openFullPreview(id) {
+    if (!state.ready || !state.project) return;
+    const artifact = artifactById(id);
+    if (!artifact || artifact.type !== 'html' || isMissingHtml(artifact) || !state.assetBaseUrl) return;
+    if (state.nudgeDirty) flushNudge();
+    commitTitleInput();
+    state.previewArtifactId = null;
+    state.fullPreviewId = artifact.id;
+    el.previewTitle.textContent = artifact.title;
+    el.previewMeta.textContent = 'HTML artifact · ' + artifact.width + ' × ' + artifact.height + ' · ' + ROOT_DIR + artifact.source;
+    el.previewArt.style.width = artifact.width + 'px';
+    el.previewArt.style.height = artifact.height + 'px';
+    el.previewArt.style.transform = 'none';
+    el.previewFrame.title = artifact.title;
+    el.previewFrame.src = htmlAssetUrl(artifact);
+    el.previewLayer.hidden = false;
+    renderViewState();
+    applyFullPreviewMode('fit');
+    requestAnimationFrame(fitFullPreview);
+    el.previewClose.focus();
+  }
+  function closeFullPreview() {
+    if (!state.fullPreviewId && el.previewLayer.hidden) return;
+    state.fullPreviewId = null;
+    state.fullPreviewMode = 'fit';
+    el.previewLayer.hidden = true;
+    el.previewFrame.src = 'about:blank';
     renderAll();
   }
   function addArtifact() {
@@ -1581,7 +1693,7 @@
   }
 
   async function reloadFromDisk(manual) {
-    if (!state.ready || !state.project || !state.granted || !state.write) return;
+    if (!state.ready || !state.project || !state.granted || !state.write || state.fullPreviewId) return;
     const active = document.activeElement;
     const typing = active === el.insText || active === el.insTitleInput || isTypingTarget(active);
     if (!manual && (state.dragging || state.resizing || state.marquee || state.panning || state.deleteConfirm || state.nudgeDirty || pendingSaves > 0 || typing)) return;
@@ -1966,6 +2078,13 @@
     }
   }
   function onWindowKeyDown(event) {
+    if (state.fullPreviewId) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeFullPreview();
+      }
+      return;
+    }
     const typing = typingNow(event);
     if (event.code === 'Space' || event.key === ' ') {
       if (typing) return;
@@ -2110,6 +2229,34 @@
   el.zoomFit.addEventListener('click', fitView);
   el.insApply.addEventListener('click', applyElementText);
   el.insInteract.addEventListener('click', togglePreview);
+  el.insPreview.addEventListener('click', () => {
+    const info = selectedInfo();
+    if (info && info.artifact.type === 'html') openFullPreview(info.artifact.id);
+  });
+  el.previewBtn.addEventListener('click', () => {
+    const candidate = previewCandidate();
+    if (candidate) openFullPreview(candidate.id);
+  });
+  el.previewClose.addEventListener('click', closeFullPreview);
+  el.previewFit.addEventListener('click', () => applyFullPreviewMode('fit'));
+  el.previewActual.addEventListener('click', () => applyFullPreviewMode('actual'));
+  el.previewBody.addEventListener('click', (event) => {
+    if (event.target === el.previewBody) closeFullPreview();
+  });
+  window.addEventListener('resize', () => {
+    if (state.fullPreviewId) fitFullPreview();
+  });
+  el.frames.addEventListener('dblclick', (event) => {
+    if (!state.ready || !state.project || state.tool === 'link' || state.fullPreviewId) return;
+    const hit = event.target.closest('.card-label, .frame-shield');
+    if (!hit) return;
+    const card = hit.closest('.artboard');
+    if (!card) return;
+    const artifact = artifactById(card.dataset.artifactId);
+    if (!artifact || artifact.type !== 'html' || isMissingHtml(artifact)) return;
+    event.preventDefault();
+    openFullPreview(artifact.id);
+  });
   el.insSend.addEventListener('click', sendSelectionToAgent);
   el.insClose.addEventListener('click', () => setSelection([], null));
   el.insDuplicate.addEventListener('click', duplicateSelection);
