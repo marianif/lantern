@@ -1,4 +1,4 @@
-import type { AgentConfigOption, AgentConfigOptionValue, AgentSessionInfo } from '../types';
+import type { AgentCommandInfo, AgentConfigOption, AgentConfigOptionValue, AgentConversationMeta, AgentSessionInfo } from '../types';
 import type { GuideScope } from './guide';
 
 export type AgentToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'unknown';
@@ -15,6 +15,7 @@ export interface AgentUserItem {
   text: string;
   contextLabel?: string | null;
   contextText?: string | null;
+  command?: string | null;
 }
 
 export interface AgentAssistantItem {
@@ -60,6 +61,7 @@ export type AgentItem =
 
 export type AgentEvent =
   | { repoPath: string; sessionId: string; type: 'turn_started' }
+  | { repoPath: string; sessionId: string; type: 'commands_update'; commands: AgentCommandInfo[] }
   | { repoPath: string; sessionId: string; type: 'message_chunk'; messageId?: string | null; text: string }
   | {
       repoPath: string;
@@ -156,14 +158,16 @@ export function beginAgentUserTurn(
   state: AgentConversationState,
   text: string,
   attachment: AgentAttachment | null,
+  commandName: string | null = null,
 ): AgentConversationState {
   const items = freezeStreaming(state.items);
   const item: AgentUserItem = {
     id: nextItemId(items, 'user-'),
     kind: 'user',
     text,
-    contextLabel: attachment?.label ?? null,
-    contextText: attachment?.text ?? null,
+    contextLabel: commandName ? null : attachment?.label ?? null,
+    contextText: commandName ? null : attachment?.text ?? null,
+    command: commandName,
   };
   return { items: [...items, item], running: true };
 }
@@ -175,6 +179,9 @@ export function failAgentTurn(state: AgentConversationState, message: string): A
 export function applyAgentEvent(state: AgentConversationState, event: AgentEvent): AgentConversationState {
   if (event.type === 'turn_started') {
     return { items: freezeStreaming(state.items), running: true };
+  }
+  if (event.type === 'commands_update') {
+    return state;
   }
   if (event.type === 'message_chunk') {
     if (!event.text) return state;
@@ -239,6 +246,11 @@ export function applyAgentEvent(state: AgentConversationState, event: AgentEvent
       next = appendNotice(next, 'error', 'Agent error: ' + event.error);
     } else if (event.stopReason === 'cancelled') {
       next = appendNotice(next, 'info', 'Turn cancelled.');
+    } else {
+      const last = frozen[frozen.length - 1];
+      if (last && last.kind === 'user' && last.command) {
+        next = appendNotice(next, 'info', '/' + last.command + ' completed.');
+      }
     }
     return next;
   }
@@ -265,6 +277,7 @@ function normalizeItem(value: unknown): AgentItem | null {
       text: raw.text,
       contextLabel: typeof raw.contextLabel === 'string' ? raw.contextLabel : null,
       contextText: typeof raw.contextText === 'string' ? raw.contextText : null,
+      command: typeof raw.command === 'string' && raw.command.trim() ? raw.command.trim() : null,
     };
   }
   if (raw.kind === 'assistant') {
@@ -586,4 +599,76 @@ export function parseInlineAgentText(text: string, repoFiles: string[]): AgentIn
   }
   if (cursor < text.length) tokens.push({ type: 'text', text: text.slice(cursor) });
   return tokens;
+}
+
+/* ---------- conversation history + OpenCode command helpers ---------- */
+
+function normalizeHistoryText(value: string, maxChars: number, fallback: string): string {
+  const normalized = value.split(/\s+/).filter(Boolean).join(' ');
+  if (!normalized) return fallback;
+  if (normalized.length <= maxChars) return normalized;
+  return normalized.slice(0, Math.max(1, maxChars - 1)) + '…';
+}
+
+export function newAgentConversationId(now: number = Date.now()): string {
+  const random = Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+  return 'c-' + now.toString(36) + '-' + random;
+}
+
+export function buildAgentConversationMeta(
+  id: string,
+  thread: AgentThread,
+  createdAt: number | null,
+  now: number = Date.now(),
+): AgentConversationMeta {
+  const firstUser = thread.items.find((item): item is AgentUserItem => item.kind === 'user' && item.text.trim().length > 0);
+  const lastText = [...thread.items]
+    .reverse()
+    .find((item): item is AgentUserItem | Extract<AgentItem, { kind: 'assistant' }> | Extract<AgentItem, { kind: 'notice' }> =>
+      item.kind === 'user' || item.kind === 'assistant' || item.kind === 'notice');
+  const updatedAt = Number.isFinite(thread.updatedAt) && thread.updatedAt > 0 ? Math.round(thread.updatedAt) : now;
+  const created = createdAt && createdAt > 0 ? Math.round(createdAt) : updatedAt;
+  return {
+    id,
+    title: normalizeHistoryText(firstUser?.text ?? '', 56, 'Untitled conversation'),
+    createdAt: created,
+    updatedAt: Math.max(updatedAt, created),
+    model: thread.model && thread.model.trim() ? thread.model.trim() : null,
+    sessionId: thread.sessionId && thread.sessionId.trim() ? thread.sessionId.trim() : null,
+    turns: thread.items.filter((item) => item.kind === 'user').length,
+    preview: normalizeHistoryText(lastText && 'text' in lastText ? lastText.text : '', 120, ''),
+  };
+}
+
+export type AgentHistoryGroup = 'Today' | 'Yesterday' | 'Previous 7 days' | 'Older';
+
+export function agentHistoryGroup(updatedAt: number, now: number = Date.now()): AgentHistoryGroup {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const today = start.getTime();
+  const day = 24 * 60 * 60 * 1000;
+  if (updatedAt >= today) return 'Today';
+  if (updatedAt >= today - day) return 'Yesterday';
+  if (updatedAt >= today - 7 * day) return 'Previous 7 days';
+  return 'Older';
+}
+
+/** Returns the filter query when the composer holds a slash command prefix, otherwise null. */
+export function commandPaletteQuery(text: string): string | null {
+  const match = /^\/([A-Za-z0-9._-]*)$/.exec(text);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function filterAgentCommands(commands: AgentCommandInfo[], query: string): AgentCommandInfo[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return commands;
+  return commands.filter((command) => command.name.toLowerCase().includes(needle) || command.description.toLowerCase().includes(needle));
+}
+
+/** The OpenCode command or skill matched by the leading slash token, when advertised in the session catalog. */
+export function openCodeCommandFor(text: string, commands: AgentCommandInfo[]): AgentCommandInfo | null {
+  const match = /^\/([A-Za-z0-9][A-Za-z0-9._-]*)(?=[ 	]|$)/.exec(text.trimStart());
+  if (!match) return null;
+  const name = match[1].toLowerCase();
+  return commands.find((command) => command.name.toLowerCase() === name) ?? null;
 }

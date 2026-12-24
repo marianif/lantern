@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+  agentHistoryGroup,
   applyAgentEvent,
   attachmentFromGuideScope,
   beginAgentUserTurn,
+  buildAgentConversationMeta,
   buildAgentPrompt,
   buildAgentThread,
+  commandPaletteQuery,
   currentModelFor,
   failAgentTurn,
+  filterAgentCommands,
   groupModelOptions,
   makeAgentAttachment,
   modelOptionsFor,
+  newAgentConversationId,
   normalizeAgentThread,
   normalizeToolStatus,
+  openCodeCommandFor,
   parseInlineAgentText,
   resolveCitationPath,
   splitAgentMessage,
@@ -212,5 +218,103 @@ describe('citation parsing and message segments', () => {
     ]);
     const unclosed = splitAgentMessage('Answer\n```python\nprint("streaming")');
     expect(unclosed[1]).toMatchObject({ type: 'code', lang: 'python', text: 'print("streaming")' });
+  });
+});
+describe('OpenCode commands, history metadata and grouping', () => {
+  const catalog = [
+    { name: 'compact', description: 'Compact the session' },
+    { name: 'trail', description: 'Use for ANY task in this repo.' },
+    { name: 'opencode', description: 'Use this skill for OpenCode questions.' },
+  ];
+
+  it('ignores commands_update events in the transcript reducer', () => {
+    const state: AgentConversationState = { items: [], running: false };
+    const next = applyAgentEvent(state, {
+      repoPath: REPO,
+      sessionId: 'ses_1',
+      type: 'commands_update',
+      commands: catalog,
+    });
+    expect(next).toBe(state);
+  });
+
+  it('marks command turns, skips attachments and reports completion without output', () => {
+    let state = beginAgentUserTurn({ items: [], running: false }, '/compact', { key: 'ctx', label: 'Context', text: 'should not attach' }, 'compact');
+    const user = state.items[0];
+    expect(user).toMatchObject({ kind: 'user', text: '/compact', command: 'compact', contextLabel: null, contextText: null });
+    state = applyAgentEvent(state, ev('turn_finished', { stopReason: 'end_turn' }));
+    expect(state.items[state.items.length - 1]).toMatchObject({ kind: 'notice', tone: 'info', text: '/compact completed.' });
+
+    let withOutput = beginAgentUserTurn({ items: [], running: false }, '/trail check this', null, 'trail');
+    withOutput = applyAgentEvent(withOutput, ev('turn_started'));
+    withOutput = applyAgentEvent(withOutput, ev('message_chunk', { text: 'Trail says hi.', messageId: 'm-cmd' }));
+    withOutput = applyAgentEvent(withOutput, ev('turn_finished', { stopReason: 'end_turn' }));
+    expect(withOutput.items.map((item) => item.kind)).toEqual(['user', 'assistant']);
+    expect(withOutput.items[0]).toMatchObject({ command: 'trail' });
+  });
+
+  it('normalizes command user items and keeps legacy user items compatible', () => {
+    const thread = buildAgentThread(REPO, 'ses_cmd', 'opencode-go/test', [
+      { id: 'u1', kind: 'user', text: '/compact', command: 'compact' },
+      { id: 'u2', kind: 'user', text: 'plain question' },
+    ], 1234);
+    const normalized = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO);
+    expect(normalized.items[0]).toMatchObject({ kind: 'user', command: 'compact' });
+    expect(normalized.items[1]).toMatchObject({ kind: 'user', command: null });
+  });
+
+  it('detects the advertised slash command or skill at the start of a prompt', () => {
+    expect(openCodeCommandFor('/compact', catalog)?.name).toBe('compact');
+    expect(openCodeCommandFor('  /trail check this spec', catalog)?.name).toBe('trail');
+    expect(openCodeCommandFor('/opencode how does ACP work?', catalog)?.name).toBe('opencode');
+    expect(openCodeCommandFor('/COMPACT', catalog)?.name).toBe('compact');
+    expect(openCodeCommandFor('/plan', catalog)).toBeNull();
+    expect(openCodeCommandFor('please run /compact', catalog)).toBeNull();
+    expect(openCodeCommandFor('/compactor', catalog)).toBeNull();
+  });
+
+  it('opens and filters the slash palette only for a bare command prefix', () => {
+    expect(commandPaletteQuery('/')).toBe('');
+    expect(commandPaletteQuery('/co')).toBe('co');
+    expect(commandPaletteQuery('/trail')).toBe('trail');
+    expect(commandPaletteQuery('/compact ')).toBeNull();
+    expect(commandPaletteQuery('hello')).toBeNull();
+    expect(filterAgentCommands(catalog, '').map((item) => item.name)).toEqual(['compact', 'trail', 'opencode']);
+    expect(filterAgentCommands(catalog, 'co').map((item) => item.name)).toEqual(['compact', 'opencode']);
+    expect(filterAgentCommands(catalog, 'session').map((item) => item.name)).toEqual(['compact']);
+    expect(filterAgentCommands(catalog, 'zzz')).toEqual([]);
+  });
+
+  it('builds conversation history metadata from the thread', () => {
+    const longPrompt = 'Wireframe a three-step booking flow for a wellness studio and keep every label short';
+    const thread = buildAgentThread(REPO, 'ses_hist', 'opencode-go/deepseek-v4.1-flash', [
+      { id: 'u1', kind: 'user', text: longPrompt, command: null },
+      { id: 'a1', kind: 'assistant', text: 'First answer', streaming: false, messageId: null },
+      { id: 't1', kind: 'tool', toolCallId: 'c1', title: 'Read project.json', toolKind: 'read', status: 'completed', path: null },
+      { id: 'u2', kind: 'user', text: '/compact', command: 'compact' },
+    ], 9_000);
+    const meta = buildAgentConversationMeta('c-1', thread, 4_000, 10_000);
+    expect(meta).toMatchObject({
+      id: 'c-1',
+      createdAt: 4_000,
+      updatedAt: 9_000,
+      turns: 2,
+      model: 'opencode-go/deepseek-v4.1-flash',
+      sessionId: 'ses_hist',
+      preview: '/compact',
+    });
+    expect(meta.title.length).toBeLessThanOrEqual(56);
+    expect(meta.title.endsWith('…')).toBe(true);
+    const fallback = buildAgentConversationMeta('c-2', buildAgentThread(REPO, null, null, [], 20_000), null, 20_000);
+    expect(fallback).toMatchObject({ title: 'Untitled conversation', turns: 0, createdAt: 20_000, updatedAt: 20_000 });
+    expect(newAgentConversationId(1_700_000_000_000)).toMatch(/^c-[a-z0-9]+-[a-z0-9]{6}$/);
+  });
+
+  it('groups conversations by local day boundaries', () => {
+    const now = new Date(2026, 11, 24, 15, 0, 0).getTime();
+    expect(agentHistoryGroup(new Date(2026, 11, 24, 0, 5, 0).getTime(), now)).toBe('Today');
+    expect(agentHistoryGroup(new Date(2026, 11, 23, 23, 55, 0).getTime(), now)).toBe('Yesterday');
+    expect(agentHistoryGroup(new Date(2026, 11, 20, 12, 0, 0).getTime(), now)).toBe('Previous 7 days');
+    expect(agentHistoryGroup(new Date(2026, 11, 10, 12, 0, 0).getTime(), now)).toBe('Older');
   });
 });

@@ -324,6 +324,29 @@ export interface AgentSessionInfo {
   configOptions: AgentConfigOption[];
 }
 
+export interface AgentCommandInfo {
+  name: string;
+  description: string;
+  inputHint?: string | null;
+}
+
+export interface AgentConversationMeta {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  model: string | null;
+  sessionId: string | null;
+  turns: number;
+  preview: string;
+}
+
+export interface AgentHistoryIndex {
+  version: number;
+  activeId: string | null;
+  conversations: AgentConversationMeta[];
+}
+
 export interface AgentAskResult {
   text: string;
   provider: string;

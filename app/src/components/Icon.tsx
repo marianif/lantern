@@ -17,6 +17,7 @@ import {
   Folder4,
   FolderPlus,
   Hierarchy2,
+  History,
   InfoCircle,
   Magnifier,
   Play,
@@ -67,6 +68,7 @@ export type IconName =
   | 'trash'
   | 'play'
   | 'folderPlus'
+  | 'history'
   | 'ban';
 
 // Reicon Outline icons are drawn at a 1.5 px stroke on a 24x24 grid and in
@@ -105,6 +107,7 @@ const ICONS: Record<IconName, IconComponent> = {
   trash: Trash2,
   play: Play,
   folderPlus: FolderPlus,
+  history: History,
   ban: Ban,
 };
 

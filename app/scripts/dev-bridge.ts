@@ -1578,6 +1578,20 @@ function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<
     if (first && typeof first.path === 'string') payload.path = first.path;
     return payload;
   }
+  if (kind === 'available_commands_update') {
+    const rawCommands = Array.isArray(update.availableCommands) ? update.availableCommands : [];
+    const commands = rawCommands
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => {
+        const record = item as Record<string, unknown>;
+        const name = typeof record.name === 'string' ? record.name.trim() : '';
+        const description = typeof record.description === 'string' ? record.description.trim() : '';
+        const input = record.input && typeof record.input === 'object' ? (record.input as Record<string, unknown>) : null;
+        return { name, description, inputHint: input && typeof input.hint === 'string' ? input.hint : null };
+      })
+      .filter((item) => item.name.length > 0);
+    return { repoPath, sessionId, type: 'commands_update', commands };
+  }
   return null;
 }
 
@@ -1622,8 +1636,9 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
       });
     } else if (method === 'session/update') {
       const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
-      if (runtime.suppressSession === sessionId) return;
       const update = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
+      const keepCatalog = update.sessionUpdate === 'available_commands_update';
+      if (runtime.suppressSession === sessionId && !keepCatalog) return;
       const event = acpNormalizeUpdate(sessionId, runtime.repoPath, update);
       if (event) runtime.events.push(event);
     } else if (id !== undefined) {
@@ -1892,6 +1907,21 @@ async function agentCancelDev(rawRepo: string, sessionId: string): Promise<null>
   return null;
 }
 
+async function agentDeleteSessionDev(rawRepo: string, rawSessionId: string): Promise<null> {
+  const sessionId = String(rawSessionId ?? '').trim();
+  if (!sessionId) return null;
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim()))).catch(() => null);
+  if (!repoPath) return null;
+  const runtime = devAcpRuntime.get(repoPath);
+  if (!runtime || !runtime.alive) return null;
+  try {
+    await acpRequest(runtime, 'session/delete', { sessionId }, 10_000);
+  } catch {
+    // Deleting the provider-side session is best-effort; local history is already gone.
+  }
+  return null;
+}
+
 async function agentCloseDev(rawRepo: string | null): Promise<null> {
   if (!rawRepo) {
     for (const runtime of devAcpRuntime.values()) runtime.child.kill('SIGTERM');
@@ -1945,6 +1975,219 @@ async function agentStoreSetDev(rawRepo: string, thread: unknown, scope: string 
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, payload, 'utf8');
   return null;
+}
+
+
+const DEV_AGENT_HISTORY_LIMIT = 100;
+
+interface DevAgentConversationMeta {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  model: string | null;
+  sessionId: string | null;
+  turns: number;
+  preview: string;
+}
+
+interface DevAgentHistoryIndex {
+  version: number;
+  activeId: string | null;
+  conversations: DevAgentConversationMeta[];
+}
+
+function devHistoryDir(repoPath: string, scope: string | null): string {
+  return path.join(process.cwd(), '.lantern-dev-agent', 'history', agentStoreKey(repoPath, scope));
+}
+
+function devHistoryLegacyFile(repoPath: string, scope: string | null): string {
+  return agentStoreFile(repoPath, scope);
+}
+
+function devHistoryIdOk(id: string): boolean {
+  return /^[A-Za-z0-9_-]{1,80}$/.test(id);
+}
+
+function devHistoryNormalizeText(value: unknown, maxChars: number, fallback: string): string {
+  const normalized = String(value ?? '').split(/\s+/).filter(Boolean).join(' ');
+  if (!normalized) return fallback;
+  if (normalized.length <= maxChars) return normalized;
+  return normalized.slice(0, Math.max(1, maxChars - 1)) + '…';
+}
+
+function devHistoryTrimOptional(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function devHistoryDeriveMeta(id: string, thread: Record<string, unknown>, createdHint?: number, now: number = Date.now()): DevAgentConversationMeta {
+  const items = Array.isArray(thread.items) ? (thread.items as Array<Record<string, unknown>>) : [];
+  const firstUser = items.find((item) => item && item.kind === 'user' && typeof item.text === 'string');
+  const lastText = [...items].reverse().find((item) => item && ['user', 'assistant', 'notice'].includes(String(item.kind)) && typeof item.text === 'string');
+  const updatedAt = typeof thread.updatedAt === 'number' && Number.isFinite(thread.updatedAt) ? Math.max(0, Math.round(thread.updatedAt)) : now;
+  const createdAt = createdHint ?? updatedAt;
+  return {
+    id,
+    title: devHistoryNormalizeText(firstUser?.text, 56, 'Untitled conversation'),
+    createdAt,
+    updatedAt: Math.max(updatedAt, createdAt),
+    model: devHistoryTrimOptional(thread.model),
+    sessionId: devHistoryTrimOptional(thread.sessionId),
+    turns: items.filter((item) => item && item.kind === 'user').length,
+    preview: devHistoryNormalizeText(lastText?.text, 120, ''),
+  };
+}
+
+async function devAtomicWrite(file: string, payload: string): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  await fs.writeFile(tmp, payload, 'utf8');
+  await fs.rename(tmp, file);
+}
+
+async function devReadHistoryIndex(dir: string): Promise<DevAgentHistoryIndex | null> {
+  try {
+    const text = await fs.readFile(path.join(dir, 'index.json'), 'utf8');
+    const parsed = JSON.parse(text) as Partial<DevAgentHistoryIndex>;
+    return {
+      version: 1,
+      activeId: typeof parsed.activeId === 'string' ? parsed.activeId : null,
+      conversations: Array.isArray(parsed.conversations) ? (parsed.conversations as DevAgentConversationMeta[]) : [],
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function devSortHistory(index: DevAgentHistoryIndex): DevAgentHistoryIndex {
+  index.version = 1;
+  index.conversations.sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
+  if (index.activeId && !index.conversations.some((item) => item.id === index.activeId)) index.activeId = null;
+  return index;
+}
+
+async function devLoadHistoryIndex(dir: string, legacyFile: string): Promise<DevAgentHistoryIndex> {
+  const existing = await devReadHistoryIndex(dir);
+  if (existing) return existing;
+  const index: DevAgentHistoryIndex = { version: 1, activeId: null, conversations: [] };
+  try {
+    const text = await fs.readFile(legacyFile, 'utf8');
+    if (text.length <= 6 * 1024 * 1024) {
+      const thread = JSON.parse(text) as Record<string, unknown>;
+      const items = Array.isArray(thread.items) ? thread.items : [];
+      if (items.length > 0) {
+        const id = 'legacy';
+        const meta = devHistoryDeriveMeta(id, thread, typeof thread.updatedAt === 'number' ? Math.round(thread.updatedAt) : undefined);
+        await devAtomicWrite(path.join(dir, 'conversations', id + '.json'), JSON.stringify(thread, null, 2) + '\n');
+        index.conversations.push(meta);
+        index.activeId = id;
+        await devAtomicWrite(path.join(dir, 'index.json'), JSON.stringify(index, null, 2) + '\n');
+      }
+    }
+  } catch {
+    // Missing or unreadable legacy thread is an empty history.
+  }
+  return devSortHistory(index);
+}
+
+async function agentHistoryListDev(rawRepo: string, scope: string | null = null): Promise<DevAgentHistoryIndex> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const index = await devLoadHistoryIndex(devHistoryDir(root, scope), devHistoryLegacyFile(root, scope));
+  return devSortHistory(index);
+}
+
+async function agentHistoryGetDev(rawRepo: string, scope: string | null, id: string): Promise<unknown | null> {
+  if (!devHistoryIdOk(id)) throw new Error('Invalid conversation id.');
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  try {
+    const text = await fs.readFile(path.join(devHistoryDir(root, scope), 'conversations', id + '.json'), 'utf8');
+    if (text.length > 6 * 1024 * 1024) throw new Error('Conversation is too large to read.');
+    return JSON.parse(text);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function agentHistorySaveDev(
+  rawRepo: string,
+  scope: string | null,
+  id: string,
+  thread: unknown,
+  rawMeta: Record<string, unknown> | null,
+): Promise<DevAgentHistoryIndex> {
+  if (!devHistoryIdOk(id)) throw new Error('Invalid conversation id.');
+  const record = (thread && typeof thread === 'object' ? thread : null) as Record<string, unknown> | null;
+  if (!record || !Array.isArray(record.items) || record.items.length === 0) throw new Error('Empty conversations are not stored in history.');
+  const payload = JSON.stringify(thread, null, 2) + '\n';
+  if (payload.length > 6 * 1024 * 1024) throw new Error('Agent thread is too large to store locally.');
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const dir = devHistoryDir(root, scope);
+  const index = await devLoadHistoryIndex(dir, devHistoryLegacyFile(root, scope));
+  const existing = index.conversations.find((item) => item.id === id);
+  const derived = devHistoryDeriveMeta(id, record, existing?.createdAt);
+  const meta: DevAgentConversationMeta = {
+    id,
+    title: devHistoryNormalizeText(rawMeta?.title ?? derived.title, 96, 'Untitled conversation'),
+    createdAt: existing?.createdAt ?? (typeof rawMeta?.createdAt === 'number' && rawMeta.createdAt > 0 ? Math.round(rawMeta.createdAt) : derived.createdAt),
+    updatedAt: Math.max(typeof rawMeta?.updatedAt === 'number' ? Math.round(rawMeta.updatedAt) : derived.updatedAt, existing?.createdAt ?? 0),
+    model: devHistoryTrimOptional(rawMeta?.model ?? derived.model),
+    sessionId: devHistoryTrimOptional(rawMeta?.sessionId ?? derived.sessionId),
+    turns: typeof rawMeta?.turns === 'number' ? Math.max(0, Math.round(rawMeta.turns)) : derived.turns,
+    preview: devHistoryNormalizeText(rawMeta?.preview ?? derived.preview, 180, ''),
+  };
+  meta.updatedAt = Math.max(meta.updatedAt, meta.createdAt);
+  await devAtomicWrite(path.join(dir, 'conversations', id + '.json'), payload);
+  const at = index.conversations.findIndex((item) => item.id === id);
+  if (at >= 0) index.conversations[at] = meta;
+  else index.conversations.push(meta);
+  index.activeId = id;
+  devSortHistory(index);
+  const removed: string[] = [];
+  while (index.conversations.length > DEV_AGENT_HISTORY_LIMIT) {
+    let dropAt = index.conversations.length - 1;
+    while (dropAt >= 0 && (index.conversations[dropAt].id === id || index.conversations[dropAt].id === index.activeId)) dropAt -= 1;
+    if (dropAt < 0) break;
+    removed.push(index.conversations[dropAt].id);
+    index.conversations.splice(dropAt, 1);
+  }
+  await devAtomicWrite(path.join(dir, 'index.json'), JSON.stringify(index, null, 2) + '\n');
+  for (const removedId of removed) await fs.rm(path.join(dir, 'conversations', removedId + '.json'), { force: true });
+  return index;
+}
+
+async function agentHistorySetActiveDev(rawRepo: string, scope: string | null, id: string | null): Promise<DevAgentHistoryIndex> {
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const dir = devHistoryDir(root, scope);
+  const index = await devLoadHistoryIndex(dir, devHistoryLegacyFile(root, scope));
+  const target = typeof id === 'string' ? id.trim() : '';
+  if (target) {
+    if (!devHistoryIdOk(target)) throw new Error('Invalid conversation id.');
+    if (!index.conversations.some((item) => item.id === target)) throw new Error('Conversation not found.');
+    index.activeId = target;
+    await devAtomicWrite(path.join(dir, 'index.json'), JSON.stringify(devSortHistory(index), null, 2) + '\n');
+  } else {
+    index.activeId = null;
+    if (existsSync(path.join(dir, 'index.json')) || index.conversations.length > 0) {
+      await devAtomicWrite(path.join(dir, 'index.json'), JSON.stringify(devSortHistory(index), null, 2) + '\n');
+    }
+  }
+  return devSortHistory(index);
+}
+
+async function agentHistoryDeleteDev(rawRepo: string, scope: string | null, id: string): Promise<DevAgentHistoryIndex> {
+  if (!devHistoryIdOk(id)) throw new Error('Invalid conversation id.');
+  const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const dir = devHistoryDir(root, scope);
+  const index = await devLoadHistoryIndex(dir, devHistoryLegacyFile(root, scope));
+  index.conversations = index.conversations.filter((item) => item.id !== id);
+  if (index.activeId === id) index.activeId = null;
+  await fs.rm(path.join(dir, 'conversations', id + '.json'), { force: true });
+  await devAtomicWrite(path.join(dir, 'index.json'), JSON.stringify(devSortHistory(index), null, 2) + '\n');
+  return devSortHistory(index);
 }
 
 function acpAskHandle(one: DevAcpOneShot, raw: string): void {
@@ -3735,6 +3978,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentCancelDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''));
         case 'agent_close':
           return agentCloseDev(body.repoPath == null ? null : String(body.repoPath));
+        case 'agent_delete_session':
+          return agentDeleteSessionDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''));
         case 'agent_ask':
           return agentAskDev(String(body.repoPath ?? ''), String(body.prompt ?? ''), body.model == null ? null : String(body.model));
         case 'agent_poll':
@@ -3743,6 +3988,22 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentStoreGetDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope));
         case 'agent_store_set':
           return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null, body.scope == null ? null : String(body.scope));
+        case 'agent_history_list':
+          return agentHistoryListDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope));
+        case 'agent_history_get':
+          return agentHistoryGetDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope), String(body.id ?? ''));
+        case 'agent_history_save':
+          return agentHistorySaveDev(
+            String(body.repoPath ?? ''),
+            body.scope == null ? null : String(body.scope),
+            String(body.id ?? ''),
+            body.thread ?? null,
+            body.meta && typeof body.meta === 'object' ? (body.meta as Record<string, unknown>) : null,
+          );
+        case 'agent_history_set_active':
+          return agentHistorySetActiveDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope), body.id == null ? null : String(body.id));
+        case 'agent_history_delete':
+          return agentHistoryDeleteDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope), String(body.id ?? ''));
         case 'agent_set_session_grants':
           return agentSetSessionGrantsDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), Array.isArray(body.roots) ? body.roots.map((root) => String(root)) : []);
         case 'reading_models':

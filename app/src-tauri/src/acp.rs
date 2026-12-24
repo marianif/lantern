@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -441,6 +441,35 @@ fn emit_permission(shared: &AcpShared, params: &Value, allowed: bool, reason: &s
     }));
 }
 
+fn available_commands_from_update(update: &Value) -> Vec<Value> {
+    update
+        .get("availableCommands")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let name = item.get("name").and_then(Value::as_str)?.trim();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let description = item.get("description").and_then(Value::as_str).unwrap_or("").trim();
+                    let hint = item
+                        .get("input")
+                        .and_then(|input| input.get("hint"))
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    Some(json!({
+                        "name": name,
+                        "description": description,
+                        "inputHint": hint
+                    }))
+                })
+                .collect::<Vec<Value>>()
+        })
+        .unwrap_or_default()
+}
+
 fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
     let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -489,6 +518,15 @@ fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
             }
             shared.emit(payload);
         }
+        "available_commands_update" => {
+            let commands = available_commands_from_update(update);
+            shared.emit(json!({
+                "repoPath": shared.repo_path,
+                "sessionId": session_id,
+                "type": "commands_update",
+                "commands": commands
+            }));
+        }
         _ => {}
     }
 }
@@ -520,8 +558,9 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
                     .lock()
                     .map(|guard| guard.as_deref() == Some(session_id))
                     .unwrap_or(false);
-                if !suppressed {
-                    if let Some(update) = params.get("update") {
+                if let Some(update) = params.get("update") {
+                    let keep_catalog = update.get("sessionUpdate").and_then(Value::as_str) == Some("available_commands_update");
+                    if !suppressed || keep_catalog {
                         emit_update(&shared, session_id, update);
                     }
                 }
@@ -985,6 +1024,34 @@ fn agent_cancel_blocking(
 }
 
 #[tauri::command]
+pub(crate) async fn agent_delete_session(
+    state: State<'_, AgentManager>,
+    repo_path: String,
+    session_id: String,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || agent_delete_session_blocking(&manager, repo_path, session_id))
+        .await
+        .map_err(|error| format!("agent_delete_session failed: {error}"))?
+}
+
+fn agent_delete_session_blocking(manager: &AgentManager, repo_path: String, session_id: String) -> Result<(), String> {
+    if session_id.trim().is_empty() {
+        return Ok(());
+    }
+    let root = crate::expand_repo_path(&repo_path)?;
+    let guard = manager.inner.runtime.lock().map_err(|_| "Agent lock poisoned".to_string())?;
+    let Some(runtime) = guard.as_ref() else {
+        return Ok(());
+    };
+    if runtime.repo_path != root.to_string_lossy() || !runtime.is_alive() {
+        return Ok(());
+    }
+    runtime.shared.request("session/delete", json!({ "sessionId": session_id }), RPC_TIMEOUT)?;
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn agent_close(state: State<'_, AgentManager>, repo_path: Option<String>) -> Result<(), String> {
     let manager = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1057,6 +1124,424 @@ pub fn agent_store_set(app: AppHandle, repo_path: String, thread: Value, scope: 
         return Err("Agent thread is too large to store locally.".into());
     }
     fs::write(&path, payload + "\n").map_err(|error| format!("Could not write agent thread: {error}"))
+}
+
+const AGENT_HISTORY_VERSION: u32 = 1;
+const AGENT_HISTORY_LIMIT: usize = 100;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationMeta {
+    pub id: String,
+    pub title: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub model: Option<String>,
+    pub session_id: Option<String>,
+    pub turns: u32,
+    pub preview: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentHistoryIndex {
+    #[serde(default = "agent_history_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub active_id: Option<String>,
+    #[serde(default)]
+    pub conversations: Vec<AgentConversationMeta>,
+}
+
+fn agent_history_version() -> u32 {
+    AGENT_HISTORY_VERSION
+}
+
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("Could not create folder: {error}"))?;
+    }
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::SeqCst);
+    let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("file");
+    let tmp = path.with_file_name(format!("{file_name}.tmp-{}-{seq}", std::process::id()));
+    fs::write(&tmp, content).map_err(|error| format!("Could not write file: {error}"))?;
+    if let Err(error) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(path);
+        if let Err(second) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Could not replace file: {error} ({second})"));
+        }
+    }
+    Ok(())
+}
+
+fn valid_conversation_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+fn history_dir_for(app: &AppHandle, repo_path: &str, scope: Option<&str>) -> Result<PathBuf, String> {
+    let key = scoped_store_key(repo_path, scope)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("No app data directory: {error}"))?
+        .join("agents")
+        .join(key);
+    Ok(dir)
+}
+
+fn legacy_store_file_for(app: &AppHandle, repo_path: &str, scope: Option<&str>) -> Result<PathBuf, String> {
+    let key = scoped_store_key(repo_path, scope)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("No app data directory: {error}"))?
+        .join("agents");
+    Ok(dir.join(format!("{key}.json")))
+}
+
+fn history_index_path(dir: &Path) -> PathBuf {
+    dir.join("index.json")
+}
+
+fn history_conversation_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("conversations").join(format!("{id}.json"))
+}
+
+fn normalize_history_text(value: &str, max_chars: usize, fallback: &str) -> String {
+    let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return fallback.to_string();
+    }
+    if normalized.chars().count() <= max_chars {
+        return normalized;
+    }
+    let mut out: String = normalized.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn trim_optional_history_value(value: Option<String>) -> Option<String> {
+    value.map(|item| item.trim().to_string()).filter(|item| !item.is_empty())
+}
+
+fn derive_history_meta(id: &str, thread: &Value, created_at: Option<u64>, now: u64) -> AgentConversationMeta {
+    let items = thread.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let first_user = items
+        .iter()
+        .find(|item| item.get("kind").and_then(Value::as_str) == Some("user"))
+        .and_then(|item| item.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let turns = items
+        .iter()
+        .filter(|item| item.get("kind").and_then(Value::as_str) == Some("user"))
+        .count() as u32;
+    let last_text = items
+        .iter()
+        .rev()
+        .find_map(|item| {
+            let kind = item.get("kind").and_then(Value::as_str)?;
+            if matches!(kind, "user" | "assistant" | "notice") {
+                item.get("text").and_then(Value::as_str)
+            } else {
+                None
+            }
+        })
+        .unwrap_or("");
+    let updated_at = thread
+        .get("updatedAt")
+        .and_then(Value::as_f64)
+        .map(|value| value.max(0.0) as u64)
+        .unwrap_or(now);
+    let created = created_at.unwrap_or(updated_at);
+    AgentConversationMeta {
+        id: id.to_string(),
+        title: normalize_history_text(first_user, 56, "Untitled conversation"),
+        created_at: created,
+        updated_at: updated_at.max(created),
+        model: trim_optional_history_value(thread.get("model").and_then(Value::as_str).map(String::from)),
+        session_id: trim_optional_history_value(thread.get("sessionId").and_then(Value::as_str).map(String::from)),
+        turns,
+        preview: normalize_history_text(last_text, 120, ""),
+    }
+}
+
+fn read_history_index_file(dir: &Path) -> Result<Option<AgentHistoryIndex>, String> {
+    let path = history_index_path(dir);
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            let index: AgentHistoryIndex = serde_json::from_str(&text)
+                .map_err(|error| format!("Agent history index is invalid: {error}"))?;
+            Ok(Some(index))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not read agent history: {error}")),
+    }
+}
+
+fn write_history_index(dir: &Path, index: &AgentHistoryIndex) -> Result<(), String> {
+    let payload = serde_json::to_string_pretty(index)
+        .map_err(|error| format!("Could not encode agent history: {error}"))?;
+    atomic_write_text(&history_index_path(dir), &(payload + "
+"))
+}
+
+fn load_history_index(dir: &Path, legacy_file: Option<&Path>) -> Result<AgentHistoryIndex, String> {
+    if let Some(index) = read_history_index_file(dir)? {
+        return Ok(index);
+    }
+    let mut index = AgentHistoryIndex {
+        version: AGENT_HISTORY_VERSION,
+        active_id: None,
+        conversations: Vec::new(),
+    };
+    if let Some(legacy) = legacy_file {
+        if let Ok(text) = fs::read_to_string(legacy) {
+            if text.len() <= MAX_THREAD_BYTES {
+                if let Ok(thread) = serde_json::from_str::<Value>(&text) {
+                    let has_items = thread
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .map(|items| !items.is_empty())
+                        .unwrap_or(false);
+                    if has_items {
+                        let id = "legacy".to_string();
+                        let updated_at = thread.get("updatedAt").and_then(Value::as_f64).map(|value| value.max(0.0) as u64);
+                        let meta = derive_history_meta(&id, &thread, updated_at, now_millis());
+                        let payload = serde_json::to_string_pretty(&thread)
+                            .map_err(|error| format!("Could not encode agent thread: {error}"))?;
+                        atomic_write_text(&history_conversation_path(dir, &id), &(payload + "
+"))?;
+                        index.conversations.push(meta);
+                        index.active_id = Some(id);
+                        write_history_index(dir, &index)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(index)
+}
+
+fn sort_history_index(index: &mut AgentHistoryIndex) {
+    index
+        .conversations
+        .sort_by(|left, right| right.updated_at.cmp(&left.updated_at).then_with(|| left.id.cmp(&right.id)));
+    if let Some(active) = index.active_id.as_deref() {
+        if !index.conversations.iter().any(|conversation| conversation.id == active) {
+            index.active_id = None;
+        }
+    }
+    index.version = AGENT_HISTORY_VERSION;
+}
+
+fn prune_history(index: &mut AgentHistoryIndex, protect_id: &str) -> Vec<String> {
+    index
+        .conversations
+        .sort_by(|left, right| right.updated_at.cmp(&left.updated_at).then_with(|| left.id.cmp(&right.id)));
+    let mut removed = Vec::new();
+    let mut cursor = index.conversations.len();
+    while index.conversations.len() > AGENT_HISTORY_LIMIT && cursor > 0 {
+        cursor -= 1;
+        let candidate_id = index.conversations[cursor].id.clone();
+        if candidate_id == protect_id || index.active_id.as_deref() == Some(candidate_id.as_str()) {
+            continue;
+        }
+        index.conversations.remove(cursor);
+        removed.push(candidate_id);
+    }
+    removed
+}
+
+fn history_list_in_dir(dir: &Path, legacy_file: Option<&Path>) -> Result<AgentHistoryIndex, String> {
+    let mut index = load_history_index(dir, legacy_file)?;
+    sort_history_index(&mut index);
+    Ok(index)
+}
+
+fn history_get_in_dir(dir: &Path, id: &str) -> Result<Option<Value>, String> {
+    if !valid_conversation_id(id) {
+        return Err("Invalid conversation id.".into());
+    }
+    let path = history_conversation_path(dir, id);
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            if text.len() > MAX_THREAD_BYTES {
+                return Err("Conversation is too large to read.".into());
+            }
+            serde_json::from_str::<Value>(&text)
+                .map(Some)
+                .map_err(|error| format!("Conversation file is invalid: {error}"))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not read conversation: {error}")),
+    }
+}
+
+fn history_save_in_dir(
+    dir: &Path,
+    legacy_file: Option<&Path>,
+    id: &str,
+    thread: &Value,
+    meta: AgentConversationMeta,
+) -> Result<AgentHistoryIndex, String> {
+    if !valid_conversation_id(id) {
+        return Err("Invalid conversation id.".into());
+    }
+    if meta.id != id {
+        return Err("Conversation metadata does not match its id.".into());
+    }
+    let has_items = thread
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|items| !items.is_empty())
+        .unwrap_or(false);
+    if !has_items {
+        return Err("Empty conversations are not stored in history.".into());
+    }
+    let payload = serde_json::to_string_pretty(thread)
+        .map_err(|error| format!("Could not encode agent thread: {error}"))?;
+    if payload.len() > MAX_THREAD_BYTES {
+        return Err("Agent thread is too large to store locally.".into());
+    }
+    let mut index = load_history_index(dir, legacy_file)?;
+    let now = now_millis();
+    let mut next_meta = meta;
+    next_meta.title = normalize_history_text(&next_meta.title, 96, "Untitled conversation");
+    next_meta.preview = normalize_history_text(&next_meta.preview, 180, "");
+    next_meta.model = trim_optional_history_value(next_meta.model);
+    next_meta.session_id = trim_optional_history_value(next_meta.session_id);
+    if let Some(existing) = index.conversations.iter().find(|conversation| conversation.id == id) {
+        next_meta.created_at = existing.created_at;
+    } else if next_meta.created_at == 0 {
+        next_meta.created_at = next_meta.updated_at.max(now);
+    }
+    next_meta.updated_at = next_meta.updated_at.max(next_meta.created_at);
+    atomic_write_text(&history_conversation_path(dir, id), &(payload + "
+"))?;
+    if let Some(existing) = index.conversations.iter_mut().find(|conversation| conversation.id == id) {
+        *existing = next_meta;
+    } else {
+        index.conversations.push(next_meta);
+    }
+    index.active_id = Some(id.to_string());
+    let removed = prune_history(&mut index, id);
+    index.version = AGENT_HISTORY_VERSION;
+    write_history_index(dir, &index)?;
+    for removed_id in removed {
+        let _ = fs::remove_file(history_conversation_path(dir, &removed_id));
+    }
+    Ok(index)
+}
+
+fn history_set_active_in_dir(
+    dir: &Path,
+    legacy_file: Option<&Path>,
+    id: Option<&str>,
+) -> Result<AgentHistoryIndex, String> {
+    let mut index = load_history_index(dir, legacy_file)?;
+    match id.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(target) => {
+            if !valid_conversation_id(target) {
+                return Err("Invalid conversation id.".into());
+            }
+            if !index.conversations.iter().any(|conversation| conversation.id == target) {
+                return Err("Conversation not found.".into());
+            }
+            index.active_id = Some(target.to_string());
+            sort_history_index(&mut index);
+            write_history_index(dir, &index)?;
+        }
+        None => {
+            index.active_id = None;
+            sort_history_index(&mut index);
+            if history_index_path(dir).exists() || !index.conversations.is_empty() {
+                write_history_index(dir, &index)?;
+            }
+        }
+    }
+    Ok(index)
+}
+
+fn history_delete_in_dir(dir: &Path, legacy_file: Option<&Path>, id: &str) -> Result<AgentHistoryIndex, String> {
+    if !valid_conversation_id(id) {
+        return Err("Invalid conversation id.".into());
+    }
+    let mut index = load_history_index(dir, legacy_file)?;
+    index.conversations.retain(|conversation| conversation.id != id);
+    if index.active_id.as_deref() == Some(id) {
+        index.active_id = None;
+    }
+    match fs::remove_file(history_conversation_path(dir, id)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Could not delete conversation: {error}")),
+    }
+    sort_history_index(&mut index);
+    write_history_index(dir, &index)?;
+    Ok(index)
+}
+
+#[tauri::command]
+pub fn agent_history_list(app: AppHandle, repo_path: String, scope: Option<String>) -> Result<AgentHistoryIndex, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let root = root.to_string_lossy().to_string();
+    let dir = history_dir_for(&app, &root, scope.as_deref())?;
+    let legacy = legacy_store_file_for(&app, &root, scope.as_deref())?;
+    history_list_in_dir(&dir, Some(&legacy))
+}
+
+#[tauri::command]
+pub fn agent_history_get(app: AppHandle, repo_path: String, scope: Option<String>, id: String) -> Result<Option<Value>, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let dir = history_dir_for(&app, &root.to_string_lossy(), scope.as_deref())?;
+    history_get_in_dir(&dir, &id)
+}
+
+#[tauri::command]
+pub fn agent_history_save(
+    app: AppHandle,
+    repo_path: String,
+    scope: Option<String>,
+    id: String,
+    thread: Value,
+    meta: AgentConversationMeta,
+) -> Result<AgentHistoryIndex, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let root = root.to_string_lossy().to_string();
+    let dir = history_dir_for(&app, &root, scope.as_deref())?;
+    let legacy = legacy_store_file_for(&app, &root, scope.as_deref())?;
+    history_save_in_dir(&dir, Some(&legacy), &id, &thread, meta)
+}
+
+#[tauri::command]
+pub fn agent_history_set_active(app: AppHandle, repo_path: String, scope: Option<String>, id: Option<String>) -> Result<AgentHistoryIndex, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let root = root.to_string_lossy().to_string();
+    let dir = history_dir_for(&app, &root, scope.as_deref())?;
+    let legacy = legacy_store_file_for(&app, &root, scope.as_deref())?;
+    history_set_active_in_dir(&dir, Some(&legacy), id.as_deref())
+}
+
+#[tauri::command]
+pub fn agent_history_delete(app: AppHandle, repo_path: String, scope: Option<String>, id: String) -> Result<AgentHistoryIndex, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    let root = root.to_string_lossy().to_string();
+    let dir = history_dir_for(&app, &root, scope.as_deref())?;
+    let legacy = legacy_store_file_for(&app, &root, scope.as_deref())?;
+    history_delete_in_dir(&dir, Some(&legacy), &id)
 }
 
 fn agent_set_session_grants_blocking(
@@ -3351,5 +3836,140 @@ for line in sys.stdin:
             std::env::remove_var("LANTERN_AGENT_TIMEOUT_SECS");
         }
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn history_test_dir(label: &str) -> PathBuf {
+        let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("lantern-acp-history-{label}-{}-{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create history test dir");
+        dir
+    }
+
+    fn history_test_thread(text: &str, updated_at: u64) -> Value {
+        json!({
+            "version": 1,
+            "repoPath": "/repo",
+            "provider": "opencode",
+            "sessionId": "ses_test",
+            "model": "opencode-go/test-model",
+            "items": [
+                { "id": "u1", "kind": "user", "text": text },
+                { "id": "a1", "kind": "assistant", "text": format!("Answer for {text}") }
+            ],
+            "updatedAt": updated_at
+        })
+    }
+
+    fn history_test_meta(id: &str, title: &str, created_at: u64, updated_at: u64) -> AgentConversationMeta {
+        AgentConversationMeta {
+            id: id.to_string(),
+            title: title.to_string(),
+            created_at,
+            updated_at,
+            model: Some("opencode-go/test-model".to_string()),
+            session_id: Some("ses_test".to_string()),
+            turns: 1,
+            preview: "preview".to_string(),
+        }
+    }
+
+    #[test]
+    fn history_store_roundtrip_orders_sorts_and_deletes() {
+        let root = history_test_dir("roundtrip");
+        let dir = root.join("store");
+        let thread_one = history_test_thread("First question", 1_000);
+        let thread_two = history_test_thread("Second question", 2_000);
+        let meta_one = history_test_meta("conv-one", "First question", 1_000, 1_000);
+        let meta_two = history_test_meta("conv-two", "Second question", 2_000, 2_000);
+
+        history_save_in_dir(&dir, None, "conv-one", &thread_one, meta_one).expect("save one");
+        let index = history_save_in_dir(&dir, None, "conv-two", &thread_two, meta_two).expect("save two");
+        assert_eq!(index.active_id.as_deref(), Some("conv-two"));
+        assert_eq!(index.conversations.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["conv-two", "conv-one"]);
+
+        let listed = history_list_in_dir(&dir, None).expect("list");
+        assert_eq!(listed.conversations.len(), 2);
+        assert_eq!(history_get_in_dir(&dir, "conv-one").expect("get").and_then(|value| value.get("items").cloned()).and_then(|items| items.as_array().map(|items| items.len())), Some(2));
+
+        let after_select = history_set_active_in_dir(&dir, None, Some("conv-one")).expect("activate one");
+        assert_eq!(after_select.active_id.as_deref(), Some("conv-one"));
+        assert!(history_set_active_in_dir(&dir, None, Some("missing")).is_err());
+
+        let after_delete = history_delete_in_dir(&dir, None, "conv-one").expect("delete one");
+        assert_eq!(after_delete.active_id, None);
+        assert_eq!(after_delete.conversations.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["conv-two"]);
+        assert!(history_get_in_dir(&dir, "conv-one").expect("get deleted").is_none());
+        assert!(history_delete_in_dir(&dir, None, "../escape").is_err());
+        assert!(history_save_in_dir(&dir, None, "conv-bad id", &thread_one, history_test_meta("conv-bad id", "Bad", 1, 1)).is_err());
+        let empty_thread = json!({ "version": 1, "items": [] });
+        assert!(history_save_in_dir(&dir, None, "conv-empty", &empty_thread, history_test_meta("conv-empty", "Empty", 1, 1)).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_store_migrates_legacy_thread_once() {
+        let root = history_test_dir("legacy");
+        let dir = root.join("store");
+        let legacy = root.join("legacy-thread.json");
+        fs::write(&legacy, serde_json::to_string_pretty(&history_test_thread("Legacy question", 5_000)).unwrap()).expect("write legacy");
+
+        let index = history_list_in_dir(&dir, Some(&legacy)).expect("list migrates");
+        assert_eq!(index.active_id.as_deref(), Some("legacy"));
+        assert_eq!(index.conversations.len(), 1);
+        assert_eq!(index.conversations[0].title, "Legacy question");
+        let migrated = history_get_in_dir(&dir, "legacy").expect("get migrated").expect("thread present");
+        assert_eq!(migrated.pointer("/items/0/text").and_then(Value::as_str), Some("Legacy question"));
+
+        // Deleting the migrated conversation must not resurrect it from the legacy file.
+        let after_delete = history_delete_in_dir(&dir, Some(&legacy), "legacy").expect("delete legacy");
+        assert!(after_delete.conversations.is_empty());
+        let relisted = history_list_in_dir(&dir, Some(&legacy)).expect("list after delete");
+        assert!(relisted.conversations.is_empty());
+        assert_eq!(relisted.active_id, None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_store_prunes_oldest_inactive_beyond_limit() {
+        let root = history_test_dir("prune");
+        let dir = root.join("store");
+        for step in 0..(AGENT_HISTORY_LIMIT as u64 + 2) {
+            let id = format!("conv-{step}");
+            let updated_at = 10_000 + step;
+            let thread = history_test_thread(&format!("Question {step}"), updated_at);
+            let meta = history_test_meta(&id, &format!("Question {step}"), updated_at, updated_at);
+            history_save_in_dir(&dir, None, &id, &thread, meta).expect("save");
+        }
+        let index = history_list_in_dir(&dir, None).expect("list");
+        assert_eq!(index.conversations.len(), AGENT_HISTORY_LIMIT);
+        assert!(index.conversations.iter().all(|item| item.id != "conv-0" && item.id != "conv-1"));
+        assert_eq!(index.active_id.as_deref(), Some(format!("conv-{}", AGENT_HISTORY_LIMIT + 1).as_str()));
+        assert!(!history_conversation_path(&dir, "conv-0").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+
+    #[test]
+    fn available_commands_are_normalized_from_acp_update() {
+        let update = json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                { "name": "compact", "description": "Compact the session" },
+                { "name": " trail ", "description": "Use for ANY task", "input": { "hint": "task" } },
+                { "name": "", "description": "ignored" },
+                { "description": "missing name" }
+            ]
+        });
+        let commands = available_commands_from_update(&update);
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0]["name"], "compact");
+        assert_eq!(commands[0]["description"], "Compact the session");
+        assert_eq!(commands[0]["inputHint"], Value::Null);
+        assert_eq!(commands[1]["name"], "trail");
+        assert_eq!(commands[1]["inputHint"], "task");
+        assert!(available_commands_from_update(&json!({})).is_empty());
     }
 }

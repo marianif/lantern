@@ -325,6 +325,10 @@ export async function agentClose(repoPath?: string | null): Promise<void> {
   await call<void>('agent_close', { repoPath: repoPath ?? null });
 }
 
+export async function agentDeleteSession(repoPath: string, sessionId: string): Promise<void> {
+  await call<void>('agent_delete_session', { repoPath, sessionId });
+}
+
 export async function agentAsk(repoPath: string, prompt: string, model?: string | null): Promise<import('../types').AgentAskResult> {
   return call<import('../types').AgentAskResult>('agent_ask', { repoPath, prompt, model: model ?? null });
 }
@@ -335,6 +339,40 @@ export async function agentStoreGet(repoPath: string, scope: string | null = nul
 
 export async function agentStoreSet(repoPath: string, thread: unknown, scope: string | null = null): Promise<void> {
   await call<void>('agent_store_set', { repoPath, thread, scope });
+}
+
+export async function agentHistoryList(repoPath: string, scope: string | null = null): Promise<import('../types').AgentHistoryIndex> {
+  return call<import('../types').AgentHistoryIndex>('agent_history_list', { repoPath, scope });
+}
+
+export async function agentHistoryGet(repoPath: string, scope: string | null, id: string): Promise<unknown | null> {
+  return call<unknown | null>('agent_history_get', { repoPath, scope, id });
+}
+
+export async function agentHistorySave(
+  repoPath: string,
+  scope: string | null,
+  id: string,
+  thread: unknown,
+  meta: import('../types').AgentConversationMeta,
+): Promise<import('../types').AgentHistoryIndex> {
+  return call<import('../types').AgentHistoryIndex>('agent_history_save', { repoPath, scope, id, thread, meta });
+}
+
+export async function agentHistorySetActive(
+  repoPath: string,
+  scope: string | null,
+  id: string | null,
+): Promise<import('../types').AgentHistoryIndex> {
+  return call<import('../types').AgentHistoryIndex>('agent_history_set_active', { repoPath, scope, id });
+}
+
+export async function agentHistoryDelete(
+  repoPath: string,
+  scope: string | null,
+  id: string,
+): Promise<import('../types').AgentHistoryIndex> {
+  return call<import('../types').AgentHistoryIndex>('agent_history_delete', { repoPath, scope, id });
 }
 
 /** Set (or clear, with an empty list) the session-scoped writable plugin workspace roots the agent may edit. */
