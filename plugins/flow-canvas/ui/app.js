@@ -30,9 +30,16 @@
   const PROJECT_PATH = 'flow-canvas/project.json';
   const REVISIONS_DIR = 'flow-canvas/revisions/';
   const ARTIFACTS_DIR = 'flow-canvas/artifacts/';
+  const DESIGN_SYSTEM_DIR = 'flow-canvas/design-system/';
+  const DESIGN_SYSTEM_TOKENS_PATH = DESIGN_SYSTEM_DIR + 'tokens.json';
+  const DESIGN_SYSTEM_CSS_PATH = DESIGN_SYSTEM_DIR + 'tokens.css';
+  const COMPONENTS_DIR = 'flow-canvas/components/';
+  const COMPONENTS_INDEX_PATH = COMPONENTS_DIR + 'index.json';
   const REVISION_FILES_DIR = 'flow-canvas/revision-files/';
   const REVISION_PATH_RE = /^flow-canvas\/revisions\/[^/]+\.json$/;
   const ARTIFACTS_REL_DIR = 'artifacts/';
+  const STUDIO_VIEWS = ['canvas', 'system', 'components', 'revisions'];
+  const REVISION_SNAPSHOT_ROOTS = ['flow-canvas/artifacts', 'flow-canvas/design-system', 'flow-canvas/components'];
   const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption'];
   const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption' };
   const WIDTH_MIN = 160;
@@ -51,8 +58,8 @@
   const DRAG_THRESHOLD = 3;
   const AGENT_TEXT_LIMIT = 6000;
   const AGENT_MAX_ARTIFACTS = 8;
-  const REVISION_FILES_MAX = 120;
-  const REVISION_TEXT_LIMIT = 3000000;
+  const REVISION_FILES_MAX = 240;
+  const REVISION_TEXT_LIMIT = 4000000;
   const FRAME_PRESETS = [
     { id: 'desktop', label: 'Desktop', width: 1440, height: 900 },
     { id: 'laptop', label: 'Laptop', width: 1280, height: 800 },
@@ -92,6 +99,8 @@
     linkBtn: document.getElementById('link-btn'),
     reloadBtn: document.getElementById('reload-btn'),
     canvasView: document.getElementById('canvas-view'),
+    systemView: document.getElementById('system-view'),
+    componentsView: document.getElementById('components-view'),
     world: document.getElementById('world'),
     wires: document.getElementById('wires'),
     frames: document.getElementById('frames'),
@@ -176,6 +185,9 @@
     fullPreviewMode: 'fit',
     missingSources: new Set(),
     renameCommittedAt: 0,
+    surfaceSkill: null,
+    ds: { loaded: false, checking: false, missing: false, error: null, data: null, cssExists: false, signature: null },
+    comps: { loaded: false, checking: false, missing: false, error: null, items: [], raw: null, signature: null, focused: {}, nonce: 0 },
   };
 
   const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -261,11 +273,10 @@
     if (!segments[segments.length - 1].endsWith('.html')) return fallback;
     return source;
   }
-  function isSafeArtifactRelPath(relPath) {
-    if (typeof relPath !== 'string' || !relPath || relPath.length > 220) return false;
+  function isSafeSnapshotRelPath(relPath) {
+    if (typeof relPath !== 'string' || !relPath || relPath.length > 260) return false;
     if (relPath.indexOf('..') !== -1 || relPath.indexOf('\\') !== -1) return false;
-    if (!relPath.startsWith(ARTIFACTS_REL_DIR)) return false;
-    return /^artifacts\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(relPath);
+    return /^(artifacts|design-system|components)\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(relPath);
   }
 
   function normalizeProject(raw) {
@@ -370,8 +381,8 @@
   }
 
   // A revision snapshots project.json AND copies every text file under
-  // flow-canvas/artifacts/ (HTML/CSS/JS) into flow-canvas/revision-files/<base>/.
-  // The revision JSON (metadata) is always written last.
+  // flow-canvas/artifacts/, flow-canvas/design-system/ and flow-canvas/components/
+  // into flow-canvas/revision-files/<base>/. The revision JSON (metadata) is written last.
   async function createRevision(label, project) {
     const at = Date.now();
     state.revisionSeq += 1;
@@ -379,17 +390,19 @@
     const fileName = REVISIONS_DIR + base + '.json';
 
     let listedPaths = [];
-    try {
-      const listed = await request('workspace.files', { subpath: 'flow-canvas/artifacts' });
-      if (listed && listed.ok && listed.result && Array.isArray(listed.result.files)) {
-        listedPaths = listed.result.files
-          .map((file) => (file && typeof file.path === 'string' ? file.path : ''))
-          .filter((path) => path.startsWith(ARTIFACTS_DIR))
-          .slice(0, REVISION_FILES_MAX);
+    for (const root of REVISION_SNAPSHOT_ROOTS) {
+      try {
+        const listed = await request('workspace.files', { subpath: root });
+        if (!listed || !listed.ok || !listed.result || !Array.isArray(listed.result.files)) continue;
+        for (const file of listed.result.files) {
+          if (!file || typeof file.path !== 'string' || !file.path.startsWith(root + '/')) continue;
+          if (!listedPaths.includes(file.path)) listedPaths.push(file.path);
+        }
+      } catch (error) {
+        // Missing design-system/ or components/ folders are normal before the Agent creates them.
       }
-    } catch (error) {
-      listedPaths = [];
     }
+    listedPaths = listedPaths.slice(0, REVISION_FILES_MAX);
 
     const files = {};
     let totalChars = 0;
@@ -812,19 +825,42 @@
     root.dataset.view = state.view;
     if (state.project) root.dataset.viewmode = state.project.viewMode;
     el.loading.hidden = Boolean(state.info);
-    const count = state.project ? state.project.artifacts.length : 0;
+    let count = state.project ? state.project.artifacts.length : 0;
+    let countWord = count === 1 ? ' artifact' : ' artifacts';
+    if (state.view === 'system') {
+      count = designSystemTokenCount(state.ds.loaded && !state.ds.missing && !state.ds.error ? state.ds.data : null);
+      countWord = count === 1 ? ' token' : ' tokens';
+    } else if (state.view === 'components') {
+      count = state.comps.loaded && !state.comps.missing && !state.comps.error ? state.comps.items.length : 0;
+      countWord = count === 1 ? ' component' : ' components';
+    } else if (state.view === 'revisions') {
+      count = state.revisions.length;
+      countWord = count === 1 ? ' revision' : ' revisions';
+    }
     el.countNum.textContent = String(count);
-    el.countWord.textContent = count === 1 ? ' artifact' : ' artifacts';
-    el.count.title = count + (count === 1 ? ' artifact' : ' artifacts');
+    el.countWord.textContent = countWord;
+    el.count.title = count + countWord;
     el.canvasView.hidden = !ready || state.view !== 'canvas';
+    el.systemView.hidden = !ready || state.view !== 'system';
+    el.componentsView.hidden = !ready || state.view !== 'components';
     el.revisionsView.hidden = !ready || state.view !== 'revisions';
+    el.modeSeg.hidden = !ready || state.view !== 'canvas';
     el.onboarding.hidden = Boolean(ready) || !state.info;
     el.inspector.hidden = true;
     el.emptyCanvas.hidden = !(ready && state.view === 'canvas' && state.project.artifacts.length === 0);
     const disabled = !ready;
+    const inCanvas = ready && state.view === 'canvas';
+    el.addArtifact.hidden = !inCanvas;
+    el.previewBtn.hidden = !inCanvas;
+    el.linkBtn.hidden = !inCanvas;
     el.addArtifact.disabled = disabled;
     el.linkBtn.disabled = disabled || state.view !== 'canvas';
     el.reloadBtn.disabled = disabled;
+    const reloadLabels = { canvas: 'Reload project.json', system: 'Reload design-system files', components: 'Reload components', revisions: 'Reload revisions' };
+    const reloadLabel = reloadLabels[state.view] || reloadLabels.canvas;
+    el.reloadBtn.setAttribute('aria-label', reloadLabel);
+    el.reloadBtn.setAttribute('data-tip', reloadLabel);
+    el.reloadBtn.title = reloadLabel;
     el.viewSeg.querySelectorAll('button').forEach((button) => {
       const on = button.dataset.view === state.view;
       button.classList.toggle('on', on);
@@ -860,6 +896,10 @@
         syncSelectionDom();
         renderWires();
         renderInspector();
+      } else if (state.view === 'system') {
+        renderDesignSystem();
+      } else if (state.view === 'components') {
+        renderComponents();
       }
       applyViewport();
     }
@@ -1033,6 +1073,8 @@
     el.previewLayer.hidden = true;
     el.previewFrame.src = 'about:blank';
     state.missingSources = new Set();
+    state.ds = { loaded: false, checking: false, missing: false, error: null, data: null, cssExists: false, signature: null };
+    state.comps = { loaded: false, checking: false, missing: false, error: null, items: [], raw: null, signature: null, focused: {}, nonce: 0 };
     el.onboarding.hidden = true;
     el.loading.hidden = false;
     renderViewState();
@@ -1184,7 +1226,7 @@
     const files = snapshot.files && typeof snapshot.files === 'object' && !Array.isArray(snapshot.files) ? snapshot.files : {};
     const entries = Object.keys(files).map((relPath) => [relPath, files[relPath]]);
     for (const [relPath, copyPath] of entries) {
-      if (!isSafeArtifactRelPath(relPath) || typeof copyPath !== 'string' || !copyPath) {
+      if (!isSafeSnapshotRelPath(relPath) || typeof copyPath !== 'string' || !copyPath) {
         showToast('This revision has an invalid file list and cannot be restored.', true);
         return;
       }
@@ -1219,18 +1261,533 @@
     state.view = 'canvas';
     state.renderNonce += 1;
     await refreshMissingSources();
+    await Promise.all([loadDesignSystem({ record: false }), loadComponents({ record: false, force: true })]);
     renderAll();
     fitView();
     await saveProject('Restored ' + (snapshot.label || 'revision'));
     showToast('Restored revision · saved as a new revision');
   }
 
+  /* ---------- studio: Design system + Components views ---------- */
+  function skillForView(view) {
+    if (view === 'system') return 'design-system';
+    if (view === 'components') return 'components';
+    return 'flow-canvas';
+  }
+  function syncSurfaceSkill(force) {
+    const name = skillForView(state.view);
+    if (!force && state.surfaceSkill === name) return;
+    state.surfaceSkill = name;
+    // The host injects this surface skill at session start, on view change and after /compact.
+    request('agent.useSkill', { name }).catch(() => undefined);
+  }
+  function reloadActiveView() {
+    if (!state.ready) return;
+    if (state.view === 'canvas') { void reloadFromDisk(true); return; }
+    if (state.view === 'system') { void loadDesignSystem({ reason: 'reload' }); return; }
+    if (state.view === 'components') { void loadComponents({ reason: 'reload', force: true }); return; }
+    if (state.view === 'revisions') void loadRevisions();
+  }
+  function pollActiveView() {
+    if (!state.ready || state.fullPreviewId) return;
+    if (state.view === 'canvas') { void reloadFromDisk(false); return; }
+    if (state.view === 'system') { void loadDesignSystem({ reason: 'poll' }); return; }
+    if (state.view === 'components') { void loadComponents({ reason: 'poll' }); }
+  }
+  function attachAgentContext(label, key, text) {
+    const clipped = text.length > AGENT_TEXT_LIMIT ? text.slice(0, AGENT_TEXT_LIMIT - 1) + '…' : text;
+    request('agent.attachContext', { key, label, text: clipped }).then((response) => {
+      if (response && response.ok) showToast('Context sent to the Agent composer');
+      else showToast('Agent context failed: ' + ((response && response.error) || 'unknown'), true);
+    }).catch((error) => showToast('Agent context failed: ' + errText(error), true));
+  }
+  function recordStudioRevision(label) {
+    if (!state.project) return Promise.resolve();
+    const snapshot = clone(state.project);
+    return enqueue(async () => {
+      await createRevision(label, snapshot);
+      setSaved('Revision saved');
+      if (state.view === 'revisions') void loadRevisions();
+    });
+  }
+
+  // ---- Design system ----
+  function normalizeDesignSystem(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('design-system/tokens.json must be a JSON object.');
+    const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+    const arr = (value) => (Array.isArray(value) ? value : []);
+    const name = text(raw.name, 60) || 'Design system';
+    const description = text(raw.description, 280);
+    const colors = arr(raw.colors).map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const itemName = text(item.name, 48);
+      const value = text(item.value, 80);
+      if (!itemName || !value) return null;
+      return { name: itemName, role: text(item.role, 72), value };
+    }).filter(Boolean);
+    const typography = raw.typography && typeof raw.typography === 'object' && !Array.isArray(raw.typography) ? raw.typography : {};
+    const families = arr(typography.families).map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const itemName = text(item.name, 40);
+      const stack = text(item.stack, 180);
+      return itemName && stack ? { name: itemName, stack } : null;
+    }).filter(Boolean);
+    const scale = arr(typography.scale).map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const itemName = text(item.name, 40);
+      const size = text(item.size, 60);
+      if (!itemName || !size) return null;
+      return {
+        name: itemName,
+        size,
+        weight: typeof item.weight === 'number' ? String(item.weight) : text(item.weight, 20),
+        lineHeight: typeof item.lineHeight === 'number' ? String(item.lineHeight) : text(item.lineHeight, 20),
+        tracking: typeof item.tracking === 'number' ? String(item.tracking) : text(item.tracking, 20),
+        family: text(item.family, 40),
+      };
+    }).filter(Boolean);
+    const pairs = (value) => arr(value).map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const itemName = text(item.name, 48);
+      const itemValue = text(item.value, 160);
+      return itemName && itemValue ? { name: itemName, value: itemValue } : null;
+    }).filter(Boolean);
+    return {
+      name,
+      description,
+      colors,
+      families,
+      scale,
+      spacing: pairs(raw.spacing),
+      radii: pairs(raw.radii),
+      shadows: pairs(raw.shadows),
+      motion: pairs(raw.motion),
+    };
+  }
+  function designSystemTokenCount(data) {
+    if (!data) return 0;
+    return data.colors.length + data.families.length + data.scale.length + data.spacing.length + data.radii.length + data.shadows.length + data.motion.length;
+  }
+  async function readDesignSystemFiles() {
+    const tokens = await request('workspace.readText', { path: DESIGN_SYSTEM_TOKENS_PATH });
+    if (!tokens || !tokens.ok) {
+      const error = String((tokens && tokens.error) || 'Could not read design-system/tokens.json.');
+      if (/not found/i.test(error)) return { missing: true };
+      return { error };
+    }
+    const tokensText = tokens.result && typeof tokens.result.text === 'string' ? tokens.result.text : '';
+    const css = await request('workspace.readText', { path: DESIGN_SYSTEM_CSS_PATH });
+    const cssText = css && css.ok && css.result && typeof css.result.text === 'string' ? css.result.text : '';
+    const cssExists = Boolean(css && css.ok && cssText.trim());
+    let parsed;
+    try {
+      parsed = JSON.parse(tokensText);
+    } catch (error) {
+      return { error: 'design-system/tokens.json is not valid JSON: ' + errText(error), raw: tokensText, cssRaw: cssText, cssExists };
+    }
+    try {
+      return { missing: false, data: normalizeDesignSystem(parsed), raw: tokensText, cssRaw: cssText, cssExists };
+    } catch (error) {
+      return { error: errText(error), raw: tokensText, cssRaw: cssText, cssExists };
+    }
+  }
+  async function loadDesignSystem(options) {
+    const opts = options || {};
+    if (state.ds.checking) return false;
+    state.ds.checking = true;
+    if (state.view === 'system' && !state.ds.loaded) renderDesignSystem();
+    try {
+      const result = await readDesignSystemFiles();
+      const signature = result.missing ? 'missing' : [result.raw || '', result.cssRaw || '', result.error || ''].join('\u0000');
+      const changed = Boolean(state.ds.loaded) && signature !== state.ds.signature;
+      state.ds = {
+        loaded: true,
+        checking: false,
+        missing: Boolean(result.missing),
+        error: result.error || null,
+        data: result.data || null,
+        cssExists: Boolean(result.cssExists),
+        signature,
+      };
+      if (state.view === 'system') { renderViewState(); renderDesignSystem(); }
+      if (changed && opts.record !== false) void recordStudioRevision('Updated design system');
+      return changed;
+    } finally {
+      if (state.ds) state.ds.checking = false;
+    }
+  }
+  function dsHeadHtml(data, lede) {
+    const name = data ? data.name : 'Design system';
+    const copy = lede || (data && data.description ? data.description : 'Tokens the Agent uses for artifacts and components. Edit them by asking the Agent, or send the current system as context.');
+    return '<div class="studio-head"><div class="studio-head-copy"><div class="studio-eyebrow">Design system</div><h2 class="studio-title">' + esc(name) + '</h2><p class="studio-lede">' + esc(copy) + '</p></div>' +
+      '<div class="studio-actions"><button type="button" class="studio-btn" data-action="ds-send">Send to Agent</button></div></div>';
+  }
+  function dsEmptyHintHtml() {
+    return '<div class="studio-empty"><div class="empty-icon">◈</div><b>No tokens defined yet</b><p>Ask the Agent to fill <code>design-system/tokens.json</code> and mirror the values in <code>design-system/tokens.css</code>.</p>' +
+      '<button type="button" class="studio-btn primary" data-action="ds-ask">Ask Agent to design the system →</button></div>';
+  }
+  function dsSectionHtml(title, count, body) {
+    return '<section class="ds-section"><div class="ds-section-head"><span class="ds-section-title">' + esc(title) + '</span><span class="ds-section-count">' + count + '</span></div>' + body + '</section>';
+  }
+  function dsColorHtml(color) {
+    return '<div class="ds-color"><span class="ds-color-swatch" style="background:' + esc(color.value) + '"></span><div class="ds-color-info"><b>' + esc(color.name) + '</b>' + (color.role ? '<span>' + esc(color.role) + '</span>' : '') + '<code>' + esc(color.value) + '</code></div></div>';
+  }
+  function dsFamilyHtml(family) {
+    return '<div class="ds-family"><div class="ds-family-sample" style="font-family:' + esc(family.stack) + '">Aa Bb Cc 123</div><b>' + esc(family.name) + '</b><code>' + esc(family.stack) + '</code></div>';
+  }
+  function dsTypeHtml(item, families) {
+    const family = item.family ? families.find((entry) => entry.name === item.family) : null;
+    const style = ['font-size:' + item.size, 'line-height:' + (item.lineHeight || '1.15')];
+    if (item.weight) style.push('font-weight:' + item.weight);
+    if (item.tracking) style.push('letter-spacing:' + item.tracking);
+    if (family) style.push('font-family:' + family.stack);
+    const meta = [item.size, item.weight ? 'w' + item.weight : '', item.family ? 'family ' + item.family : ''].filter(Boolean).join(' · ');
+    return '<div class="ds-type-row"><div class="ds-type-sample" style="' + esc(style.join(';')) + '">Design that moves</div><div class="ds-type-meta"><b>' + esc(item.name) + '</b><code>' + esc(meta) + '</code></div></div>';
+  }
+  function dsBarsHtml(pairs) {
+    const px = pairs.map((item) => {
+      const match = /^\s*([0-9.]+)\s*(px|rem|em)?\s*$/.exec(item.value);
+      if (!match) return null;
+      const amount = Number(match[1]);
+      if (!isFinite(amount) || amount <= 0) return null;
+      return match[2] === 'rem' || match[2] === 'em' ? amount * 16 : amount;
+    });
+    const max = Math.max(1, ...px.filter((value) => value !== null));
+    return '<div class="ds-bars">' + pairs.map((item, index) => {
+      const pct = px[index] === null ? 12 : Math.max(6, Math.min(100, Math.round((px[index] / max) * 100)));
+      return '<div class="ds-bar-row"><span class="ds-bar-label">' + esc(item.name) + '</span><span class="ds-bar-track"><span class="ds-bar-fill" style="width:' + pct + '%"></span></span><code class="ds-bar-value">' + esc(item.value) + '</code></div>';
+    }).join('') + '</div>';
+  }
+  function dsTilesHtml(pairs, kind) {
+    return '<div class="ds-tiles">' + pairs.map((item) => {
+      let demo = '';
+      if (kind === 'radius') demo = '<div class="ds-tile-demo"><span class="ds-radius" style="border-radius:' + esc(item.value) + '"></span></div>';
+      else if (kind === 'shadow') demo = '<div class="ds-tile-demo"><span class="ds-shadow" style="box-shadow:' + esc(item.value) + '"></span></div>';
+      else demo = '<div class="ds-tile-demo">' + esc(item.value) + '</div>';
+      return '<div class="ds-tile demo-' + kind + '">' + demo + '<b>' + esc(item.name) + '</b><code>' + esc(item.value) + '</code></div>';
+    }).join('') + '</div>';
+  }
+  function renderDesignSystem() {
+    const host = el.systemView;
+    if (!host) return;
+    const ds = state.ds;
+    if (!ds.loaded) {
+      host.innerHTML = '<div class="studio-scroll"><div class="studio-loading"><span class="spinner small"></span>Reading design system…</div></div>';
+      return;
+    }
+    if (ds.missing) {
+      host.innerHTML = '<div class="studio-scroll"><div class="studio-head"><div class="studio-head-copy"><div class="studio-eyebrow">Design system</div><h2 class="studio-title">Design system</h2><p class="studio-lede">Create a shared vocabulary of colors, type, spacing, radii, shadows and motion for this project. Artifacts and components can link <code>tokens.css</code> so changes propagate.</p></div></div>' +
+        '<div class="studio-empty"><div class="empty-icon">◈</div><b>No design system yet</b><p>The Agent can write <code>design-system/tokens.json</code> and <code>design-system/tokens.css</code> from a brief or your brand.</p>' +
+        '<button type="button" class="studio-btn primary" data-action="ds-ask">Ask Agent to create the design system →</button></div></div>';
+      return;
+    }
+    if (ds.error) {
+      host.innerHTML = '<div class="studio-scroll">' + dsHeadHtml(null) + '<div class="studio-error" role="alert"><span>!</span><div>' + esc(ds.error) + '</div></div>' + dsEmptyHintHtml() + '</div>';
+      return;
+    }
+    const data = ds.data;
+    const tokenCount = designSystemTokenCount(data);
+    const parts = [dsHeadHtml(data)];
+    parts.push('<div class="studio-meta">' +
+      '<span class="studio-chip"><code>design-system/tokens.json</code></span>' +
+      '<span class="studio-chip">' + (ds.cssExists ? '<code>design-system/tokens.css</code>' : 'tokens.css not created yet') + '</span>' +
+      '<span class="studio-chip">' + tokenCount + (tokenCount === 1 ? ' token' : ' tokens') + '</span></div>');
+    if (!tokenCount) {
+      parts.push(dsEmptyHintHtml());
+    } else {
+      if (data.colors.length) parts.push(dsSectionHtml('Colors', data.colors.length, '<div class="ds-colors">' + data.colors.map(dsColorHtml).join('') + '</div>'));
+      if (data.families.length) parts.push(dsSectionHtml('Type families', data.families.length, '<div class="ds-families">' + data.families.map(dsFamilyHtml).join('') + '</div>'));
+      if (data.scale.length) parts.push(dsSectionHtml('Type scale', data.scale.length, '<div class="ds-scale">' + data.scale.map((item) => dsTypeHtml(item, data.families)).join('') + '</div>'));
+      if (data.spacing.length) parts.push(dsSectionHtml('Spacing', data.spacing.length, dsBarsHtml(data.spacing)));
+      if (data.radii.length) parts.push(dsSectionHtml('Radii', data.radii.length, dsTilesHtml(data.radii, 'radius')));
+      if (data.shadows.length) parts.push(dsSectionHtml('Shadows', data.shadows.length, dsTilesHtml(data.shadows, 'shadow')));
+      if (data.motion.length) parts.push(dsSectionHtml('Motion', data.motion.length, dsTilesHtml(data.motion, 'motion')));
+    }
+    host.innerHTML = '<div class="studio-scroll">' + parts.join('') + '</div>';
+  }
+  function designSystemContextText(mode) {
+    const data = state.ds.loaded && !state.ds.missing && !state.ds.error ? state.ds.data : null;
+    const lines = [
+      'Flow canvas project: ' + (state.project ? state.project.title : 'Untitled flow'),
+      'Design system folder: design-system/ (inside your granted Flow canvas folder)',
+      'Files: design-system/tokens.json (machine-readable tokens) and design-system/tokens.css (:root custom properties).',
+    ];
+    if (data && designSystemTokenCount(data) > 0) {
+      lines.push('Current system: ' + data.name + ' · ' + designSystemTokenCount(data) + ' tokens');
+      if (data.colors.length) lines.push('Colors: ' + data.colors.map((item) => item.name + '=' + item.value).join('; '));
+      if (data.families.length) lines.push('Type families: ' + data.families.map((item) => item.name + ' (' + item.stack + ')').join('; '));
+      if (data.scale.length) lines.push('Type scale: ' + data.scale.map((item) => item.name + ' ' + item.size).join('; '));
+      if (data.spacing.length) lines.push('Spacing: ' + data.spacing.map((item) => item.name + '=' + item.value).join('; '));
+      if (data.radii.length) lines.push('Radii: ' + data.radii.map((item) => item.name + '=' + item.value).join('; '));
+      if (data.shadows.length) lines.push('Shadows: ' + data.shadows.map((item) => item.name + '=' + item.value).join('; '));
+      if (data.motion.length) lines.push('Motion: ' + data.motion.map((item) => item.name + '=' + item.value).join('; '));
+    } else {
+      lines.push('Current system: none yet.');
+    }
+    if (mode === 'create') lines.push('Request: create a complete design system for this project. Choose a direction that fits the existing artifacts and the user brief; ask a clarifying question only if the brief is missing. Write design-system/tokens.json first, then design-system/tokens.css with matching :root variables.');
+    else lines.push('Request: refine or extend the current design system from the user next message. Keep token names stable unless asked to change them; update both tokens.json and tokens.css together.');
+    return lines.join('\n');
+  }
+
+  // ---- Components ----
+  function normalizeComponentFile(value) {
+    if (typeof value !== 'string') return null;
+    const file = value.trim();
+    if (!file || file.length > 220 || file.startsWith('/') || file.indexOf('\\') !== -1 || file.indexOf('..') !== -1) return null;
+    if (!/^components\/[a-z0-9][a-z0-9-]{0,47}\/[A-Za-z0-9._-]+\.html$/.test(file)) return null;
+    return file;
+  }
+  function normalizeComponentsIndex(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('components/index.json must be a JSON object.');
+    const list = Array.isArray(raw.components) ? raw.components : [];
+    const ids = new Set();
+    const items = [];
+    list.forEach((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || ids.has(id)) return;
+      const seen = new Set();
+      const variants = [];
+      for (const variant of Array.isArray(entry.variants) ? entry.variants : []) {
+        if (!variant || typeof variant !== 'object' || Array.isArray(variant)) continue;
+        const variantId = typeof variant.id === 'string' ? variant.id.trim() : '';
+        if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(variantId) || seen.has(variantId)) continue;
+        const file = normalizeComponentFile(variant.file);
+        if (!file) continue;
+        seen.add(variantId);
+        variants.push({
+          id: variantId,
+          label: (typeof variant.label === 'string' && variant.label.trim() ? variant.label.trim() : variantId).slice(0, 60),
+          file,
+          missing: false,
+        });
+      }
+      if (!variants.length) return;
+      ids.add(id);
+      const chosen = variants.some((variant) => variant.id === entry.chosen) ? entry.chosen : variants[0].id;
+      items.push({
+        id,
+        name: (typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : id).slice(0, 80),
+        description: typeof entry.description === 'string' ? entry.description.trim().slice(0, 240) : '',
+        chosen,
+        variants,
+      });
+    });
+    return items;
+  }
+  async function readComponentsData() {
+    const read = await request('workspace.readText', { path: COMPONENTS_INDEX_PATH });
+    if (!read || !read.ok) {
+      const error = String((read && read.error) || 'Could not read components/index.json.');
+      if (/not found/i.test(error)) return { missing: true };
+      return { error };
+    }
+    const raw = read.result && typeof read.result.text === 'string' ? read.result.text : '';
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      return { error: 'components/index.json is not valid JSON: ' + errText(error), raw };
+    }
+    let items;
+    try {
+      items = normalizeComponentsIndex(parsed);
+    } catch (error) {
+      return { error: errText(error), raw };
+    }
+    const listed = await request('workspace.files', { subpath: 'flow-canvas/components' });
+    const files = [];
+    if (listed && listed.ok && listed.result && Array.isArray(listed.result.files)) {
+      for (const entry of listed.result.files) {
+        if (entry && typeof entry.path === 'string') files.push(entry.path + ':' + (Number(entry.size) || 0));
+      }
+    }
+    const present = new Set(files.map((entry) => entry.slice(0, entry.lastIndexOf(':'))));
+    const itemsWithFiles = items.map((component) => ({
+      ...component,
+      variants: component.variants.map((variant) => ({ ...variant, missing: !present.has(ROOT_DIR + variant.file) })),
+    }));
+    return { missing: false, items: itemsWithFiles, raw, signature: raw + '\u0000' + files.join('|') };
+  }
+  async function loadComponents(options) {
+    const opts = options || {};
+    if (state.comps.checking) return false;
+    state.comps.checking = true;
+    if (state.view === 'components' && !state.comps.loaded) renderComponents();
+    try {
+      const result = await readComponentsData();
+      const signature = result.missing ? 'missing' : result.error ? 'error:' + result.error + ':' + (result.raw || '') : result.signature;
+      const changed = Boolean(state.comps.loaded) && signature !== state.comps.signature;
+      const next = {
+        loaded: true,
+        checking: false,
+        missing: Boolean(result.missing),
+        error: result.error || null,
+        items: result.items || [],
+        raw: result.raw || null,
+        signature,
+        focused: { ...(state.comps.focused || {}) },
+        nonce: changed || opts.force ? (state.comps.nonce || 0) + 1 : (state.comps.nonce || 0),
+      };
+      for (const key of Object.keys(next.focused)) {
+        const component = next.items.find((item) => item.id === key);
+        if (!component || !component.variants.some((variant) => variant.id === next.focused[key])) delete next.focused[key];
+      }
+      state.comps = next;
+      if (state.view === 'components') { renderViewState(); renderComponents(); }
+      if (changed && opts.record !== false) void recordStudioRevision('Updated components');
+      return changed;
+    } finally {
+      if (state.comps) state.comps.checking = false;
+    }
+  }
+  function componentContextText(component, mode) {
+    const ds = state.ds.loaded && !state.ds.missing && !state.ds.error ? state.ds.data : null;
+    const lines = [
+      'Flow canvas project: ' + (state.project ? state.project.title : 'Untitled flow'),
+      'Components folder: components/ (inside your granted Flow canvas folder)',
+      'Index: components/index.json; each variant is a standalone HTML file under components/<component>/<variant>.html.',
+      ds && designSystemTokenCount(ds) > 0
+        ? 'Design system available: design-system/tokens.json and design-system/tokens.css (link ../../design-system/tokens.css from component HTML when useful).'
+        : 'No design system tokens exist yet; use sensible values or ask the user first.',
+    ];
+    if (component) {
+      lines.push('Component: ' + component.id + ' · ' + component.name + (component.description ? ' — ' + component.description : ''));
+      lines.push('Chosen variant: ' + component.chosen);
+      lines.push('Variants: ' + component.variants.map((variant) => variant.id + ' (' + variant.file.replace('components/' + component.id + '/', '') + (variant.id === component.chosen ? ', chosen' : '') + ')').join('; '));
+      if (mode === 'variants') lines.push('Request: propose 3–5 distinct new variants of this component. Add them as new variant files under components/' + component.id + '/ and append entries to this component variants in components/index.json. Keep every existing variant and keep chosen unchanged; each new variant is a complete HTML document.');
+      else lines.push('Request: refine this component from the user next message. Keep chosen and existing variants unless asked; update components/index.json when adding or renaming variants.');
+    } else {
+      lines.push('Request: create the first components for this project (for example button, input, card, navigation and badge) in components/index.json with initial variant sets and standalone HTML files under components/<component>/<variant>.html. Link the design system tokens when available.');
+    }
+    return lines.join('\n');
+  }
+  function componentCardHtml(component) {
+    const focusedChoice = state.comps.focused[component.id];
+    const focusedId = focusedChoice && component.variants.some((variant) => variant.id === focusedChoice) ? focusedChoice : component.chosen;
+    const focused = component.variants.find((variant) => variant.id === focusedId) || component.variants[0];
+    const chosen = component.variants.find((variant) => variant.id === component.chosen) || component.variants[0];
+    const base = state.assetBaseUrl ? state.assetBaseUrl + ROOT_DIR + focused.file : '';
+    const preview = focused.missing || !base
+      ? '<div class="comp-missing">Missing variant file<code>' + esc(ROOT_DIR + focused.file) + '</code><span>Ask the Agent to write it, or Reload.</span></div>'
+      : '<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy" title="' + esc(component.name + ' · ' + focused.label) + '" src="' + esc(base + '?r=' + state.comps.nonce + '&v=' + focused.id) + '"></iframe>';
+    const variants = component.variants.map((variant) => {
+      const on = variant.id === focused.id;
+      return '<button type="button" class="comp-variant' + (on ? ' on' : '') + (variant.missing ? ' missing' : '') + '" data-action="comp-focus" data-component="' + esc(component.id) + '" data-variant="' + esc(variant.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        (variant.id === component.chosen ? '<span class="tick" aria-hidden="true">✓</span>' : '') + esc(variant.label) + '</button>';
+    }).join('');
+    const useDisabled = focused.id === component.chosen ? ' disabled' : '';
+    return '<article class="comp-card" data-component-id="' + esc(component.id) + '">' +
+      '<div class="comp-head"><div class="comp-head-copy"><b>' + esc(component.name) + '</b>' + (component.description ? '<p>' + esc(component.description) + '</p>' : '') + '</div><span class="comp-chosen" title="Canonical variant">Chosen · ' + esc(chosen.label) + '</span></div>' +
+      '<div class="comp-preview">' + preview + '<span class="comp-preview-tag">' + esc(focused.label) + '</span></div>' +
+      '<div class="comp-variants" role="group" aria-label="Variants of ' + esc(component.name) + '">' + variants + '</div>' +
+      '<div class="comp-actions"><span class="comp-note">' + component.variants.length + (component.variants.length === 1 ? ' variant' : ' variants') + '</span>' +
+      '<button type="button" class="studio-btn" data-action="comp-ask" data-component="' + esc(component.id) + '">Ask for variants</button>' +
+      '<button type="button" class="studio-btn primary" data-action="comp-choose" data-component="' + esc(component.id) + '" data-variant="' + esc(focused.id) + '"' + useDisabled + '>Use this variant</button>' +
+      '</div></article>';
+  }
+  function compsHeadHtml(actions) {
+    return '<div class="studio-head"><div class="studio-head-copy"><div class="studio-eyebrow">Components</div><h2 class="studio-title">Component lab</h2><p class="studio-lede">Compare variants the Agent creates, then choose the canonical one. Canvas artifacts and future components reuse chosen variants and the design system tokens.</p></div><div class="studio-actions">' + actions + '</div></div>';
+  }
+  function compsEmptyHintHtml(hasError) {
+    return '<div class="studio-empty"><div class="empty-icon">◇</div><b>' + (hasError ? 'No valid components yet' : 'No components yet') + '</b><p>The Agent can create <code>components/index.json</code> and standalone HTML variant files under <code>components/&lt;component&gt;/&lt;variant&gt;.html</code>. Choose the canonical variant here.</p>' +
+      '<button type="button" class="studio-btn primary" data-action="comps-ask">Ask Agent to create components →</button></div>';
+  }
+  function renderComponents() {
+    const host = el.componentsView;
+    if (!host) return;
+    const comps = state.comps;
+    if (!comps.loaded) {
+      host.innerHTML = '<div class="studio-scroll"><div class="studio-loading"><span class="spinner small"></span>Reading components…</div></div>';
+      return;
+    }
+    if (comps.missing) {
+      host.innerHTML = '<div class="studio-scroll">' + compsHeadHtml('') + compsEmptyHintHtml(false) + '</div>';
+      return;
+    }
+    if (comps.error) {
+      host.innerHTML = '<div class="studio-scroll">' + compsHeadHtml('') + '<div class="studio-error" role="alert"><span>!</span><div>' + esc(comps.error) + '</div></div>' + compsEmptyHintHtml(true) + '</div>';
+      return;
+    }
+    const items = comps.items;
+    if (!items.length) {
+      host.innerHTML = '<div class="studio-scroll">' + compsHeadHtml('') + compsEmptyHintHtml(false) + '</div>';
+      return;
+    }
+    host.innerHTML = '<div class="studio-scroll">' + compsHeadHtml('<button type="button" class="studio-btn" data-action="comps-new">Ask for a new component</button>') +
+      '<div class="studio-meta"><span class="studio-chip">' + items.length + (items.length === 1 ? ' component' : ' components') + '</span><span class="studio-chip"><code>components/index.json</code></span></div>' +
+      '<div class="comp-grid">' + items.map(componentCardHtml).join('') + '</div></div>';
+  }
+  function chooseComponentVariant(componentId, variantId) {
+    const component = state.comps.items.find((item) => item.id === componentId);
+    if (!component) return;
+    const variant = component.variants.find((item) => item.id === variantId);
+    if (!variant) return;
+    if (component.chosen === variantId) {
+      showToast('Already the chosen variant');
+      return;
+    }
+    return enqueue(async () => {
+      const read = await request('workspace.readText', { path: COMPONENTS_INDEX_PATH });
+      if (!read || !read.ok) throw new Error((read && read.error) || 'Could not read components/index.json.');
+      const rawText = read.result && typeof read.result.text === 'string' ? read.result.text : '';
+      let raw;
+      try { raw = JSON.parse(rawText); } catch (error) { throw new Error('components/index.json is not valid JSON.'); }
+      const list = raw && typeof raw === 'object' && Array.isArray(raw.components) ? raw.components : [];
+      const entry = list.find((item) => item && typeof item === 'object' && item.id === componentId);
+      if (!entry) throw new Error('Component not found in components/index.json.');
+      entry.chosen = variantId;
+      const text = JSON.stringify(raw, null, 2) + '\n';
+      const write = await request('workspace.writeText', { path: COMPONENTS_INDEX_PATH, text });
+      if (!write || !write.ok) throw new Error((write && write.error) || 'Could not write components/index.json.');
+      state.comps.items = state.comps.items.map((item) => (item.id === componentId ? { ...item, chosen: variantId } : item));
+      state.comps.focused[componentId] = variantId;
+      state.comps.raw = text;
+      state.comps.signature = null;
+      renderComponents();
+      renderViewState();
+      await createRevision('Chosen variant: ' + component.name + ' · ' + variant.label, clone(state.project));
+      setSaved('Revision saved');
+      showToast('Chosen variant · ' + component.name + ' · ' + variant.label);
+    });
+  }
+  function onStudioClick(event) {
+    const trigger = event.target.closest('[data-action]');
+    if (!trigger || trigger.disabled) return;
+    const action = trigger.dataset.action;
+    if (action === 'ds-ask') attachAgentContext('Design system', 'design-system', designSystemContextText('create'));
+    else if (action === 'ds-send') attachAgentContext('Design system', 'design-system', designSystemContextText('refine'));
+    else if (action === 'comps-ask' || action === 'comps-new') attachAgentContext('Components', 'components', componentContextText(null, 'create'));
+    else if (action === 'comp-focus') {
+      const componentId = trigger.dataset.component || '';
+      const variantId = trigger.dataset.variant || '';
+      const component = state.comps.items.find((item) => item.id === componentId);
+      if (!component || !component.variants.some((variant) => variant.id === variantId)) return;
+      state.comps.focused[componentId] = variantId;
+      renderComponents();
+    } else if (action === 'comp-ask') {
+      const component = state.comps.items.find((item) => item.id === trigger.dataset.component);
+      if (component) attachAgentContext('Component · ' + component.name, 'component-' + component.id, componentContextText(component, 'variants'));
+    } else if (action === 'comp-choose') {
+      void chooseComponentVariant(trigger.dataset.component || '', trigger.dataset.variant || '');
+    }
+  }
+
   /* ---------- interactions ---------- */
   function setView(view) {
     if (!state.ready) return;
-    state.view = view;
+    const next = STUDIO_VIEWS.includes(view) ? view : 'canvas';
+    if (state.view !== next) {
+      state.view = next;
+      state.deleteConfirm = false;
+      if (next !== 'canvas') { state.tool = 'select'; state.linkFrom = null; state.previewArtifactId = null; }
+      request('agent.clearContext', {}).catch(() => undefined);
+      syncSurfaceSkill();
+    }
     renderAll();
-    if (view === 'revisions') void loadRevisions();
+    if (next === 'revisions') void loadRevisions();
+    if (next === 'system') void loadDesignSystem();
+    if (next === 'components') void loadComponents();
   }
   function setViewMode(mode) {
     if (!state.ready || !state.project || state.project.viewMode === mode) return;
@@ -2243,7 +2800,9 @@
   });
   el.addArtifact.addEventListener('click', addArtifact);
   el.linkBtn.addEventListener('click', toggleLinkTool);
-  el.reloadBtn.addEventListener('click', () => void reloadFromDisk(true));
+  el.reloadBtn.addEventListener('click', reloadActiveView);
+  el.systemView.addEventListener('click', onStudioClick);
+  el.componentsView.addEventListener('click', onStudioClick);
   el.revRefresh.addEventListener('click', () => void loadRevisions());
   el.revList.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-restore]');
@@ -2348,7 +2907,8 @@
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); applyElementText(); }
   });
 
-  setInterval(() => { if (state.ready && state.view === 'canvas') void reloadFromDisk(false); }, 3000);
+  setInterval(pollActiveView, 3000);
 
+  syncSurfaceSkill(true);
   refreshWorkspace();
 })();

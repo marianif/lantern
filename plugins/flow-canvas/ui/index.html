@@ -19,21 +19,17 @@
     <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1L11 5"/><path d="M14 11a5 5 0 0 0-7.1 0l-2.1 2.1a5 5 0 0 0 7.1 7.1L13 19"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.4-3.4c-.5-.6-.1-1.6.7-1.6H17a4 4 0 0 0 4-4c0-5-4.1-9-9-9Z"/><circle cx="7.6" cy="11.5" r=".9"/><circle cx="10.5" cy="7.6" r=".9"/><circle cx="14.5" cy="8" r=".9"/></symbol>
+    <symbol id="i-components" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
   </svg>
   <div id="app" class="app" data-state="loading" data-view="canvas">
     <header class="bar">
       <span class="brand"><span class="mark"></span><b>Flow canvas</b></span>
       <span class="count" id="count" title="0 artifacts"><b id="count-num">0</b><span class="count-word" id="count-word"> artifacts</span></span>
       <span class="vdiv" aria-hidden="true"></span>
-      <div class="groups">
-        <div class="seg" id="view-seg" role="group" aria-label="Surface">
-          <button type="button" data-view="canvas" class="on" aria-pressed="true" aria-label="Canvas" data-tip="Canvas"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg><span class="seg-text">Canvas</span></button>
-          <button type="button" data-view="revisions" aria-pressed="false" aria-label="Revisions" data-tip="Revisions"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg><span class="seg-text">Revisions</span></button>
-        </div>
-        <div class="seg mode" id="mode-seg" role="group" aria-label="Fidelity">
-          <button type="button" data-mode="design" class="on" aria-pressed="true" aria-label="Design" data-tip="Design"><svg class="ic" aria-hidden="true"><use href="#i-design"/></svg><span class="seg-text">Design</span></button>
-          <button type="button" data-mode="wireframe" aria-pressed="false" aria-label="Wireframe" data-tip="Wireframe"><svg class="ic" aria-hidden="true"><use href="#i-wire"/></svg><span class="seg-text">Wireframe</span></button>
-        </div>
+      <div class="seg mode" id="mode-seg" role="group" aria-label="Fidelity">
+        <button type="button" data-mode="design" class="on" aria-pressed="true" aria-label="Design" data-tip="Design"><svg class="ic" aria-hidden="true"><use href="#i-design"/></svg><span class="seg-text">Design</span></button>
+        <button type="button" data-mode="wireframe" aria-pressed="false" aria-label="Wireframe" data-tip="Wireframe"><svg class="ic" aria-hidden="true"><use href="#i-wire"/></svg><span class="seg-text">Wireframe</span></button>
       </div>
       <span class="grow" aria-hidden="true"></span>
       <div class="bar-right">
@@ -55,6 +51,12 @@
         </button>
       </div>
     </header>
+    <nav class="views" id="view-seg" role="group" aria-label="Studio views">
+      <button type="button" data-view="canvas" class="on" aria-pressed="true" aria-label="Canvas"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg><span class="seg-text">Canvas</span></button>
+      <button type="button" data-view="system" aria-pressed="false" aria-label="Design system"><svg class="ic" aria-hidden="true"><use href="#i-system"/></svg><span class="seg-text">Design system</span></button>
+      <button type="button" data-view="components" aria-pressed="false" aria-label="Components"><svg class="ic" aria-hidden="true"><use href="#i-components"/></svg><span class="seg-text">Components</span></button>
+      <button type="button" data-view="revisions" aria-pressed="false" aria-label="Revisions"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg><span class="seg-text">Revisions</span></button>
+    </nav>
     <main class="stage">
       <section id="canvas-view" class="canvas-view">
         <div id="world" class="world" aria-label="Artifact canvas">
@@ -144,6 +146,8 @@
         </div>
         <div id="toast" class="toast" hidden role="status"></div>
       </section>
+      <section id="system-view" class="studio-view system-view" hidden></section>
+      <section id="components-view" class="studio-view components-view" hidden></section>
       <section id="revisions-view" class="revisions-view" hidden>
         <div class="rev-head">
           <div>

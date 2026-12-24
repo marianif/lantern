@@ -54,6 +54,12 @@ HTML artifacts are complete HTML documents you author freely: layout, typography
 - **Links** connect existing distinct artifact ids: `{ "from", "to", "label" }` (label ≤ 60 chars).
 - Preserve ids, positions, sizes and titles of artifacts you are not asked to change.
 
+## Shared design system and components
+
+- If `design-system/tokens.css` exists, link it from each artifact's HTML (`<link rel="stylesheet" href="../../design-system/tokens.css">`) and use its custom properties for colors, type, spacing, radii, shadows and motion instead of inventing new values; `design-system/tokens.json` names the tokens and their roles.
+- If `components/index.json` exists, use each component's `chosen` variant as the canonical reference when designing screens: read the chosen variant file and reuse its markup and styles (or link shared CSS). Do not edit `components/` or `design-system/` unless the user asks.
+- When the design system or a component changes, artifacts that link `tokens.css` pick up the CSS automatically; if you copied values inline, update them, bump the artifact's `rev` and save `project.json`.
+
 ## Workflow
 
 1. **New screen or flow**: ask “Wireframe first or full design?” unless the user already chose.

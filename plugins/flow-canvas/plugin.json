@@ -1,12 +1,12 @@
 {
   "id": "flow-canvas",
   "name": "Flow canvas",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "author": "Lantern",
   "category": "Visual",
   "icon": "flow",
   "tagline": "Arrange real HTML screens on an infinite canvas, from wireframe to design.",
-  "description": "A first-party plugin built on the public plugin contract: an infinite canvas of free-form HTML artifact frames with links, revisions, agent context and a wireframe-first workflow.",
+  "description": "A first-party plugin built on the public plugin contract: an infinite canvas of free-form HTML artifact frames with links, revisions, agent context, a design system and a component variant lab.",
   "permissions": {
     "repository": false,
     "storage": true,
@@ -22,7 +22,9 @@
     "agent": true
   },
   "skills": [
-    "skills/flow-canvas/SKILL.md"
+    "skills/flow-canvas/SKILL.md",
+    "skills/design-system/SKILL.md",
+    "skills/components/SKILL.md"
   ],
   "ui": "ui/index.html",
   "adds": [
