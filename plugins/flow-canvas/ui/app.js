@@ -820,7 +820,10 @@
     const candidate = previewCandidate();
     el.previewBtn.disabled = disabled || !candidate;
     el.previewBtn.classList.toggle('active', Boolean(state.fullPreviewId));
-    el.previewBtn.title = candidate ? 'Full preview' : 'Select an HTML artifact with an HTML file to preview';
+    const previewTip = candidate ? 'Full preview · ' + candidate.title : 'No HTML artifact to preview';
+    el.previewBtn.title = previewTip;
+    el.previewBtn.setAttribute('data-tip', previewTip);
+    el.previewBtn.setAttribute('aria-label', candidate ? 'Full preview of ' + candidate.title : 'Full preview');
   }
   function applyViewport() {
     el.world.style.transform = 'translate(' + state.viewport.x + 'px, ' + state.viewport.y + 'px) scale(' + state.viewport.zoom + ')';
@@ -896,12 +899,14 @@
     if (opts.light) {
       if (previewChanged) renderFrames();
       syncSelectionDom();
+      if (changed) renderViewState();
       if (changed || previewChanged) renderInspector();
       return;
     }
     renderFrames();
     syncSelectionDom();
     renderWires();
+    renderViewState();
     renderInspector();
   }
   function applyNudgeLabel(artifacts) {
@@ -1225,13 +1230,13 @@
   /* ---------- full preview overlay (HTML artifacts only) ---------- */
   function previewCandidate() {
     if (!state.project || !state.ready) return null;
-    if (state.selectedArtifacts.length === 1) {
-      const artifact = artifactById(state.selectedArtifacts[0]);
-      return artifact && artifact.type === 'html' && !isMissingHtml(artifact) ? artifact : null;
+    const previewable = (artifact) => Boolean(artifact && artifact.type === 'html' && !isMissingHtml(artifact));
+    for (const id of state.selectedArtifacts) {
+      const artifact = artifactById(id);
+      if (previewable(artifact)) return artifact;
     }
     if (state.selectedArtifacts.length === 0) {
-      const html = state.project.artifacts.filter((item) => item.type === 'html' && !isMissingHtml(item));
-      return html.length === 1 ? html[0] : null;
+      return state.project.artifacts.find(previewable) || null;
     }
     return null;
   }
