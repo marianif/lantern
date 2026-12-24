@@ -1,121 +1,179 @@
-# Lantern — map-first local IDE
+<p align="center">
+  <img src="media/logo.png" width="84" height="84" alt="Lantern logo">
+</p>
 
-**Lantern is a local desktop IDE that keeps a whole codebase understandable while people and agents work on it.** The system territory — parts, boundaries, entry points, flows, history, coverage — is the persistent surface; code, flows and agents are lenses on it.
+<h1 align="center">Lantern</h1>
 
-> **Status (22 Dec 2026):** Lantern V2 product direction adopted (ADR 0001). **Current shell (specs 0038–0040):** *human-readable first* is a project rule — chapters and guided reading come before flows, and flows come before entry points and files; the left sidebar shows a compact `← Back` history row with the destination label (`⌘[` and mouse back also trigger it) that restores the previous location exactly and resets when the repository changes (TopBar breadcrumbs unchanged); the area card is chapter-first (Chapter block with `Start with the chapter`, `Open chapter NN`, `Start tour` and step rows → `Flows through this area` → `Entry points and files` last and quiet; no `What's inside` label) and the compass orders chapter/concept → flow → area (derived system journey: orientation chapter → area → flow); the Inspector, `AskBox` scoped Ask and `LspSection` are removed and the right dock is the **Agent panel only** — open by default at 340 px, toggled from the top-bar `panelRight` button / dock `×` / `⌘I`, drag/keyboard resizable 280–640 px with a stage clamp (double-click or Home resets 340 px, arrows ±16 px), open state and width persisted in `lantern-agent-dock-v1`, panel kept mounted while hidden so the ACP session/transcript persist; `Ask about this area` opens the dock, attaches the current object and focuses the composer; window zoom works with `⌘+`/`⌘=`/`⌘-`/`⌘0` at 70%–150% in 10% steps, capture-phase so it works with Monaco or the terminal focused, persisted in `lantern-zoom-v1`, re-applied at startup (Tauri webview zoom; browser preview keeps native zoom); icons come from pinned `reicon-react@1.2.7` (MIT) through the single `Icon.tsx` adapter, bundled locally, with `THIRD_PARTY_NOTICES.md` at the repo root. Where the verified history below mentions the Inspector, right-dock tabs, scoped Ask or the old area-card order/`What's inside`, specs 0038–0040 superseded it. **V2.0 (spec 0023), V2.1a reading surfaces (spec 0024), V2.1b language intelligence, terminal & scoped guide (spec 0025) and V2.2 coverage, change, history & blast radius (spec 0026) are built and verified** — the read-only local desktop workbench with Tauri 2.13 + Monaco in `app/`. Territory, Component zoom, Flow with four lenses, Stop/Proof, LSP diagnostics/hover/definition, a local PTY terminal with Problems panel, the optional Codex CLI read-only scoped guide, and the derived V2.2 surfaces (Coverage overlay + territory syllabus/chapters/staleness, Change entry + diff proof, History & why, Blast radius/scenarios/leaf) all run on the real local Trail map and local git/docs. The read-only phase V2.0–V2.2 is complete; **V2.2c OpenCode ACP interactive agent (spec 0027) is built and verified**: OpenCode is the primary local agent provider via `opencode acp`, shown originally in the right-dock `Inspector · Agent` tab with scoped Ask via a dedicated ACP session (both removed in spec 0038; see the current shell note above) and a read-only boundary (plan mode + child `OPENCODE_CONFIG_CONTENT` denying shell/edit/web/subagent + ACP permission rejection). **Overview V3 — System reading (spec 0028) is built and verified**: a bounded Trail digest (visible manifest) feeds a dedicated read-only ACP session that returns validated reading JSON (title, summary, human areas with roles, evidence-anchored links, orientation); human areas are stored per repo keyed by graph stamp, drive the Overview system map, area inspector, Syllabus and Coverage, and work with human-labelled deterministic derived areas when OpenCode is off or no reading exists. **Overview V3.1 — human-first simplification (spec 0029) is built and verified**: removed the redundant `Links between areas` strip, Overview Entry candidates/Hotspots panels, area-inspector Links/Evidence files and Component zoom/part inspector while keeping the System map, reading, orientation, coverage, scoped Ask, Flow/Stop, History, Blast radius, Files and Agent. **Overview V3.2 — home cleanup, shell reading control & language icons (spec 0030) is built and verified**: reading status/digest/regenerate moved from the home to a top-bar reading pill + popover and Settings → System reading; home stat tiles and info strip removed; language icons inline with the repo name; search button removed from the left rail. **Overview V3.3 — shell fixes + dynamic Area guide (spec 0031) is built and verified**: right dock `Agent · Inspector` (Agent default, slim area Inspector), clickable repo switcher, collapsible sidebar closed by default, dynamic Area guide for the selected map area (brief, Good to know, flexible start steps, Made with, Around it, Your reading, Open chapter + Ask → Inspector), system reading path when nothing is selected, extended reading JSON. **Git area in the shell (spec 0033) is built and verified**: rail `Git` opens a collapsible sidebar with `Changes · Commits · Decisions` tabs; `Commits` is a local commit tree (last 40 across local branches, tags and HEAD; lanes, ref chips, merges) and clicking a commit opens its changed `A/M/D/R` files and the selected file's real unified diff via `read_commit_file_diff` (read-only, local, binary/rename/merge-aware); Change entry/diff proof and ADR decision records live in the same sidebar; slim commit inspector; card-heavy History overview retired; System map untouched. **Change entry v2 (spec 0034) is built and verified**: Git › Changes sidebar is the single file list with `A/M/D/R` status badges; Change entry overview follows `What of <repo> changed` with four honest stats (`files changed`, `diff size`, `parts touched`, `safe to skim` — no coverage impact/claims stale), `What you need to understand` unit rows with agent-narrated titles/descriptions plus deterministic files/spans/order/counts (`Open →`), and a `Safe to skim` summary whose `show N files` focuses the sidebar group; Diff proof is single-pane full-width. Explicit `Narrate changes` calls read-only OpenCode ACP with a bounded diff digest, strict id-anchored JSON validation, per-unit deterministic fallback, `narrated`/`derived` provenance, stale/error/agent-off states and in-memory fingerprint cache; no backend changes. Decision-check path-existence limits are documented; Spec visualizer and the right-side `Guide · Change` panel are recorded as future evolutions. **System journey compass & area card (spec 0035) is built and verified**: the System map is untouched; the sidebar on Overview is a context path compass (`Where you are` / `What next`, max 3 verified steps — Area / Flow / Concept — from a fresh reading or code-map facts, no saved state and no coverage marks) and `Open area →` opens the area card (`area` view: provenance + languages, brief + Good to know only when fresh, How it connects, What’s inside with files and entry points, flows, concepts). Orientation cards and the Overview Area guide are retired (Coverage overlay keeps the Area guide); the Inspector for areas was reduced to the scoped Ask (removed in spec 0038). **Agent reading entry & generation (spec 0036) is built and verified**: opening a repository with no stored reading now starts on a reading choice layer (primary `Read it with the agent` → model setup; secondary `Explore with code-map facts` with its limits); generation is a full-window streaming layer with an ACP model picker (`OpenCode default` labelled), a five-phase cycle and live reasoning/tool-call timeline, real `Stop reading` (session/cancel + child kill, nothing saved, previous reading untouched), honest validation/runtime failures, and a `Reading ready` result with `Open overview →`; the reading pill and Settings open the same layer; stored readings skip the gate. **Next pending**: evolutions V3.4 right-dock evolution (user terminal trigger & icon tabs; the dock is Agent-only after spec 0038), Plugin API/community plugins, Spec visualizer, Change guide panel (`Guide · Change`, possible); V2.3a/V2.3b agentic editing postponed. The older VS Code extension (M0–M20) is **legacy history** in `specs/0001`–`0022` and the existing `src/` / `webview/` code. **Syllabus & guided tour (spec 0037) is built and verified**: Coverage is a reading dashboard, the Syllabus (Orientation + one chapter per area) is narrated by the validated system reading or derived from code-map facts, and each chapter opens a dedicated read-only Tour (guide sidebar, Monaco with tinted spans, Point/Concept lens, Go deeper, local seen/read/needs-another-look progress); the old per-concept Mark covered progress is retired.
+<p align="center"><strong>Every surface is a plugin. Every plugin gets the agent.</strong></p>
 
-## What it is
+<p align="center">
+  A local, plugin-first desktop workbench for real codebases and the agents that work on them.
+</p>
 
-- A **map-first local IDE**: Territory Overview is the home, not a chat or a landing page. Zoom coherently: Territory → Flow → Stop/Proof → Coverage → Syllabus → Tour (Component zoom was retired in spec 0029).
-- **Human-readable first**: Lantern explains a codebase in human language first. Chapters and guided reading come before flows, and flows come before entry points and files. Code is evidence and an edge-case reference, never the primary destination or primary action; every surface puts the chapter/explanation first and keeps code reading one click away.
-- **Read-only first**: understand, navigate, verify evidence, inspect change entry/diff, history & why, blast radius, the coverage dashboard, the syllabus and its guided code tour. The guide never edits your code in this phase.
-- **Honest by construction**: graph decides structure, optional local AI narrates with anchors only. Behind map, unavailable map, no agent, stale claim, loading, failure, empty history and zero dependents are explicit states.
-- **Local-first, agent-agnostic, no accounts or keys in Lantern.** Works fully with no agent configured.
-- **Education is implicit and explicit**, not the whole identity: students, new hires and agent-native developers share the same surface.
+<p align="center">
+  <a href="https://lantern-ide.pages.dev">Website</a> ·
+  <a href="https://lantern-ide.pages.dev/#demo">40s demo</a> ·
+  <a href="https://github.com/marianif/lantern/releases">Releases</a> ·
+  <a href="docs/06-plugins.md">Plugin docs</a> ·
+  <a href="#quickstart">Quickstart</a>
+</p>
 
-**Next evolution (north star, not current contract):** map-first agentic editing — select an object, agent returns a plan, the map previews impact and risks, you approve in a local checkpoint, tests/diff run, the code map and coverage refresh, a decision record stays on the code. See `PRODUCT.md` and `docs/04-agent.md`.
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2f80e8?style=flat-square">
+  <img alt="Version: v0.1.0" src="https://img.shields.io/badge/version-v0.1.0-2f80e8?style=flat-square">
+  <img alt="Platform: macOS" src="https://img.shields.io/badge/platform-macOS-6b7280?style=flat-square">
+  <img alt="Stack: Tauri 2.13, Rust, React 19, Monaco" src="https://img.shields.io/badge/Tauri_2.13-Rust_·_React_·_Monaco-6b7280?style=flat-square">
+</p>
 
-## Run the app (V2 read-only workbench)
+![Lantern — the System map plugin reading a real codebase, with the native Agent dock open](media/screenshots/overview-dark.png)
 
-The read-only workbench lives in `app/` (Tauri 2.13 + Rust shell, React 19 + TypeScript + Vite, Monaco 0.58). It uses the local `trail` CLI for `trail status` / `trail build` and reads `.trail/cache/.graph/wiring.json`; if Trail is missing Lantern installs `@trailhq/trail-code@0.32.0` into its app-data `tools/` folder with npm and builds a missing code map automatically. No accounts or provider keys; the only other network use is on-demand pinned npm installs of the Codex/Claude ACP adapters into app-managed `tools/` (spec 0062).
+Lantern is a **local, plugin-first desktop workbench** for real codebases and the agents that work on them. The System map, Files, Git and Coverage &amp; syllabus ship as first-party plugins in the same registry as anything you add. Flow canvas is a local plugin built on the same public contract — with its own interface, data format, skill and permissions, and zero app-code special cases. All of them share one native Agent dock running OpenCode, Codex or Claude over ACP.
+
+> **Status: v0.1.0 public alpha.** The core workbench, plugin runtime and agent dock are real and tested. The online plugin marketplace is marked *coming soon* — local plugins install from a folder today.
+
+## Why plugin-first
+
+Classic IDEs hard-code their surfaces and ask every workflow to fit. Agent-first tools are fast, but they live in a terminal beside the code and lose the shape of the system. Neither lets you reshape the tool itself.
+
+Lantern inverts that. The **workbench kernel** is small and fixed: local repository access, the Trail code map, a sandboxed plugin runtime and one native Agent dock. **Everything in the stage is a plugin** — including the built-in System map, Files, Git and Coverage &amp; syllabus. Built-ins can be disabled but never uninstalled; local plugins get their own rail icon and fill the stage.
+
+The System map is a plugin, not the core. That is the whole point.
+
+## How a plugin works
+
+A plugin is a folder with a validated `plugin.json`. It never touches the workbench DOM or Tauri APIs. The host serves it inside a sandbox and refuses anything a plugin did not declare.
+
+| Level | Manifest | What runs | Boundaries |
+|---|---|---|---|
+| **Native blocks** | `blocks` | No code — title, lede, stats, sections and rows rendered by Lantern | Declarative manifest only |
+| **Extension host** | `entry` | JavaScript in a separate host process (QuickJS) | Memory/time limits, read-only tracked repository files, no network, no filesystem |
+| **Sandboxed UI** | `ui` | Your own HTML/CSS/JS bundle in an isolated `iframe` | Token-scoped origin, strict CSP, no network, assets served only from the plugin folder via a postMessage bridge |
+
+**Capabilities are opt-in, declared and revocable:** quotaed local storage (`storage`), a single user-granted workspace folder (`workspace.read` / `workspace.write`), read-only asset previews, agent context (`agent`), plugin skills (`skills`, `SKILL.md`) and scoped edits. Folder grants live in the host — a plugin never receives the absolute path, only a sandboxed workspace API.
+
+### Every plugin shares the native Agent dock
+
+- **Context** — a UI plugin attaches its selected artifact or element to the composer as a context chip; the prompt carries it only for that turn.
+- **Skill** — `SKILL.md` instructions are validated, size-capped and injected **only** into that plugin's own Agent chat. Repository chats never receive them.
+- **Scope** — each plugin has its own persisted conversation history, provider, model and effort; the `/` Commands &amp; skills palette comes from the real ACP catalog.
+- **Permission** — Plan is the default. Build unlocks only with a read/write workspace grant, and only edits resolving inside that canonical folder are allowed. Shell, web and subagent stay off; repository files stay read-only.
+
+![Flow canvas as a local plugin, with its own scoped Agent chat, skill bar and a context chip for the selected artifact](media/screenshots/flow-canvas.png)
+
+## What's inside
+
+- **System map &amp; reading (first-party plugin)** — a validated agent reading anchored to real files opens the repository as human areas. Stale readings drop their prose; derived areas keep the app usable; Trail freshness is always honest. Includes the context compass, chapter-first area card, Coverage dashboard, Syllabus and guided code tours.
+- **Flow &amp; proof** — deterministic call paths from the Trail graph with Map, Sequence, Data flow and Narrative lenses; Stop opens the real file in read-only Monaco with the exact span highlighted and says when an anchor needs revalidation.
+- **Git, history &amp; blast radius** — working-tree changes grouped into units of understanding with real unified diffs, a local commit tree, ADR decision records, resolved callers/callees and what-if break scenarios. No invented rationale.
+- **Agent dock** — interactive ACP sessions with OpenCode (`opencode acp`), Codex and Claude; streaming transcript, tool-call rows, Plan/Build mode, grouped model picker, effort picker, `/` commands, per-scope history and explicit permission outcomes.
+- **Plugins &amp; Marketplace** — one registry with separate install, enable and uninstall actions; built-in surfaces are plugins; local plugins install from a folder; the bundled Spec visualizer reads `specs/` and ADRs. The online marketplace is marked coming soon.
+- **Flow canvas (local plugin)** — an infinite artifact board backed by `flow-canvas/project.json` in a granted workspace, with immutable revision snapshots: blank new projects, wireframe → design, multi-selection and marquee, group drag and nudge, inline-confirmed delete, duplicate with remapped internal links, align/distribute, resize handles, rename, z-order, links and Send to Agent.
+- **Trail is automatic** — if the Trail CLI is missing, Lantern installs `@trailhq/trail-code@0.32.0` with npm into its app-data `tools/` folder; a missing code map is built on open. Nothing is written to your source tree except `.trail/` metadata.
+
+<p align="center">
+  <img src="media/screenshots/flow-proof.png" width="49%" alt="Flow and proof: a call path beside the real source file with the selected span highlighted">
+  <img src="media/screenshots/plugins-installed.png" width="49%" alt="Plugins and Marketplace: local Flow canvas plugin next to the built-in System map, Files, Git and Coverage &amp; syllabus plugins">
+</p>
+
+## Demo
+
+<p align="center">
+  <a href="https://lantern-ide.pages.dev/#demo">
+    <img src="media/demo/poster.png" alt="Watch the 40-second Lantern demo" width="900">
+  </a>
+</p>
+<p align="center"><sub><a href="https://lantern-ide.pages.dev/#demo">Watch the 40s demo</a> · also in the repo: <a href="media/demo/lantern-demo.mp4">MP4</a> / <a href="media/demo/lantern-demo.webm">WebM</a></sub></p>
+
+Recorded from the real app on a sample repository with a fake ACP provider: open a repository → select an area on the System map → follow a flow to its proof → switch to a local plugin → send a selection to its own Agent chat.
+
+## Quickstart
+
+### Download (macOS)
+
+Grab [Lantern-0.1.0-macos.zip](https://github.com/marianif/lantern/releases/download/v0.1.0/Lantern-0.1.0-macos.zip) from the [v0.1.0 release](https://github.com/marianif/lantern/releases), unzip it and move `Lantern.app` to `/Applications`. The build is **unsigned** — the first time, right-click the app → **Open** (Gatekeeper will warn because there is no Apple Developer signature yet).
+
+### Build from source
+
+Requirements: macOS 12+, Node 24 / npm, Rust toolchain and the [Tauri 2.13 prerequisites](https://v2.tauri.app/start/prerequisites/) (Xcode command line tools).
 
 ```bash
-cd app
+git clone https://github.com/marianif/lantern.git
+cd lantern/app
 npm install
-npm run dev              # browser preview with the dev-only local bridge
-npm run tauri:dev        # native desktop app in development
-npm run tauri:build      # debug .app bundle
-npm run tauri:release    # release .app bundle
-npm test                 # Vitest model tests
-npm run typecheck
-cd src-tauri && cargo test   # Rust bridge, LSP, PTY and guide tests
-
-# optional local language servers for LSP (not bundled; dev smoke uses app/.tools)
-npm install --prefix .tools pyright typescript-language-server typescript
-# optional live Pyright smoke against Story Room
-cd src-tauri && LANTERN_PYRIGHT_LANGESERVER="$PWD/../.tools/node_modules/.bin/pyright-langserver" cargo test live_pyright -- --ignored
+npm run tauri:dev      # native desktop app in development
+npm run tauri:release  # release .app bundle
 ```
 
-What the app does now:
+No accounts, no keys stored in Lantern. The only network use is on-demand, pinned npm installs of the Trail CLI and Codex/Claude ACP adapters into Lantern's app-data `tools/` folder. Repository source stays read-only unless you grant a writable workspace to a plugin chat.
 
-- **V2.0:** Welcome with local recent repositories, native folder picker, honest Syncing layer, **Territory Overview** derived live from the Trail code map (parts, cross-part edges, entry candidates, hotspots, unresolved edges, `derived` / `graph` provenance), `In sync` / `Behind` / `Unavailable` states with local **Refresh code map**, **Files** read-only tree + Monaco tabs + file facts, **Settings** modal (Dark/Light/System, reduce motion, support folders, refresh on open, local guide status + CLI detection, local data notice) and **⌘K palette**.
-- **V2.1a + V2.1b (Component zoom retired in spec 0029; Inspector content removed in spec 0038):** **Flow** proposals and user-traced flows derived deterministically from resolved `calls` paths, with four linked lenses **Map / Sequence / Data flow / Narrative**; the Flow sidebar lists traced flow, proposals and active steps, and palette Flow / `⌘2` are live. **Stop/Proof** opens the real file in read-only Monaco at the highlighted span with `Stop i of n · Proof`, `Flow` / `Previous` / `Next` / `Open file`, `←`/`→` step movement and honest stale/unavailable anchor states. The old Stop inspector explanation, connections and `What depends on this?` card with `Open blast radius`, plus the Files `Open flow` / `Show in System map` actions, were removed with the Inspector in spec 0038; Blast radius stays reachable from the palette and the Blast radius sidebar Leaf check. Narrative is graph-derived `derived` prose, not AI.
-- **V2.1b:** **Language intelligence (LSP)** on Python and TypeScript/JS files — local Pyright / typescript-language-server diagnostics appear as Monaco squiggles and in the **Problems** panel, with honest no-server/unavailable states; the old inspector Language intelligence section and Hover/Definition buttons were removed with the Inspector in spec 0038 (backend helpers remain dormant). **Bottom panel:** Terminal opens a local user-typed PTY shell in xterm.js (desktop app; browser preview explains the desktop-only boundary); Problems lists active-file diagnostics with a count badge. **Optional scoped guide (V2.1b history; retired):** the original Codex CLI scoped guide and the later inspector scoped Ask/`AskBox` were removed in spec 0038; no per-object Ask box or anchored-answer state exists, and guide scopes are used only to build manual Agent attachments.
-- **V2.2 (verified; surfaces later reshaped by specs 0034, 0037 and 0038):** read-only local git **Change entry & diff proof** (single sidebar file list with `A/M/D/R`, human overview, single-pane diff; no approve/merge/edit controls), **ADRs & commits** (quote, body, timeline, referenced paths, commit tree with per-file diffs), and **Blast radius / break scenarios / leaf** (resolved callers/callees/indirect callers/tests/flows, three what-if scenarios with `breaks`/`fails`/`safe` rows, zero-link leaf with rings, three possible meanings and an explicit no-dead-code verdict; reachable from the palette and the sidebar Leaf check; no runtime simulation). The old coverage overlay/territory syllabus was replaced by the spec 0037 Coverage dashboard, Syllabus and Guided tour; the old Decision/Commit inspectors and live `Still true?` path-check text were removed with the Inspector in spec 0038 (deterministic check helpers stay in `model/history.ts` without a UI).
-- **V2.2c (verified; dock reshaped in spec 0038):** **OpenCode ACP interactive agent** — the right dock is now the **Agent panel only** (no tabs, no Inspector; open by default at 340 px, toggled from the top bar / dock `×` / `⌘I`, drag/keyboard resized 280–640 px, persisted in `lantern-agent-dock-v1`, kept mounted while hidden). `opencode acp` primary provider (generic ACP registry; model selector from ACP configOptions; local per-repo thread store under app-data; `New`/`Clear`; manual current-object context chip). Streaming transcript, tool calls, visible read-only permission denials (plan mode + child config denying edit/shell/web/subagent tools + ACP rejection), clickable verified citations. The old scoped Ask via inspector Ask box was removed in spec 0038 (`agent_ask` remains for Change narration; guide scopes feed manual attachments); Codex one-shot is retired from primary surfaces. Local OpenCode config (including OpenCode Go) supplies auth/models; Lantern stores no keys.
-- **Overview V3.1 (verified):** **human-first simplification** — removed the `Links between areas` chip strip, Overview Entry candidates/Hotspots, area-inspector Links/Evidence files and Component zoom + part inspector; System map cards/connectors stay; Flow part labels static. The old Files `Show in System map` action was later removed with the Inspector in spec 0038.
-- **Overview V3.2 (verified):** **home cleanup + shell controls** — reading bar removed from home (top-bar reading pill/popover + Settings `System reading` with Digest and Read again/Read system), 4 stat tiles and info strip removed, language icons inline with repo name in top bar, rail search removed.
-- **Overview V3.3 (verified; dock/Ask parts superseded by spec 0038):** **shell fixes + Area guide** — originally the right dock had `Agent · Inspector` with a slim area Inspector; today the right dock is the Agent panel only. Repo switcher from the top-bar pill; collapsible left sidebar closed by default; dynamic Area guide (What it is, Where to start with flexible steps, Made with, Around it, Your reading, `Open chapter` + `Ask about this area`) or system reading path when nothing is selected; `Ask about this area` now opens the Agent dock, attaches the current object and focuses the composer; reading JSON extended with `description`, `goodToKnow`, validated `startHere`.
-- **System journey & area card (spec 0035, verified; order updated in spec 0038):** **path compass** in the sidebar on Overview / area card (`Where you are` + `What next`, max 3 steps — Concept / Flow / Area — with `from agent reading` / `from code-map facts` source; context only, no coverage marks, no persisted progress; `Open area →` when an area is selected). **Human-readable-first order (spec 0038):** compass steps follow chapter/concept → flow → area for derived and reading-based area journeys, and the derived system journey is orientation chapter → area → flow. **Area card** (`area` view) as stage subject: provenance chip (`agent reading` / `stale reading` / `derived area`) + languages, brief + `Good to know` only for a fresh reading, `How it connects` from validated links, then **Chapter** first (eyebrow `Chapter NN · status`, `Start with the chapter`, objective, primary `Open chapter NN` + secondary `Start tour`, step rows, progress foot), **Flows through this area** second (max 4), **Entry points and files** last and quieter (reading file steps first with reasons, entry basenames first, max 6, hint `For when you want to see the code itself.`, `N more file(s) in Files →`); empty blocks hidden and the old `What's inside` label gone. Orientation cards and the Overview Area guide are retired; the Inspector/scoped Ask was removed in spec 0038 (right dock is Agent-only); breadcrumb `System › repo › <Area>` returns to Overview keeping the selection.
-- **Agent reading entry & generation (spec 0036, verified):** repository opens without a stored reading → reading layer `choice` (`How do you want to read <repo>?`; primary `Read it with the agent` → `setup`; secondary `Explore with code-map facts` with the three-limits box → derived Overview; ACP off → off notice + `Open Settings`, facts path stays); generation layer streams a dedicated read-only ACP run: model picker from ACP options grouped by provider with `OpenCode default` tag, `What happens next`, five-phase rail, live `Agent activity` (coalesced `Reasoning`, READ/SEARCH tool rows with relative path and status, permission rows, `Writing the reading` characters), elapsed counter and `Stop reading`; `stopped`/`failed` (validation + runtime) keep the timeline, save nothing and offer `Try again` / `Change model` / close-link; `ready` shows `What the agent wrote`, areas, activity log and `Open overview →`; stored readings skip the gate; pill/Settings reuse the layer; new commands `reading_models`, `reading_run_start`, `reading_run_poll`, `reading_run_cancel`; `model/readingRun.ts` + 14 tests; System map untouched.
-- **Syllabus & guided tour (spec 0037, verified):** Coverage (rail, `⌘3`) is a reading dashboard — `Syllabus progress` banner with real chapter counts and chapter action, role-grouped area cards with chapter states, Area guide in the sidebar (`Your reading`, facts-only derived/stale variants, `Open chapter` + tour action). **Syllabus** index (Orientation + one chapter per non-support area; agent narration when fresh, per-chapter derived fallback; real step counts; statuses `Not started / In progress / Read / Needs another look`) → **Chapter page** (objective, provenance + status, intro, `What you'll understand`, steps opening the Tour at that step, `Start/Continue/Read it again/Replay tour`, `Mark chapter read`) → **Guided tour** (`tour` view: wider guide sidebar with essential explanation, optional `Go deeper`, Point/Concept lens with file jumps and `Prev/Next/Finish chapter`; stage Monaco with file tabs and the span tinted without selection; loading/error states; no file tree). A step counts as seen when displayed; local `syllabusProgress` records seen steps and recorded anchor hashes (`Read` stays only while anchors exist, else `Needs another look`; `Read again` resets seen steps but keeps read when anchors did not change); stale reading hides prose; no reading shows the derived programme + reduced tour. Reading contract: `syllabus[]` with validation and drops; step counts are agent-decided guidance (no quota, technical ceiling 16); Reading ready adds `N chapters · M steps in the syllabus` and `Open syllabus →`. `model/syllabus.ts` + 9 tests, reading tests extended; `model/coverage.ts`, old coverage views and Rust `coverage` field removed; System map untouched.
-- **Shell fixes, window zoom & Reicon icons (specs 0038–0040, current):** **navigation history** (`model/navHistory.ts` + tests, cap 40): the left sidebar shows a compact `← Back` + destination label row whenever history exists; click, `⌘[` or mouse back restores the previous location exactly (view, selected area, flow step, chapter, tour step/lens, file, sidebar content); history resets on repository change and TopBar breadcrumbs are unchanged. **Human-readable first** area card and compass order (above). **Inspector removed** (`Inspector.tsx`, `LspSection.tsx`, `AskBox`, `buildGuidePrompt`/`validateGuideOutput`/`GuideAskState` and per-view inspector exports); **Agent-only right dock** (`AgentDock.tsx`, `model/dock.ts` + tests): open by default at 340 px, top-bar `panelRight` toggle (`aria-pressed`) / dock `×` / `⌘I`, left-edge drag handle (`role=separator`) resizing 280–640 px while keeping a usable stage (Left/Right arrows 16 px, Home/double-click resets 340 px), open state and width persisted in `lantern-agent-dock-v1`, `AgentPanel` kept mounted while hidden; `Ask about this area` opens the dock with the object attached and focuses the composer. **Window zoom** (`model/zoom.ts` + tests): `⌘+`/`⌘=`/`⌘-`/`⌘0` in 10% steps from 70% to 150%, capture-phase so they work with Monaco or the terminal focused, persisted in `lantern-zoom-v1`, re-applied at startup through Tauri's webview zoom (`core:webview:allow-set-webview-zoom`); browser preview keeps native zoom. **Reicon icons:** `reicon-react@1.2.7` (MIT, pinned exact) behind the single `Icon.tsx` adapter; only used Outline icons imported and bundled locally (no CDN); new names `arrowLeft`, `panelLeft`, `panelRight`, `flow`; `BrandMark` custom; `THIRD_PARTY_NOTICES.md` carries the license and credits.
-- **Plugins & Marketplace (specs 0041–0042):** the rail and left sidebar are registry-driven — the four built-in surfaces are plugins (System map, Files, Git, Coverage & syllabus) that can be disabled but never uninstalled, and installed plugins get their own rail icon. The dedicated page (Hybrid E) covers Discover, Installed, Updates and Local plugins with installation, enabling and uninstalling as separate actions; the online marketplace is marked **coming soon** and the bundled preview catalog ships the real Spec visualizer surface (governing markdown to native blocks). Local plugins install from a folder with a validated `plugin.json`: declarative `blocks` render natively, and a JavaScript `entry` runs in a separate **extension host process** (QuickJS, read-only `lang.tern.readFile` over tracked repository files, timeout and error states). Truth: `docs/06-plugins.md`.
-- **Modern UI — layered workbench (spec 0043):** the workbench is layered: neutral graphite frame (light: warm neutral) with rounded cards for rail + sidebar (one card, collapses to the rail when the sidebar is closed), stage, Agent dock and bottom panel on an 8 px gutter; the top bar and status bar live in the frame with raised pill controls. A surface-ladder token set (frame → panel → card → raised, hairline borders, 13/11/8 px radii) drives both dark and light themes; labels are sentence case, sidebar steps are soft cards, Git tabs are pills, file tabs float above a rounded editor card and modals are 16 px rounded. No gradients, glass or coloured left borders. Truth: `docs/07-ui.md`.
-- **Coverage & syllabus section and section-scoped Back (spec 0044):** Coverage & syllabus is one standalone section in the top rail group with its own sidebar (Coverage dashboard + Syllabus + chapter list); System no longer hosts chapter lists or tour buttons and opens chapters by switching section. Breadcrumb roots name the current section; Back lives in per-section history, never crosses rail items, and is kept when you switch rail items and come back.
-- **Resilient reading runs (spec 0045):** reading runs time out on inactivity (activity resets the clock) with a hard ceiling, automatically repair one invalid answer on the same digest, and keep a per-repo checkpoint so `Resume reading` continues without rebuilding the digest; `Stop reading` is blocked once validation starts, save failures keep the validated record for `Save again`, poll errors retry, and repository switching is refused while a reading generates.
-- **Agent cache and session reuse (spec 0046):** warm read-only ACP sessions are reused across reading runs (repair/resume/second reading) and change narrations, the model catalog is cached for 60 s, `reading_digest` is memoized per graph stamp, change narration is persisted per repository and restored without an agent call, and stored readings carry `promptVersion`, `digestHash` and optional token usage.
-- **Runtime performance quick wins (spec 0047):** heavy Tauri commands run on background threads, `read_change_set` is cached per repository while the working tree is unchanged, history loads lazily, Agent panel event updates are batched (`33 ms) and a hidden dock defers its ACP session until first shown.
-- **Incremental reading refresh (spec 0051):** readings store per-area graph fingerprints; when some areas are unchanged, `Read again` asks only for the changed areas and merges them with untouched prose and syllabus chapters through the standard validator.
-- **UI plugin surfaces (spec 0052):** local plugins can ship their own HTML/JS interface in a sandboxed iframe on a dedicated origin (token-scoped CSP, no network, `ready` + `surface.setTitle` bridge), filling the stage between the native sidebar and Agent dock.
-- **Plugin capabilities (spec 0053):** UI plugins can declare storage (quotaed local JSON), a workspace folder you explicitly grant them (read or read/write, revocable from the plugin detail's Plugin access card), and preview granted HTML/CSS artifacts through a sandboxed read-only asset protocol with scripts and network blocked.
-- **Agent context bridge (spec 0054):** UI plugins with the agent capability can attach a selected artifact or element as a labeled context chip in the native Agent composer and focus it; the context travels in the prompt as a bounded attached-context block, is replaced by newer selections, and is cleared on request or when leaving the plugin. Context sharing adds no edit permission of its own.
-- **Plugin skills and scoped chats (spec 0055):** local plugins can ship `SKILL.md` instructions (validated and size-capped); each plugin gets its own Agent chat scope and persisted thread, and its skill preamble is injected only into prompts sent in that plugin's conversation, with a visible scope chip, skill bar, composer skill chip (inside the composer box, spec 0059) and explicit error state when a skill cannot be read.
-- **Scoped agent writes (spec 0056):** only inside a plugin chat whose plugin declares workspace write and has a read/write user grant, the agent may edit files inside that granted folder; OpenCode asks for edit/external-directory permission and the host allows only targets resolving under the canonical grant (symlink/dot-dot escapes refused). Repository/read-only chats stay read-only, shell/web/subagent stay disabled, and the prompt carries a host workspace note.
-- **Flow canvas plugin (spec 0057):** the first real plugin lives in `plugins/flow-canvas/` and runs entirely on the public contract — an infinite canvas of artifact frames with wireframe/design fidelity, element selection with inspector text editing and Send to Agent context, links, workspace `project.json` plus revision snapshots, restore, external-edit reload and the wireframe-first skill; truth `docs/08-flow-canvas.md`.
-- **Flow canvas authoring (spec 0061):** new projects start empty (no demo seed) and legacy demo artifacts are stripped once on load/reload with a `Removed demo artifacts` revision; the canvas gains multi-selection (Shift/Cmd-click, marquee, Cmd+A, Escape), group drag + arrow nudge, delete with inline confirm (removes links), duplicate (Cmd+D, internal links remapped), align/distribute, resize handles, artifact rename, send-to-back/front, multi Send to Agent, and Figma-style pan (Space+drag or middle mouse while empty-canvas drag is marquee). Truth `docs/08-flow-canvas.md`.
-- **Agent history and OpenCode commands (spec 0058):** per-scope conversation history in the Agent dock (History popover, search/day groups/inline delete confirm, New chat preserving the previous conversation, retained Clear, reopen + `session/load` resume with fallback notice) and a real OpenCode `/` Commands & skills palette driven by ACP `available_commands_update` with raw `/name args` prompt turns; `@` remains context-only; truth `docs/04-agent.md`, `docs/06-plugins.md`.
-- **Agent composer controls (spec 0059):** the Agent dock composer mirrors the designed chat prototype — skill/context chips inside the box, auto-growing input, and an in-composer toolbar with attach (`+`), Mode (Plan/Build; Build only inside a granted writable plugin workspace), searchable Model picker (Go/Free badge) and Effort picker backed by real OpenCode ACP `configOptions`; model and effort persist per history thread; no fake Variant or overflow menu. Truth `docs/04-agent.md`, `docs/06-plugins.md`, `docs/07-ui.md`.
-- **Shell cleanup and Trail bootstrap (spec 0060):** Coverage leaves the top bar (left rail + `⌘3` only, breadcrumb inside); Trail is a required, self-provisioning dependency — a missing CLI is installed with npm into app-data `tools/` (`@trailhq/trail-code@0.32.0`), and a missing/unreadable code map gets `.trail/cache` + `.trail/.gitignore` plus an automatic `trail build` on repository open, refresh and reading digest. Failures surface honestly in the code-map/reading states. Truth `docs/01-flow.md`, `docs/04-agent.md`, `docs/05-build.md`.
-- **Multi-provider ACP agents (spec 0062):** Agent panel, reading and change narration select between OpenCode (`opencode acp`), Codex (`codex-acp`) and Claude (`claude-agent-acp`) through one normalized ACP contract. Missing npm adapters install on demand (pinned `@agentclientprotocol/codex-acp` 2.18.0 / `@agentclientprotocol/claude-agent-acp` 0.119.2) into `app_data_dir()/tools`; no keys are stored. Normalized options surface `model`, `effort` and Plan/Build `mode`; Codex stays provider `read-only`, Claude maps Plan to `plan` and Build to `default`, Plan edits are denied even with a grant, and Build edits require host Build mode plus a canonical grant. Provider choice persists, history is provider-scoped (`::codex`/`::claude`; OpenCode unchanged) with `provider` stored in threads, and all ACP labels are dynamic. Truth `docs/04-agent.md`, `docs/06-plugins.md`, `docs/07-ui.md`.
-- Repository source stays read-only; the agent defaults to Plan (write/execute permission requests denied) and can enter Build only in a plugin chat with a granted writable workspace, where edits are limited to that folder and shell/web/subagent stay disabled. The terminal accepts only what the user types; the agent has no terminal control. **Overview V3 — System reading** is implemented: the Overview opens on a human system reading (agent reading when generated, deterministic derived areas otherwise) across Overview, System sidebar, Syllabus and Coverage. **Next pending evolutions:** V3.4 terminal trigger/icon tabs, Plugin API & community plugins, Spec visualizer, possible Change guide panel; V2.3a/V2.3b agentic editing postponed.
+Working on the landing page? It is plain static HTML/CSS/JS in [`site/`](site/):
 
-`app/` layout: `src/` UI and pure models (`model/territory.ts`, `model/reading.ts`, `model/areas.ts`, `model/component.ts`, `model/flow.ts`, `model/syllabus.ts`, `model/changes.ts`, `model/changeNarration.ts`, `model/journey.ts`, `model/readingRun.ts`, `model/history.ts`, `model/commitGraph.ts`, `model/blast.ts`, `model/agent.ts`, `model/lsp.ts`, `model/guide.ts` scopes only, `model/navHistory.ts`, `model/dock.ts`, `model/zoom.ts`) plus scene components (`SyllabusViews` — Syllabus index/chapter, Coverage dashboard, Tour guide/stage — `ReadingFlowLayer`, `Overview`, `AreaDetailView`, `AreaGuideSidebar`, `JourneySidebar`, `ChangesViews`, `GitViews`, `HistoryViews`, `BlastViews`, `AgentDock`, `AgentPanel`, `Icon` (single Reicon adapter); `Inspector.tsx` and `LspSection.tsx` removed in spec 0038), `src-tauri/` Rust commands (`lib.rs`, `reading.rs`, `lsp.rs`, `terminal.rs`, `acp.rs`, `agent_provider.rs`, dormant `guide.rs`, `vcs.rs`; `capabilities/default.json` adds `core:webview:allow-set-webview-zoom` for window zoom) and unit tests, `scripts/dev-bridge.ts` dev-only browser bridge (mirrors LSP, ACP agent queue, reading digest/store and streamed reading runs, VCS reads; terminal is desktop-only), `scripts/shell-smoke.mjs` release/debug launch probe. `app/package.json` pins `reicon-react` to exact `1.2.7`; `THIRD_PARTY_NOTICES.md` at the repo root holds Reicon's MIT license and credits. Test target is Story Room (`~/Developer/storyroom`).
+```bash
+cd site
+python3 -m http.server 5333
+```
 
-## Design prototype
+## Status — v0.1.0 public alpha
 
-The full interactive mock lives in the local **Open Design** project `Lantern V2`:
+**Working today**
 
-- `index.html` — integrated walkthrough: Welcome → Syncing → Overview → Component/History → Flow & lenses → Stop/Blast radius → Coverage/Syllabus → Change entry/Diff → Files → Settings; 30 destinations in the ⌘K palette.
-- `design-system.html`, `brand-brief.md`, `states.html`, `chrome.html`, `syllabus-tour.html` (spec 0037), `change-entry.html`, `history-why.html`, `blast-radius.html`, `multi-rep.html`, `coverage-syllabus.html`, `area-journey.html` (system journey compass, area card; implemented reference for spec 0035, though the app later removed its Inspector and reordered the card to Chapter → Flows → Entry points and files in spec 0038). Specs 0038–0040 (shell fixes, window zoom, Reicon icons) were implemented without a new Open Design mock; where these older studies show the Inspector, right-dock tabs, scoped Ask or the old `What's inside` area card, the app is the truth.
+- System reading &amp; System map, Coverage dashboard, Syllabus and guided code tours
+- Flow with four lenses, Stop/Proof in read-only Monaco, LSP diagnostics and a local PTY terminal
+- Git changes with diff proof, commit tree, ADR records, blast radius &amp; leaf check
+- Agent dock over ACP: OpenCode, Codex and Claude; Plan/Build, model and effort controls
+- Plugin registry, local plugins (blocks, extension host, sandboxed UI), plugin skills, scoped histories and scoped edits
+- Flow canvas local plugin with the full authoring loop
+- Automatic Trail provisioning and code-map build
 
-It is static HTML/JS with sample data from **Story Room** (`~/Developer/storyroom`): no accounts, no backend, no network, no real repository touched. Design truth for implementation: `docs/03-editor.md`. Design reference: [design/lantern-v2/README.md](design/lantern-v2/README.md).
+**Not yet — and we say so**
 
-## V2 stack
+- **Online plugin marketplace** — marked coming soon in the app; local plugins install from a folder today and the bundled catalogue ships the Spec visualizer.
+- **Signed &amp; notarized macOS build** — v0.1.0 ships unsigned.
+- **Agentic editing previews** — select an object, agent proposes a plan, the map previews impact, you approve. Planned as a later evolution.
+- **Linux and Windows builds** — the workbench is macOS-first; no releases for other platforms yet.
 
-**Implemented in the current read-only workbench:** Tauri 2.13.1 + Rust (edition 2024; Electron 45 was the measured fallback but Tauri passed the spike) · React 19.3.1 + TypeScript 7.1 + Vite 8.4 · Monaco 0.58 via `@monaco-editor/react` (lazy shared chunk, span highlight, LSP markers) · LSP child processes (`pyright-langserver`, `typescript-language-server`; not bundled) · xterm.js 6 + `portable-pty` 0.9 desktop terminal · OpenCode ACP interactive agent via `opencode acp` (plan mode + child read-only permissions config + ACP rejection) · Reicon icons via pinned `reicon-react@1.2.7` (MIT, bundled locally, `THIRD_PARTY_NOTICES.md`) · tauri-plugin-dialog 2.9 · app-local JSON state in the Tauri app-data directory (settings, recent repos, agent threads, readings, local syllabus progress) plus renderer `localStorage` UI prefs (sidebar, Agent dock, window zoom) · Trail local code map · read-only git/docs readers (`vcs.rs`) · deterministic territory/reading/syllabus/tour, change-unit/narration, history-check and flow/stop/journey/blast models. Legacy V2.1b Codex CLI one-shot guide and the Inspector/scoped Ask are history (superseded by V2.2c/OpenCode ACP and removed in spec 0038). **Reserved for later slices:** agentic editing (V2.3) and any persistent SQLite store if real usage calls for it. See `docs/05-build.md`.
+## Repository layout
 
-App location: `app/` (`app/src/` UI, `app/src-tauri/` Rust shell). Legacy extension code in `src/` + `webview/` is not extended.
+```
+app/        Tauri 2.13 desktop workbench — Rust shell + React 19, TypeScript, Vite, Monaco
+plugins/    Local plugins built on the public contract — flow-canvas
+site/       Landing page — static HTML/CSS/JS, deployed on Cloudflare Pages
+docs/       Truth for flows, model, editor, agent, build, plugins, UI and Flow canvas
+specs/      Engineering work log (0001–0022 legacy VS Code extension history, 0023+ workbench)
+media/      Screenshots and demo recording
+```
 
-## Truth documents
+The pre-V2 VS Code extension code was removed for the first public release; its verified specs (0001–0022) remain as history. The standalone desktop workbench in `app/` is the product.
+
+## Docs
 
 | Topic | File |
 |---|---|
-| What/why, audience, principles, success, risks | [PRODUCT.md](PRODUCT.md) |
+| Product: what/why, audience, principles, non-goals | [PRODUCT.md](PRODUCT.md) |
 | Hard-to-reverse decision: standalone desktop IDE | [docs/adr/0001-standalone-desktop-ide.md](docs/adr/0001-standalone-desktop-ide.md) |
 | Flows, surfaces, honest states | [docs/01-flow.md](docs/01-flow.md) |
-| Territory, reading, syllabus, change, history, blast radius and shell models (navigation history, Agent dock, window zoom) | [docs/02-model.md](docs/02-model.md) |
+| Territory, reading, syllabus, change, history, blast radius and shell models | [docs/02-model.md](docs/02-model.md) |
 | Visual language, tokens, workbench layout, copy, accessibility | [docs/03-editor.md](docs/03-editor.md) |
-| Trail integration, optional local guide, future editing boundary | [docs/04-agent.md](docs/04-agent.md) |
+| Agent providers, ACP boundary, Trail integration and scopes | [docs/04-agent.md](docs/04-agent.md) |
 | Stack, repo layout, milestones, verification | [docs/05-build.md](docs/05-build.md) |
-| Spec workflow, index, verified V2.0–V2.2c and Overview V3 slices, pending V2.3 | [specs/README.md](specs/README.md) |
+| Plugin model, lifecycle, extension host, sandboxed surfaces, skills and scoped edits | [docs/06-plugins.md](docs/06-plugins.md) |
+| Workbench UI and interaction conventions | [docs/07-ui.md](docs/07-ui.md) |
+| Flow canvas plugin truth | [docs/08-flow-canvas.md](docs/08-flow-canvas.md) |
+| Spec workflow, verified slices and pending evolutions | [specs/README.md](specs/README.md) |
 
-## Verify a real repository
-
-Use **Story Room** (`~/Developer/storyroom`, Python/FastAPI + React/TS), not Trackly:
+## Development checks
 
 ```bash
-cd ~/Developer/storyroom
-trail status        # code map should be in sync before real runs
-trail map --json --no-refresh | head
+cd app
+npx tsc --noEmit                 # TypeScript, clean
+npm test                         # Vitest model suite (183 tests, 22 files)
+cd src-tauri && cargo test --lib # Rust bridge, ACP, LSP, PTY, plugin host (67 passed, 3 ignored)
 ```
 
-If the code map is behind, Lantern must show `Code map · Behind`, not present old structure as current. Legacy Trackly was used for the verified M0–M20 extension specs; those references stay in `specs/`.
+UI smoke scripts (Playwright against the Vite dev bridge with a fake ACP provider) live outside the repo in the working scratch area; automated tests never call a real model. Trail is a hard dependency and is provisioned automatically at runtime.
 
-## History
+## Credits &amp; license
 
-M0–M20 built and verified the VS Code extension (Trail adapter, tours, ask, learning paths, file tour, spaced review, entry points, glossary, Lumen UI, theme tokens, Choose a path V2). That work is preserved in `specs/0001`–`0022` and legacy `src/`/`webview/`. `0009` (Claude Code/Gemini CLI legacy adapters) is still pending; `0019` onboarding was dropped because V2 supersedes it.
+[MIT](LICENSE) © 2026 Lantern contributors. Not affiliated with OpenCode, Codex, Claude, Trail or any other provider mentioned.
 
-## Language
-
-Everything in the repository is English: code, docs, specs, prompts, UI copy, tests. Italian exists only in live conversation with the owner.
+Built with [Tauri](https://v2.tauri.app/), React, Vite, Monaco Editor and xterm.js; map data comes from the local Trail CLI; icons come from the pinned `reicon-react` package. Third-party licenses and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

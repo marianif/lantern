@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lantern — Every surface is a plugin</title>
+  <meta name="description" content="Lantern is a local, plugin-first desktop workbench for real codebases and the agents that work on them. The System map, Files, Git and Coverage ship as first-party plugins; Flow canvas is a local plugin on the same public contract — all sharing one native Agent dock.">
+  <meta name="theme-color" content="#101011">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Lantern — Every surface is a plugin. Every plugin gets the agent.">
+  <meta property="og:description" content="A local, plugin-first desktop workbench for real codebases and the agents that work on them. Open source, MIT.">
+  <meta property="og:image" content="https://lantern-ide.pages.dev/assets/demo/poster.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav" id="top">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="Lantern home">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f80e8"/><path d="M16 6.2L24.2 16 16 25.8 7.8 16z" fill="#fff"/><circle cx="16" cy="16" r="3.1" fill="#2f80e8"/></svg>
+        <span class="brand-name">Lantern</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Toggle navigation">
+        <span></span><span></span>
+      </button>
+      <nav class="nav-links" id="nav-links" aria-label="Primary">
+        <a href="#idea">The idea</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#agent">Agent</a>
+        <a href="#tour">Tour</a>
+        <a href="#status">Status</a>
+        <a href="https://github.com/marianif/lantern/blob/main/docs/06-plugins.md" target="_blank" rel="noopener">Plugin docs</a>
+        <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/marianif/lantern" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <p class="eyebrow"><span class="dot"></span> Local-first desktop workbench <span class="sep">·</span> Open source <span class="sep">·</span> MIT</p>
+        <h1 id="hero-title">Every surface is a <span class="accent">plugin</span>.<br>Every plugin gets the <span class="accent">agent</span>.</h1>
+        <p class="hero-lede">Lantern is a local, plugin-first desktop workbench for real codebases and the agents that work on them. The System map, Files, Git and Coverage ship as first-party plugins. Flow canvas is a local plugin built on the same public contract. All of them share one native Agent dock.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/marianif/lantern" target="_blank" rel="noopener">View on GitHub <span aria-hidden="true">↗</span></a>
+          <a class="btn btn-secondary" href="#demo"><span class="play-ico" aria-hidden="true">▶</span> Watch the 40s demo</a>
+          <a class="text-link" href="https://github.com/marianif/lantern/releases/latest" target="_blank" rel="noopener">Download v0.1.0 for macOS <span aria-hidden="true">→</span></a>
+        </div>
+        <p class="hero-meta">Tauri 2.13 · React 19 · Monaco · Rust · macOS build is unsigned in v0.1.0 (right-click → Open)</p>
+
+        <figure class="shot-frame hero-shot" data-mode="dark">
+          <div class="shot-chrome">
+            <div class="shot-title"><span class="chrome-dots" aria-hidden="true"><i></i><i></i><i></i></span> <span class="mono">Lantern — storyroom</span></div>
+            <div class="shot-toggle" role="group" aria-label="App appearance in screenshot">
+              <button type="button" data-shot-theme="dark" aria-pressed="true">Dark</button>
+              <button type="button" data-shot-theme="light" aria-pressed="false">Light</button>
+            </div>
+          </div>
+          <div class="shot-imgs">
+            <img class="shot-img shot-dark" src="assets/screenshots/overview-dark.png" width="2880" height="1800" alt="Lantern in dark theme: the System map as an agent reading of a real codebase, area cards grouped by role, a context compass in the sidebar and the native Agent dock on the right.">
+            <img class="shot-img shot-light" src="assets/screenshots/overview-light.png" width="2880" height="1800" alt="Lantern in light theme: the same System map reading with the Journey API area selected and the Agent dock open." loading="lazy">
+          </div>
+        </figure>
+        <p class="shot-caption">The real app reading a real repository · System map plugin, Agent dock open · <button type="button" class="inline-toggle" data-shot-theme="light">switch to light</button></p>
+      </div>
+    </section>
+
+    <!-- The idea -->
+    <section id="idea" class="section" aria-labelledby="idea-title">
+      <div class="wrap">
+        <p class="eyebrow"><span class="dot"></span> Why plugin-first</p>
+        <div class="split">
+          <h2 id="idea-title">IDEs hard-code their surfaces.<br>Lantern makes the workbench itself extensible.</h2>
+          <div class="prose">
+            <p>Classic IDEs ship a fixed layout of panels and ask every workflow to fit into it. Agent-first tools are fast, but they live in a terminal beside your code and lose the shape of the system. Neither lets you, or anyone else, reshape the tool itself.</p>
+            <p><strong>Lantern starts from the opposite end.</strong> The workbench kernel owns the local repository, the Trail code map, a sandboxed plugin runtime and one native Agent dock. Everything you see in the stage is a plugin built on one public contract — including the built-in System map, Files, Git and Coverage &amp; syllabus.</p>
+          </div>
+        </div>
+        <div class="cards cards-3">
+          <article class="card">
+            <span class="card-kicker mono">01 · The registry</span>
+            <h3>Every surface is a plugin</h3>
+            <p>The System map, Files, Git and Coverage &amp; syllabus live in the same plugin registry as anything you add. Built-ins can be disabled, never uninstalled. Local plugins get their own rail icon and fill the stage.</p>
+          </article>
+          <article class="card">
+            <span class="card-kicker mono">02 · The plugins</span>
+            <h3>Plugins bring their own everything</h3>
+            <p>Interface, data format, storage, a workspace grant, an agent skill and revisions. Flow canvas is the proof: an infinite design board with its own <span class="mono">project.json</span>, built only on the public bridge with zero app-code special cases.</p>
+          </article>
+          <article class="card">
+            <span class="card-kicker mono">03 · The agent</span>
+            <h3>The agent is shared infrastructure</h3>
+            <p>One native dock runs OpenCode, Codex or Claude over ACP. It changes scope, skill, context and permissions with the plugin you are in, instead of being trapped inside one chat tab.</p>
+          </article>
+        </div>
+        <p class="pull-quote">“The System map is a plugin, not the core. <span>That is the whole point.</span>”</p>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture" class="section section-alt" aria-labelledby="arch-title">
+      <div class="wrap">
+        <p class="eyebrow"><span class="dot"></span> The contract</p>
+        <div class="split">
+          <h2 id="arch-title">One public contract.<br>Three levels of plugin. One agent.</h2>
+          <div class="prose">
+            <p>A plugin is a folder with a validated <span class="mono">plugin.json</span>. It does not touch the workbench DOM or Tauri APIs. The host serves and sandboxes it, declares its capabilities up front, and refuses anything that was not declared.</p>
+            <p>The same contract powers the built-in surfaces, the bundled catalogue and any local plugin you install from a folder.</p>
+          </div>
+        </div>
+
+        <div class="arch" role="group" aria-label="How a Lantern plugin works">
+          <div class="arch-layer arch-kernel">
+            <p class="arch-label mono">Workbench kernel</p>
+            <div class="kernel-grid">
+              <div class="kernel-cell"><span class="k-ico mono">01</span><strong>Local repository</strong><span>Read-only access, workspace grants</span></div>
+              <div class="kernel-cell"><span class="k-ico mono">02</span><strong>Trail code map</strong><span>Self-provisioning, auto-built</span></div>
+              <div class="kernel-cell"><span class="k-ico mono">03</span><strong>Plugin runtime</strong><span>Registry, host process, sandbox</span></div>
+              <div class="kernel-cell"><span class="k-ico mono">04</span><strong>Agent dock</strong><span>OpenCode · Codex · Claude via ACP</span></div>
+            </div>
+          </div>
+          <div class="arch-connector" aria-hidden="true"><span></span><span class="arch-chip mono">public plugin contract · manifest + postMessage bridge + declared capabilities</span><span></span></div>
+          <div class="cards cards-3 arch-levels">
+            <article class="card">
+              <span class="card-kicker mono">level 1 · blocks</span>
+              <h3>Native blocks</h3>
+              <p>A declarative manifest: title, lede, stats, sections and rows rendered by Lantern's own block renderer. No code executes.</p>
+              <p class="card-note">Example: the bundled Spec visualizer.</p>
+            </article>
+            <article class="card">
+              <span class="card-kicker mono">level 2 · entry</span>
+              <h3>Extension host</h3>
+              <p>JavaScript runs in a separate host process (QuickJS, memory and deadline limits) with read-only access to tracked repository files. No network, no filesystem.</p>
+              <p class="card-note">Synchronous, bounded, crash-isolated.</p>
+            </article>
+            <article class="card card-hi">
+              <span class="card-kicker mono">level 3 · ui</span>
+              <h3>Sandboxed UI</h3>
+              <p>Your own HTML/CSS/JS bundle runs in an isolated <span class="mono">iframe</span> on a token-scoped origin. Strict CSP, no network, scripts and assets served only from the plugin folder.</p>
+              <p class="card-note">Example: Flow canvas, a local plugin.</p>
+            </article>
+          </div>
+          <div class="cap-row" aria-label="Declared capabilities">
+            <span class="cap-label mono">capabilities · opt in, declared, revocable</span>
+            <span class="cap-chip mono">storage</span>
+            <span class="cap-chip mono">workspace read</span>
+            <span class="cap-chip mono">workspace read/write grant</span>
+            <span class="cap-chip mono">asset previews</span>
+            <span class="cap-chip mono">agent context</span>
+            <span class="cap-chip mono">skills · SKILL.md</span>
+            <span class="cap-chip mono">scoped edits · Build + grant</span>
+          </div>
+        </div>
+        <p class="fineprint">Local plugins are not reviewed by a marketplace. The online marketplace is marked <strong>coming soon</strong>; local plugins install from a folder today. Built-in surfaces can be disabled in Plugins &amp; Marketplace.</p>
+      </div>
+    </section>
+
+    <!-- Agent -->
+    <section id="agent" class="section" aria-labelledby="agent-title">
+      <div class="wrap">
+        <div class="feature-row">
+          <div class="feature-copy">
+            <p class="eyebrow"><span class="dot"></span> The agent travels with the plugin</p>
+            <h2 id="agent-title">Its own chat, skill, context — and nothing more than you granted.</h2>
+            <p class="prose">Switch plugin and the Agent dock switches with you: a scoped conversation, the plugin's instructions, the selection you sent, the mode you can use. Repository files stay read-only unless you explicitly hand a writable folder to a plugin.</p>
+            <dl class="feature-list">
+              <div><dt class="mono">context</dt><dd><strong>Attach a selection to the native composer.</strong> A plugin sends its selected artifact or element as a bounded context chip; the prompt carries it only for that turn.</dd></div>
+              <div><dt class="mono">skill</dt><dd><strong>SKILL.md only in this chat.</strong> Plugin instructions are validated, size-capped and prepended only to prompts in the plugin's own scoped chat. Repository chats never receive them.</dd></div>
+              <div><dt class="mono">scope</dt><dd><strong>Separate history per plugin.</strong> Threads, provider, model and effort persist per scope. The <span class="mono">/</span> Commands &amp; skills palette comes from the real ACP catalog, not a mock list.</dd></div>
+              <div><dt class="mono">permission</dt><dd><strong>Build edits only where granted.</strong> Plan is the default. Build unlocks only with a read/write workspace grant, and only edits resolving inside that canonical folder are allowed. Shell, web and subagent stay off.</dd></div>
+            </dl>
+          </div>
+          <figure class="shot-frame feature-shot">
+            <img src="assets/screenshots/flow-canvas.png" width="2880" height="1800" alt="Flow canvas open as a local plugin: three artifact frames on a dark canvas, the Flow canvas chat scope with its skill bar, and a context chip for the selected Story desk artifact attached to the composer." loading="lazy">
+            <figcaption class="shot-caption">Flow canvas · local plugin · its own surface, skill, chat scope and context chip</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tour -->
+    <section id="tour" class="section section-alt" aria-labelledby="tour-title">
+      <div class="wrap">
+        <p class="eyebrow"><span class="dot"></span> Tour the surfaces</p>
+        <h2 id="tour-title">First-party plugins, and one built from outside.</h2>
+
+        <div class="tour-row">
+          <figure class="shot-frame">
+            <img src="assets/screenshots/overview-light.png" width="2880" height="1800" alt="Light theme System map plugin showing a human reading of the Storyroom codebase with area cards and the area compass." loading="lazy">
+            <figcaption class="shot-caption">System map · first-party plugin · light theme</figcaption>
+          </figure>
+          <div class="tour-copy">
+            <span class="card-kicker mono">plugin 01 · system map</span>
+            <h3>The System map is a plugin — and a flagship one.</h3>
+            <p>A validated agent reading, anchored to real files, opens the repository as human areas instead of a file tree. When the map is behind or no reading exists, state stays honest: stale readings drop their prose, derived areas keep the map usable, and Trail freshness is always visible.</p>
+            <p>Coverage &amp; syllabus, chapters and the guided code tour are plugins too — as are Files and Git with changes, commits and decision records.</p>
+          </div>
+        </div>
+
+        <div class="tour-row tour-rev">
+          <figure class="shot-frame">
+            <img src="assets/screenshots/flow-proof.png" width="2880" height="1800" alt="Flow and proof view: a call path of eight resolved steps in a sidebar and the selected step's source file open in Monaco with the span highlighted." loading="lazy">
+            <figcaption class="shot-caption">Flow &amp; proof · read-only Monaco · anchored to the real span</figcaption>
+          </figure>
+          <div class="tour-copy">
+            <span class="card-kicker mono">plugin 02 · flow &amp; proof</span>
+            <h3>Follow a flow to the exact lines that prove it.</h3>
+            <p>Resolved call paths from the Trail graph become Map, Sequence, Data flow and Narrative lenses over the same steps. Stop opens the real file in Monaco with the span highlighted — and says so plainly when an anchor needs revalidation.</p>
+            <p>Blast radius, break scenarios and the leaf check come from the same graph. No invented architecture, no guessed rationale.</p>
+          </div>
+        </div>
+
+        <div class="tour-row">
+          <figure class="shot-frame">
+            <img src="assets/screenshots/flow-canvas-light.png" width="2880" height="1800" alt="Flow canvas in light theme: three designed and wireframe artifacts connected by labelled links, built as a local plugin in its own sandboxed UI." loading="lazy">
+            <figcaption class="shot-caption">Flow canvas · local plugin in light theme · same contract, no special cases</figcaption>
+          </figure>
+          <div class="tour-copy">
+            <span class="card-kicker mono">plugin 03 · flow canvas</span>
+            <h3>A local plugin that owns its whole surface.</h3>
+            <p>An infinite board of HTML artifact frames starts empty and grows in <span class="mono">flow-canvas/project.json</span> in the workspace you grant. Wireframe-first drafts become designed screens; multi-select, marquee, group drag, duplicate with remapped links, align, resize, rename and z-order all work like a real design tool.</p>
+            <p>Every edit writes an immutable revision snapshot. Its <span class="mono">SKILL.md</span> tells the plugin's own Agent chat how to edit the project.</p>
+          </div>
+        </div>
+
+        <div class="tour-row tour-rev">
+          <figure class="shot-frame">
+            <img src="assets/screenshots/plugins-installed.png" width="2880" height="1800" alt="Plugins and Marketplace Installed page: Flow canvas listed as an enabled local plugin with metadata, followed by the built-in System map, Files, Git and Coverage and syllabus plugins." loading="lazy">
+            <figcaption class="shot-caption">Installed · built-ins and local plugins in one registry</figcaption>
+          </figure>
+          <div class="tour-copy">
+            <span class="card-kicker mono">plugin 04 · registry &amp; permissions</span>
+            <h3>Every capability declared, granted and revocable.</h3>
+            <p>The Plugins &amp; Marketplace page treats every surface the same way: installed, enabled, open. Built-ins can be disabled but never uninstalled; local plugins show their folder, runtime and every permission they declare, with separate actions for enable, uninstall and data cleanup.</p>
+            <p>Folder grants live in the host, not the plugin. The plugin never receives the absolute path — only a sandboxed workspace API and revocable access.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Demo -->
+    <section id="demo" class="section" aria-labelledby="demo-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow"><span class="dot"></span> Demo · recorded from the real app</p>
+            <h2 id="demo-title">Watch the whole loop in 40 seconds.</h2>
+          </div>
+          <p class="prose section-lede">Open a real repository, read the System map, follow a flow to its proof, switch to a local plugin, send a selection to its own Agent chat. No motion mockup — this is a screen recording of the app with fake ACP and a sample repo, captioned on screen.</p>
+        </div>
+        <figure class="demo-frame">
+          <video class="demo-video" controls muted loop playsinline preload="metadata" poster="assets/demo/poster.png" width="1440" height="900" aria-label="Lantern demo: opening a repository, selecting an area on the System map, following a flow to its proof, installing and opening the Flow canvas plugin, and sending an artifact to the Agent composer.">
+            <source src="assets/demo/lantern-demo.webm" type="video/webm">
+            <source src="assets/demo/lantern-demo.mp4" type="video/mp4">
+            Your browser does not support embedded video. <a href="assets/demo/lantern-demo.mp4">Download the demo (MP4)</a>.
+          </video>
+        </figure>
+        <ol class="demo-steps" aria-label="Demo chapters">
+          <li><span class="mono">01</span> Open a local repository</li>
+          <li><span class="mono">02</span> Select an area on the System map</li>
+          <li><span class="mono">03</span> Follow a flow to its proof</li>
+          <li><span class="mono">04</span> Move to a local plugin</li>
+          <li><span class="mono">05</span> Send a selection to the Agent</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Local first + status -->
+    <section id="status" class="section section-alt" aria-labelledby="status-title">
+      <div class="wrap">
+        <p class="eyebrow"><span class="dot"></span> Open source · v0.1.0 · public alpha</p>
+        <div class="split">
+          <h2 id="status-title">Early, honest, and built in the open.</h2>
+          <div class="prose">
+            <p>Lantern is local-first one person at a time: no accounts, no cloud sync, no provider keys stored. The workbench kernel, plugin runtime, agent dock and first-party plugins are real and tested. Some things are deliberately not here yet, and this page says so.</p>
+          </div>
+        </div>
+
+        <div class="status-grid">
+          <div class="status-card">
+            <h3><span class="status-dot ok" aria-hidden="true"></span> Working today</h3>
+            <ul class="tick-list">
+              <li>System reading &amp; System map, Coverage dashboard, Syllabus and guided code tours</li>
+              <li>Flow with four lenses, Stop/Proof in read-only Monaco, LSP diagnostics, terminal</li>
+              <li>Git changes with diff proof, commit tree, ADR decision records, blast radius &amp; leaf</li>
+              <li>Interactive Agent dock over ACP: OpenCode, Codex and Claude; Plan/Build, model and effort controls</li>
+              <li>Plugin registry, local plugins (blocks, extension host, sandboxed UI), plugin skills, scoped histories and scoped edits</li>
+              <li>Flow canvas local plugin: wireframe → design, multi-selection, move/delete/duplicate, align, resize, links, revisions</li>
+              <li>Trail is provisioned automatically: missing CLI installed under app data, missing code map built on open</li>
+            </ul>
+          </div>
+          <div class="status-card">
+            <h3><span class="status-dot wait" aria-hidden="true"></span> Not yet — and we say so</h3>
+            <ul class="dot-list">
+              <li><strong>Online plugin marketplace.</strong> Marked coming soon in the app. Local plugins install from a folder today; the bundled catalogue ships the Spec visualizer.</li>
+              <li><strong>Signed &amp; notarized macOS build.</strong> The v0.1.0 app is unsigned — right-click → Open on first launch, or build from source.</li>
+              <li><strong>Agentic editing previews.</strong> The north star: select an object, agent proposes a plan, map previews impact, you approve. Planned as a later evolution.</li>
+              <li><strong>Linux and Windows builds.</strong> The desktop shell is macOS-first; no releases for other platforms yet.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quickstart -->
+    <section id="get" class="section" aria-labelledby="get-title">
+      <div class="wrap">
+        <p class="eyebrow"><span class="dot"></span> Get Lantern</p>
+        <div class="split">
+          <h2 id="get-title">Try v0.1.0 on macOS, or build it from source.</h2>
+          <div class="prose">
+            <p>The first public release is a macOS <span class="mono">.app</span> bundle (unsigned, Apple silicon) plus the source. It needs a local repository and optionally a coding agent CLI; Trail and agent adapters are installed on demand into Lantern's app-data <span class="mono">tools/</span> folder with pinned npm versions.</p>
+          </div>
+        </div>
+
+        <div class="quick-grid">
+          <div class="quick-card">
+            <span class="card-kicker mono">download · macOS · v0.1.0</span>
+            <h3>Lantern.app (unsigned)</h3>
+            <p>Unzip, move to <span class="mono">/Applications</span>, then right-click → Open the first time. Gatekeeper will warn because there is no Apple Developer signature yet.</p>
+            <a class="btn btn-primary" href="https://github.com/marianif/lantern/releases/download/v0.1.0/Lantern-0.1.0-macos.zip" target="_blank" rel="noopener">Download Lantern-0.1.0-macos.zip <span aria-hidden="true">↓</span></a>
+            <p class="fineprint">Package: <a href="https://github.com/marianif/lantern/releases" target="_blank" rel="noopener">all releases &amp; notes</a> · macOS 12+ · Apple silicon</p>
+          </div>
+          <div class="quick-card">
+            <span class="card-kicker mono">build · source</span>
+            <h3>Run it from the repository</h3>
+            <div class="code-block">
+              <pre><code id="code-build">git clone https://github.com/marianif/lantern.git
+cd lantern/app
+npm install
+npm run tauri:dev      # native app in development</code></pre>
+              <button class="copy-btn" type="button" data-copy="#code-build" aria-label="Copy build commands">Copy</button>
+            </div>
+            <p class="fineprint">Requirements: Node 24 / npm, Rust toolchain, Tauri 2.13 prerequisites (Xcode command line tools on macOS). <span class="mono">npm test</span> runs the Vitest model suite; <span class="mono">cargo test --lib</span> runs the Rust bridge tests in <span class="mono">app/src-tauri</span>.</p>
+          </div>
+        </div>
+        <p class="fineprint quick-note">No accounts. No keys stored in Lantern. The only network use in the app is on-demand, pinned npm installs of the Trail CLI and ACP agent adapters into app-managed tools. Your repository source stays read-only unless you grant a writable workspace to a plugin chat.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="Lantern home">
+          <svg class="brand-mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f80e8"/><path d="M16 6.2L24.2 16 16 25.8 7.8 16z" fill="#fff"/><circle cx="16" cy="16" r="3.1" fill="#2f80e8"/></svg>
+          <span class="brand-name">Lantern</span>
+        </a>
+        <p>A local, plugin-first workbench for real codebases and the agents that work on them.</p>
+        <p class="footer-meta mono">© 2026 Lantern contributors · MIT License</p>
+      </div>
+      <div class="footer-cols">
+        <div>
+          <p class="footer-head mono">Project</p>
+          <a href="https://github.com/marianif/lantern" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/marianif/lantern/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/marianif/lantern/blob/main/README.md" target="_blank" rel="noopener">README</a>
+          <a href="https://github.com/marianif/lantern/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+        </div>
+        <div>
+          <p class="footer-head mono">Truth</p>
+          <a href="https://github.com/marianif/lantern/blob/main/docs/06-plugins.md" target="_blank" rel="noopener">Plugins</a>
+          <a href="https://github.com/marianif/lantern/blob/main/docs/04-agent.md" target="_blank" rel="noopener">Agent</a>
+          <a href="https://github.com/marianif/lantern/blob/main/docs/05-build.md" target="_blank" rel="noopener">Build</a>
+          <a href="https://github.com/marianif/lantern/blob/main/docs/08-flow-canvas.md" target="_blank" rel="noopener">Flow canvas</a>
+        </div>
+        <div>
+          <p class="footer-head mono">Built with</p>
+          <span>Tauri · Rust · React · Vite</span>
+          <span>Monaco · xterm.js · Reicon</span>
+          <span>Trail code map · ACP</span>
+          <a href="https://github.com/marianif/lantern/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Third-party notices</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

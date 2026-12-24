@@ -1,7 +1,7 @@
 [package]
 name = "lantern"
 version = "0.1.0"
-description = "Lantern V2 — map-first local IDE (read-only foundation)"
+description = "Lantern — a local, plugin-first desktop workbench for real codebases and agents"
 authors = ["Lantern"]
 license = "MIT"
 repository = ""

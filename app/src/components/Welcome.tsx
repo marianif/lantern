@@ -21,18 +21,19 @@ export function Welcome({ recentRepos, resolvedTheme, onToggleTheme, onOpenFolde
       </LayerTop>
       <main className="welcome-wrap">
         <div className="welcome-inner">
-          <div className="w-eyebrow">Map-first local IDE</div>
+          <div className="w-eyebrow">Plugin-first local workbench</div>
           <h1 className="w-title">See the whole system before you change it.</h1>
           <p className="w-lede">
-            Lantern reads a local repository&apos;s code map and keeps the territory in view: parts,
-            dependencies, entry points and hotspots. Everything stays on this Mac.
+            Lantern reads a local repository&apos;s code map and opens it as a plugin surface: the
+            System map, Files, Git and Coverage ship as plugins, and any local plugin you add shares
+            the same Agent dock. Everything stays on this Mac.
           </p>
           <div className="w-actions">
             <button type="button" className="btn primary lg" onClick={onOpenFolder} disabled={busy}>
               <Icon name="folder" size={16} />
               Open folder…
             </button>
-            <span className="w-hint">Read-only · never edits your files</span>
+            <span className="w-hint">Repository stays read-only · plugin edits need a grant</span>
           </div>
 
           <div className="w-label">Recent on this Mac</div>

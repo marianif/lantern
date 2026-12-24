@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Lantern V2 — local map-first IDE (read-only foundation)",
+  "description": "Lantern — a local, plugin-first desktop workbench for real codebases and the agents that work on them",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

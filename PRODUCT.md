@@ -9,7 +9,15 @@
 
 ## In one line
 
-**Lantern is a local desktop IDE that keeps a whole system understandable while people and agents work on it.** The system territory is the persistent surface; code, flows and agents are lenses on it.
+**Lantern is a local, plugin-first desktop workbench for real codebases and the agents that work on them.** Every surface is a plugin built on one public contract — System map, Files, Git and Coverage & syllabus ship as first-party built-ins, Flow canvas is a local plugin on the same contract — and all of them share one native Agent dock.
+
+## Plugin-first platform
+
+- **One contract, three plugin levels:** declarative `blocks` rendered natively, a JavaScript `entry` in a separate extension-host process (QuickJS, read-only tracked files), or a full sandboxed `ui` bundle in its own iframe (token-scoped protocol origin, strict CSP, no network).
+- **Capabilities are explicit and revocable:** quotaed plugin storage, a user-granted workspace folder (read or read/write), read-only asset previews, agent context, plugin skills and scoped edits. Undeclared calls are refused; repository files stay read-only.
+- **Every plugin shares the native agent:** a UI plugin attaches its selection to the Agent composer, ships `SKILL.md` instructions injected only into its own scoped chat, keeps separate conversation history per plugin scope, and — with a writable grant and host Build mode — may edit only inside that granted folder across OpenCode, Codex and Claude via ACP.
+- **The System map is a plugin, not the core:** the workbench kernel is the local shell (repo access, Trail code map, plugin registry, extension host, sandboxed surfaces, Agent dock). That is why the product can grow by installing plugins instead of waiting for a vendor.
+- **Honest status:** local plugins install from a folder today; the online marketplace is marked coming soon and the bundled catalogue ships the Spec visualizer.
 
 ## Human-readable first
 
@@ -23,7 +31,7 @@ Meanwhile explanation is free — every coding agent explains a codebase — and
 
 ## Thesis
 
-**Map-first development.** The territory (parts, boundaries, entry points, state ownership, flows, history, coverage) is the primary surface. Agents and editing happen inside that context instead of beside it. In the current phase Lantern reads and explains a real repository with verified provenance; in the next evolution the same map constrains and previews agent-made changes.
+**Plugin-first development.** The workbench itself is the platform: local repository access, the Trail code map, a sandboxed plugin runtime and a native agent dock are fixed; every surface on top is a plugin. The System map and guided reading are the flagship first-party surfaces, Flow canvas proves the same contract works for a third-party-style authoring tool, and agents run inside the active plugin's context, skills and permissions instead of beside them. In the current phase plugins read and explain a real repository with verified provenance; in the next evolution the same map and grants constrain and preview agent-made changes.
 
 Education is an implicit and explicit capability of the product — orientation, anchored explanation, coverage and guided chapters — not the whole identity. A student, a new hire and an agent-native developer use the same surface.
 
@@ -92,7 +100,7 @@ Education is an implicit and explicit capability of the product — orientation,
 
 ## Evolution (north star, not the current contract)
 
-Map-first agentic editing, once the read-only workbench is validated on a real repo:
+Plugin-grounded agentic editing, once the workbench is validated on a real repo — the same plugin contract, capabilities and agent dock carry the editing loop:
 
 - select an object on the map; ask an agent to change or extend it;
 - the agent returns a structured plan (files, symbols, expected edges, tests, risks);

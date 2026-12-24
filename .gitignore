@@ -1,10 +1,7 @@
 node_modules/
 dist/
-*.vsix
 .DS_Store
 coverage/
-.vscode-test/
-.vscode/settings.json
-graft/
+.wrangler/
 .lantern-dev-*/
 .lantern-dev-*.json
