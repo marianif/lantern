@@ -91,6 +91,8 @@ export interface InstalledPlugin {
   scope: PluginInstallScope;
   /** Canonical repository path for a project-scoped install. */
   repoPath?: string;
+  /** Per-repository enable overrides for global installs (canonical repoPath -> enabled). */
+  repoEnabled?: Record<string, boolean>;
   path?: string;
   /** Snapshot of the validated local manifest, kept so the plugin works after a restart. */
   manifest?: PluginDefinition;
@@ -524,12 +526,24 @@ export function normalizePluginsState(value: unknown): PluginsState {
       if (seen.has(key)) continue;
       if (scope === 'global' && seen.has(id)) continue;
       const installedAt = typeof entry.installedAt === 'number' && Number.isFinite(entry.installedAt) ? entry.installedAt : Date.now();
-      const scopeFields = scope === 'project' ? { scope, repoPath } : { scope };
+      let repoEnabled: Record<string, boolean> | undefined;
+      if (scope === 'global' && isRecord(entry.repoEnabled)) {
+        const map: Record<string, boolean> = {};
+        for (const [repoKey, value] of Object.entries(entry.repoEnabled)) {
+          if (typeof value === 'boolean' && repoKey.trim()) map[repoKey] = value;
+        }
+        if (Object.keys(map).length > 0) repoEnabled = map;
+      }
+      // Global installs keep enablement per repository. Legacy shared `enabled: false` is migrated to
+      // the default enabled state (projects can disable the plugin individually), while project records
+      // keep their single-repo enabled flag.
+      const enabled = scope === 'project' ? entry.enabled !== false : true;
+      const scopeFields = scope === 'project' ? { scope, repoPath } : { scope, ...(repoEnabled ? { repoEnabled } : {}) };
       if (source === 'bundled') {
         const def = bundledById(id);
         if (!def) continue;
         const version = textValue(entry.version, 20) || def.version;
-        installed.push({ id, version, enabled: entry.enabled !== false, source: 'bundled', installedAt, ...scopeFields });
+        installed.push({ id, version, enabled, source: 'bundled', installedAt, ...scopeFields });
         seen.add(key);
         if (scope === 'global') seen.add(id);
       } else {
@@ -539,7 +553,7 @@ export function normalizePluginsState(value: unknown): PluginsState {
         installed.push({
           id,
           version: definition.version,
-          enabled: entry.enabled !== false,
+          enabled,
           source: 'local',
           installedAt,
           ...scopeFields,
@@ -586,11 +600,21 @@ export function installedRecord(state: PluginsState, id: string, repoPath?: stri
   return matches.find((record) => record.scope === 'project' && record.repoPath === repoPath) ?? null;
 }
 
+/** Whether an installed record is enabled for a repository. Global installs keep per-repo overrides. */
+export function pluginEnabledInRepo(record: InstalledPlugin, repoPath?: string | null): boolean {
+  if (record.scope !== 'global') return record.enabled;
+  if (repoPath && record.repoEnabled && Object.prototype.hasOwnProperty.call(record.repoEnabled, repoPath)) {
+    return record.repoEnabled[repoPath];
+  }
+  return record.enabled;
+}
+
 export function pluginStatus(state: PluginsState, id: string, repoPath?: string | null): PluginStatus {
   if (isBuiltinId(id)) return state.builtins[id] !== false ? 'installed-enabled' : 'installed-disabled';
   const record = installedRecord(state, id, repoPath);
   if (!record) return 'not-installed';
-  return record.enabled ? 'installed-enabled' : 'installed-disabled';
+  const enabled = repoPath === undefined ? record.enabled : pluginEnabledInRepo(record, repoPath);
+  return enabled ? 'installed-enabled' : 'installed-disabled';
 }
 
 export function enabledBuiltinIds(state: PluginsState): BuiltinPluginId[] {
@@ -601,8 +625,10 @@ export function enabledBuiltinIds(state: PluginsState): BuiltinPluginId[] {
 export function enabledInstalledPlugins(state: PluginsState, repoPath?: string | null): Array<{ record: InstalledPlugin; definition: PluginDefinition }> {
   const result: Array<{ record: InstalledPlugin; definition: PluginDefinition }> = [];
   for (const record of state.installed) {
-    if (!record.enabled) continue;
-    if (repoPath !== undefined && !recordAvailableInRepo(record, repoPath)) continue;
+    if (repoPath !== undefined) {
+      if (!recordAvailableInRepo(record, repoPath)) continue;
+      if (!pluginEnabledInRepo(record, repoPath)) continue;
+    } else if (!record.enabled) continue;
     const definition = installedDefinition(record);
     if (definition) result.push({ record, definition });
   }
@@ -686,8 +712,23 @@ export function setPluginEnabled(state: PluginsState, id: string, enabled: boole
     return { ...state, builtins: { ...state.builtins, [id]: enabled } };
   }
   const record = installedRecord(state, id, repoPath);
-  if (!record || record.enabled === enabled) return state;
+  if (!record) return state;
   const key = recordKey(record);
+  if (record.scope === 'global' && repoPath) {
+    if (pluginEnabledInRepo(record, repoPath) === enabled) return state;
+    const nextOverrides = { ...(record.repoEnabled ?? {}) };
+    if (enabled === record.enabled) delete nextOverrides[repoPath];
+    else nextOverrides[repoPath] = enabled;
+    return {
+      ...state,
+      installed: state.installed.map((entry) => {
+        if (recordKey(entry) !== key) return entry;
+        const { repoEnabled: _drop, ...rest } = entry;
+        return Object.keys(nextOverrides).length > 0 ? { ...rest, repoEnabled: nextOverrides } : rest;
+      }),
+    };
+  }
+  if (record.enabled === enabled) return state;
   return {
     ...state,
     installed: state.installed.map((entry) => (recordKey(entry) === key ? { ...entry, enabled } : entry)),
@@ -718,12 +759,24 @@ export function changePluginScope(state: PluginsState, id: string, scope: Plugin
   if (!record) return state;
   if (scope === 'project' && !repoPath) return state;
   if (record.scope === scope) return state;
-  const next: InstalledPlugin = scope === 'project'
-    ? { ...record, scope: 'project', repoPath: repoPath ?? undefined }
-    : (() => {
-        const { repoPath: _drop, ...rest } = record;
-        return { ...rest, scope: 'global' };
-      })();
+  let next: InstalledPlugin;
+  if (scope === 'project') {
+    const currentEnabled = repoPath ? pluginEnabledInRepo(record, repoPath) : record.enabled;
+    const { repoEnabled: _drop, ...rest } = record;
+    next = { ...rest, enabled: currentEnabled, scope: 'project', repoPath: repoPath ?? undefined };
+  } else {
+    const { repoPath: _dropRepo, ...rest } = record;
+    const enabledInCurrent = repoPath ? pluginEnabledInRepo(record, repoPath) : record.enabled;
+    next = {
+      ...rest,
+      scope: 'global',
+      enabled: true,
+      ...(enabledInCurrent ? {} : { repoEnabled: repoPath ? { [repoPath]: false } : {} }),
+    };
+    if (!repoPath || enabledInCurrent) {
+      delete (next as { repoEnabled?: Record<string, boolean> }).repoEnabled;
+    }
+  }
   const filtered = state.installed.filter((entry) => {
     if (entry.id !== id) return true;
     if (scope === 'global') return false;

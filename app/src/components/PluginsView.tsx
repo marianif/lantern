@@ -11,6 +11,7 @@ import {
   localPluginKind,
   permissionSummary,
   recordAvailableInRepo,
+  pluginEnabledInRepo,
   pluginStatus,
   statusLabel,
   updateAvailableFor,
@@ -998,8 +999,10 @@ export interface PluginsStageProps {
 export function PluginsStage(props: PluginsStageProps) {
   const { state: rawState, repoPath, repoName, catalog, tab, detail, category, onTab, onDetail, onCategory, onInstallRequest, onUninstallRequest, onToggle, onUpdate, onOpenPlugin, onOpenBuiltin, onAddLocal, onReloadLocal, onScopeChange } = props;
   const [query, setQuery] = useState('');
-  const availableInstalled = rawState.installed.filter((record) => recordAvailableInRepo(record, repoPath));
-  const state: PluginsState = availableInstalled.length === rawState.installed.length ? rawState : { ...rawState, installed: availableInstalled };
+  const availableInstalled = rawState.installed
+    .filter((record) => recordAvailableInRepo(record, repoPath))
+    .map((record) => ({ ...record, enabled: repoPath === undefined ? record.enabled : pluginEnabledInRepo(record, repoPath) }));
+  const state: PluginsState = { ...rawState, installed: availableInstalled };
 
   const localDefinitions = state.installed
     .filter((record) => record.source === 'local')

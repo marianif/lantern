@@ -290,7 +290,8 @@ describe('plugins state normalization', () => {
     const normalized = normalizePluginsState(raw);
     expect(normalized.builtins).toEqual({ system: true, files: false, git: true, coverage: true });
     expect(normalized.installed.map((record) => record.id)).toEqual(['spec-visualizer', 'course-notes']);
-    expect(normalized.installed[0]).toMatchObject({ enabled: false, version: '1.0.0' });
+    // Shared legacy enabled:false global records migrate to per-repo default enabled.
+    expect(normalized.installed[0]).toMatchObject({ enabled: true, version: '1.0.0' });
     expect(normalized.installed[1]).toMatchObject({ source: 'local', path: '~/notes' });
     expect(normalized.installed[1].manifest?.surface?.sections).toHaveLength(1);
   });
@@ -347,6 +348,54 @@ describe('project-scoped plugin installs', () => {
     expect(state.installed[0]).toMatchObject({ id: 'spec-visualizer', scope: 'global' });
     expect(state.installed[0].repoPath).toBeUndefined();
     expect(enabledInstalledPlugins(state, REPO_B).map((e) => e.definition.id)).toEqual(['spec-visualizer']);
+  });
+
+  it('scopes enable/disable per repository for global installs', () => {
+    let state = installBundledPlugin(DEFAULT_PLUGINS_STATE, definition, 1, { scope: 'global' });
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-enabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('installed-enabled');
+    state = togglePluginEnabled(state, 'spec-visualizer', REPO_A);
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-disabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('installed-enabled');
+    expect(enabledInstalledPlugins(state, REPO_A)).toEqual([]);
+    expect(enabledInstalledPlugins(state, REPO_B).map((e) => e.definition.id)).toEqual(['spec-visualizer']);
+    expect(state.installed[0]).toMatchObject({ scope: 'global', enabled: true, repoEnabled: { [REPO_A]: false } });
+    // Re-enabling in A removes the override; B stayed independently enabled/disabled.
+    state = togglePluginEnabled(state, 'spec-visualizer', REPO_A);
+    expect(state.installed[0].repoEnabled).toBeUndefined();
+    state = togglePluginEnabled(state, 'spec-visualizer', REPO_B);
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-enabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('installed-disabled');
+
+    // Scope changes preserve the current repository's enabled state.
+    state = togglePluginEnabled(state, 'spec-visualizer', REPO_A);
+    state = changePluginScope(state, 'spec-visualizer', 'project', REPO_A);
+    expect(state.installed[0]).toMatchObject({ scope: 'project', repoPath: REPO_A, enabled: false });
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-disabled');
+    state = changePluginScope(state, 'spec-visualizer', 'global', REPO_A);
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-disabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('installed-enabled');
+  });
+
+  it('migrates legacy shared enabled:false global records to default enabled per repository', () => {
+    const state = normalizePluginsState({
+      installed: [
+        { id: 'spec-visualizer', version: '1.0.0', enabled: false, source: 'bundled', installedAt: 1 },
+        { id: 'course-notes', version: '0.1.0', enabled: false, source: 'local', installedAt: 2, path: '/p', manifest: localManifest(), scope: 'project', repoPath: REPO_A },
+        { id: 'global-local', version: '0.1.0', enabled: true, source: 'local', installedAt: 3, path: '/p', manifest: localManifest({ id: 'global-local' }), scope: 'global', repoEnabled: { [REPO_A]: false, bad: 'x' } },
+      ],
+    });
+    const bundled = state.installed.find((r) => r.id === 'spec-visualizer')!;
+    expect(bundled).toMatchObject({ scope: 'global', enabled: true });
+    expect(bundled.repoEnabled).toBeUndefined();
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-enabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('installed-enabled');
+    const project = state.installed.find((r) => r.id === 'course-notes')!;
+    expect(project).toMatchObject({ scope: 'project', repoPath: REPO_A, enabled: false });
+    const globalLocal = state.installed.find((r) => r.id === 'global-local')!;
+    expect(globalLocal.repoEnabled).toEqual({ [REPO_A]: false });
+    expect(pluginStatus(state, 'global-local', REPO_A)).toBe('installed-disabled');
+    expect(pluginStatus(state, 'global-local', REPO_B)).toBe('installed-enabled');
   });
 
   it('scopes enable, uninstall and scope changes to the active repository', () => {

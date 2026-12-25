@@ -138,6 +138,7 @@ import {
   installedRecord,
   isBuiltinId,
   parseLocalPluginManifest,
+  pluginEnabledInRepo,
   pluginStatus,
   recordAvailableInRepo,
   reloadLocalPlugin as reloadLocalPluginState,
@@ -1975,6 +1976,7 @@ export default function App() {
       const definition = installedDefinition(record);
       if (!definition) return [];
       const updatable = updateAvailableFor(pluginsState, definition, activeRepoPath);
+      const enabledInRepo = activeRepoPath === undefined ? record.enabled : pluginEnabledInRepo(record, activeRepoPath);
       return [{
         id: definition.id,
         name: definition.name,
@@ -1983,9 +1985,9 @@ export default function App() {
           (record.source === 'local' ? 'Local folder' : 'Bundled with Lantern') +
           ' · v' + record.version +
           ' · ' + (record.scope === 'project' ? 'Project only' : 'Global') +
-          (record.enabled ? '' : ' · disabled'),
+          (enabledInRepo ? '' : ' · disabled'),
         updateLabel: updatable ? 'Update ' + definition.version : null,
-        enabled: record.enabled,
+        enabled: enabledInRepo,
       }];
     });
 
