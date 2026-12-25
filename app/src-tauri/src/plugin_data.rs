@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 pub const PLUGIN_ASSET_SCHEME: &str = "lantern-asset";
 
@@ -30,25 +30,6 @@ pub struct WorkspaceGrantInfo {
     pub write: bool,
     pub path: Option<String>,
     pub name: Option<String>,
-}
-
-impl WorkspaceGrantInfo {
-    fn none() -> Self {
-        Self { granted: false, missing: false, read: false, write: false, path: None, name: None }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-struct StoredGrant {
-    path: String,
-    #[serde(default)]
-    write: bool,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-struct GrantsFile {
-    #[serde(default)]
-    workspaces: HashMap<String, StoredGrant>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -95,19 +76,72 @@ fn validate_plugin_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn plugin_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_data_dir()
-        .map_err(|error| format!("No app data directory: {error}"))
-        .map(|dir| dir.join("plugin-data"))
+fn canonical_repo_root(raw_repo: &str) -> Result<PathBuf, String> {
+    let trimmed = raw_repo.trim();
+    if trimmed.is_empty() {
+        return Err("No repository is open.".into());
+    }
+    let expanded = crate::expand_repo_path(trimmed).map_err(|_| "The open repository is no longer available.".to_string())?;
+    let canonical = fs::canonicalize(&expanded).map_err(|_| "The open repository is no longer available.".to_string())?;
+    if !canonical.is_dir() {
+        return Err("The open repository is not a folder.".into());
+    }
+    Ok(canonical)
 }
 
-fn storage_file(dir: &Path, plugin_id: &str) -> PathBuf {
-    dir.join("storage").join(format!("{plugin_id}.json"))
+fn ensure_child_dir(parent: &Path, name: &str, label: &str) -> Result<PathBuf, String> {
+    let target = parent.join(name);
+    match fs::symlink_metadata(&target) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("{label} cannot be a symbolic link."));
+            }
+            if !meta.is_dir() {
+                return Err(format!("{label} is not a folder."));
+            }
+            let canonical = fs::canonicalize(&target).map_err(|_| format!("Could not resolve {label}."))?;
+            if !canonical.starts_with(parent) {
+                return Err(format!("{label} is outside the repository."));
+            }
+            Ok(canonical)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&target).map_err(|_| format!("Could not create {label}."))?;
+            let canonical = fs::canonicalize(&target).map_err(|_| format!("Could not resolve {label}."))?;
+            if !canonical.starts_with(parent) {
+                return Err(format!("{label} is outside the repository."));
+            }
+            Ok(canonical)
+        }
+        Err(_) => Err(format!("Could not read {label}.")),
+    }
 }
 
-fn grants_file(dir: &Path) -> PathBuf {
-    dir.join("grants.json")
+/// `<repo>/.lantern`: the internal folder where Lantern keeps plugin workspaces and data.
+fn repository_lantern_dir(raw_repo: &str) -> Result<PathBuf, String> {
+    let repo = canonical_repo_root(raw_repo)?;
+    ensure_child_dir(&repo, ".lantern", "The .lantern folder")
+}
+
+/// `<repo>/.lantern/<pluginId>`: the repository-scoped workspace root of one plugin.
+fn repository_workspace_root(raw_repo: &str, plugin_id: &str) -> Result<PathBuf, String> {
+    validate_plugin_id(plugin_id)?;
+    let lantern = repository_lantern_dir(raw_repo)?;
+    ensure_child_dir(&lantern, plugin_id, "The plugin workspace folder")
+}
+
+/// `<repo>/.lantern/plugin-data/<pluginId>.json`: repository-scoped plugin key/value storage.
+fn repository_storage_path(raw_repo: &str, plugin_id: &str) -> Result<PathBuf, String> {
+    validate_plugin_id(plugin_id)?;
+    let lantern = repository_lantern_dir(raw_repo)?;
+    let data_dir = ensure_child_dir(&lantern, "plugin-data", "The plugin data folder")?;
+    let path = data_dir.join(format!("{plugin_id}.json"));
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if meta.file_type().is_symlink() {
+            return Err("Plugin storage cannot be a symbolic link.".into());
+        }
+    }
+    Ok(path)
 }
 
 fn write_atomic(path: &Path, payload: &str) -> Result<(), String> {
@@ -156,30 +190,28 @@ fn write_storage_map(path: &Path, map: &Map<String, Value>) -> Result<(), String
     write_atomic(path, &(payload + "\n"))
 }
 
-fn storage_get_at(dir: &Path, plugin_id: &str, key: &str) -> Result<Option<Value>, String> {
-    validate_plugin_id(plugin_id)?;
+fn storage_get_at(repo_path: &str, plugin_id: &str, key: &str) -> Result<Option<Value>, String> {
     validate_storage_key(key)?;
-    let map = read_storage_map(&storage_file(dir, plugin_id))?;
+    let path = repository_storage_path(repo_path, plugin_id)?;
+    let map = read_storage_map(&path)?;
     Ok(map.get(key).cloned())
 }
 
-fn storage_set_at(dir: &Path, plugin_id: &str, key: &str, value: Value) -> Result<(), String> {
-    validate_plugin_id(plugin_id)?;
+fn storage_set_at(repo_path: &str, plugin_id: &str, key: &str, value: Value) -> Result<(), String> {
     validate_storage_key(key)?;
     let value_bytes = serde_json::to_string(&value).map_err(|error| format!("Could not encode stored value: {error}"))?.len();
     if value_bytes > STORAGE_MAX_VALUE_BYTES {
         return Err("A stored value is larger than 256 KB.".into());
     }
-    let path = storage_file(dir, plugin_id);
+    let path = repository_storage_path(repo_path, plugin_id)?;
     let mut map = read_storage_map(&path)?;
     map.insert(key.to_string(), value);
     write_storage_map(&path, &map)
 }
 
-fn storage_delete_at(dir: &Path, plugin_id: &str, key: &str) -> Result<(), String> {
-    validate_plugin_id(plugin_id)?;
+fn storage_delete_at(repo_path: &str, plugin_id: &str, key: &str) -> Result<(), String> {
     validate_storage_key(key)?;
-    let path = storage_file(dir, plugin_id);
+    let path = repository_storage_path(repo_path, plugin_id)?;
     let mut map = read_storage_map(&path)?;
     if map.remove(key).is_none() {
         return Ok(());
@@ -187,17 +219,16 @@ fn storage_delete_at(dir: &Path, plugin_id: &str, key: &str) -> Result<(), Strin
     write_storage_map(&path, &map)
 }
 
-fn storage_list_at(dir: &Path, plugin_id: &str) -> Result<Vec<String>, String> {
-    validate_plugin_id(plugin_id)?;
-    let map = read_storage_map(&storage_file(dir, plugin_id))?;
+fn storage_list_at(repo_path: &str, plugin_id: &str) -> Result<Vec<String>, String> {
+    let path = repository_storage_path(repo_path, plugin_id)?;
+    let map = read_storage_map(&path)?;
     let mut keys: Vec<String> = map.keys().cloned().collect();
     keys.sort();
     Ok(keys)
 }
 
-fn storage_clear_at(dir: &Path, plugin_id: &str) -> Result<(), String> {
-    validate_plugin_id(plugin_id)?;
-    let path = storage_file(dir, plugin_id);
+fn storage_clear_at(repo_path: &str, plugin_id: &str) -> Result<(), String> {
+    let path = repository_storage_path(repo_path, plugin_id)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -206,163 +237,57 @@ fn storage_clear_at(dir: &Path, plugin_id: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn plugin_storage_get(app: AppHandle, plugin_id: String, key: String) -> Result<Option<Value>, String> {
-    let dir = plugin_data_dir(&app)?;
-    storage_get_at(&dir, &plugin_id, &key)
+pub fn plugin_storage_get(app: AppHandle, plugin_id: String, key: String, repo_path: String) -> Result<Option<Value>, String> {
+    let _ = app;
+    storage_get_at(&repo_path, &plugin_id, &key)
 }
 
 #[tauri::command]
-pub fn plugin_storage_set(app: AppHandle, plugin_id: String, key: String, value: Value) -> Result<(), String> {
-    let dir = plugin_data_dir(&app)?;
-    storage_set_at(&dir, &plugin_id, &key, value)
+pub fn plugin_storage_set(app: AppHandle, plugin_id: String, key: String, value: Value, repo_path: String) -> Result<(), String> {
+    let _ = app;
+    storage_set_at(&repo_path, &plugin_id, &key, value)
 }
 
 #[tauri::command]
-pub fn plugin_storage_delete(app: AppHandle, plugin_id: String, key: String) -> Result<(), String> {
-    let dir = plugin_data_dir(&app)?;
-    storage_delete_at(&dir, &plugin_id, &key)
+pub fn plugin_storage_delete(app: AppHandle, plugin_id: String, key: String, repo_path: String) -> Result<(), String> {
+    let _ = app;
+    storage_delete_at(&repo_path, &plugin_id, &key)
 }
 
 #[tauri::command]
-pub fn plugin_storage_list(app: AppHandle, plugin_id: String) -> Result<Vec<String>, String> {
-    let dir = plugin_data_dir(&app)?;
-    storage_list_at(&dir, &plugin_id)
+pub fn plugin_storage_list(app: AppHandle, plugin_id: String, repo_path: String) -> Result<Vec<String>, String> {
+    let _ = app;
+    storage_list_at(&repo_path, &plugin_id)
 }
 
 #[tauri::command]
-pub fn plugin_storage_clear(app: AppHandle, plugin_id: String) -> Result<(), String> {
-    let dir = plugin_data_dir(&app)?;
-    storage_clear_at(&dir, &plugin_id)
+pub fn plugin_storage_clear(app: AppHandle, plugin_id: String, repo_path: String) -> Result<(), String> {
+    let _ = app;
+    storage_clear_at(&repo_path, &plugin_id)
 }
 
-fn load_grants(dir: &Path) -> Result<GrantsFile, String> {
-    let path = grants_file(dir);
-    match fs::read_to_string(&path) {
-        Ok(text) => {
-            if text.len() > 1024 * 1024 {
-                return Err("Plugin grants file is too large.".into());
-            }
-            serde_json::from_str::<GrantsFile>(&text).map_err(|_| "Plugin grants file is unreadable.".to_string())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(GrantsFile::default()),
-        Err(error) => Err(format!("Could not read plugin grants: {error}")),
-    }
-}
-
-fn save_grants(dir: &Path, grants: &GrantsFile) -> Result<(), String> {
-    let payload = serde_json::to_string_pretty(grants).map_err(|error| format!("Could not encode plugin grants: {error}"))?;
-    write_atomic(&grants_file(dir), &(payload + "\n"))
-}
-
-fn invalidate_asset_token(plugin_id: &str) {
-    let token = plugin_asset_tokens().lock().ok().and_then(|mut tokens| tokens.remove(plugin_id));
-    if let Some(token) = token {
-        if let Ok(mut roots) = asset_roots().lock() {
-            roots.remove(&token);
-        }
-    }
-}
-
-fn grant_info(entry: Option<&StoredGrant>) -> WorkspaceGrantInfo {
-    let Some(entry) = entry else {
-        return WorkspaceGrantInfo::none();
-    };
-    let stored_path = entry.path.clone();
-    let resolved = fs::canonicalize(&stored_path).ok().filter(|path| path.is_dir());
-    match resolved {
-        Some(path) => WorkspaceGrantInfo {
-            granted: true,
-            missing: false,
-            read: true,
-            write: entry.write,
-            path: Some(path.to_string_lossy().to_string()),
-            name: path.file_name().and_then(|name| name.to_str()).map(|name| name.to_string()),
-        },
-        None => WorkspaceGrantInfo {
-            granted: false,
-            missing: true,
-            read: true,
-            write: entry.write,
-            path: Some(stored_path),
-            name: None,
-        },
-    }
-}
-
-fn workspace_info_at(dir: &Path, plugin_id: &str) -> Result<WorkspaceGrantInfo, String> {
-    validate_plugin_id(plugin_id)?;
-    let grants = load_grants(dir)?;
-    Ok(grant_info(grants.workspaces.get(plugin_id)))
-}
-
-fn workspace_grant_at(dir: &Path, plugin_id: &str, raw_path: &str, write: bool) -> Result<WorkspaceGrantInfo, String> {
-    validate_plugin_id(plugin_id)?;
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
-        return Err("A folder path is required.".into());
-    }
-    let expanded = crate::expand_repo_path(trimmed).map_err(|_| format!("Folder not found: {trimmed}"))?;
-    let canonical = fs::canonicalize(&expanded).map_err(|_| format!("Folder not found: {trimmed}"))?;
-    if !canonical.is_dir() {
-        return Err(format!("Not a folder: {trimmed}"));
-    }
-    let mut grants = load_grants(dir)?;
-    grants.workspaces.insert(
-        plugin_id.to_string(),
-        StoredGrant { path: canonical.to_string_lossy().to_string(), write },
-    );
-    save_grants(dir, &grants)?;
-    invalidate_asset_token(plugin_id);
-    Ok(grant_info(grants.workspaces.get(plugin_id)))
-}
-
-fn workspace_revoke_at(dir: &Path, plugin_id: &str) -> Result<WorkspaceGrantInfo, String> {
-    validate_plugin_id(plugin_id)?;
-    let mut grants = load_grants(dir)?;
-    if grants.workspaces.remove(plugin_id).is_some() {
-        save_grants(dir, &grants)?;
-    }
-    invalidate_asset_token(plugin_id);
-    Ok(WorkspaceGrantInfo::none())
+fn repo_workspace_info(raw_repo: &str, plugin_id: &str) -> Result<WorkspaceGrantInfo, String> {
+    let root = repository_workspace_root(raw_repo, plugin_id)?;
+    Ok(WorkspaceGrantInfo {
+        granted: true,
+        missing: false,
+        read: true,
+        write: true,
+        name: Some(plugin_id.to_string()),
+        path: Some(root.to_string_lossy().to_string()),
+    })
 }
 
 #[tauri::command]
-pub fn plugin_workspace_info(app: AppHandle, plugin_id: String) -> Result<WorkspaceGrantInfo, String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_info_at(&dir, &plugin_id)
+pub fn plugin_workspace_info(app: AppHandle, plugin_id: String, repo_path: String) -> Result<WorkspaceGrantInfo, String> {
+    let _ = app;
+    repo_workspace_info(&repo_path, &plugin_id)
 }
 
 #[tauri::command]
-pub fn plugin_workspace_grant(app: AppHandle, plugin_id: String, path: String, write: bool) -> Result<WorkspaceGrantInfo, String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_grant_at(&dir, &plugin_id, &path, write)
-}
-
-#[tauri::command]
-pub fn plugin_workspace_revoke(app: AppHandle, plugin_id: String) -> Result<WorkspaceGrantInfo, String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_revoke_at(&dir, &plugin_id)
-}
-
-#[tauri::command]
-pub fn plugin_data_clear(app: AppHandle, plugin_id: String) -> Result<(), String> {
-    let dir = plugin_data_dir(&app)?;
-    storage_clear_at(&dir, &plugin_id)?;
-    workspace_revoke_at(&dir, &plugin_id)?;
-    Ok(())
-}
-
-fn grant_root_at(dir: &Path, plugin_id: &str) -> Result<Option<(PathBuf, bool)>, String> {
-    let info = workspace_info_at(dir, plugin_id)?;
-    if !info.granted {
-        return Ok(None);
-    }
-    let path = info.path.unwrap_or_default();
-    let root = fs::canonicalize(&path).map_err(|_| "The granted workspace folder is no longer available.".to_string())?;
-    if !root.is_dir() {
-        return Err("The granted workspace folder is no longer available.".into());
-    }
-    Ok(Some((root, info.write)))
+pub fn plugin_data_clear(app: AppHandle, plugin_id: String, repo_path: String) -> Result<(), String> {
+    let _ = app;
+    storage_clear_at(&repo_path, &plugin_id)
 }
 
 fn normalize_rel_path(raw: &str, allow_empty: bool) -> Result<String, String> {
@@ -445,10 +370,8 @@ fn collect_workspace_files(root: &Path, dir: &Path, rel: &str, depth: usize, out
     let _ = root;
 }
 
-fn workspace_files_at(dir: &Path, plugin_id: &str, subpath: &str) -> Result<WorkspaceFiles, String> {
-    let Some((root, _write)) = grant_root_at(dir, plugin_id)? else {
-        return Err("No workspace folder is granted to this plugin.".into());
-    };
+fn workspace_files_at(repo_path: &str, plugin_id: &str, subpath: &str) -> Result<WorkspaceFiles, String> {
+    let root = repository_workspace_root(repo_path, plugin_id)?;
     let start = resolve_existing_dir(&root, subpath)?;
     let rel = normalize_rel_path(subpath, true)?;
     let mut files = Vec::new();
@@ -457,10 +380,8 @@ fn workspace_files_at(dir: &Path, plugin_id: &str, subpath: &str) -> Result<Work
     Ok(WorkspaceFiles { files, truncated })
 }
 
-fn workspace_read_text_at(dir: &Path, plugin_id: &str, raw_path: &str) -> Result<String, String> {
-    let Some((root, _write)) = grant_root_at(dir, plugin_id)? else {
-        return Err("No workspace folder is granted to this plugin.".into());
-    };
+fn workspace_read_text_at(repo_path: &str, plugin_id: &str, raw_path: &str) -> Result<String, String> {
+    let root = repository_workspace_root(repo_path, plugin_id)?;
     let rel = normalize_rel_path(raw_path, false)?;
     let candidate = root.join(&rel);
     let canonical = fs::canonicalize(&candidate).map_err(|_| format!("File not found: {rel}"))?;
@@ -481,13 +402,8 @@ fn workspace_read_text_at(dir: &Path, plugin_id: &str, raw_path: &str) -> Result
     String::from_utf8(bytes).map_err(|_| "File is not valid UTF-8 text.".to_string())
 }
 
-fn workspace_write_text_at(dir: &Path, plugin_id: &str, raw_path: &str, text: &str) -> Result<(), String> {
-    let Some((root, write)) = grant_root_at(dir, plugin_id)? else {
-        return Err("No workspace folder is granted to this plugin.".into());
-    };
-    if !write {
-        return Err("This plugin only has read access to the workspace folder.".into());
-    }
+fn workspace_write_text_at(repo_path: &str, plugin_id: &str, raw_path: &str, text: &str) -> Result<(), String> {
+    let root = repository_workspace_root(repo_path, plugin_id)?;
     if text.len() > MAX_WORKSPACE_WRITE_BYTES {
         return Err("Text is larger than 1 MB.".into());
     }
@@ -495,27 +411,15 @@ fn workspace_write_text_at(dir: &Path, plugin_id: &str, raw_path: &str, text: &s
     let parts: Vec<&str> = rel.split('/').collect();
     let mut current = root.clone();
     for part in &parts[..parts.len() - 1] {
-        current.push(part);
-        if current.exists() {
-            let canonical = fs::canonicalize(&current).map_err(|_| "Could not resolve the folder path.".to_string())?;
-            if !canonical.starts_with(&root) {
-                return Err("Path leaves the workspace folder.".into());
-            }
-            if !canonical.is_dir() {
-                return Err("Path parent is not a folder.".into());
-            }
-        } else {
-            fs::create_dir(&current).map_err(|error| format!("Could not create folder: {error}"))?;
-        }
+        current = ensure_child_dir(&current, part, "The workspace folder")?;
     }
     let last = parts.last().copied().unwrap_or("");
     let target = current.join(last);
-    if target.exists() {
-        let canonical = fs::canonicalize(&target).map_err(|_| "Could not resolve the file path.".to_string())?;
-        if !canonical.starts_with(&root) {
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
             return Err("Path leaves the workspace folder.".into());
         }
-        if !canonical.is_file() {
+        if !meta.is_file() {
             return Err("Not a file.".into());
         }
     }
@@ -528,21 +432,21 @@ fn workspace_write_text_at(dir: &Path, plugin_id: &str, raw_path: &str, text: &s
 }
 
 #[tauri::command]
-pub fn plugin_workspace_files(app: AppHandle, plugin_id: String, subpath: Option<String>) -> Result<WorkspaceFiles, String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_files_at(&dir, &plugin_id, subpath.as_deref().unwrap_or(""))
+pub fn plugin_workspace_files(app: AppHandle, plugin_id: String, subpath: Option<String>, repo_path: String) -> Result<WorkspaceFiles, String> {
+    let _ = app;
+    workspace_files_at(&repo_path, &plugin_id, subpath.as_deref().unwrap_or(""))
 }
 
 #[tauri::command]
-pub fn plugin_workspace_read_text(app: AppHandle, plugin_id: String, path: String) -> Result<String, String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_read_text_at(&dir, &plugin_id, &path)
+pub fn plugin_workspace_read_text(app: AppHandle, plugin_id: String, path: String, repo_path: String) -> Result<String, String> {
+    let _ = app;
+    workspace_read_text_at(&repo_path, &plugin_id, &path)
 }
 
 #[tauri::command]
-pub fn plugin_workspace_write_text(app: AppHandle, plugin_id: String, path: String, text: String) -> Result<(), String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_write_text_at(&dir, &plugin_id, &path, &text)
+pub fn plugin_workspace_write_text(app: AppHandle, plugin_id: String, path: String, text: String, repo_path: String) -> Result<(), String> {
+    let _ = app;
+    workspace_write_text_at(&repo_path, &plugin_id, &path, &text)
 }
 
 fn make_asset_token(plugin_id: &str, root: &Path, web: bool) -> String {
@@ -572,12 +476,9 @@ fn asset_base_for(token: &str) -> String {
     }
 }
 
-pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str, web: bool) -> Result<Option<String>, String> {
-    validate_plugin_id(plugin_id)?;
-    let dir = plugin_data_dir(app)?;
-    let Some((root, _write)) = grant_root_at(&dir, plugin_id)? else {
-        return Ok(None);
-    };
+pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str, web: bool, repo_path: &str) -> Result<Option<String>, String> {
+    let _ = app;
+    let root = repository_workspace_root(repo_path, plugin_id)?;
     let token = make_asset_token(plugin_id, &root, web);
     if let Ok(mut tokens) = plugin_asset_tokens().lock() {
         if let Some(previous) = tokens.insert(plugin_id.to_string(), token.clone()) {
@@ -600,50 +501,37 @@ pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str, web: bo
 }
 
 #[tauri::command]
-pub fn plugin_workspace_asset_base(app: AppHandle, plugin_id: String, web: Option<bool>) -> Result<Option<String>, String> {
-    plugin_workspace_asset_base_for(&app, &plugin_id, web.unwrap_or(false))
+pub fn plugin_workspace_asset_base(app: AppHandle, plugin_id: String, web: Option<bool>, repo_path: String) -> Result<Option<String>, String> {
+    plugin_workspace_asset_base_for(&app, &plugin_id, web.unwrap_or(false), &repo_path)
 }
 
-/// Resolve a plugin-declared subfolder inside the granted workspace, creating it when needed.
+/// Resolve the repository-scoped workspace root (or its declared agent subfolder), creating it on demand.
 /// The Agent chat for that plugin receives this folder as its only writable root.
-fn workspace_agent_root_at(dir: &Path, plugin_id: &str, raw_folder: &str) -> Result<String, String> {
-    let Some((root, write)) = grant_root_at(dir, plugin_id)? else {
-        return Err("No workspace folder is granted to this plugin.".into());
+fn workspace_agent_root_at(repo_path: &str, plugin_id: &str, folder: Option<&str>) -> Result<String, String> {
+    let root = repository_workspace_root(repo_path, plugin_id)?;
+    let Some(raw_folder) = folder else {
+        return Ok(root.to_string_lossy().to_string());
     };
-    if !write {
-        return Err("This plugin only has read access to the workspace folder.".into());
+    let trimmed = raw_folder.trim();
+    if trimmed.is_empty() {
+        return Ok(root.to_string_lossy().to_string());
     }
-    let rel = normalize_rel_path(raw_folder, false)?;
+    let rel = normalize_rel_path(trimmed, false)?;
     let parts: Vec<&str> = rel.split('/').collect();
     if parts.len() > 4 {
         return Err("Agent folder is too deep.".into());
     }
-    let mut current = root.clone();
+    let mut current = root;
     for part in parts {
-        current.push(part);
-        if current.exists() {
-            let canonical = fs::canonicalize(&current).map_err(|_| "Could not resolve the agent folder.".to_string())?;
-            if !canonical.starts_with(&root) {
-                return Err("Agent folder leaves the workspace folder.".into());
-            }
-            if !canonical.is_dir() {
-                return Err("Agent folder path is not a folder.".into());
-            }
-        } else {
-            fs::create_dir(&current).map_err(|error| format!("Could not create agent folder: {error}"))?;
-        }
+        current = ensure_child_dir(&current, part, "The agent folder")?;
     }
-    let canonical = fs::canonicalize(&current).map_err(|_| "Could not resolve the agent folder.".to_string())?;
-    if !canonical.starts_with(&root) {
-        return Err("Agent folder leaves the workspace folder.".into());
-    }
-    Ok(canonical.to_string_lossy().to_string())
+    Ok(current.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-pub fn plugin_workspace_agent_root(app: AppHandle, plugin_id: String, folder: String) -> Result<String, String> {
-    let dir = plugin_data_dir(&app)?;
-    workspace_agent_root_at(&dir, &plugin_id, &folder)
+pub fn plugin_workspace_agent_root(app: AppHandle, plugin_id: String, folder: Option<String>, repo_path: String) -> Result<String, String> {
+    let _ = app;
+    workspace_agent_root_at(&repo_path, &plugin_id, folder.as_deref())
 }
 
 fn percent_decode(input: &str) -> Option<String> {
@@ -732,7 +620,7 @@ fn serve_asset_from(root: &Path, token: &str, rel_raw: &str, web: bool) -> Respo
         return crate::plugin_ui::error_response(StatusCode::NOT_FOUND, "Workspace asset not found.");
     };
     if !canonical.starts_with(root) {
-        return crate::plugin_ui::error_response(StatusCode::FORBIDDEN, "Workspace asset is outside the granted folder.");
+        return crate::plugin_ui::error_response(StatusCode::FORBIDDEN, "Workspace asset is outside the workspace folder.");
     }
     let meta = match fs::metadata(&canonical) {
         Ok(meta) if meta.is_file() => meta,
@@ -794,82 +682,98 @@ mod tests {
         }
     }
 
+    fn repo_dir(temp: &TempDir, name: &str) -> String {
+        let repo = temp.root.join(name);
+        fs::create_dir_all(&repo).unwrap();
+        fs::canonicalize(&repo).unwrap().to_string_lossy().to_string()
+    }
+
     #[test]
-    fn storage_round_trips_and_enforces_quotas() {
+    fn storage_lives_in_the_repo_and_enforces_quotas() {
         let temp = TempDir::new("storage");
-        let data = temp.root.join("data");
-        let workspace = temp.root.join("workspace");
-        fs::create_dir_all(&workspace).unwrap();
-        assert_eq!(storage_get_at(&data, "workspace-demo", "layout").unwrap(), None);
-        storage_set_at(&data, "workspace-demo", "layout", serde_json::json!({ "x": 1, "y": 2 })).unwrap();
-        assert_eq!(storage_get_at(&data, "workspace-demo", "layout").unwrap(), Some(serde_json::json!({ "x": 1, "y": 2 })));
-        storage_set_at(&data, "workspace-demo", "second", Value::String("two".into())).unwrap();
-        assert_eq!(storage_list_at(&data, "workspace-demo").unwrap(), vec!["layout".to_string(), "second".to_string()]);
-        storage_delete_at(&data, "workspace-demo", "layout").unwrap();
-        assert_eq!(storage_get_at(&data, "workspace-demo", "layout").unwrap(), None);
-        assert!(storage_set_at(&data, "workspace-demo", "big", Value::String("x".repeat(260 * 1024))).unwrap_err().contains("256 KB"));
+        let repo_a = repo_dir(&temp, "repo-a");
+        let repo_b = repo_dir(&temp, "repo-b");
+        assert_eq!(storage_get_at(&repo_a, "workspace-demo", "layout").unwrap(), None);
+        storage_set_at(&repo_a, "workspace-demo", "layout", serde_json::json!({ "x": 1, "y": 2 })).unwrap();
+        assert_eq!(storage_get_at(&repo_a, "workspace-demo", "layout").unwrap(), Some(serde_json::json!({ "x": 1, "y": 2 })));
+        let stored = Path::new(&repo_a).join(".lantern/plugin-data/workspace-demo.json");
+        assert!(stored.is_file(), "storage file lives inside .lantern/plugin-data in the repo");
+        assert_eq!(storage_get_at(&repo_b, "workspace-demo", "layout").unwrap(), None, "another repo has its own storage");
+        storage_set_at(&repo_a, "workspace-demo", "second", Value::String("two".into())).unwrap();
+        assert_eq!(storage_list_at(&repo_a, "workspace-demo").unwrap(), vec!["layout".to_string(), "second".to_string()]);
+        storage_delete_at(&repo_a, "workspace-demo", "layout").unwrap();
+        assert_eq!(storage_get_at(&repo_a, "workspace-demo", "layout").unwrap(), None);
+        assert!(storage_set_at(&repo_a, "workspace-demo", "big", Value::String("x".repeat(260 * 1024))).unwrap_err().contains("256 KB"));
         let mut error = String::new();
         for index in 0..250 {
-            if let Err(message) = storage_set_at(&data, "workspace-demo", &format!("key-{index}"), Value::String("v".into())) {
+            if let Err(message) = storage_set_at(&repo_a, "workspace-demo", &format!("key-{index}"), Value::String("v".into())) {
                 error = message;
                 break;
             }
         }
         assert!(error.contains("200") || error.contains("1 MB"), "unexpected quota error: {error}");
-        assert!(storage_get_at(&data, "../escape", "key").is_err());
-        assert!(storage_set_at(&data, "workspace-demo", "", Value::Bool(true)).is_err());
-        assert!(storage_set_at(&data, "workspace-demo", "bad\nkey", Value::Bool(true)).is_err());
-        storage_clear_at(&data, "workspace-demo").unwrap();
-        assert_eq!(storage_list_at(&data, "workspace-demo").unwrap(), Vec::<String>::new());
-        assert!(workspace.exists());
-    }
-
-    #[test]
-    fn workspace_grant_controls_read_write_and_blocks_escapes() {
-        let temp = TempDir::new("workspace");
-        let data = temp.root.join("data");
-        let workspace = temp.root.join("workspace");
-        let outside = temp.root.join("outside");
-        fs::create_dir_all(workspace.join("screens")).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(workspace.join("index.html"), "<h1>Home</h1>").unwrap();
-        fs::write(workspace.join("screens/detail.html"), "<h1>Detail</h1>").unwrap();
-        fs::write(outside.join("secret.txt"), "secret").unwrap();
-
-        assert_eq!(workspace_info_at(&data, "workspace-demo").unwrap().granted, false);
-        let info = workspace_grant_at(&data, "workspace-demo", workspace.to_str().unwrap(), false).unwrap();
-        assert!(info.granted && !info.write && info.name.as_deref() == Some("workspace"));
-        let files = workspace_files_at(&data, "workspace-demo", "").unwrap();
-        let paths: Vec<&str> = files.files.iter().map(|file| file.path.as_str()).collect();
-        assert_eq!(paths, vec!["index.html", "screens/detail.html"]);
-        assert_eq!(workspace_read_text_at(&data, "workspace-demo", "screens/detail.html").unwrap(), "<h1>Detail</h1>");
-        assert!(workspace_write_text_at(&data, "workspace-demo", "new.txt", "hi").unwrap_err().contains("read access"));
-        assert!(workspace_read_text_at(&data, "workspace-demo", "../outside/secret.txt").is_err());
-        assert!(workspace_read_text_at(&data, "workspace-demo", "/etc/passwd").is_err());
-        assert!(workspace_files_at(&data, "workspace-demo", "../outside").is_err());
-
-        workspace_grant_at(&data, "workspace-demo", workspace.to_str().unwrap(), true).unwrap();
-        workspace_write_text_at(&data, "workspace-demo", "screens/new.html", "<h1>New</h1>").unwrap();
-        assert_eq!(fs::read_to_string(workspace.join("screens/new.html")).unwrap(), "<h1>New</h1>");
-        workspace_write_text_at(&data, "workspace-demo", "screens/new.html", "<h1>Updated</h1>").unwrap();
-        assert_eq!(workspace_read_text_at(&data, "workspace-demo", "screens/new.html").unwrap(), "<h1>Updated</h1>");
-        assert!(workspace_write_text_at(&data, "workspace-demo", "../outside/escape.txt", "no").is_err());
-
+        assert!(storage_get_at(&repo_a, "../escape", "key").is_err());
+        assert!(storage_set_at(&repo_a, "workspace-demo", "", Value::Bool(true)).is_err());
+        assert!(storage_set_at(&repo_a, "workspace-demo", "bad\nkey", Value::Bool(true)).is_err());
+        storage_clear_at(&repo_a, "workspace-demo").unwrap();
+        assert_eq!(storage_list_at(&repo_a, "workspace-demo").unwrap(), Vec::<String>::new());
+        assert!(!stored.exists());
+        assert!(Path::new(&repo_a).join(".lantern/plugin-data").is_dir());
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            symlink(outside.join("secret.txt"), workspace.join("link.txt")).unwrap();
-            assert!(workspace_read_text_at(&data, "workspace-demo", "link.txt").is_err());
-            symlink(&outside, workspace.join("escape-dir")).unwrap();
-            assert!(workspace_write_text_at(&data, "workspace-demo", "escape-dir/new.txt", "no").is_err());
-            let listed = workspace_files_at(&data, "workspace-demo", "").unwrap();
-            assert!(!listed.files.iter().any(|file| file.path == "link.txt" || file.path.starts_with("escape-dir/")));
+            let outside = temp.root.join("outside-storage");
+            fs::create_dir_all(&outside).unwrap();
+            let repo_c = repo_dir(&temp, "repo-c");
+            symlink(&outside, Path::new(&repo_c).join(".lantern")).unwrap();
+            assert!(storage_set_at(&repo_c, "workspace-demo", "k", Value::Bool(true)).is_err());
+            assert!(!outside.join("plugin-data").exists());
         }
+    }
 
-        let revoked = workspace_revoke_at(&data, "workspace-demo").unwrap();
-        assert!(!revoked.granted);
-        assert!(workspace_read_text_at(&data, "workspace-demo", "index.html").is_err());
-        assert!(workspace_files_at(&data, "workspace-demo", "").is_err());
+    #[test]
+    fn workspace_is_scoped_to_the_open_repo_and_blocks_escapes() {
+        let temp = TempDir::new("workspace");
+        let repo_a = repo_dir(&temp, "repo-a");
+        let repo_b = repo_dir(&temp, "repo-b");
+        let outside = temp.root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "secret").unwrap();
+        let info = repo_workspace_info(&repo_a, "workspace-demo").unwrap();
+        assert!(info.granted && info.write && info.read);
+        let root_a = Path::new(&repo_a).join(".lantern/workspace-demo");
+        assert_eq!(info.path.as_deref(), Some(root_a.to_string_lossy().as_ref()));
+        workspace_write_text_at(&repo_a, "workspace-demo", "screens/new.html", "<h1>New</h1>").unwrap();
+        assert_eq!(fs::read_to_string(root_a.join("screens/new.html")).unwrap(), "<h1>New</h1>");
+        assert_eq!(workspace_read_text_at(&repo_a, "workspace-demo", "screens/new.html").unwrap(), "<h1>New</h1>");
+        workspace_write_text_at(&repo_a, "workspace-demo", "screens/new.html", "<h1>Updated</h1>").unwrap();
+        assert_eq!(workspace_read_text_at(&repo_a, "workspace-demo", "screens/new.html").unwrap(), "<h1>Updated</h1>");
+        let files = workspace_files_at(&repo_a, "workspace-demo", "").unwrap();
+        let paths: Vec<&str> = files.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, vec!["screens/new.html"]);
+        let other = workspace_files_at(&repo_b, "workspace-demo", "").unwrap();
+        assert!(other.files.is_empty(), "another repo starts with an empty workspace");
+        assert!(workspace_read_text_at(&repo_b, "workspace-demo", "screens/new.html").is_err());
+
+        assert!(workspace_read_text_at(&repo_a, "workspace-demo", "../repo-b/.lantern/workspace-demo/x").is_err());
+        assert!(workspace_read_text_at(&repo_a, "workspace-demo", "/etc/passwd").is_err());
+        assert!(workspace_files_at(&repo_a, "workspace-demo", "../outside").is_err());
+        assert!(workspace_write_text_at(&repo_a, "workspace-demo", "../outside/escape.txt", "no").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(outside.join("secret.txt"), root_a.join("link.txt")).unwrap();
+            assert!(workspace_read_text_at(&repo_a, "workspace-demo", "link.txt").is_err());
+            symlink(&outside, root_a.join("escape-dir")).unwrap();
+            assert!(workspace_write_text_at(&repo_a, "workspace-demo", "escape-dir/new.txt", "no").is_err());
+            let listed = workspace_files_at(&repo_a, "workspace-demo", "").unwrap();
+            assert!(!listed.files.iter().any(|file| file.path == "link.txt" || file.path.starts_with("escape-dir/")));
+
+            let repo_c = repo_dir(&temp, "repo-c");
+            symlink(&outside, Path::new(&repo_c).join(".lantern")).unwrap();
+            assert!(workspace_write_text_at(&repo_c, "workspace-demo", "x.txt", "no").is_err());
+            assert!(!outside.join("workspace-demo").exists());
+        }
     }
 
     #[test]
@@ -911,31 +815,29 @@ mod tests {
     }
 
     #[test]
-    fn agent_root_creates_and_confines_the_declared_subfolder() {
+    fn agent_root_is_the_repo_workspace_or_its_confined_subfolder() {
         let temp = TempDir::new("agentroot");
-        let data = temp.root.join("data");
-        let workspace = temp.root.join("workspace");
+        let repo = repo_dir(&temp, "repo");
         let outside = temp.root.join("outside");
-        fs::create_dir_all(&workspace).unwrap();
         fs::create_dir_all(&outside).unwrap();
-        assert!(workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").is_err());
-        workspace_grant_at(&data, "workspace-demo", workspace.to_str().unwrap(), false).unwrap();
-        assert!(workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").unwrap_err().contains("read access"));
-        workspace_grant_at(&data, "workspace-demo", workspace.to_str().unwrap(), true).unwrap();
-        let created = workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").unwrap();
-        let expected = fs::canonicalize(workspace.join("flow-canvas")).unwrap();
+        let base = workspace_agent_root_at(&repo, "flow-canvas", None).unwrap();
+        let expected_base = fs::canonicalize(Path::new(&repo).join(".lantern/flow-canvas")).unwrap();
+        assert_eq!(base, expected_base.to_string_lossy());
+        assert!(expected_base.is_dir());
+        let created = workspace_agent_root_at(&repo, "flow-canvas", Some("nested/inner")).unwrap();
+        let expected = fs::canonicalize(expected_base.join("nested/inner")).unwrap();
         assert_eq!(created, expected.to_string_lossy());
         assert!(expected.is_dir());
-        assert_eq!(workspace_agent_root_at(&data, "workspace-demo", "flow-canvas").unwrap(), created);
-        assert!(workspace_agent_root_at(&data, "workspace-demo", "../outside").is_err());
-        assert!(workspace_agent_root_at(&data, "workspace-demo", "/abs").is_err());
-        assert!(workspace_agent_root_at(&data, "workspace-demo", "").is_err());
+        assert_eq!(workspace_agent_root_at(&repo, "flow-canvas", Some("nested/inner")).unwrap(), created);
+        assert_eq!(workspace_agent_root_at(&repo, "flow-canvas", Some("")).unwrap(), base);
+        assert!(workspace_agent_root_at(&repo, "flow-canvas", Some("../outside")).is_err());
+        assert!(workspace_agent_root_at(&repo, "flow-canvas", Some("/abs")).is_err());
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            symlink(&outside, workspace.join("escape")).unwrap();
-            assert!(workspace_agent_root_at(&data, "workspace-demo", "escape").is_err());
-            assert!(workspace_agent_root_at(&data, "workspace-demo", "escape/inner").is_err());
+            symlink(&outside, expected_base.join("escape")).unwrap();
+            assert!(workspace_agent_root_at(&repo, "flow-canvas", Some("escape")).is_err());
+            assert!(workspace_agent_root_at(&repo, "flow-canvas", Some("escape/inner")).is_err());
         }
     }
 }

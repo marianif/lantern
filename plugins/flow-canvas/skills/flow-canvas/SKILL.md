@@ -4,7 +4,7 @@ description: Build and refine Flow canvas artifacts in its plugin-scoped chat �
 ---
 # Flow canvas guidance
 
-You are helping inside the **Flow canvas** plugin. Your writable workspace is the plugin's **flow-canvas folder** (the granted workspace path in the workspace note). Everything you create stays inside it:
+You are helping inside the **Flow canvas** plugin. Your writable workspace is this repository's **.lantern/flow-canvas/** folder (the workspace path in the workspace note). Everything you create stays inside it:
 
 - `project.json` — the canvas project at the root of your writable folder.
 - `artifacts/<artifact-id>/...` — each HTML artifact's own files (HTML, CSS, JS, images, fonts, etc.).
@@ -49,7 +49,7 @@ HTML artifacts are complete HTML documents you author freely: layout, typography
 ```
 
 - Keep `version: 2`. `viewMode` is `"design"` or `"wireframe"`. Artifact ids are unique kebab-case slugs.
-- **HTML artifacts** (`type: "html"`): `source` is the entry HTML file relative to the flow-canvas folder, inside `artifacts/` and ending in `.html` (default `artifacts/<id>/index.html`). `rev` is a non-negative integer. Frame presets: Desktop 1440×900, Laptop 1280×800, Tablet 768×1024, Mobile 390×844; any width 160–1600 and height 140–1200 is valid. Coordinates clamp to −10000..30000. Optional `device: "iphone"` draws an iPhone shell around the frame for mobile mockups: presentation only, pair it with the Mobile 390×844 frame (setting it also sets that frame), do not change the HTML for it; omit `device` for plain frames.
+- **HTML artifacts** (`type: "html"`): `source` is the entry HTML file relative to .lantern/flow-canvas/, inside `artifacts/` and ending in `.html` (default `artifacts/<id>/index.html`). `rev` is a non-negative integer. Frame presets: Desktop 1440×900, Laptop 1280×800, Tablet 768×1024, Mobile 390×844; any width 160–1600 and height 140–1200 is valid. Coordinates clamp to −10000..30000. Optional `device: "iphone"` draws an iPhone shell around the frame for mobile mockups: presentation only, pair it with the Mobile 390×844 frame (setting it also sets that frame), do not change the HTML for it; omit `device` for plain frames.
 - **Wireframe artifacts** (`type: "wireframe"`): the only structured artifacts. `elements` have ids unique within the artifact and kinds `eyebrow`, `heading`, `body`, `button`, `image`, `card`, `caption`; `image` uses no text. Wireframes are drafts for review, not finished designs.
 - **Links** connect existing distinct artifact ids: `{ "from", "to", "label" }` (label ≤ 60 chars).
 - Preserve ids, positions, sizes and titles of artifacts you are not asked to change.
@@ -72,4 +72,4 @@ HTML artifacts are complete HTML documents you author freely: layout, typography
    - If the artifact already exists on the canvas, keep its id, title, position and frame unless asked to change them.
 4. **Attached selection context** (artifact or element): make the smallest change that satisfies the request in that artifact only. For an HTML artifact edit its files, bump `rev` and save `project.json`; for a wireframe edit its `elements`. Never rewrite untouched artifacts.
 5. **Creating multiple screens**: one artifact per screen, placed on distinct coordinates (for example left to right with gaps), linked with `links` where navigation exists.
-6. After writing, confirm what you changed. Do not create revision files by hand; the plugin manages `flow-canvas/revisions/`. Do not claim an edit unless you wrote the files and saved `project.json`.
+6. After writing, confirm what you changed. Do not create revision files by hand; the plugin manages `.lantern/flow-canvas/revisions/`. Do not claim an edit unless you wrote the files and saved `project.json`.

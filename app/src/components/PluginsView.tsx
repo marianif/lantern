@@ -10,6 +10,7 @@ import {
   installedRecord,
   localPluginKind,
   permissionSummary,
+  recordAvailableInRepo,
   pluginStatus,
   statusLabel,
   updateAvailableFor,
@@ -21,6 +22,7 @@ import {
   type NativeBlockRow,
   type PluginCategory,
   type PluginDefinition,
+  type PluginInstallScope,
   type PluginsState,
   type PluginTab,
 } from '../model/plugins';
@@ -91,7 +93,7 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           <span className="pg-perm-ic"><Icon name="folder" size={15} /></span>
           <div>
             <b>Keeps plugin data</b>
-            <span>Up to 1 MB of local JSON stored on this Mac and removed when the plugin is uninstalled.</span>
+            <span>Up to 1 MB of local JSON stored inside the open repository in .lantern/plugin-data/.</span>
           </div>
         </div>
       )}
@@ -99,10 +101,10 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
         <div className="pg-perm">
           <span className="pg-perm-ic"><Icon name="files" size={15} /></span>
           <div>
-            <b>Uses a folder you choose</b>
+            <b>Repository workspace</b>
             <span>{definition.capabilities.workspace.write
-              ? 'Can read and write files only inside a folder you explicitly grant in Plugin access. Nothing is read until you grant it.' + (definition.capabilities.workspace.agentFolder ? ' Its Agent chat can write only inside ' + definition.capabilities.workspace.agentFolder + '/ inside that folder.' : '')
-              : 'Can read files only inside a folder you explicitly grant in Plugin access. Read-only.'}</span>
+              ? 'Can read and write files only inside .lantern/' + definition.id + '/ in the open repository; scoped per project.' + (definition.capabilities.workspace.agentFolder ? ' Its Agent chat can write only inside ' + definition.capabilities.workspace.agentFolder + '/ there.' : ' Its Agent chat can write only inside that folder.')
+              : 'Can read files only inside .lantern/' + definition.id + '/ in the open repository; read-only and scoped per project.'}</span>
           </div>
         </div>
       )}
@@ -531,7 +533,7 @@ export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, o
         </div>
       );
     }
-    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onAgentSkill={onAgentSkill} onWorkspaceChanged={onWorkspaceChanged} onPanel={onPanel} panelEvent={panelEvent} />;
+    return <RichPluginSurface definition={definition} repoPath={snapshot.repoPath} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onAgentSkill={onAgentSkill} onWorkspaceChanged={onWorkspaceChanged} onPanel={onPanel} panelEvent={panelEvent} />;
   }
   if (definition.source === 'local' && definition.entry) {
     if (!record?.path) {
@@ -575,15 +577,18 @@ interface DetailProps {
   definition: PluginDefinition;
   state: PluginsState;
   record: ReturnType<typeof installedRecord>;
+  repoPath: string | null;
+  repoName: string;
   onInstallRequest: (definition: PluginDefinition) => void;
   onUninstallRequest: (definition: PluginDefinition) => void;
   onToggle: (id: string) => void;
   onUpdate: (id: string) => void;
   onOpenPlugin: (id: string) => void;
   onReloadLocal: (id: string) => void;
+  onScopeChange: (id: string, scope: PluginInstallScope) => void;
 }
 
-function PluginDetail({ definition, state, record, onInstallRequest, onUninstallRequest, onToggle, onUpdate, onOpenPlugin, onReloadLocal }: DetailProps) {
+function PluginDetail({ definition, state, record, repoPath, repoName, onInstallRequest, onUninstallRequest, onToggle, onUpdate, onOpenPlugin, onReloadLocal, onScopeChange }: DetailProps) {
   const status = pluginStatus(state, definition.id);
   const installed = status !== 'not-installed';
   const enabled = status === 'installed-enabled';
@@ -602,6 +607,9 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
               <div className="pg-title-row">
                 <h1>{definition.name}</h1>
                 {installed && <StateChip enabled={enabled} />}
+                {installed && record && (
+                  <span className="pg-chip plain">{record.scope === 'project' ? 'Project · ' + repoName : 'Global'}</span>
+                )}
               </div>
               <div className="pg-sub">
                 by {definition.author} · {installed ? 'v' + version + ' · Installed' : 'v' + version}
@@ -723,15 +731,28 @@ function PluginDetail({ definition, state, record, onInstallRequest, onUninstall
                   )}
                 </div>
               )}
+              {record && (
+                <div className="pg-mg-row">
+                  <div>
+                    <b>Install scope</b>
+                    <span>{record.scope === 'project' ? 'Only this project · ' + repoName : 'Every project (global)'}</span>
+                  </div>
+                  {record.scope === 'project' ? (
+                    <button type="button" className="btn secondary small" disabled={!repoPath} onClick={() => onScopeChange(definition.id, 'global')}>Make global</button>
+                  ) : (
+                    <button type="button" className="btn secondary small" disabled={!repoPath} title={repoName ? 'Limit to ' + repoName : undefined} onClick={() => onScopeChange(definition.id, 'project')}>Only this project</button>
+                  )}
+                </div>
+              )}
               <div className="pg-mg-row">
-                <div><b>Uninstall</b><span>Removes it and its local data</span></div>
+                <div><b>Uninstall</b><span>Removes it{record?.scope === 'project' ? ' from this project' : ''}; files in .lantern/ stay in the repository</span></div>
                 <button type="button" className="btn pg-danger small" onClick={() => onUninstallRequest(definition)}>
                   <Icon name="trash" size={12} /> Uninstall…
                 </button>
               </div>
             </div>
           )}
-          {local && installed && <PluginAccessCard definition={definition} />}
+          {local && installed && <PluginAccessCard definition={definition} repoPath={repoPath} />}
           <div className="pg-side-card">
             <h3>Review</h3>
             <p>
@@ -850,6 +871,7 @@ function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin:
 interface RowProps {
   definition: PluginDefinition;
   state: PluginsState;
+  repoName: string;
   onDetail: (id: string) => void;
   onToggle: (id: string) => void;
   onUninstallRequest: (definition: PluginDefinition) => void;
@@ -858,7 +880,7 @@ interface RowProps {
   onReloadLocal: (id: string) => void;
 }
 
-function InstalledRow({ definition, state, onDetail, onToggle, onUninstallRequest, onUpdate, onOpenPlugin, onReloadLocal }: RowProps) {
+function InstalledRow({ definition, state, repoName, onDetail, onToggle, onUninstallRequest, onUpdate, onOpenPlugin, onReloadLocal }: RowProps) {
   const record = installedRecord(state, definition.id);
   const status = pluginStatus(state, definition.id);
   const enabled = status === 'installed-enabled';
@@ -874,6 +896,7 @@ function InstalledRow({ definition, state, onDetail, onToggle, onUninstallReques
           <StateChip enabled={enabled} />
           {updatable && <span className="pg-chip amber">Update {definition.version}</span>}
           {local && <span className="pg-chip plain"><Icon name="folder" size={10} />Local · unreviewed</span>}
+          <span className="pg-chip plain">{record?.scope === 'project' ? 'Project · ' + repoName : 'Global'}</span>
         </div>
         <div className="pg-text">{definition.tagline}</div>
         <div className="pg-perms">{meta}</div>
@@ -950,6 +973,9 @@ function BuiltinRow({ builtin, enabled, onDetail, onToggle, onOpenBuiltin }: { b
 
 export interface PluginsStageProps {
   state: PluginsState;
+  /** Open repository: filters installed plugins and scopes project-only ones. */
+  repoPath: string | null;
+  repoName: string;
   catalog: PluginDefinition[];
   tab: PluginTab;
   detail: string | null;
@@ -966,11 +992,14 @@ export interface PluginsStageProps {
   onAddLocal: () => void;
   onReloadLocal: (id: string) => void;
   onOpenFile: (path: string) => void;
+  onScopeChange: (id: string, scope: PluginInstallScope) => void;
 }
 
 export function PluginsStage(props: PluginsStageProps) {
-  const { state, catalog, tab, detail, category, onTab, onDetail, onCategory, onInstallRequest, onUninstallRequest, onToggle, onUpdate, onOpenPlugin, onOpenBuiltin, onAddLocal, onReloadLocal } = props;
+  const { state: rawState, repoPath, repoName, catalog, tab, detail, category, onTab, onDetail, onCategory, onInstallRequest, onUninstallRequest, onToggle, onUpdate, onOpenPlugin, onOpenBuiltin, onAddLocal, onReloadLocal, onScopeChange } = props;
   const [query, setQuery] = useState('');
+  const availableInstalled = rawState.installed.filter((record) => recordAvailableInRepo(record, repoPath));
+  const state: PluginsState = availableInstalled.length === rawState.installed.length ? rawState : { ...rawState, installed: availableInstalled };
 
   const localDefinitions = state.installed
     .filter((record) => record.source === 'local')
@@ -996,12 +1025,15 @@ export function PluginsStage(props: PluginsStageProps) {
             definition={definition}
             state={state}
             record={installedRecord(state, definition.id)}
+            repoPath={repoPath}
+            repoName={repoName}
             onInstallRequest={onInstallRequest}
             onUninstallRequest={onUninstallRequest}
             onToggle={onToggle}
             onUpdate={onUpdate}
             onOpenPlugin={onOpenPlugin}
             onReloadLocal={onReloadLocal}
+            onScopeChange={onScopeChange}
           />
         </main>
       );
@@ -1036,7 +1068,7 @@ export function PluginsStage(props: PluginsStageProps) {
           {bundled.length ? (
             <div className="pg-inst-list">
               {bundled.map((def) => (
-                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
+                <InstalledRow key={def.id} definition={def} state={state} repoName={repoName} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
               ))}
             </div>
           ) : (
@@ -1053,7 +1085,7 @@ export function PluginsStage(props: PluginsStageProps) {
           {local.length ? (
             <div className="pg-inst-list">
               {local.map((def) => (
-                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
+                <InstalledRow key={def.id} definition={def} state={state} repoName={repoName} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
               ))}
             </div>
           ) : (
@@ -1148,7 +1180,7 @@ export function PluginsStage(props: PluginsStageProps) {
           {localDefinitions.length ? (
             <div className="pg-inst-list">
               {localDefinitions.map((def) => (
-                <InstalledRow key={def.id} definition={def} state={state} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
+                <InstalledRow key={def.id} definition={def} state={state} repoName={repoName} onDetail={onDetail} onToggle={onToggle} onUninstallRequest={onUninstallRequest} onUpdate={onUpdate} onOpenPlugin={onOpenPlugin} onReloadLocal={onReloadLocal} />
               ))}
             </div>
           ) : (

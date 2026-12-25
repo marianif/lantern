@@ -4,14 +4,14 @@ description: Build and refine the project's design system (tokens.json, tokens.c
 ---
 # Design system guidance
 
-You are helping inside the **Design system** view of the Flow canvas plugin. Your writable workspace root is the plugin's flow-canvas folder. Everything you create stays inside it.
+You are helping inside the **Design system** view of the Flow canvas plugin. Your writable workspace root is this repository's .lantern/flow-canvas/ folder. Everything you create stays inside it.
 
 Files you own in this view:
 
 - `design-system/tokens.json` — machine-readable tokens; the plugin renders it as the live catalog (colors, type, spacing, radii, shadows, motion).
 - `design-system/tokens.css` — matching `:root` custom properties that artifacts and components link directly.
 
-Never create files outside the flow-canvas folder, never touch repository files, and never write files under `revisions/` — the plugin records revision snapshots itself. Keep artifact HTML under `artifacts/<id>/`; link the tokens instead of pasting values.
+Never create files outside .lantern/flow-canvas/, never touch repository files, and never write files under `.lantern/flow-canvas/revisions/` — the plugin records revision snapshots itself. Keep artifact HTML under `artifacts/<id>/`; link the tokens instead of pasting values.
 
 ## Artistic freedom
 

@@ -1553,7 +1553,7 @@ export function AgentPanel({
             <b>{scopeLabel ? 'Work on ' + scopeLabel + ' with the Agent' : 'Start with the system or the selected object'}</b>
             <p>{scopeLabel
               ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + (workspaceRoot
-                ? '. Edits are allowed only inside the granted workspace folder; repository writes, shell and web tools stay disabled.'
+                ? '. Edits are allowed only inside the plugin workspace folder; repository writes, shell and web tools stay disabled.'
                 : '. The agent stays read-only: shell, edit and web tools are disabled.')
               : providerName + ' can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.'}</p>
             <div className="agent-suggestions">
@@ -1614,7 +1614,7 @@ export function AgentPanel({
                 <div className={`agent-permission-row ${item.allowed ? 'allowed' : 'denied'}`} key={item.id} role="status">
                   <span className="agent-permission-icon"><Icon name="shield" size={13} /></span>
                   <span className="agent-permission-main">
-                    <b>{item.allowed ? (item.toolKind === 'edit' ? 'Write allowed in granted plugin workspace' : 'Permission allowed') : 'Read-only · write blocked'}</b>
+                    <b>{item.allowed ? (item.toolKind === 'edit' ? 'Write allowed in plugin workspace' : 'Permission allowed') : 'Read-only · write blocked'}</b>
                     <small>{item.title} · {item.reason}</small>
                   </span>
                   <span className={`agent-permission-tag ${item.allowed ? 'allowed' : 'denied'}`}>{item.allowed ? 'allowed' : 'denied'}</span>
@@ -1706,7 +1706,7 @@ export function AgentPanel({
                 <span className="agent-pop-item-icon"><Icon name="edit" size={13} /></span>
                 <span className="agent-pop-item-main">
                   <span className="agent-pop-item-title">Build</span>
-                  <span className="agent-pop-item-desc">Edits inside the granted plugin workspace. Repository files stay read-only; shell, web and subagents stay off.</span>
+                  <span className="agent-pop-item-desc">Edits inside the plugin workspace. Repository files stay read-only; shell, web and subagents stay off.</span>
                   {workspaceRoot && <span className="agent-pop-item-meta">Writes only inside <code>{workspaceName}</code> · plugin folder</span>}
                 </span>
                 {effectiveMode === 'build' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
@@ -1856,7 +1856,7 @@ export function AgentPanel({
                   onClick={() => togglePopover('mode')}
                   disabled={toolLocked}
                   aria-label={effectiveMode === 'plan' ? 'Session mode: Plan, read-only' : 'Session mode: Build, workspace edits'}
-                  title={configLockTitle ?? (effectiveMode === 'plan' ? 'Plan · read-only — no file edits' : 'Build · edits only inside the granted workspace')}
+                  title={configLockTitle ?? (effectiveMode === 'plan' ? 'Plan · read-only — no file edits' : 'Build · edits only inside the plugin workspace')}
                 >
                   <span>{effectiveMode === 'plan' ? 'Plan' : 'Build'}</span>
                   <Icon name="chevronDown" size={10} />
@@ -1919,7 +1919,7 @@ export function AgentPanel({
         </form>
         <p className="agent-hint">
           <b>{providerName} ACP</b> · {effectiveMode === 'build'
-            ? 'build · edits only in granted workspace · shell/web tools disabled'
+            ? 'build · edits only in the plugin workspace · shell/web tools disabled'
             : workspaceRoot
               ? 'plan · read-only · shell/edit/web tools disabled'
               : 'read-only · shell/edit/web tools disabled'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline

@@ -103,67 +103,53 @@ export interface PluginWorkspaceFiles {
   truncated: boolean;
 }
 
-export async function pickWorkspaceFolder(title: string): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await openDialog({ directory: true, multiple: false, title });
-  return typeof selected === 'string' ? selected : null;
-}
-
-export async function pluginStorageGet(pluginId: string, key: string): Promise<{ found: boolean; value: unknown }> {
-  const value = await call<unknown | null>('plugin_storage_get', { pluginId, key });
+export async function pluginStorageGet(pluginId: string, repoPath: string, key: string): Promise<{ found: boolean; value: unknown }> {
+  const value = await call<unknown | null>('plugin_storage_get', { pluginId, repoPath, key });
   return { found: value !== null && value !== undefined, value: value ?? null };
 }
 
-export async function pluginStorageSet(pluginId: string, key: string, value: unknown): Promise<null> {
-  return call<null>('plugin_storage_set', { pluginId, key, value });
+export async function pluginStorageSet(pluginId: string, repoPath: string, key: string, value: unknown): Promise<null> {
+  return call<null>('plugin_storage_set', { pluginId, repoPath, key, value });
 }
 
-export async function pluginStorageDelete(pluginId: string, key: string): Promise<null> {
-  return call<null>('plugin_storage_delete', { pluginId, key });
+export async function pluginStorageDelete(pluginId: string, repoPath: string, key: string): Promise<null> {
+  return call<null>('plugin_storage_delete', { pluginId, repoPath, key });
 }
 
-export async function pluginStorageList(pluginId: string): Promise<string[]> {
-  return call<string[]>('plugin_storage_list', { pluginId });
+export async function pluginStorageList(pluginId: string, repoPath: string): Promise<string[]> {
+  return call<string[]>('plugin_storage_list', { pluginId, repoPath });
 }
 
-export async function pluginStorageClear(pluginId: string): Promise<null> {
-  return call<null>('plugin_storage_clear', { pluginId });
+export async function pluginStorageClear(pluginId: string, repoPath: string): Promise<null> {
+  return call<null>('plugin_storage_clear', { pluginId, repoPath });
 }
 
-export async function pluginWorkspaceInfo(pluginId: string): Promise<PluginWorkspaceInfo> {
-  return call<PluginWorkspaceInfo>('plugin_workspace_info', { pluginId });
+export async function pluginWorkspaceInfo(pluginId: string, repoPath: string): Promise<PluginWorkspaceInfo> {
+  return call<PluginWorkspaceInfo>('plugin_workspace_info', { pluginId, repoPath });
 }
 
-export async function pluginWorkspaceGrant(pluginId: string, path: string, write: boolean): Promise<PluginWorkspaceInfo> {
-  return call<PluginWorkspaceInfo>('plugin_workspace_grant', { pluginId, path, write });
+export async function pluginWorkspaceFiles(pluginId: string, repoPath: string, subpath = ''): Promise<PluginWorkspaceFiles> {
+  return call<PluginWorkspaceFiles>('plugin_workspace_files', { pluginId, repoPath, subpath });
 }
 
-export async function pluginWorkspaceRevoke(pluginId: string): Promise<PluginWorkspaceInfo> {
-  return call<PluginWorkspaceInfo>('plugin_workspace_revoke', { pluginId });
+export async function pluginWorkspaceReadText(pluginId: string, repoPath: string, path: string): Promise<string> {
+  return call<string>('plugin_workspace_read_text', { pluginId, repoPath, path });
 }
 
-export async function pluginWorkspaceFiles(pluginId: string, subpath = ''): Promise<PluginWorkspaceFiles> {
-  return call<PluginWorkspaceFiles>('plugin_workspace_files', { pluginId, subpath });
+export async function pluginWorkspaceWriteText(pluginId: string, repoPath: string, path: string, text: string): Promise<null> {
+  return call<null>('plugin_workspace_write_text', { pluginId, repoPath, path, text });
 }
 
-export async function pluginWorkspaceReadText(pluginId: string, path: string): Promise<string> {
-  return call<string>('plugin_workspace_read_text', { pluginId, path });
+export async function pluginWorkspaceAssetBase(pluginId: string, repoPath: string, web = false): Promise<string | null> {
+  return call<string | null>('plugin_workspace_asset_base', { pluginId, repoPath, web });
 }
 
-export async function pluginWorkspaceWriteText(pluginId: string, path: string, text: string): Promise<null> {
-  return call<null>('plugin_workspace_write_text', { pluginId, path, text });
+export async function pluginWorkspaceAgentRoot(pluginId: string, repoPath: string, folder?: string | null): Promise<string> {
+  return call<string>('plugin_workspace_agent_root', { pluginId, repoPath, folder: folder ?? null });
 }
 
-export async function pluginWorkspaceAssetBase(pluginId: string, web = false): Promise<string | null> {
-  return call<string | null>('plugin_workspace_asset_base', { pluginId, web });
-}
-
-export async function pluginWorkspaceAgentRoot(pluginId: string, folder: string): Promise<string> {
-  return call<string>('plugin_workspace_agent_root', { pluginId, folder });
-}
-
-export async function clearPluginHostData(pluginId: string): Promise<null> {
-  return call<null>('plugin_data_clear', { pluginId });
+export async function clearPluginHostData(pluginId: string, repoPath: string): Promise<null> {
+  return call<null>('plugin_data_clear', { pluginId, repoPath });
 }
 
 export interface LocalPluginSurfaceResponse {

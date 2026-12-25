@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  isTauriRuntime,
-  pickWorkspaceFolder,
   pluginStorageDelete,
   pluginStorageGet,
   pluginStorageList,
   pluginStorageSet,
   pluginWorkspaceAssetBase,
   pluginWorkspaceFiles,
-  pluginWorkspaceGrant,
   pluginWorkspaceInfo,
   pluginWorkspaceReadText,
   pluginWorkspaceWriteText,
@@ -24,6 +21,8 @@ const START_TIMEOUT_MS = 9000;
 
 interface RichPluginSurfaceProps {
   definition: PluginDefinition;
+  /** Open repository that owns this plugin's .lantern workspace and data. */
+  repoPath: string | null;
   record: InstalledPlugin | null;
   onTitle?: (title: string | null) => void;
   onAgentAttach?: (attachment: AgentAttachment) => void;
@@ -39,7 +38,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, repoPath, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -52,8 +51,8 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
   const onAgentSkillRef = useRef(onAgentSkill);
   const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
   const onPanelRef = useRef(onPanel);
-  const specRef = useRef({ definition, pluginDir: record?.path ?? '' });
-  specRef.current = { definition, pluginDir: record?.path ?? '' };
+  const specRef = useRef({ definition, pluginDir: record?.path ?? '', repoPath });
+  specRef.current = { definition, pluginDir: record?.path ?? '', repoPath };
   const pluginDir = record?.path ?? '';
   const ui = definition.ui ?? '';
 
@@ -152,6 +151,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
   ) => {
     const { definition: current } = specRef.current;
     const pluginId = current.id;
+    const repoPath = specRef.current.repoPath ?? '';
     const caps: PluginCapabilities = current.capabilities ?? { storage: false, workspace: { read: false, write: false }, agent: false };
     const requireStorage = () => {
       if (!caps.storage) throw new Error('This plugin did not declare storage access.');
@@ -171,9 +171,16 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
       return value;
     };
     const networkAllowed = current.permissions.network.length > 0;
+    const requireRepo = () => {
+      if (!repoPath) throw new Error('Open a repository to use this plugin workspace.');
+      return repoPath;
+    };
     const statusFor = async (extra: Record<string, unknown> = {}) => {
-      const info = await pluginWorkspaceInfo(pluginId);
-      const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId, networkAllowed) : null;
+      if (!repoPath) {
+        return { granted: false, missing: false, name: null, read: false, write: false, assetBaseUrl: null, scope: 'repository', ...extra };
+      }
+      const info = await pluginWorkspaceInfo(pluginId, repoPath);
+      const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId, repoPath, networkAllowed) : null;
       return {
         granted: info.granted,
         missing: info.missing,
@@ -181,6 +188,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
         read: info.read,
         write: info.write,
         assetBaseUrl: assetBaseUrl ?? null,
+        scope: 'repository',
         ...extra,
       };
     };
@@ -189,24 +197,24 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
       switch (method) {
         case 'storage.get': {
           requireStorage();
-          result = await pluginStorageGet(pluginId, stringParam('key'));
+          result = await pluginStorageGet(pluginId, requireRepo(), stringParam('key'));
           break;
         }
         case 'storage.set': {
           requireStorage();
           const key = stringParam('key');
           const value = params.value === undefined ? null : params.value;
-          await pluginStorageSet(pluginId, key, value);
+          await pluginStorageSet(pluginId, requireRepo(), key, value);
           break;
         }
         case 'storage.delete': {
           requireStorage();
-          await pluginStorageDelete(pluginId, stringParam('key'));
+          await pluginStorageDelete(pluginId, requireRepo(), stringParam('key'));
           break;
         }
         case 'storage.list': {
           requireStorage();
-          result = await pluginStorageList(pluginId);
+          result = await pluginStorageList(pluginId, requireRepo());
           break;
         }
         case 'workspace.status': {
@@ -216,55 +224,27 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
         }
         case 'workspace.pick': {
           requireWorkspaceRead();
-          const wantsWrite = params.write;
-          if (wantsWrite !== undefined && typeof wantsWrite !== 'boolean') throw new Error('write must be true or false.');
-          const requestedWrite = wantsWrite === true;
-          if (requestedWrite && !caps.workspace.write) throw new Error('This plugin did not declare workspace write access.');
-          const title = 'Choose a folder for ' + current.name;
-          let chosen: string | null = null;
-          if (isTauriRuntime()) {
-            chosen = await pickWorkspaceFolder(title);
-          } else {
-            const answer = window.prompt(title + ' — folder path (browser preview)');
-            chosen = answer && answer.trim() ? answer.trim() : null;
-          }
-          if (!chosen) {
-            result = await statusFor({ cancelled: true });
-            break;
-          }
-          const info = await pluginWorkspaceGrant(pluginId, chosen, requestedWrite);
-          const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId, networkAllowed) : null;
-          result = {
-            cancelled: false,
-            granted: info.granted,
-            missing: info.missing,
-            name: info.name,
-            read: info.read,
-            write: info.write,
-            assetBaseUrl: assetBaseUrl ?? null,
-          };
-          if (info.granted) onWorkspaceChangedRef.current?.();
-          break;
+          throw new Error('Plugin workspaces live inside the open repository at .lantern/<pluginId>; no folder picker is available.');
         }
         case 'workspace.files': {
           requireWorkspaceRead();
           const subpath = params.subpath === undefined ? '' : stringParam('subpath');
-          result = await pluginWorkspaceFiles(pluginId, subpath);
+          result = await pluginWorkspaceFiles(pluginId, requireRepo(), subpath);
           break;
         }
         case 'workspace.readText': {
           requireWorkspaceRead();
-          result = { text: await pluginWorkspaceReadText(pluginId, stringParam('path')) };
+          result = { text: await pluginWorkspaceReadText(pluginId, requireRepo(), stringParam('path')) };
           break;
         }
         case 'workspace.writeText': {
           requireWorkspaceWrite();
-          await pluginWorkspaceWriteText(pluginId, stringParam('path'), stringParam('text'));
+          await pluginWorkspaceWriteText(pluginId, requireRepo(), stringParam('path'), stringParam('text'));
           break;
         }
         case 'workspace.assetBase': {
           requireWorkspaceRead();
-          const baseUrl = await pluginWorkspaceAssetBase(pluginId, networkAllowed);
+          const baseUrl = await pluginWorkspaceAssetBase(pluginId, requireRepo(), networkAllowed);
           result = { baseUrl: baseUrl ?? null };
           break;
         }

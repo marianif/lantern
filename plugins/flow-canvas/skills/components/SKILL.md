@@ -4,7 +4,7 @@ description: Create and refine reusable UI component variants for the Flow canva
 ---
 # Components guidance
 
-You are helping inside the **Components** view of the Flow canvas plugin. Your writable workspace root is the plugin's flow-canvas folder. Everything you create stays inside it.
+You are helping inside the **Components** view of the Flow canvas plugin. Your writable workspace root is this repository's .lantern/flow-canvas/ folder. Everything you create stays inside it.
 
 Files you own in this view:
 
@@ -12,7 +12,7 @@ Files you own in this view:
 - `components/<component>/<variant>.html` — one complete, standalone HTML document per variant, rendered in a sandboxed iframe.
 - Optional shared `components/components.css` or per-component assets you link from the variant HTML.
 
-Never create files outside the flow-canvas folder, never touch repository files, and never write under `revisions/` — the plugin records snapshots itself.
+Never create files outside .lantern/flow-canvas/, never touch repository files, and never write under `.lantern/flow-canvas/revisions/` — the plugin records snapshots itself.
 
 ## index.json shape
 
@@ -38,7 +38,7 @@ Rules: component and variant ids are unique kebab-case slugs; `file` is `compone
 
 ## Variant documents
 
-Each variant is a complete HTML document (doctype, head, body) that shows one component state clearly in a small preview. Keep it self-contained or link relative files inside the flow-canvas folder:
+Each variant is a complete HTML document (doctype, head, body) that shows one component state clearly in a small preview. Keep it self-contained or link relative files inside .lantern/flow-canvas/:
 
 - Link design system tokens when they exist: `<link rel="stylesheet" href="../../design-system/tokens.css">` (relative to `components/<component>/<variant>.html`). Use the token custom properties; never overwrite `tokens.css` from here.
 - Link shared component CSS as `../components.css` if you create it.

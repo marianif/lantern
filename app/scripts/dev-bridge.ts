@@ -652,7 +652,6 @@ async function runLocalPluginSurfaceDev(body: Record<string, unknown>): Promise<
   }
 }
 
-const DEV_PLUGIN_DATA_DIR = () => path.join(process.cwd(), '.lantern-dev-plugin-data');
 const DEV_STORAGE_MAX_BYTES = 1024 * 1024;
 const DEV_STORAGE_VALUE_MAX_BYTES = 256 * 1024;
 const DEV_STORAGE_MAX_KEYS = 200;
@@ -677,12 +676,47 @@ function validateDevStorageKey(key: string): string {
   return key;
 }
 
-function devStoragePath(pluginId: string): string {
-  return path.join(DEV_PLUGIN_DATA_DIR(), 'storage', validateDevPluginId(pluginId) + '.json');
+async function devEnsureChildDir(parent: string, name: string, label: string): Promise<string> {
+  const target = path.join(parent, name);
+  if (existsSync(target)) {
+    const meta = lstatSync(target);
+    if (meta.isSymbolicLink()) throw new Error(label + ' cannot be a symbolic link.');
+    if (!meta.isDirectory()) throw new Error(label + ' is not a folder.');
+    const real = realpathSync(target);
+    if (real !== parent && !real.startsWith(parent + path.sep)) throw new Error(label + ' is outside the repository.');
+    return real;
+  }
+  await fs.mkdir(target);
+  const real = realpathSync(target);
+  if (real !== parent && !real.startsWith(parent + path.sep)) throw new Error(label + ' is outside the repository.');
+  return real;
 }
 
-function devGrantsPath(): string {
-  return path.join(DEV_PLUGIN_DATA_DIR(), 'grants.json');
+function devCanonicalRepo(repoPath: string): string {
+  const raw = String(repoPath ?? '').trim();
+  if (!raw) throw new Error('No repository is open.');
+  let real: string;
+  try { real = realpathSync(path.resolve(expandHome(raw))); } catch { throw new Error('The open repository is no longer available.'); }
+  if (!statSync(real).isDirectory()) throw new Error('The open repository is not a folder.');
+  return real;
+}
+
+async function devLanternDir(repoPath: string): Promise<string> {
+  const repo = devCanonicalRepo(repoPath);
+  return devEnsureChildDir(repo, '.lantern', 'The .lantern folder');
+}
+
+async function devWorkspaceRoot(pluginId: string, repoPath: string): Promise<string> {
+  const lantern = await devLanternDir(repoPath);
+  return devEnsureChildDir(lantern, validateDevPluginId(pluginId), 'The plugin workspace folder');
+}
+
+async function devStoragePath(pluginId: string, repoPath: string): Promise<string> {
+  const lantern = await devLanternDir(repoPath);
+  const dataDir = await devEnsureChildDir(lantern, 'plugin-data', 'The plugin data folder');
+  const filePath = path.join(dataDir, validateDevPluginId(pluginId) + '.json');
+  if (existsSync(filePath) && lstatSync(filePath).isSymbolicLink()) throw new Error('Plugin storage cannot be a symbolic link.');
+  return filePath;
 }
 
 async function writeDevAtomic(filePath: string, content: string): Promise<void> {
@@ -692,8 +726,8 @@ async function writeDevAtomic(filePath: string, content: string): Promise<void> 
   await fs.rename(tmp, filePath);
 }
 
-async function readDevStorageMap(pluginId: string): Promise<Record<string, unknown>> {
-  const filePath = devStoragePath(pluginId);
+async function readDevStorageMap(pluginId: string, repoPath: string): Promise<Record<string, unknown>> {
+  const filePath = await devStoragePath(pluginId, repoPath);
   let text: string;
   try {
     text = await fs.readFile(filePath, 'utf8');
@@ -711,129 +745,53 @@ async function readDevStorageMap(pluginId: string): Promise<Record<string, unkno
   }
 }
 
-async function writeDevStorageMap(pluginId: string, map: Record<string, unknown>): Promise<void> {
+async function writeDevStorageMap(pluginId: string, repoPath: string, map: Record<string, unknown>): Promise<void> {
   const keys = Object.keys(map);
   if (keys.length > DEV_STORAGE_MAX_KEYS) throw new Error('Plugin storage can keep at most ' + DEV_STORAGE_MAX_KEYS + ' keys.');
   const payload = JSON.stringify(map);
   if (Buffer.byteLength(payload, 'utf8') > DEV_STORAGE_MAX_BYTES) throw new Error('Plugin storage would exceed 1 MB.');
-  await writeDevAtomic(devStoragePath(pluginId), payload + '\n');
+  await writeDevAtomic(await devStoragePath(pluginId, repoPath), payload + '\n');
 }
 
-async function devPluginStorageGet(pluginId: string, key: string): Promise<unknown> {
-  const map = await readDevStorageMap(pluginId);
+async function devPluginStorageGet(pluginId: string, repoPath: string, key: string): Promise<unknown> {
+  const map = await readDevStorageMap(pluginId, repoPath);
   const k = validateDevStorageKey(String(key ?? ''));
   return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null;
 }
 
-async function devPluginStorageSet(pluginId: string, key: string, value: unknown): Promise<null> {
-  const map = await readDevStorageMap(pluginId);
+async function devPluginStorageSet(pluginId: string, repoPath: string, key: string, value: unknown): Promise<null> {
+  const map = await readDevStorageMap(pluginId, repoPath);
   const k = validateDevStorageKey(String(key ?? ''));
   const encoded = JSON.stringify(value === undefined ? null : value);
   if (Buffer.byteLength(encoded, 'utf8') > DEV_STORAGE_VALUE_MAX_BYTES) throw new Error('A stored value is larger than 256 KB.');
   map[k] = JSON.parse(encoded);
-  await writeDevStorageMap(pluginId, map);
+  await writeDevStorageMap(pluginId, repoPath, map);
   return null;
 }
 
-async function devPluginStorageDelete(pluginId: string, key: string): Promise<null> {
-  const map = await readDevStorageMap(pluginId);
+async function devPluginStorageDelete(pluginId: string, repoPath: string, key: string): Promise<null> {
+  const map = await readDevStorageMap(pluginId, repoPath);
   const k = validateDevStorageKey(String(key ?? ''));
   if (Object.prototype.hasOwnProperty.call(map, k)) {
     delete map[k];
-    await writeDevStorageMap(pluginId, map);
+    await writeDevStorageMap(pluginId, repoPath, map);
   }
   return null;
 }
 
-async function devPluginStorageList(pluginId: string): Promise<string[]> {
-  return Object.keys(await readDevStorageMap(pluginId)).sort();
+async function devPluginStorageList(pluginId: string, repoPath: string): Promise<string[]> {
+  return Object.keys(await readDevStorageMap(pluginId, repoPath)).sort();
 }
 
-async function devPluginStorageClear(pluginId: string): Promise<null> {
-  const filePath = devStoragePath(pluginId);
+async function devPluginStorageClear(pluginId: string, repoPath: string): Promise<null> {
+  const filePath = await devStoragePath(pluginId, repoPath);
   try { await fs.unlink(filePath); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   return null;
 }
 
-interface DevGrant { path: string; write: boolean }
-interface DevGrantsFile { workspaces: Record<string, DevGrant> }
-
-async function readDevGrants(): Promise<DevGrantsFile> {
-  try {
-    const text = await fs.readFile(devGrantsPath(), 'utf8');
-    const parsed = JSON.parse(text);
-    if (parsed && typeof parsed === 'object' && parsed.workspaces && typeof parsed.workspaces === 'object' && !Array.isArray(parsed.workspaces)) {
-      return { workspaces: parsed.workspaces as Record<string, DevGrant> };
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Plugin grants file is unreadable.');
-  }
-  return { workspaces: {} };
-}
-
-async function writeDevGrants(grants: DevGrantsFile): Promise<void> {
-  await writeDevAtomic(devGrantsPath(), JSON.stringify(grants, null, 2) + '\n');
-}
-
-function invalidateDevAssetToken(pluginId: string): void {
-  const previous = DEV_PLUGIN_ASSET_TOKENS.get(pluginId);
-  if (previous) {
-    DEV_PLUGIN_ASSET_TOKENS.delete(pluginId);
-    DEV_WORKSPACE_ASSETS.delete(previous);
-  }
-}
-
-function devGrantInfo(entry: DevGrant | null): { granted: boolean; missing: boolean; read: boolean; write: boolean; path: string | null; name: string | null } {
-  if (!entry) return { granted: false, missing: false, read: false, write: false, path: null, name: null };
-  try {
-    const real = realpathSync(entry.path);
-    if (statSync(real).isDirectory()) {
-      return { granted: true, missing: false, read: true, write: Boolean(entry.write), path: real, name: path.basename(real) };
-    }
-  } catch { /* missing */ }
-  return { granted: false, missing: true, read: true, write: Boolean(entry.write), path: entry.path, name: null };
-}
-
-async function devWorkspaceInfo(pluginId: string) {
-  validateDevPluginId(pluginId);
-  const grants = await readDevGrants();
-  return devGrantInfo(grants.workspaces[pluginId] ?? null);
-}
-
-async function devWorkspaceGrant(pluginId: string, rawPath: string, write: boolean) {
-  validateDevPluginId(pluginId);
-  const trimmed = String(rawPath ?? '').trim();
-  if (!trimmed) throw new Error('A folder path is required.');
-  let real: string;
-  try {
-    real = realpathSync(path.resolve(expandHome(trimmed)));
-  } catch {
-    throw new Error('Folder not found: ' + trimmed);
-  }
-  if (!statSync(real).isDirectory()) throw new Error('Not a folder: ' + trimmed);
-  const grants = await readDevGrants();
-  grants.workspaces[pluginId] = { path: real, write: Boolean(write) };
-  await writeDevGrants(grants);
-  invalidateDevAssetToken(pluginId);
-  return devGrantInfo(grants.workspaces[pluginId]);
-}
-
-async function devWorkspaceRevoke(pluginId: string) {
-  validateDevPluginId(pluginId);
-  const grants = await readDevGrants();
-  if (grants.workspaces[pluginId]) {
-    delete grants.workspaces[pluginId];
-    await writeDevGrants(grants);
-  }
-  invalidateDevAssetToken(pluginId);
-  return devGrantInfo(null);
-}
-
-async function devGrantRoot(pluginId: string): Promise<{ root: string; write: boolean }> {
-  const info = await devWorkspaceInfo(pluginId);
-  if (!info.granted || !info.path) throw new Error('No workspace folder is granted to this plugin.');
-  const root = realpathSync(info.path);
-  return { root, write: info.write };
+async function devWorkspaceInfo(pluginId: string, repoPath: string) {
+  const root = await devWorkspaceRoot(pluginId, repoPath);
+  return { granted: true, missing: false, read: true, write: true, path: root, name: validateDevPluginId(pluginId) };
 }
 
 function devNormalizeRel(raw: string, allowEmpty: boolean): string {
@@ -853,8 +811,8 @@ function devNormalizeRel(raw: string, allowEmpty: boolean): string {
   return parts.join('/');
 }
 
-async function devWorkspaceFiles(pluginId: string, rawSubpath: string) {
-  const { root } = await devGrantRoot(pluginId);
+async function devWorkspaceFiles(pluginId: string, repoPath: string, rawSubpath: string) {
+  const root = await devWorkspaceRoot(pluginId, repoPath);
   const rel = devNormalizeRel(rawSubpath, true);
   const startCandidate = rel ? path.join(root, rel) : root;
   let start: string;
@@ -885,8 +843,8 @@ async function devWorkspaceFiles(pluginId: string, rawSubpath: string) {
   return { files, truncated };
 }
 
-async function devWorkspaceReadText(pluginId: string, rawPath: string): Promise<string> {
-  const { root } = await devGrantRoot(pluginId);
+async function devWorkspaceReadText(pluginId: string, repoPath: string, rawPath: string): Promise<string> {
+  const root = await devWorkspaceRoot(pluginId, repoPath);
   const rel = devNormalizeRel(rawPath, false);
   let real: string;
   try { real = realpathSync(path.join(root, rel)); } catch { throw new Error('File not found: ' + rel); }
@@ -903,28 +861,20 @@ async function devWorkspaceReadText(pluginId: string, rawPath: string): Promise<
   }
 }
 
-async function devWorkspaceWriteText(pluginId: string, rawPath: string, text: string): Promise<null> {
-  const { root, write } = await devGrantRoot(pluginId);
-  if (!write) throw new Error('This plugin only has read access to the workspace folder.');
+async function devWorkspaceWriteText(pluginId: string, repoPath: string, rawPath: string, text: string): Promise<null> {
+  const root = await devWorkspaceRoot(pluginId, repoPath);
   if (Buffer.byteLength(text, 'utf8') > DEV_WORKSPACE_WRITE_MAX_BYTES) throw new Error('Text is larger than 1 MB.');
   const rel = devNormalizeRel(rawPath, false);
   const parts = rel.split('/');
   let current = root;
   for (const part of parts.slice(0, -1)) {
-    current = path.join(current, part);
-    if (existsSync(current)) {
-      const real = realpathSync(current);
-      if (!real.startsWith(root + path.sep)) throw new Error('Path leaves the workspace folder.');
-      if (!statSync(real).isDirectory()) throw new Error('Path parent is not a folder.');
-    } else {
-      await fs.mkdir(current);
-    }
+    current = await devEnsureChildDir(current, part, 'The workspace folder');
   }
   const target = path.join(current, parts[parts.length - 1]);
   if (existsSync(target)) {
-    const real = realpathSync(target);
-    if (!real.startsWith(root + path.sep)) throw new Error('Path leaves the workspace folder.');
-    if (!statSync(real).isFile()) throw new Error('Not a file.');
+    const meta = lstatSync(target);
+    if (meta.isSymbolicLink()) throw new Error('Path leaves the workspace folder.');
+    if (!meta.isFile()) throw new Error('Not a file.');
   }
   const tmp = path.join(current, '.' + parts[parts.length - 1] + '.tmp-' + process.pid);
   await fs.writeFile(tmp, text, 'utf8');
@@ -932,10 +882,8 @@ async function devWorkspaceWriteText(pluginId: string, rawPath: string, text: st
   return null;
 }
 
-async function devWorkspaceAssetBase(pluginId: string, web = false): Promise<string | null> {
-  const info = await devWorkspaceInfo(pluginId);
-  if (!info.granted || !info.path) return null;
-  const root = realpathSync(info.path);
+async function devWorkspaceAssetBase(pluginId: string, repoPath: string, web = false): Promise<string | null> {
+  const root = await devWorkspaceRoot(pluginId, repoPath);
   const token = crypto.createHash('sha256').update('asset\0' + pluginId + '\0' + root + (web ? '\0web' : '\0static')).digest('hex').slice(0, 32);
   const previous = DEV_PLUGIN_ASSET_TOKENS.get(pluginId);
   if (previous && previous !== token) DEV_WORKSPACE_ASSETS.delete(previous);
@@ -944,31 +892,21 @@ async function devWorkspaceAssetBase(pluginId: string, web = false): Promise<str
   return DEV_PLUGIN_ASSET_PREFIX + token + '/';
 }
 
-async function devWorkspaceAgentRoot(pluginId: string, rawFolder: string): Promise<string> {
-  const { root, write } = await devGrantRoot(pluginId);
-  if (!write) throw new Error('This plugin only has read access to the workspace folder.');
+async function devWorkspaceAgentRoot(pluginId: string, repoPath: string, rawFolder: string | null): Promise<string> {
+  const root = await devWorkspaceRoot(pluginId, repoPath);
+  if (!rawFolder || !rawFolder.trim()) return root;
   const rel = devNormalizeRel(rawFolder, false);
   const parts = rel.split('/');
   if (parts.length > 4) throw new Error('Agent folder is too deep.');
   let current = root;
   for (const part of parts) {
-    current = path.join(current, part);
-    if (existsSync(current)) {
-      const real = realpathSync(current);
-      if (!real.startsWith(root + path.sep)) throw new Error('Agent folder leaves the workspace folder.');
-      if (!statSync(real).isDirectory()) throw new Error('Agent folder path is not a folder.');
-    } else {
-      await fs.mkdir(current);
-    }
+    current = await devEnsureChildDir(current, part, 'The agent folder');
   }
-  const real = realpathSync(current);
-  if (!real.startsWith(root + path.sep)) throw new Error('Agent folder leaves the workspace folder.');
-  return real;
+  return current;
 }
 
-async function devPluginDataClear(pluginId: string): Promise<null> {
-  await devPluginStorageClear(pluginId);
-  await devWorkspaceRevoke(pluginId);
+async function devPluginDataClear(pluginId: string, repoPath: string): Promise<null> {
+  await devPluginStorageClear(pluginId, repoPath);
   return null;
 }
 
@@ -1065,33 +1003,29 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
   const pluginId = String(body.pluginId ?? '');
   switch (command) {
     case 'plugin_storage_get':
-      return devPluginStorageGet(pluginId, String(body.key ?? ''));
+      return devPluginStorageGet(pluginId, String(body.repoPath ?? ''), String(body.key ?? ''));
     case 'plugin_storage_set':
-      return devPluginStorageSet(pluginId, String(body.key ?? ''), body.value);
+      return devPluginStorageSet(pluginId,  String(body.repoPath ?? ''), String(body.key ?? ''), body.value);
     case 'plugin_storage_delete':
-      return devPluginStorageDelete(pluginId, String(body.key ?? ''));
+      return devPluginStorageDelete(pluginId,  String(body.repoPath ?? ''), String(body.key ?? ''));
     case 'plugin_storage_list':
-      return devPluginStorageList(pluginId);
+      return devPluginStorageList(pluginId,  String(body.repoPath ?? ''));
     case 'plugin_storage_clear':
-      return devPluginStorageClear(pluginId);
+      return devPluginStorageClear(pluginId,  String(body.repoPath ?? ''));
     case 'plugin_workspace_info':
-      return devWorkspaceInfo(pluginId);
-    case 'plugin_workspace_grant':
-      return devWorkspaceGrant(pluginId, String(body.path ?? ''), body.write === true);
-    case 'plugin_workspace_revoke':
-      return devWorkspaceRevoke(pluginId);
+      return devWorkspaceInfo(pluginId,  String(body.repoPath ?? ''));
     case 'plugin_workspace_files':
-      return devWorkspaceFiles(pluginId, String(body.subpath ?? ''));
+      return devWorkspaceFiles(pluginId,  String(body.repoPath ?? ''), String(body.subpath ?? ''));
     case 'plugin_workspace_read_text':
-      return devWorkspaceReadText(pluginId, String(body.path ?? ''));
+      return devWorkspaceReadText(pluginId,  String(body.repoPath ?? ''), String(body.path ?? ''));
     case 'plugin_workspace_write_text':
-      return devWorkspaceWriteText(pluginId, String(body.path ?? ''), String(body.text ?? ''));
+      return devWorkspaceWriteText(pluginId,  String(body.repoPath ?? ''), String(body.path ?? ''), String(body.text ?? ''));
     case 'plugin_workspace_asset_base':
-      return devWorkspaceAssetBase(pluginId, body.web === true);
+      return devWorkspaceAssetBase(pluginId,  String(body.repoPath ?? ''), body.web === true);
     case 'plugin_workspace_agent_root':
-      return devWorkspaceAgentRoot(pluginId, String(body.folder ?? ''));
+      return devWorkspaceAgentRoot(pluginId,  String(body.repoPath ?? ''), body.folder == null ? null : String(body.folder));
     case 'plugin_data_clear':
-      return devPluginDataClear(pluginId);
+      return devPluginDataClear(pluginId,  String(body.repoPath ?? ''));
     default:
       throw new Error('Unknown plugin dev command: ' + command);
   }
@@ -4479,8 +4413,6 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'plugin_storage_list':
         case 'plugin_storage_clear':
         case 'plugin_workspace_info':
-        case 'plugin_workspace_grant':
-        case 'plugin_workspace_revoke':
         case 'plugin_workspace_files':
         case 'plugin_workspace_read_text':
         case 'plugin_workspace_write_text':

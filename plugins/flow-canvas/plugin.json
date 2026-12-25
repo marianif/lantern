@@ -1,7 +1,7 @@
 {
   "id": "flow-canvas",
   "name": "Flow canvas",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "author": "Lantern",
   "category": "Visual",
   "icon": "flow",
@@ -10,14 +10,15 @@
   "permissions": {
     "repository": false,
     "storage": true,
-    "network": ["*"]
+    "network": [
+      "*"
+    ]
   },
   "capabilities": {
     "storage": true,
     "workspace": {
       "read": true,
-      "write": true,
-      "agentFolder": "flow-canvas"
+      "write": true
     },
     "agent": true
   },
@@ -31,7 +32,7 @@
     {
       "icon": "flow",
       "title": "Infinite canvas",
-      "text": "HTML artifact frames with links, pan and zoom, stored in your chosen workspace folder."
+      "text": "HTML artifact frames with links, pan and zoom, stored inside the open repository in .lantern/flow-canvas/."
     },
     {
       "icon": "files",

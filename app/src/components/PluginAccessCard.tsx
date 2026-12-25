@@ -1,20 +1,15 @@
 import { useEffect, useState } from 'react';
 import {
-  isTauriRuntime,
-  pickWorkspaceFolder,
   pluginStorageClear,
   pluginStorageList,
-  pluginWorkspaceGrant,
   pluginWorkspaceInfo,
-  pluginWorkspaceRevoke,
   type PluginWorkspaceInfo,
 } from '../api/bridge';
 import { errorMessage } from '../model/state';
 import type { PluginDefinition } from '../model/plugins';
-import { Icon } from './Icon';
 
-/** Detail card for local plugin storage and workspace-folder grants. */
-export function PluginAccessCard({ definition }: { definition: PluginDefinition }) {
+/** Detail card for local plugin storage and the repository-scoped workspace. */
+export function PluginAccessCard({ definition, repoPath }: { definition: PluginDefinition; repoPath: string | null }) {
   const capabilities = definition.capabilities;
   const hasStorage = Boolean(capabilities?.storage);
   const hasWorkspace = Boolean(capabilities?.workspace.read);
@@ -26,9 +21,15 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
 
   useEffect(() => {
     let cancelled = false;
+    setError(null);
+    if (!repoPath) {
+      setInfo(null);
+      setKeys(hasStorage ? [] : null);
+      return;
+    }
     void Promise.all([
-      hasWorkspace ? pluginWorkspaceInfo(definition.id) : Promise.resolve(null),
-      hasStorage ? pluginStorageList(definition.id) : Promise.resolve([] as string[]),
+      hasWorkspace ? pluginWorkspaceInfo(definition.id, repoPath) : Promise.resolve(null),
+      hasStorage ? pluginStorageList(definition.id, repoPath) : Promise.resolve([] as string[]),
     ])
       .then(([workspace, storedKeys]) => {
         if (cancelled) return;
@@ -37,47 +38,15 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
       })
       .catch((reason) => { if (!cancelled) setError(errorMessage(reason)); });
     return () => { cancelled = true; };
-  }, [definition.id, hasStorage, hasWorkspace]);
-
-  const chooseFolder = async (): Promise<string | null> => {
-    if (isTauriRuntime()) return pickWorkspaceFolder('Choose a folder for ' + definition.name);
-    const answer = window.prompt('Folder path to share with ' + definition.name + ' (browser preview)');
-    return answer && answer.trim() ? answer.trim() : null;
-  };
-
-  const grant = async () => {
-    setBusy('grant');
-    setError(null);
-    try {
-      const chosen = await chooseFolder();
-      if (!chosen) return;
-      const updated = await pluginWorkspaceGrant(definition.id, chosen, Boolean(capabilities?.workspace.write));
-      setInfo(updated);
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const revoke = async () => {
-    setBusy('revoke');
-    setError(null);
-    try {
-      setInfo(await pluginWorkspaceRevoke(definition.id));
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(null);
-    }
-  };
+  }, [definition.id, hasStorage, hasWorkspace, repoPath]);
 
   const clearStorage = async () => {
+    if (!repoPath) return;
     setBusy('clear');
     setError(null);
     try {
-      await pluginStorageClear(definition.id);
-      setKeys(await pluginStorageList(definition.id));
+      await pluginStorageClear(definition.id, repoPath);
+      setKeys(await pluginStorageList(definition.id, repoPath));
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -93,9 +62,16 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
         <div className="pg-access-row">
           <div>
             <b>Plugin data</b>
-            <span>{keys === null ? 'Loading…' : keys.length ? keys.length + (keys.length === 1 ? ' key stored' : ' keys stored') + ' · up to 1 MB' : 'No stored data · up to 1 MB'}</span>
+            <span>
+              {keys === null
+                ? 'Loading…'
+                : keys.length
+                  ? keys.length + (keys.length === 1 ? ' key stored' : ' keys stored') + ' · up to 1 MB'
+                  : 'No stored data · up to 1 MB'}
+              {repoPath ? ' · in this repository (.lantern/plugin-data/)' : ' · open a repository'}
+            </span>
           </div>
-          <button type="button" className="btn secondary small" disabled={busy !== null || keys !== null && keys.length === 0} onClick={() => void clearStorage()}>
+          <button type="button" className="btn secondary small" disabled={busy !== null || !repoPath || (keys !== null && keys.length === 0)} onClick={() => void clearStorage()}>
             Clear data
           </button>
         </div>
@@ -106,35 +82,17 @@ export function PluginAccessCard({ definition }: { definition: PluginDefinition 
             <b>Workspace folder</b>
             {info?.granted ? (
               <>
-                <span className="pg-access-name">{info.name}{info.write ? ' · Read & write' : ' · Read only'}</span>
+                <span className="pg-access-name">Repository workspace · {info.write ? 'Read & write' : 'Read only'}</span>
                 <span className="pg-mono pg-access-path" title={info.path ?? undefined}>{info.path}</span>
+                <span className="pg-access-agent-note">Lives inside the open repository in <code>.lantern/{definition.id}/</code>; scoped per project.</span>
                 {capabilities?.workspace.agentFolder && (
                   <span className="pg-access-name">Agent writes only in <code>{capabilities.workspace.agentFolder}/</code></span>
                 )}
               </>
-            ) : info?.missing ? (
-              <>
-                <span className="pg-access-name">Folder not available</span>
-                <span className="pg-mono pg-access-path">{info.path}</span>
-              </>
+            ) : !repoPath ? (
+              <span>Open a repository to use this workspace.</span>
             ) : (
-              <span>No folder shared</span>
-            )}
-          </div>
-          <div className="pg-access-actions">
-            {info?.granted || info?.missing ? (
-              <button type="button" className="btn secondary small" disabled={busy !== null} onClick={() => void revoke()}>
-                Revoke
-              </button>
-            ) : (
-              <button type="button" className="btn secondary small" disabled={busy !== null} onClick={() => void grant()}>
-                <Icon name="folder" size={12} /> Grant folder…
-              </button>
-            )}
-            {info?.granted && (
-              <button type="button" className="btn secondary small" disabled={busy !== null} onClick={() => void grant()}>
-                Change…
-              </button>
+              <span>Resolving the repository workspace…</span>
             )}
           </div>
         </div>

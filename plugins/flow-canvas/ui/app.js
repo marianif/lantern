@@ -30,20 +30,20 @@
   request('surface.setTitle', { title: 'Flow canvas' });
 
   /* ---------- constants and helpers ---------- */
-  const ROOT_DIR = 'flow-canvas/';
-  const PROJECT_PATH = 'flow-canvas/project.json';
-  const REVISIONS_DIR = 'flow-canvas/revisions/';
-  const ARTIFACTS_DIR = 'flow-canvas/artifacts/';
-  const DESIGN_SYSTEM_DIR = 'flow-canvas/design-system/';
+  const ROOT_DIR = '';
+  const PROJECT_PATH = 'project.json';
+  const REVISIONS_DIR = 'revisions/';
+  const ARTIFACTS_DIR = 'artifacts/';
+  const DESIGN_SYSTEM_DIR = 'design-system/';
   const DESIGN_SYSTEM_TOKENS_PATH = DESIGN_SYSTEM_DIR + 'tokens.json';
   const DESIGN_SYSTEM_CSS_PATH = DESIGN_SYSTEM_DIR + 'tokens.css';
-  const COMPONENTS_DIR = 'flow-canvas/components/';
+  const COMPONENTS_DIR = 'components/';
   const COMPONENTS_INDEX_PATH = COMPONENTS_DIR + 'index.json';
-  const REVISION_FILES_DIR = 'flow-canvas/revision-files/';
-  const REVISION_PATH_RE = /^flow-canvas\/revisions\/[^/]+\.json$/;
+  const REVISION_FILES_DIR = 'revision-files/';
+  const REVISION_PATH_RE = /^revisions\/[^/]+\.json$/;
   const ARTIFACTS_REL_DIR = 'artifacts/';
   const STUDIO_VIEWS = ['canvas', 'system', 'components', 'revisions'];
-  const REVISION_SNAPSHOT_ROOTS = ['flow-canvas/artifacts', 'flow-canvas/design-system', 'flow-canvas/components'];
+  const REVISION_SNAPSHOT_ROOTS = ['artifacts', 'design-system', 'components'];
   const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption'];
   const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption' };
   const WIDTH_MIN = 160;
@@ -259,7 +259,7 @@
   function presetForFrame(width, height) {
     return FRAME_PRESETS.find((preset) => preset.width === width && preset.height === height) || null;
   }
-  // Artifact source paths are relative to the flow-canvas/ folder and must stay
+  // Artifact source paths are relative to the plugin workspace and must stay
   // inside artifacts/: safe segments only, no traversal, ending in .html.
   function normalizeSource(rawSource, id) {
     const fallback = ARTIFACTS_REL_DIR + id + '/index.html';
@@ -386,8 +386,8 @@
   }
 
   // A revision snapshots project.json AND copies every text file under
-  // flow-canvas/artifacts/, flow-canvas/design-system/ and flow-canvas/components/
-  // into flow-canvas/revision-files/<base>/. The revision JSON (metadata) is written last.
+  // artifacts/, design-system/ and components/
+  // into revision-files/<base>/. The revision JSON (metadata) is written last.
   async function createRevision(label, project) {
     const at = Date.now();
     state.revisionSeq += 1;
@@ -578,7 +578,7 @@
       '<div class="missing-icon">◇</div>' +
       '<div class="missing-title">No HTML yet</div>' +
       '<code class="missing-path">' + esc(ROOT_DIR + artifact.source) + '</code>' +
-      '<div class="missing-hint">Ask the Agent to build this screen inside <code>flow-canvas/</code>.</div>' +
+      '<div class="missing-hint">Ask the Agent to build this screen inside the project workspace at <code>.lantern/flow-canvas/</code>.</div>' +
       '</div>';
   }
   function labelFor(artifact) {
@@ -1030,32 +1030,18 @@
 
   /* ---------- onboarding and loading errors ---------- */
   function onboardingCard(info, error) {
-    const grantedReadOnly = info && info.granted && !info.write;
-    const missing = info && info.missing;
     if (error) {
       return '<div class="onboard-card" data-onboard="error"><div class="ob-icon">!</div><h2>Could not open the project</h2><p>' + esc(error) + '</p>' +
-        '<button type="button" id="ob-retry">Reload project</button><button type="button" class="secondary" id="ob-choose">Choose folder</button>' +
-        '<p class="ob-note">Flow canvas reads <code>flow-canvas/project.json</code> from the granted workspace folder.</p></div>';
+        '<button type="button" id="ob-retry">Reload project</button>' +
+        '<p class="ob-note">Flow canvas reads <code>project.json</code> from <code>.lantern/flow-canvas/</code> in the open repository.</p></div>';
     }
-    const copy = missing
-      ? 'The granted workspace folder is no longer available. Choose it again to continue.'
-      : grantedReadOnly
-        ? 'This folder is granted read-only. Flow canvas needs read & write to save its project, HTML artifacts and revisions — choose a folder to grant access, or change it in Plugin access.'
-        : 'Flow canvas saves its project, HTML artifacts and revisions inside a folder you choose. The Agent can write only inside its flow-canvas/ folder.';
-    const button = grantedReadOnly ? 'Choose another folder' : missing ? 'Choose folder again' : 'Choose workspace folder';
-    return '<div class="onboard-card" data-onboard="' + (missing ? 'missing' : grantedReadOnly ? 'readonly' : 'choose') + '"><div class="ob-icon">◇</div><h2>Choose a workspace folder</h2><p>' + esc(copy) + '</p>' +
-      '<button type="button" id="ob-choose">' + button + '</button>' +
-      '<p class="ob-note">Project <code>flow-canvas/project.json</code> · artifacts <code>flow-canvas/artifacts/</code> · revisions <code>flow-canvas/revisions/</code></p></div>';
+    return '<div class="onboard-card" data-onboard="repository"><div class="ob-icon">◇</div><h2>Repository workspace</h2><p>Flow canvas saves its project, HTML artifacts and revisions inside the open repository at <code>.lantern/flow-canvas/</code>. The Agent can write only inside that folder. Open a repository to continue.</p>' +
+      '<button type="button" id="ob-retry">Reload project</button>' +
+      '<p class="ob-note">Project <code>.lantern/flow-canvas/project.json</code> · artifacts <code>.lantern/flow-canvas/artifacts/</code> · revisions <code>.lantern/flow-canvas/revisions/</code></p></div>';
   }
   function renderOnboarding(info, error) {
     el.onboarding.innerHTML = onboardingCard(info, error);
     el.onboarding.hidden = false;
-  }
-  async function chooseWorkspace() {
-    let response;
-    try { response = await request('workspace.pick', { write: true }); } catch (error) { showToast('Could not choose a folder: ' + errText(error), true); return; }
-    if (!response.ok) { showToast('Could not choose a folder: ' + response.error, true); return; }
-    await refreshWorkspace();
   }
 
   /* ---------- workspace + project lifecycle ---------- */
@@ -1181,7 +1167,7 @@
   async function loadRevisions() {
     state.revisionsLoading = true;
     renderRevisions();
-    const filesResponse = await request('workspace.files', { subpath: 'flow-canvas/revisions' });
+    const filesResponse = await request('workspace.files', { subpath: 'revisions' });
     const revisions = [];
     if (filesResponse.ok) {
       const files = ((filesResponse.result && filesResponse.result.files) || [])
@@ -1538,7 +1524,7 @@
     const data = state.ds.loaded && !state.ds.missing && !state.ds.error ? state.ds.data : null;
     const lines = [
       'Flow canvas project: ' + (state.project ? state.project.title : 'Untitled flow'),
-      'Design system folder: design-system/ (inside your granted Flow canvas folder)',
+      'Design system folder: design-system/ (inside this repository at .lantern/flow-canvas/)',
       'Files: design-system/tokens.json (machine-readable tokens) and design-system/tokens.css (:root custom properties).',
     ];
     if (data && designSystemTokenCount(data) > 0) {
@@ -1624,7 +1610,7 @@
     } catch (error) {
       return { error: errText(error), raw };
     }
-    const listed = await request('workspace.files', { subpath: 'flow-canvas/components' });
+    const listed = await request('workspace.files', { subpath: 'components' });
     const files = [];
     if (listed && listed.ok && listed.result && Array.isArray(listed.result.files)) {
       for (const entry of listed.result.files) {
@@ -1674,7 +1660,7 @@
     const ds = state.ds.loaded && !state.ds.missing && !state.ds.error ? state.ds.data : null;
     const lines = [
       'Flow canvas project: ' + (state.project ? state.project.title : 'Untitled flow'),
-      'Components folder: components/ (inside your granted Flow canvas folder)',
+      'Components folder: components/ (inside this repository at .lantern/flow-canvas/)',
       'Index: components/index.json; each variant is a standalone HTML file under components/<component>/<variant>.html.',
       ds && designSystemTokenCount(ds) > 0
         ? 'Design system available: design-system/tokens.json and design-system/tokens.css (link ../../design-system/tokens.css from component HTML when useful).'
@@ -1985,7 +1971,7 @@
       .join('; ') || 'none';
     const text = [
       'Flow canvas project: ' + state.project.title,
-      'Project file: project.json (in the granted Flow canvas folder)',
+      'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
       'Canvas view: ' + (state.project.viewMode === 'wireframe' ? 'Wireframe' : 'Design'),
       'Wireframe artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
       'Elements:',
@@ -2126,7 +2112,7 @@
         label = clipLabel(artifact.title + ' · ' + modeLabel + ' › ' + (KIND_LABELS[element.kind] || element.kind));
         text = [
           'Flow canvas project: ' + state.project.title,
-          'Project file: project.json (in the granted Flow canvas folder)',
+          'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
           'Canvas view: ' + modeLabel,
           'Artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
           'Selected element: "' + element.id + '" (' + element.kind + ')',
@@ -2137,7 +2123,7 @@
         label = clipLabel(artifact.title + ' · Design');
         text = [
           'Flow canvas project: ' + state.project.title,
-          'Project file: project.json (in the granted Flow canvas folder)',
+          'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
           'Canvas view: ' + modeLabel,
           'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
           "Edit the artifact's HTML/CSS/JS files inside its source folder, bump rev, and save project.json.",
@@ -2149,7 +2135,7 @@
         const elements = artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n');
         text = [
           'Flow canvas project: ' + state.project.title,
-          'Project file: project.json (in the granted Flow canvas folder)',
+          'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
           'Canvas view: ' + modeLabel,
           'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
           'Elements:',
@@ -2164,7 +2150,7 @@
       const shown = selected.slice(0, AGENT_MAX_ARTIFACTS);
       const lines = [
         'Flow canvas project: ' + state.project.title,
-        'Project file: project.json (in the granted Flow canvas folder)',
+        'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
         'Canvas view: ' + modeLabel,
         'Selected artifacts: ' + selected.length,
       ];
@@ -2834,7 +2820,6 @@
     if (button) void restoreRevision(button.dataset.restore);
   });
   el.onboarding.addEventListener('click', (event) => {
-    if (event.target.closest('#ob-choose')) void chooseWorkspace();
     if (event.target.closest('#ob-retry')) void refreshWorkspace();
   });
   el.emptyCanvas.addEventListener('click', (event) => {

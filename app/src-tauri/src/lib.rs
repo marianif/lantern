@@ -749,8 +749,6 @@ pub fn run() {
             plugin_data::plugin_storage_list,
             plugin_data::plugin_storage_clear,
             plugin_data::plugin_workspace_info,
-            plugin_data::plugin_workspace_grant,
-            plugin_data::plugin_workspace_revoke,
             plugin_data::plugin_workspace_files,
             plugin_data::plugin_workspace_read_text,
             plugin_data::plugin_workspace_write_text,

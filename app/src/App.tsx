@@ -4,7 +4,6 @@ import {
   agentAsk,
   agentProbe,
   agentProviders as fetchAgentProviders,
-  clearPluginHostData,
   detectLocalAgents,
   isTauriRuntime,
   loadAppState,
@@ -131,6 +130,7 @@ import {
   BUNDLED_CATALOG,
   bundledById,
   builtinById,
+  changePluginScope as changePluginScopeState,
   enabledInstalledPlugins,
   installBundledPlugin,
   installLocalPlugin,
@@ -139,6 +139,7 @@ import {
   isBuiltinId,
   parseLocalPluginManifest,
   pluginStatus,
+  recordAvailableInRepo,
   reloadLocalPlugin as reloadLocalPluginState,
   togglePluginEnabled,
   uninstallPlugin,
@@ -147,6 +148,7 @@ import {
   type BuiltinPluginId,
   type PluginCategory,
   type PluginDefinition,
+  type PluginInstallScope,
   type PluginTab,
   type PluginsState,
 } from './model/plugins';
@@ -673,7 +675,7 @@ export default function App() {
   useEffect(() => {
     if (phase !== 'workbench') return;
     if (view === 'plugin') {
-      const stillAvailable = activePluginId !== null && pluginStatus(appState.plugins, activePluginId) === 'installed-enabled';
+      const stillAvailable = activePluginId !== null && pluginStatus(appState.plugins, activePluginId, snapshot?.repoPath ?? null) === 'installed-enabled';
       if (!stillAvailable) {
         setActivePluginId(null);
         setView('plugins');
@@ -686,7 +688,7 @@ export default function App() {
       setView('plugins');
       setPluginDetail(disabledBuiltin);
     }
-  }, [view, phase, activePluginId, appState.plugins]);
+  }, [view, phase, activePluginId, appState.plugins, snapshot?.repoPath]);
 
   useEffect(() => {
     try {
@@ -835,7 +837,7 @@ export default function App() {
         if (loc.pluginDetail) {
           const builtin = builtinById(loc.pluginDetail);
           if (builtin) return builtin.name;
-          const record = installedRecord(appState.plugins, loc.pluginDetail);
+          const record = installedRecord(appState.plugins, loc.pluginDetail, snapshot?.repoPath ?? null);
           const definition = record ? installedDefinition(record) : bundledById(loc.pluginDetail);
           return definition?.name ?? 'Plugins & Marketplace';
         }
@@ -845,7 +847,7 @@ export default function App() {
         return 'Marketplace';
       }
       case 'plugin': {
-        const record = loc.activePluginId ? installedRecord(appState.plugins, loc.activePluginId) : null;
+        const record = loc.activePluginId ? installedRecord(appState.plugins, loc.activePluginId, snapshot?.repoPath ?? null) : null;
         return (record ? installedDefinition(record)?.name : null) ?? 'Plugin';
       }
       default:
@@ -1878,7 +1880,9 @@ export default function App() {
   const setPluginsState = (next: PluginsState) => {
     setAppState((prev) => ({ ...prev, plugins: next }));
   };
-  const enabledPluginEntries = enabledInstalledPlugins(pluginsState);
+  const activeRepoPath = snapshot?.repoPath ?? null;
+  const activeRepoName = snapshot?.repoName ?? '';
+  const enabledPluginEntries = enabledInstalledPlugins(pluginsState, activeRepoPath);
   const activePluginEntry = activePluginId
     ? enabledPluginEntries.find((entry) => entry.record.id === activePluginId) ?? null
     : null;
@@ -1930,60 +1934,60 @@ export default function App() {
     }
     const definition = activePluginEntry.definition;
     const pluginDir = activePluginEntry.record.path ?? '';
-    if (!definition.capabilities?.workspace.write || !pluginDir) {
+    if (!definition.capabilities?.workspace.write || !pluginDir || !activeRepoPath) {
       setActivePluginWorkspacePath(null);
       return;
     }
     const agentFolder = definition.capabilities.workspace.agentFolder;
+    const repoPath = activeRepoPath;
     let cancelled = false;
-    void pluginWorkspaceInfo(definition.id)
+    void pluginWorkspaceInfo(definition.id, repoPath)
       .then(async (info) => {
         if (cancelled) return;
         if (!info.granted || !info.write || !info.path) {
           setActivePluginWorkspacePath(null);
           return;
         }
-        // A plugin may scope agent writes to one folder inside the granted workspace.
-        if (agentFolder) {
-          try {
-            const scoped = await pluginWorkspaceAgentRoot(definition.id, agentFolder);
-            if (!cancelled) setActivePluginWorkspacePath(scoped);
-          } catch {
-            if (!cancelled) setActivePluginWorkspacePath(null);
-          }
-          return;
+        // A plugin may narrow agent writes to one folder inside its repository workspace.
+        try {
+          const scoped = await pluginWorkspaceAgentRoot(definition.id, repoPath, agentFolder ?? null);
+          if (!cancelled) setActivePluginWorkspacePath(scoped);
+        } catch {
+          if (!cancelled) setActivePluginWorkspacePath(null);
         }
-        setActivePluginWorkspacePath(info.path);
       })
       .catch(() => { if (!cancelled) setActivePluginWorkspacePath(null); });
     return () => { cancelled = true; };
-    // Primitive deps identify the active plugin/folder; pluginWorkspaceTick refreshes after an in-surface workspace pick.
+    // Primitive deps identify the active plugin/folder; pluginWorkspaceTick refreshes after a workspace change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, activePluginId, activePluginDir, activePluginVersion, pluginWorkspaceTick]);
+  }, [view, activePluginId, activePluginDir, activePluginVersion, pluginWorkspaceTick, activeRepoPath]);
   const pluginDetailLabel = pluginDetail
     ? builtinById(pluginDetail)?.name ??
       (() => {
-        const record = installedRecord(pluginsState, pluginDetail);
+        const record = installedRecord(pluginsState, pluginDetail, activeRepoPath);
         const definition = record ? installedDefinition(record) : bundledById(pluginDetail);
         return definition?.name ?? null;
       })()
     : null;
-  const pluginSettingsRows = pluginsState.installed.flatMap((record) => {
-    const definition = installedDefinition(record);
-    if (!definition) return [];
-    const updatable = updateAvailableFor(pluginsState, definition);
-    return [{
-      id: definition.id,
-      name: definition.name,
-      icon: definition.icon,
-      sub:
-        (record.source === 'local' ? 'Local folder' : 'Bundled with Lantern') +
-        ' · v' + record.version +
-        (record.enabled ? '' : ' · disabled'),
-      updateLabel: updatable ? 'Update ' + definition.version : null,
-      enabled: record.enabled,
-    }];
-  });
+  const pluginSettingsRows = pluginsState.installed
+    .filter((record) => recordAvailableInRepo(record, activeRepoPath))
+    .flatMap((record) => {
+      const definition = installedDefinition(record);
+      if (!definition) return [];
+      const updatable = updateAvailableFor(pluginsState, definition, activeRepoPath);
+      return [{
+        id: definition.id,
+        name: definition.name,
+        icon: definition.icon,
+        sub:
+          (record.source === 'local' ? 'Local folder' : 'Bundled with Lantern') +
+          ' · v' + record.version +
+          ' · ' + (record.scope === 'project' ? 'Project only' : 'Global') +
+          (record.enabled ? '' : ' · disabled'),
+        updateLabel: updatable ? 'Update ' + definition.version : null,
+        enabled: record.enabled,
+      }];
+    });
 
   const openPluginsPage = () => {
     closeOverlays();
@@ -2007,7 +2011,7 @@ export default function App() {
     setView('plugins');
   };
   const openPluginSurface = (id: string) => {
-    if (pluginStatus(pluginsState, id) !== 'installed-enabled') return;
+    if (pluginStatus(pluginsState, id, activeRepoPath) !== 'installed-enabled') return;
     setActivePluginId(id);
     setView('plugin');
     closeOverlays();
@@ -2023,12 +2027,12 @@ export default function App() {
   };
   const togglePlugin = (id: string) => {
     const previous = pluginsState;
-    const next = togglePluginEnabled(previous, id);
+    const next = togglePluginEnabled(previous, id, activeRepoPath);
     if (next === previous) return;
     setPluginsState(next);
-    const enabledNow = pluginStatus(next, id) === 'installed-enabled';
+    const enabledNow = pluginStatus(next, id, activeRepoPath) === 'installed-enabled';
     const builtin = builtinById(id);
-    const record = installedRecord(previous, id);
+    const record = installedRecord(previous, id, activeRepoPath);
     const name = builtin?.name ?? (record ? installedDefinition(record)?.name : null) ?? bundledById(id)?.name ?? 'Plugin';
     showToast(enabledNow ? name + ' enabled' : name + ' disabled · hidden from the rail');
     if (!enabledNow) {
@@ -2041,20 +2045,28 @@ export default function App() {
       }
     }
   };
-  const installPluginFromCatalog = (definition: PluginDefinition) => {
+  const installPluginFromCatalog = (definition: PluginDefinition, scope: PluginInstallScope) => {
     if (definition.source !== 'bundled') return;
-    const next = installBundledPlugin(pluginsState, definition, Date.now());
+    const next = installBundledPlugin(pluginsState, definition, Date.now(), { scope, repoPath: activeRepoPath });
     setPluginDialog(null);
     if (next === pluginsState) return;
     setPluginsState(next);
-    showToast(definition.name + ' installed · added to the rail');
+    showToast(definition.name + (scope === 'project' && activeRepoPath ? ' installed in ' + activeRepoName : ' installed globally') + ' · added to the rail');
+  };
+  const changePluginScopeConfirmed = (id: string, scope: PluginInstallScope) => {
+    const next = changePluginScopeState(pluginsState, id, scope, activeRepoPath);
+    if (next === pluginsState) return;
+    setPluginsState(next);
+    const record = installedRecord(next, id, activeRepoPath);
+    const definition = record ? installedDefinition(record) : null;
+    const name = definition?.name ?? bundledById(id)?.name ?? 'Plugin';
+    showToast(name + (scope === 'project' ? ' limited to ' + activeRepoName : ' available in every project'));
   };
   const uninstallPluginConfirmed = (definition: PluginDefinition) => {
-    const next = uninstallPlugin(pluginsState, definition.id);
+    const next = uninstallPlugin(pluginsState, definition.id, activeRepoPath);
     setPluginDialog(null);
     if (next === pluginsState) return;
     setPluginsState(next);
-    if (definition.source === 'local') void clearPluginHostData(definition.id).catch(() => {});
     showToast(definition.name + ' uninstalled');
     if (view === 'plugin' && activePluginId === definition.id) {
       setActivePluginId(null);
@@ -2067,13 +2079,13 @@ export default function App() {
   const updatePlugin = (id: string) => {
     const definition = bundledById(id);
     if (!definition) return;
-    const next = updateInstalledPlugin(pluginsState, definition);
+    const next = updateInstalledPlugin(pluginsState, definition, activeRepoPath);
     if (next === pluginsState) return;
     setPluginsState(next);
     showToast(definition.name + ' updated to ' + definition.version);
   };
   const reloadLocalManifest = async (id: string) => {
-    const record = installedRecord(pluginsState, id);
+    const record = installedRecord(pluginsState, id, activeRepoPath);
     if (!record || record.source !== 'local' || !record.path) return;
     try {
       const text = await readLocalPluginManifest(record.path);
@@ -2094,11 +2106,11 @@ export default function App() {
       showToast(errorMessage(error));
     }
   };
-  const addLocalPluginAdded = (definition: PluginDefinition, path: string) => {
-    const next = installLocalPlugin(pluginsState, definition, path, Date.now());
+  const addLocalPluginAdded = (definition: PluginDefinition, path: string, scope: PluginInstallScope) => {
+    const next = installLocalPlugin(pluginsState, definition, path, Date.now(), { scope, repoPath: activeRepoPath });
     setPluginsState(next);
     setPluginDialog(null);
-    showToast(definition.name + ' added as a local plugin · unreviewed');
+    showToast(definition.name + ' added as a local plugin · unreviewed · ' + (scope === 'project' && activeRepoPath ? 'only in ' + activeRepoName : 'every project'));
   };
 
   const openChangeDiff = (filePath: string) => {
@@ -2242,7 +2254,7 @@ export default function App() {
         : Boolean(chapterProgressForId(syllabusOverview, target.activeChapterId));
     const pluginStillAvailable =
       target.view !== 'plugin' ||
-      (target.activePluginId !== null && pluginStatus(appState.plugins, target.activePluginId) === 'installed-enabled');
+      (target.activePluginId !== null && pluginStatus(appState.plugins, target.activePluginId, snapshot?.repoPath ?? null) === 'installed-enabled');
     setView(chapterStillExists ? (pluginStillAvailable ? target.view : 'plugins') : 'syllabus');
     setSelectedAreaId(target.selectedAreaId);
     setSelectedPartId(target.selectedPartId);
@@ -3183,6 +3195,8 @@ export default function App() {
             {view === 'plugins' && (
               <PluginsStage
                 state={appState.plugins}
+                repoPath={activeRepoPath}
+                repoName={activeRepoName}
                 catalog={BUNDLED_CATALOG}
                 tab={pluginTab}
                 detail={pluginDetail}
@@ -3199,6 +3213,7 @@ export default function App() {
                 onAddLocal={() => setPluginDialog({ kind: 'add-local' })}
                 onReloadLocal={(id) => { void reloadLocalManifest(id); }}
                 onOpenFile={openFile}
+                onScopeChange={changePluginScopeConfirmed}
               />
             )}
 
@@ -3343,14 +3358,16 @@ export default function App() {
             return definition ? (
               <PluginInstallModal
                 definition={definition}
+                repoPath={activeRepoPath}
+                repoName={activeRepoName}
                 onCancel={() => setPluginDialog(null)}
-                onConfirm={() => installPluginFromCatalog(definition)}
+                onConfirm={(scope) => installPluginFromCatalog(definition, scope)}
               />
             ) : null;
           })()}
 
           {pluginDialog?.kind === 'uninstall' && (() => {
-            const record = installedRecord(appState.plugins, pluginDialog.id);
+            const record = installedRecord(appState.plugins, pluginDialog.id, activeRepoPath);
             const definition = record ? installedDefinition(record) : null;
             return record && definition ? (
               <PluginUninstallModal
@@ -3364,6 +3381,8 @@ export default function App() {
 
           {pluginDialog?.kind === 'add-local' && (
             <AddLocalPluginModal
+              repoPath={activeRepoPath}
+              repoName={activeRepoName}
               onCancel={() => setPluginDialog(null)}
               onAdded={addLocalPluginAdded}
             />

@@ -8743,3 +8743,25 @@ html[data-theme='light'] .st-seg button.on { background: #ffffff; }
 }
 
 .readonly-tag.workspace { border-color: var(--line); color: var(--blue); background: var(--blue-soft); }
+
+/* Plugin install scope and repository workspace */
+.pg-scope-options { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+.pg-scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  cursor: pointer;
+  min-width: 0;
+}
+.pg-scope-option:hover { border-color: var(--line-strong); }
+.pg-scope-option.selected { border-color: var(--blue-line); background: var(--blue-soft); }
+.pg-scope-option input { margin: 2px 0 0; flex: none; accent-color: var(--blue-fill); }
+.pg-scope-option span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pg-scope-option b { font-size: 10.5px; font-weight: 600; color: var(--text); }
+.pg-scope-option small { font-size: 9.8px; line-height: 1.4; color: var(--text-3); }
+.pg-scope-option:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+.pg-access-agent-note { display: block; margin-top: 2px; font-size: 9.4px; line-height: 1.4; color: var(--text-3); }

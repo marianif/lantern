@@ -1,11 +1,24 @@
 import { useState } from 'react';
 import { isTauriRuntime, pickPluginFolder, readLocalPluginManifest } from '../api/bridge';
 import { errorMessage } from '../model/state';
-import { parseLocalPluginManifest, type PluginDefinition } from '../model/plugins';
+import { parseLocalPluginManifest, type PluginDefinition, type PluginInstallScope } from '../model/plugins';
 import { Icon } from './Icon';
 
-export function PluginInstallModal({ definition, onCancel, onConfirm }: { definition: PluginDefinition; onCancel: () => void; onConfirm: () => void }) {
+export function PluginInstallModal({
+  definition,
+  repoPath,
+  repoName,
+  onCancel,
+  onConfirm,
+}: {
+  definition: PluginDefinition;
+  repoPath: string | null;
+  repoName: string;
+  onCancel: () => void;
+  onConfirm: (scope: PluginInstallScope) => void;
+}) {
   const hasNetwork = definition.permissions.network.length > 0;
+  const [scope, setScope] = useState<PluginInstallScope>(repoPath ? 'project' : 'global');
   return (
     <div className="scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
       <div className="pg-modal" role="dialog" aria-modal="true" aria-labelledby="pg-install-title">
@@ -33,7 +46,7 @@ export function PluginInstallModal({ definition, onCancel, onConfirm }: { defini
             {definition.permissions.storage && (
               <div className="pg-perm">
                 <span className="pg-perm-ic"><Icon name="folder" size={15} /></span>
-                <div><b>Keeps local plugin data</b><span>Declared by the manifest. Local plugin data lives on this Mac and is removed with the plugin.</span></div>
+                <div><b>Keeps plugin data</b><span>Declared by the manifest. Plugin data lives inside the open repository in .lantern/plugin-data/.</span></div>
               </div>
             )}
             {hasNetwork ? (
@@ -48,13 +61,30 @@ export function PluginInstallModal({ definition, onCancel, onConfirm }: { defini
               </div>
             )}
           </div>
+          <div className="pg-modal-label">Install for</div>
+          <div className="pg-scope-options" role="radiogroup" aria-label="Install scope">
+            <label className={'pg-scope-option' + (scope === 'project' ? ' selected' : '')}>
+              <input type="radio" name="pg-install-scope" value="project" checked={scope === 'project'} disabled={!repoPath} onChange={() => setScope('project')} />
+              <span>
+                <b>Only this project</b>
+                <small>{repoPath ? 'Available only while ' + repoName + ' is open. Plugin data lives in ' + repoName + '/.lantern/.' : 'Open a repository to install for one project.'}</small>
+              </span>
+            </label>
+            <label className={'pg-scope-option' + (scope === 'global' ? ' selected' : '')}>
+              <input type="radio" name="pg-install-scope" value="global" checked={scope === 'global'} onChange={() => setScope('global')} />
+              <span>
+                <b>Every project (global)</b>
+                <small>Available in every repository you open. Artifacts and plugin data still live in each repository’s .lantern/ folder.</small>
+              </span>
+            </label>
+          </div>
           <p className="pg-fine">
-            Installing adds it to your library — you can disable or uninstall it at any time. It cannot edit repository files or run commands.
+            Installing adds it to your library — you can disable, move or uninstall it at any time. It cannot edit repository files outside .lantern/ or run commands.
           </p>
         </div>
         <div className="pg-modal-foot">
           <button type="button" className="btn secondary small" onClick={onCancel}>Cancel</button>
-          <button type="button" className="btn primary small" onClick={onConfirm}><Icon name="download" size={14} /> Install plugin</button>
+          <button type="button" className="btn primary small" onClick={() => onConfirm(scope)}><Icon name="download" size={14} /> Install plugin</button>
         </div>
       </div>
     </div>
@@ -79,7 +109,7 @@ export function PluginUninstallModal({ definition, version, onCancel, onConfirm 
             </div>
           </div>
           <p className="pg-text">
-            Uninstalling removes it from your library and from the rail. {local ? 'The folder on disk is left where it is; you can add it again later.' : 'You can install it again from the marketplace.'} Repository files are never touched.
+            Uninstalling removes it from your library and from the rail. {local ? 'The folder on disk is left where it is; you can add it again later.' : 'You can install it again from the marketplace.'} Files in the repository are never touched; plugin data in .lantern/ stays there.
           </p>
           <p className="pg-fine">
             If you only want to hide it for now, switch it off instead: a disabled plugin stays installed with its data.
@@ -94,10 +124,21 @@ export function PluginUninstallModal({ definition, version, onCancel, onConfirm 
   );
 }
 
-export function AddLocalPluginModal({ onCancel, onAdded }: { onCancel: () => void; onAdded: (definition: PluginDefinition, path: string) => void }) {
+export function AddLocalPluginModal({
+  repoPath,
+  repoName,
+  onCancel,
+  onAdded,
+}: {
+  repoPath: string | null;
+  repoName: string;
+  onCancel: () => void;
+  onAdded: (definition: PluginDefinition, path: string, scope: PluginInstallScope) => void;
+}) {
   const [path, setPath] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState<PluginInstallScope>(repoPath ? 'project' : 'global');
   const desktop = isTauriRuntime();
 
   const choose = async () => {
@@ -127,7 +168,7 @@ export function AddLocalPluginModal({ onCancel, onAdded }: { onCancel: () => voi
         setError(parsed.error ?? 'The manifest is not valid.');
         return;
       }
-      onAdded(parsed.plugin, raw.replace(/\/+$/, ''));
+      onAdded(parsed.plugin, raw.replace(/\/+$/, ''), scope);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -166,9 +207,26 @@ export function AddLocalPluginModal({ onCancel, onAdded }: { onCancel: () => voi
             )}
           </div>
           {error && <div className="pg-modal-error" role="alert">{error}</div>}
+          <div className="pg-modal-label">Install for</div>
+          <div className="pg-scope-options" role="radiogroup" aria-label="Install scope">
+            <label className={'pg-scope-option' + (scope === 'project' ? ' selected' : '')}>
+              <input type="radio" name="pg-local-scope" value="project" checked={scope === 'project'} disabled={!repoPath} onChange={() => setScope('project')} />
+              <span>
+                <b>Only this project</b>
+                <small>{repoPath ? 'Available only while ' + repoName + ' is open. Plugin data lives in ' + repoName + '/.lantern/.' : 'Open a repository to install for one project.'}</small>
+              </span>
+            </label>
+            <label className={'pg-scope-option' + (scope === 'global' ? ' selected' : '')}>
+              <input type="radio" name="pg-local-scope" value="global" checked={scope === 'global'} onChange={() => setScope('global')} />
+              <span>
+                <b>Every project (global)</b>
+                <small>Available in every repository you open. Artifacts and plugin data still live in each repository’s .lantern/ folder.</small>
+              </span>
+            </label>
+          </div>
           <div className="pg-callout">
             <Icon name="info" size={15} />
-            <div><b>Local plugins are not reviewed.</b> Declared blocks are rendered natively; a JavaScript entry runs in the extension host with read-only access to tracked repository files; a UI entry runs in a sandboxed surface with no network access. A UI plugin can also declare plugin storage and a workspace folder you explicitly grant, managed from its detail under Plugin access, and can ship skill files that Lantern injects into its own Agent chat only. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
+            <div><b>Local plugins are not reviewed.</b> Declared blocks are rendered natively; a JavaScript entry runs in the extension host with read-only access to tracked repository files; a UI entry runs in a sandboxed surface with no network access. A UI plugin can also declare plugin storage and a repository workspace (kept in .lantern/&lt;pluginId&gt;/ inside the open repository), and can ship skill files that Lantern injects into its own Agent chat only. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
           </div>
         </div>
         <div className="pg-modal-foot">

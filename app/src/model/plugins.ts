@@ -6,6 +6,7 @@ export type PluginCategory = (typeof PLUGIN_CATEGORIES)[number];
 
 export type BuiltinPluginId = 'system' | 'files' | 'git' | 'coverage';
 export type PluginSource = 'bundled' | 'local';
+export type PluginInstallScope = 'global' | 'project';
 export type PluginTab = 'discover' | 'installed' | 'updates' | 'local';
 export type PluginStatus = 'not-installed' | 'installed-enabled' | 'installed-disabled';
 
@@ -18,7 +19,7 @@ export interface PluginPermissions {
 export interface PluginWorkspaceCapabilities {
   read: boolean;
   write: boolean;
-  /** Relative folder inside the granted workspace where the plugin's Agent chat may write. */
+  /** Optional subfolder inside the plugin's repository workspace where its Agent chat may write. */
   agentFolder?: string;
 }
 
@@ -86,6 +87,10 @@ export interface InstalledPlugin {
   enabled: boolean;
   source: PluginSource;
   installedAt: number;
+  /** Global plugins are available in every repository; project plugins only in `repoPath`. */
+  scope: PluginInstallScope;
+  /** Canonical repository path for a project-scoped install. */
+  repoPath?: string;
   path?: string;
   /** Snapshot of the validated local manifest, kept so the plugin works after a restart. */
   manifest?: PluginDefinition;
@@ -510,16 +515,23 @@ export function normalizePluginsState(value: unknown): PluginsState {
     for (const entry of raw.installed) {
       if (!isRecord(entry)) continue;
       const id = textValue(entry.id, 48);
-      if (!id || seen.has(id) || isBuiltinId(id)) continue;
+      if (!id || isBuiltinId(id)) continue;
       const source = entry.source === 'local' ? 'local' : entry.source === 'bundled' ? 'bundled' : null;
       if (!source) continue;
+      const repoPath = textValue(entry.repoPath, 1000);
+      const scope: PluginInstallScope = entry.scope === 'project' && repoPath ? 'project' : 'global';
+      const key = scope === 'project' ? id + '@' + repoPath : id;
+      if (seen.has(key)) continue;
+      if (scope === 'global' && seen.has(id)) continue;
       const installedAt = typeof entry.installedAt === 'number' && Number.isFinite(entry.installedAt) ? entry.installedAt : Date.now();
+      const scopeFields = scope === 'project' ? { scope, repoPath } : { scope };
       if (source === 'bundled') {
         const def = bundledById(id);
         if (!def) continue;
         const version = textValue(entry.version, 20) || def.version;
-        installed.push({ id, version, enabled: entry.enabled !== false, source: 'bundled', installedAt });
-        seen.add(id);
+        installed.push({ id, version, enabled: entry.enabled !== false, source: 'bundled', installedAt, ...scopeFields });
+        seen.add(key);
+        if (scope === 'global') seen.add(id);
       } else {
         const definition = normalizeLocalDefinition(entry.manifest);
         if (!definition) continue;
@@ -530,14 +542,18 @@ export function normalizePluginsState(value: unknown): PluginsState {
           enabled: entry.enabled !== false,
           source: 'local',
           installedAt,
+          ...scopeFields,
           ...(path ? { path } : {}),
           manifest: definition,
         });
-        seen.add(id);
+        seen.add(key);
+        if (scope === 'global') seen.add(id);
       }
     }
   }
-  return { builtins, installed };
+  const globals = new Set(installed.filter((record) => record.scope === 'global').map((record) => record.id));
+  const cleaned = installed.filter((record) => record.scope === 'global' || !globals.has(record.id));
+  return { builtins, installed: cleaned };
 }
 
 /** Effective definition for an installed record, or null when a bundled plugin disappeared from the catalog. */
@@ -546,13 +562,33 @@ export function installedDefinition(record: InstalledPlugin): PluginDefinition |
   return bundledById(record.id);
 }
 
-export function installedRecord(state: PluginsState, id: string): InstalledPlugin | null {
-  return state.installed.find((record) => record.id === id) ?? null;
+export function recordAvailableInRepo(record: InstalledPlugin, repoPath?: string | null): boolean {
+  if (record.scope !== 'project') return true;
+  return Boolean(repoPath && record.repoPath === repoPath);
 }
 
-export function pluginStatus(state: PluginsState, id: string): PluginStatus {
+/** Installed records available in a repository: global ones plus project-only ones for that repo. */
+export function installedRecordsForRepo(state: PluginsState, repoPath?: string | null): InstalledPlugin[] {
+  return state.installed.filter((record) => recordAvailableInRepo(record, repoPath));
+}
+
+/**
+ * Record for a plugin id. When repoPath is provided, global installs win over project installs
+ * and project installs only match their own repository; without it the first record is returned.
+ */
+export function installedRecord(state: PluginsState, id: string, repoPath?: string | null): InstalledPlugin | null {
+  const matches = state.installed.filter((record) => record.id === id);
+  if (!matches.length) return null;
+  if (repoPath === undefined) return matches.find((record) => record.scope === 'global') ?? matches[0];
+  const global = matches.find((record) => record.scope === 'global');
+  if (global) return global;
+  if (!repoPath) return null;
+  return matches.find((record) => record.scope === 'project' && record.repoPath === repoPath) ?? null;
+}
+
+export function pluginStatus(state: PluginsState, id: string, repoPath?: string | null): PluginStatus {
   if (isBuiltinId(id)) return state.builtins[id] !== false ? 'installed-enabled' : 'installed-disabled';
-  const record = installedRecord(state, id);
+  const record = installedRecord(state, id, repoPath);
   if (!record) return 'not-installed';
   return record.enabled ? 'installed-enabled' : 'installed-disabled';
 }
@@ -561,92 +597,161 @@ export function enabledBuiltinIds(state: PluginsState): BuiltinPluginId[] {
   return BUILTIN_IDS.filter((id) => state.builtins[id] !== false);
 }
 
-/** Third-party plugins that are installed and enabled, in install order. */
-export function enabledInstalledPlugins(state: PluginsState): Array<{ record: InstalledPlugin; definition: PluginDefinition }> {
+/** Third-party plugins that are installed and enabled for the repository (or everywhere when omitted). */
+export function enabledInstalledPlugins(state: PluginsState, repoPath?: string | null): Array<{ record: InstalledPlugin; definition: PluginDefinition }> {
   const result: Array<{ record: InstalledPlugin; definition: PluginDefinition }> = [];
   for (const record of state.installed) {
     if (!record.enabled) continue;
+    if (repoPath !== undefined && !recordAvailableInRepo(record, repoPath)) continue;
     const definition = installedDefinition(record);
     if (definition) result.push({ record, definition });
   }
   return result;
 }
 
-export function installBundledPlugin(state: PluginsState, definition: PluginDefinition, now: number): PluginsState {
-  if (installedRecord(state, definition.id)) return state;
+export interface InstallScopeOptions {
+  scope?: PluginInstallScope;
+  repoPath?: string | null;
+}
+
+function resolveInstallScope(options?: InstallScopeOptions): { scope: PluginInstallScope; repoPath?: string } {
+  const repoPath = options?.repoPath?.trim() || undefined;
+  const scope: PluginInstallScope = options?.scope === 'project' && repoPath ? 'project' : 'global';
+  return scope === 'project' ? { scope, repoPath } : { scope: 'global' };
+}
+
+function recordKey(record: Pick<InstalledPlugin, 'id' | 'scope' | 'repoPath'>): string {
+  return record.scope === 'project' ? record.id + '@' + (record.repoPath ?? '') : record.id;
+}
+
+function recordScopeFields(scope: PluginInstallScope, repoPath?: string): { scope: PluginInstallScope; repoPath?: string } {
+  return scope === 'project' && repoPath ? { scope, repoPath } : { scope: 'global' };
+}
+
+export function installBundledPlugin(state: PluginsState, definition: PluginDefinition, now: number, options?: InstallScopeOptions): PluginsState {
+  const { scope, repoPath } = resolveInstallScope(options);
+  const existing = installedRecord(state, definition.id, repoPath ?? null);
+  if (existing && (scope === 'project' || existing.scope === 'global')) return state;
+  const base = scope === 'global' ? state.installed.filter((record) => record.id !== definition.id) : state.installed;
   return {
     ...state,
     installed: [
-      ...state.installed,
-      { id: definition.id, version: definition.version, enabled: true, source: 'bundled', installedAt: now },
+      ...base,
+      { id: definition.id, version: definition.version, enabled: true, source: 'bundled', installedAt: now, ...recordScopeFields(scope, repoPath) },
     ],
   };
 }
 
-export function installLocalPlugin(state: PluginsState, definition: PluginDefinition, path: string, now: number): PluginsState {
+export function installLocalPlugin(state: PluginsState, definition: PluginDefinition, path: string, now: number, options?: InstallScopeOptions): PluginsState {
   if (definition.source !== 'local') return state;
-  const existing = installedRecord(state, definition.id);
+  const { scope, repoPath } = resolveInstallScope(options);
+  const targetFields = recordScopeFields(scope, repoPath);
+  const targetKey = recordKey({ id: definition.id, ...targetFields });
+  const existing = state.installed.find((record) => recordKey(record) === targetKey);
   if (existing) {
     return {
       ...state,
       installed: state.installed.map((record) =>
-        record.id === definition.id
+        recordKey(record) === targetKey
+          ? { ...record, version: definition.version, enabled: true, source: 'local', path, manifest: definition, ...targetFields }
+          : record,
+      ),
+    };
+  }
+  // A global install already covers every repository; update it instead of adding a project duplicate.
+  const globalExisting = scope === 'project' ? state.installed.find((record) => record.id === definition.id && record.scope === 'global') : null;
+  if (globalExisting) {
+    return {
+      ...state,
+      installed: state.installed.map((record) =>
+        record.id === definition.id && record.scope === 'global'
           ? { ...record, version: definition.version, enabled: true, source: 'local', path, manifest: definition }
           : record,
       ),
     };
   }
+  const base = scope === 'global' ? state.installed.filter((record) => record.id !== definition.id) : state.installed;
   return {
     ...state,
     installed: [
-      ...state.installed,
-      { id: definition.id, version: definition.version, enabled: true, source: 'local', installedAt: now, path, manifest: definition },
+      ...base,
+      { id: definition.id, version: definition.version, enabled: true, source: 'local', installedAt: now, ...targetFields, path, manifest: definition },
     ],
   };
 }
 
-export function setPluginEnabled(state: PluginsState, id: string, enabled: boolean): PluginsState {
+export function setPluginEnabled(state: PluginsState, id: string, enabled: boolean, repoPath?: string | null): PluginsState {
   if (isBuiltinId(id)) {
     if (state.builtins[id] === enabled) return state;
     return { ...state, builtins: { ...state.builtins, [id]: enabled } };
   }
-  const record = installedRecord(state, id);
+  const record = installedRecord(state, id, repoPath);
   if (!record || record.enabled === enabled) return state;
+  const key = recordKey(record);
   return {
     ...state,
-    installed: state.installed.map((entry) => (entry.id === id ? { ...entry, enabled } : entry)),
+    installed: state.installed.map((entry) => (recordKey(entry) === key ? { ...entry, enabled } : entry)),
   };
 }
 
-export function togglePluginEnabled(state: PluginsState, id: string): PluginsState {
-  return setPluginEnabled(state, id, pluginStatus(state, id) !== 'installed-enabled');
+export function togglePluginEnabled(state: PluginsState, id: string, repoPath?: string | null): PluginsState {
+  return setPluginEnabled(state, id, pluginStatus(state, id, repoPath) !== 'installed-enabled', repoPath);
 }
 
-/** Uninstall is only for third-party plugins; built-ins are never removed. */
-export function uninstallPlugin(state: PluginsState, id: string): PluginsState {
+/** Uninstall the record active in this repository, or every record for the plugin when no repo is given. */
+export function uninstallPlugin(state: PluginsState, id: string, repoPath?: string | null): PluginsState {
   if (isBuiltinId(id)) return state;
-  const next = state.installed.filter((record) => record.id !== id);
-  return next.length === state.installed.length ? state : { ...state, installed: next };
+  if (repoPath === undefined) {
+    const next = state.installed.filter((record) => record.id !== id);
+    return next.length === state.installed.length ? state : { ...state, installed: next };
+  }
+  const record = installedRecord(state, id, repoPath);
+  if (!record) return state;
+  const key = recordKey(record);
+  return { ...state, installed: state.installed.filter((entry) => recordKey(entry) !== key) };
 }
 
-export function updateAvailableFor(state: PluginsState, definition: PluginDefinition): boolean {
+/** Change an installed plugin between global and this project. */
+export function changePluginScope(state: PluginsState, id: string, scope: PluginInstallScope, repoPath: string | null): PluginsState {
+  if (isBuiltinId(id)) return state;
+  const record = installedRecord(state, id, repoPath);
+  if (!record) return state;
+  if (scope === 'project' && !repoPath) return state;
+  if (record.scope === scope) return state;
+  const next: InstalledPlugin = scope === 'project'
+    ? { ...record, scope: 'project', repoPath: repoPath ?? undefined }
+    : (() => {
+        const { repoPath: _drop, ...rest } = record;
+        return { ...rest, scope: 'global' };
+      })();
+  const filtered = state.installed.filter((entry) => {
+    if (entry.id !== id) return true;
+    if (scope === 'global') return false;
+    // Converting to project: drop the global record and any existing record for the same repo.
+    return entry.scope === 'project' && entry.repoPath !== repoPath;
+  });
+  return { ...state, installed: [...filtered, next] };
+}
+
+export function updateAvailableFor(state: PluginsState, definition: PluginDefinition, repoPath?: string | null): boolean {
   if (definition.source !== 'bundled') return false;
-  const record = installedRecord(state, definition.id);
+  const record = installedRecord(state, definition.id, repoPath);
   return Boolean(record && record.source === 'bundled' && record.version !== definition.version);
 }
 
-export function updateInstalledPlugin(state: PluginsState, definition: PluginDefinition): PluginsState {
-  const record = installedRecord(state, definition.id);
+export function updateInstalledPlugin(state: PluginsState, definition: PluginDefinition, repoPath?: string | null): PluginsState {
+  const record = installedRecord(state, definition.id, repoPath);
   if (!record || record.version === definition.version) return state;
+  const key = recordKey(record);
   return {
     ...state,
-    installed: state.installed.map((entry) => (entry.id === definition.id ? { ...entry, version: definition.version } : entry)),
+    installed: state.installed.map((entry) => (recordKey(entry) === key ? { ...entry, version: definition.version } : entry)),
   };
 }
 
 export function reloadLocalPlugin(state: PluginsState, id: string, definition: PluginDefinition, path: string): PluginsState {
-  const record = installedRecord(state, id);
-  if (!record || record.source !== 'local' || definition.source !== 'local') return state;
+  if (definition.source !== 'local') return state;
+  if (!state.installed.some((record) => record.id === id && record.source === 'local')) return state;
   return {
     ...state,
     installed: state.installed.map((entry) =>
@@ -665,7 +770,7 @@ export function permissionSummary(definition: PluginDefinition): string {
   }
   const capabilities = definition.capabilities;
   if (capabilities?.storage) parts.push('Plugin data');
-  if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Folder read/write' : 'Folder read');
+  if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Repo folder read/write' : 'Repo folder read');
   if (capabilities?.agent) parts.push('Agent context');
   if (definition.skills?.length) parts.push('Agent instructions');
   return parts.length ? parts.join(' · ') : 'No permissions requested';

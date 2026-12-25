@@ -4,12 +4,14 @@ import {
   DEFAULT_PLUGINS_STATE,
   builtinById,
   bundledById,
+  changePluginScope,
   enabledBuiltinIds,
   enabledInstalledPlugins,
   installBundledPlugin,
   installLocalPlugin,
   installedDefinition,
   installedRecord,
+  installedRecordsForRepo,
   isBuiltinId,
   localPluginKind,
   normalizeHostDocument,
@@ -200,7 +202,7 @@ describe('code-bearing local plugins and host documents', () => {
     expect(declared.error).toBeUndefined();
     expect(declared.plugin?.capabilities).toEqual({ storage: true, workspace: { read: true, write: true }, agent: true });
     expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Plugin data');
-    expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Folder read/write');
+    expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Repo folder read/write');
     expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Agent context');
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { read: true, write: false } } })).plugin?.capabilities?.workspace.write).toBe(false);
     expect(parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { workspace: { write: true } } })).error).toContain('requires');
@@ -296,5 +298,77 @@ describe('plugins state normalization', () => {
   it('only installs known bundled catalog ids', () => {
     expect(BUNDLED_CATALOG.map((def) => def.id)).toContain('spec-visualizer');
     expect(bundledById('missing')).toBeNull();
+  });
+});
+
+
+describe('project-scoped plugin installs', () => {
+  const REPO_A = '/repos/alpha';
+  const REPO_B = '/repos/beta';
+  const definition = bundledById('spec-visualizer')!;
+
+  it('normalizes legacy records to global and keeps project records keyed by repository', () => {
+    const state = normalizePluginsState({
+      installed: [
+        { id: 'spec-visualizer', version: '1.0.0', enabled: true, source: 'bundled', installedAt: 1 },
+        { id: 'global-local', version: '0.1.0', enabled: true, source: 'local', installedAt: 2, path: '/p', manifest: localManifest({ id: 'global-local' }) },
+        { id: 'course-notes', version: '0.1.0', enabled: true, source: 'local', installedAt: 3, path: '/p', manifest: localManifest(), scope: 'project', repoPath: REPO_A },
+        { id: 'course-notes', version: '0.1.0', enabled: true, source: 'local', installedAt: 4, path: '/p', manifest: localManifest(), scope: 'project', repoPath: REPO_B },
+        { id: 'global-local', version: '0.1.0', enabled: true, source: 'local', installedAt: 5, path: '/p', manifest: localManifest({ id: 'global-local' }), scope: 'project', repoPath: REPO_A },
+      ],
+    });
+    expect(state.installed[0]).toMatchObject({ id: 'spec-visualizer', scope: 'global' });
+    expect(state.installed.find((r) => r.id === 'global-local')).toMatchObject({ scope: 'global' });
+    expect(state.installed.filter((r) => r.id === 'global-local')).toHaveLength(1);
+    expect(state.installed.find((r) => r.repoPath === REPO_A)).toMatchObject({ id: 'course-notes', scope: 'project', repoPath: REPO_A });
+    expect(state.installed.filter((r) => r.id === 'course-notes')).toHaveLength(2);
+    expect(installedRecord(state, 'course-notes', REPO_B)?.manifest).toBeTruthy();
+    expect(installedRecord(state, 'course-notes', '/repos/gamma')).toBeNull();
+  });
+
+  it('installs project-only plugins in one repo and global plugins everywhere', () => {
+    let state = installBundledPlugin(DEFAULT_PLUGINS_STATE, definition, 10, { scope: 'project', repoPath: REPO_A });
+    expect(state.installed[0]).toMatchObject({ id: 'spec-visualizer', scope: 'project', repoPath: REPO_A });
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-enabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('not-installed');
+    expect(enabledInstalledPlugins(state, REPO_A).map((e) => e.definition.id)).toEqual(['spec-visualizer']);
+    expect(enabledInstalledPlugins(state, REPO_B)).toEqual([]);
+    expect(installedRecordsForRepo(state, REPO_B)).toEqual([]);
+
+    // Installing the same bundled plugin project-only in B adds a separate record for B.
+    state = installBundledPlugin(state, definition, 11, { scope: 'project', repoPath: REPO_B });
+    expect(state.installed).toHaveLength(2);
+    expect(pluginStatus(state, 'spec-visualizer', REPO_A)).toBe('installed-enabled');
+    expect(pluginStatus(state, 'spec-visualizer', REPO_B)).toBe('installed-enabled');
+
+    // Making it global supersedes the project records.
+    state = changePluginScope(state, 'spec-visualizer', 'global', REPO_A);
+    expect(state.installed).toHaveLength(1);
+    expect(state.installed[0]).toMatchObject({ id: 'spec-visualizer', scope: 'global' });
+    expect(state.installed[0].repoPath).toBeUndefined();
+    expect(enabledInstalledPlugins(state, REPO_B).map((e) => e.definition.id)).toEqual(['spec-visualizer']);
+  });
+
+  it('scopes enable, uninstall and scope changes to the active repository', () => {
+    const localDef = parseLocalPluginManifest(JSON.stringify(localManifest())).plugin!;
+    let state = installLocalPlugin(DEFAULT_PLUGINS_STATE, localDef, '/plugins/notes', 1, { scope: 'project', repoPath: REPO_A });
+    const local = state.installed[0];
+    expect(local).toMatchObject({ scope: 'project', repoPath: REPO_A, path: '/plugins/notes' });
+    state = installLocalPlugin(state, localDef, '/plugins/notes', 2, { scope: 'project', repoPath: REPO_B });
+    expect(state.installed).toHaveLength(2);
+    state = togglePluginEnabled(state, 'course-notes', REPO_A);
+    expect(pluginStatus(state, 'course-notes', REPO_A)).toBe('installed-disabled');
+    expect(pluginStatus(state, 'course-notes', REPO_B)).toBe('installed-enabled');
+    state = uninstallPlugin(state, 'course-notes', REPO_A);
+    expect(pluginStatus(state, 'course-notes', REPO_A)).toBe('not-installed');
+    expect(pluginStatus(state, 'course-notes', REPO_B)).toBe('installed-enabled');
+    // Converting a project install to global drops records for other repos.
+    state = changePluginScope(state, 'course-notes', 'global', REPO_B);
+    expect(state.installed).toHaveLength(1);
+    expect(state.installed[0].scope).toBe('global');
+    // Converting back limits it to the active repo.
+    state = changePluginScope(state, 'course-notes', 'project', REPO_B);
+    expect(pluginStatus(state, 'course-notes', REPO_B)).toBe('installed-enabled');
+    expect(pluginStatus(state, 'course-notes', REPO_A)).toBe('not-installed');
   });
 });
