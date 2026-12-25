@@ -9,6 +9,10 @@ interface AgentDockProps {
   ready: boolean;
   onResize: (width: number) => void;
   onClose: () => void;
+  /** `workspace` turns the dock into the central Agent-mode column (no dock chrome or resizer). */
+  variant?: 'dock' | 'workspace';
+  /** Optional thread header rendered above the Agent panel in workspace mode. */
+  header?: ReactNode;
   children: ReactNode;
 }
 
@@ -17,7 +21,7 @@ interface AgentDockProps {
  * ACP session and transcript survive closing it. Width is dragged from the
  * left edge or stepped with the keyboard; double-click resets to the default.
  */
-export function AgentDock({ open, width, maxWidth, ready, onResize, onClose, children }: AgentDockProps) {
+export function AgentDock({ open, width, maxWidth, ready, onResize, onClose, variant = 'dock', header = null, children }: AgentDockProps) {
   const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
 
   useEffect(() => {
@@ -64,35 +68,48 @@ export function AgentDock({ open, width, maxWidth, ready, onResize, onClose, chi
     }
   };
 
+  const workspaceMode = variant === 'workspace';
   return (
-    <aside className="right-dock" id="agent-dock" hidden={!open} style={{ width }} aria-label="Agent panel">
-      <div
-        className="dock-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize agent panel"
-        aria-valuemin={AGENT_DOCK_MIN_WIDTH}
-        aria-valuemax={Math.round(maxWidth)}
-        aria-valuenow={Math.round(width)}
-        tabIndex={0}
-        title="Drag to resize · double-click to reset"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onKeyDown={onKeyDown}
-        onDoubleClick={() => onResize(AGENT_DOCK_DEFAULT_WIDTH)}
-      />
-      <div className="right-dock-head">
-        <div className="right-dock-title">
-          <span className={`agent-tab-dot ${ready ? 'ready' : 'off'}`} aria-hidden="true" />
-          <span>Agent</span>
+    <aside
+      className={'right-dock' + (workspaceMode ? ' agent-workspace-dock' : '')}
+      id="agent-dock"
+      hidden={workspaceMode ? undefined : !open}
+      style={workspaceMode ? undefined : { width }}
+      aria-label={workspaceMode ? 'Agent workspace thread' : 'Agent panel'}
+    >
+      {!workspaceMode && (
+        <div
+          key="resizer"
+          className="dock-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize agent panel"
+          aria-valuemin={AGENT_DOCK_MIN_WIDTH}
+          aria-valuemax={Math.round(maxWidth)}
+          aria-valuenow={Math.round(width)}
+          tabIndex={0}
+          title="Drag to resize · double-click to reset"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onKeyDown={onKeyDown}
+          onDoubleClick={() => onResize(AGENT_DOCK_DEFAULT_WIDTH)}
+        />
+      )}
+      {!workspaceMode && (
+        <div key="dock-head" className="right-dock-head">
+          <div className="right-dock-title">
+            <span className={`agent-tab-dot ${ready ? 'ready' : 'off'}`} aria-hidden="true" />
+            <span>Agent</span>
+          </div>
+          <button type="button" className="ag-close" onClick={onClose} aria-label="Close agent panel" title="Close agent panel">
+            <Icon name="x" size={14} />
+          </button>
         </div>
-        <button type="button" className="ag-close" onClick={onClose} aria-label="Close agent panel" title="Close agent panel">
-          <Icon name="x" size={14} />
-        </button>
-      </div>
-      <div className="right-dock-body">{children}</div>
+      )}
+      {workspaceMode && header ? <div key="workspace-header" className="agent-thread-head-slot">{header}</div> : null}
+      <div key="dock-body" className="right-dock-body">{children}</div>
     </aside>
   );
 }

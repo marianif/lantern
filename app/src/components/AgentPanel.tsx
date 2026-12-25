@@ -50,6 +50,7 @@ import {
 import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
 import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
+import type { AgentWorkspaceApi, AgentWorkspaceSnapshot, DeletedAgentConversation } from '../model/agentWorkspace';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
 import { AgentMarkdown } from './AgentMarkdown';
@@ -99,6 +100,11 @@ export interface AgentPanelProps {
   pluginSkillName?: string | null;
   /** Granted, writable plugin workspace folder for this conversation (null for repository/read-only chats). */
   threadWorkspacePath?: string | null;
+  /** Publish conversation/history state for the Agent workspace shell (only while Agent mode is visible). */
+  syncWorkspace?: boolean;
+  onWorkspaceSync?: (snapshot: AgentWorkspaceSnapshot) => void;
+  /** Imperative rail actions exposed to the Agent workspace shell. */
+  workspaceApiRef?: { current: AgentWorkspaceApi | null };
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -187,6 +193,9 @@ export function AgentPanel({
   pluginSkill = null,
   pluginSkillName = null,
   threadWorkspacePath = null,
+  syncWorkspace = false,
+  onWorkspaceSync,
+  workspaceApiRef,
 }: AgentPanelProps) {
   const activeProviderId = normalizeAgentProviderId(providerId);
   const providerName = provider?.name?.trim() || agentProviderDefaultName(activeProviderId);
@@ -237,6 +246,7 @@ export function AgentPanel({
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyPendingDelete, setHistoryPendingDelete] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
+  const workspaceSyncSigRef = useRef('');
   // Surface skill guidance bookkeeping: the signature already inside the live session's context,
   // persisted with the thread so resumed sessions and app restarts do not resend it.
   const guidanceRef = useRef<{ sessionId: string | null; signature: string | null }>({ sessionId: null, signature: null });
@@ -1120,6 +1130,57 @@ export function AgentPanel({
     }
   };
 
+  const deleteConversationForWorkspace = async (id: string): Promise<DeletedAgentConversation | null> => {
+    if (!providerReady || initializing || switching) return null;
+    const meta = historyIndex.conversations.find((item) => item.id === id) ?? null;
+    const wasActive = id === conversationIdRef.current;
+    let raw: unknown = null;
+    try {
+      raw = await agentHistoryGet(repoPath, historyScope, id);
+    } catch {
+      raw = null;
+    }
+    setHistoryError(null);
+    try {
+      const sessionToDelete = meta?.sessionId ?? (wasActive ? sessionIdRef.current : null);
+      const index = await agentHistoryDelete(repoPath, historyScope, id);
+      setHistoryIndex(index);
+      setHistoryPendingDelete(null);
+      if (sessionToDelete) await agentDeleteSession(repoPath, sessionToDelete, activeProviderId).catch(() => undefined);
+      if (wasActive) await resetBlankConversation(true);
+      return raw && meta ? { id, meta, thread: raw, wasActive } : null;
+    } catch (error) {
+      setHistoryError(errorMessage(error));
+      return null;
+    }
+  };
+
+  const restoreConversationForWorkspace = async (deleted: DeletedAgentConversation) => {
+    try {
+      await agentHistorySave(repoPath, historyScope, deleted.id, deleted.thread, deleted.meta);
+      const index = await agentHistorySetActive(repoPath, historyScope, conversationIdRef.current);
+      setHistoryIndex(index);
+      setHistoryError(null);
+    } catch (error) {
+      setHistoryError(errorMessage(error));
+    }
+  };
+
+  const refreshWorkspaceHistory = async () => {
+    if (!providerReady || initializing || switching) return;
+    setHistoryError(null);
+    setHistoryLoading(true);
+    try {
+      await flushCurrentThread();
+      const index = await agentHistoryList(repoPath, historyScope);
+      setHistoryIndex(index);
+    } catch (error) {
+      setHistoryError(errorMessage(error));
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
   const retryHistory = async () => {
     setHistoryError(null);
     setHistoryLoading(true);
@@ -1244,10 +1305,87 @@ export function AgentPanel({
     inputRef.current?.focus();
   };
 
+  useEffect(() => {
+    if (!syncWorkspace || !onWorkspaceSync) {
+      workspaceSyncSigRef.current = '';
+      return;
+    }
+    const historySig = historyIndex.conversations.map((item) => [
+      item.id,
+      item.title,
+      item.model,
+      item.sessionId,
+      item.turns,
+      conv.running ? 0 : item.updatedAt,
+    ]);
+    const signature = JSON.stringify([
+      repoPath,
+      historyScope,
+      activeProviderId,
+      providerName,
+      providerReady,
+      conversationId,
+      historyLoading,
+      historyError,
+      conv.running,
+      initializing,
+      switching,
+      historyIndex.activeId,
+      historySig,
+    ]);
+    if (signature === workspaceSyncSigRef.current) return;
+    workspaceSyncSigRef.current = signature;
+    onWorkspaceSync({
+      repoPath,
+      scopeKey: historyScope,
+      providerId: activeProviderId,
+      providerName,
+      ready: providerReady,
+      conversationId,
+      history: historyIndex,
+      historyLoading,
+      historyError,
+      running: conv.running,
+      initializing,
+      switching,
+    });
+  }, [
+    syncWorkspace,
+    onWorkspaceSync,
+    repoPath,
+    historyScope,
+    activeProviderId,
+    providerName,
+    providerReady,
+    conversationId,
+    historyIndex,
+    historyLoading,
+    historyError,
+    conv.running,
+    initializing,
+    switching,
+  ]);
+
+  useEffect(() => () => {
+    if (workspaceApiRef) workspaceApiRef.current = null;
+  }, [workspaceApiRef]);
+
   const retryInit = () => {
     setSessionError(null);
     setRetryTick((tick) => tick + 1);
   };
+
+  if (workspaceApiRef) {
+    workspaceApiRef.current = providerReady
+      ? {
+          openConversation,
+          startNewSession,
+          deleteConversation: deleteConversationForWorkspace,
+          restoreConversation: restoreConversationForWorkspace,
+          refreshHistory: refreshWorkspaceHistory,
+        }
+      : null;
+  }
 
   if (!providerReady) {
     return (

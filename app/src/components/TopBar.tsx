@@ -3,6 +3,7 @@ import type { RecentRepo, RepoSnapshot, ResolvedTheme, WorkbenchView } from '../
 import type { FlowProposal } from '../model/flow';
 import { codeMapDotClass, codeMapStatusLabel, formatNumber, formatRelativeTime } from '../model/format';
 import { BrandMark, Icon } from './Icon';
+import type { ShellMode } from '../model/agentWorkspace';
 import { ThemeButton } from './common';
 import { LanguageIcons } from './LanguageIcons';
 
@@ -43,6 +44,8 @@ interface TopBarProps {
   blastAnchorName?: string | null;
   pluginTitle?: string | null;
   onOpenPlugins?: () => void;
+  shellMode: ShellMode;
+  onShellModeChange: (mode: ShellMode) => void;
 }
 
 export function TopBar({
@@ -81,6 +84,8 @@ export function TopBar({
   areaLabel = null,
   pluginTitle = null,
   onOpenPlugins,
+  shellMode,
+  onShellModeChange,
 }: TopBarProps) {
   const status = snapshot.codeMap.status;
   const statusText = codeMapStatusLabel(status, refreshing);
@@ -254,7 +259,7 @@ export function TopBar({
   };
 
   return (
-    <header className="topbar">
+    <header className={'topbar' + (shellMode === 'agent' ? ' shell-agent' : '')}>
       <div className="brand">
         <BrandMark size={22} />
         <span>Lantern</span>
@@ -351,6 +356,27 @@ export function TopBar({
       </div>
 
       <div className="v-divider" />
+
+      <div className="shell-mode" role="group" aria-label="Workspace mode">
+        <button
+          type="button"
+          className={shellMode === 'workbench' ? 'on' : ''}
+          aria-pressed={shellMode === 'workbench'}
+          onClick={() => onShellModeChange('workbench')}
+          title="Workbench mode"
+        >
+          <Icon name="panelLeft" size={13} /> Workbench
+        </button>
+        <button
+          type="button"
+          className={shellMode === 'agent' ? 'on' : ''}
+          aria-pressed={shellMode === 'agent'}
+          onClick={() => onShellModeChange('agent')}
+          title="Agent mode"
+        >
+          <Icon name="sparkle" size={13} /> Agent
+        </button>
+      </div>
 
       <div className={`sync-pill status-${refreshing ? 'syncing' : status}`} title={statusTitle}>
         <span className={`dot ${codeMapDotClass(status, refreshing)}`} />

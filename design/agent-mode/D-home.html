@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D · Agent home — Lantern design study</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%232f80e8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="agent-mode.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <a class="brand" href="index.html" title="Lantern — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19 12l-7 8.8L5 12l7-8.8z" fill="currentColor"/><circle class="mark-cut" cx="12" cy="12" r="2.4"/></svg></span><span class="brand-text">Lantern</span></a>
+    <button class="icon-btn" type="button" aria-label="Toggle thread rail"><span data-icon="panel-left"></span></button>
+    <div class="vdiv"></div>
+    <button class="repo-pill" type="button" aria-label="Switch repository"><span data-icon="folder" class="sm"></span><span class="repo-name">lantern</span><span class="repo-branch"><span data-icon="git-branch" class="xs"></span>main</span><span data-icon="chevron-down" class="xs"></span></button>
+    <div class="vdiv"></div>
+    <nav class="mode-toggle" data-mode="agent" aria-label="Workspace mode">
+      <span class="mode-thumb" aria-hidden="true"></span>
+      <a class="mode-opt" href="00-workbench.html" data-mode-opt="workbench"><span data-icon="layout"></span>Workbench</a>
+      <a class="mode-opt" href="D-home.html" data-mode-opt="agent" aria-current="page"><span data-icon="sparkles"></span>Agent</a>
+    </nav>
+    <div class="top-context">
+      <span class="crumb">Threads</span><span class="crumb-sep">›</span><span class="crumb current">All threads</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill"><span class="dot green"></span>OpenCode ready</span>
+      <button class="jump-btn" type="button"><span data-icon="search" class="sm"></span>Jump to…<kbd>⌘K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch theme"><span class="icon-dark" data-icon="sun"></span><span class="icon-light" data-icon="moon"></span></button>
+      <button class="icon-btn" type="button" aria-label="Settings"><span data-icon="sliders"></span></button>
+    </div>
+  </header>
+
+  <div class="workspace home-layout">
+    <aside class="rail" aria-label="Threads">
+      <div class="rail-top">
+        <button class="new-thread" type="button"><span class="plus-chip"><span data-icon="plus" class="sm"></span></span>New thread<kbd>⌘N</kbd></button>
+        <nav class="rail-nav" aria-label="Thread navigation">
+          <a class="rail-row active" href="D-home.html" aria-current="page"><span data-icon="home"></span>Home</a>
+          <button class="rail-row" type="button"><span data-icon="search"></span>Search threads<kbd>⌘K</kbd></button>
+        </nav>
+      </div>
+      <div class="rail-scroll scroll">
+        <section class="thread-group">
+          <div class="group-head"><span class="repo-avatar">L</span>lantern<span class="group-branch">main</span><span class="group-count">4</span></div>
+          <a class="thread-item" href="A-evidence.html">
+            <span class="thread-title">Workbench ⇄ Agent toggle</span>
+            <span class="thread-meta"><span class="state blue"><span class="dot blue"></span>Plan ready</span><span class="meta-right">main</span></span>
+          </a>
+          <a class="thread-item" href="B-split.html">
+            <span class="thread-title">Thread rail · grouped by repo</span>
+            <span class="thread-meta"><span class="state working"><span class="spin sm"></span>Working</span><span class="meta-right">agent-mode/rail</span></span>
+          </a>
+          <a class="thread-item" href="C-inline.html">
+            <span class="thread-title">Agent mode · evidence drawer</span>
+            <span class="thread-meta"><span class="state attention"><span class="dot amber"></span>Needs approval</span><span class="meta-right">agent-mode/evidence</span></span>
+          </a>
+          <a class="thread-item" href="A-evidence.html">
+            <span class="thread-title">Fix markdown table scroll</span>
+            <span class="thread-meta"><span class="state done"><span data-icon="check" class="xs"></span>Done</span><span class="meta-right">12m</span></span>
+          </a>
+        </section>
+        <section class="thread-group">
+          <div class="group-head"><span class="repo-avatar">F</span>Flow canvas<span class="plugin-tag"><span data-icon="flow" class="xs"></span>Plugin</span><span class="group-count">2</span></div>
+          <a class="thread-item" href="C-inline.html">
+            <span class="thread-title">Agent canvas · layout study</span>
+            <span class="thread-meta"><span class="state working"><span class="spin sm"></span>Working</span><span class="meta-right">workspace</span></span>
+          </a>
+          <a class="thread-item" href="C-inline.html">
+            <span class="thread-title">Wireframe the handoff frame</span>
+            <span class="thread-meta"><span class="state done"><span data-icon="check" class="xs"></span>Done</span><span class="meta-right">1h</span></span>
+          </a>
+        </section>
+        <section class="thread-group">
+          <div class="group-head"><span class="repo-avatar">S</span>storyroom<span class="group-branch">main</span><span class="group-count">2</span></div>
+          <a class="thread-item" href="A-evidence.html">
+            <span class="thread-title">Film score sync check</span>
+            <span class="thread-meta"><span class="state done"><span data-icon="check" class="xs"></span>Done</span><span class="meta-right">Yesterday</span></span>
+          </a>
+          <a class="thread-item" href="A-evidence.html">
+            <span class="thread-title">Narration prompt cleanup</span>
+            <span class="thread-meta"><span class="state"><span class="dot"></span>Idle</span><span class="meta-right">Mon</span></span>
+          </a>
+        </section>
+        <div class="thread-more"><button class="thread-more-link" type="button">All threads <span data-icon="arrow-right" class="xs"></span></button></div>
+      </div>
+      <div class="rail-foot">
+        <button class="rail-row" type="button" title="Design preview"><span data-icon="clock"></span>Automations<span class="later-tag">later</span></button>
+        <div class="provider-line"><span class="dot green"></span>OpenCode ACP<span class="muted">· ready</span></div>
+      </div>
+    </aside>
+
+    <main class="home-main scroll">
+      <div class="home-inner">
+        <div class="home-head">
+          <div class="home-head-main">
+            <div class="eyebrow"><span class="dot blue"></span>Agent mode</div>
+            <h1>What should move forward?</h1>
+            <p>Start a thread, review what is waiting on you, or step into work that is already running.</p>
+          </div>
+        </div>
+
+        <div class="home-composer">
+          <textarea rows="2" data-composer placeholder="Start a thread in lantern — describe the change, the question or the artifact…" aria-label="Start a thread"></textarea>
+          <div class="home-comp-row">
+            <button class="repo-scope" type="button"><span data-icon="folder" class="sm"></span>lantern<span class="mono">main</span><span data-icon="chevron-down" class="xs"></span></button>
+            <button class="comp-ctrl plan" type="button"><span data-icon="clipboard" class="sm"></span>Plan<span data-icon="chevron-down" class="caret"></span></button>
+            <button class="comp-ctrl model" type="button">OpenCode<span data-icon="chevron-down" class="caret"></span></button>
+            <button class="comp-ctrl effort" type="button">High<span data-icon="chevron-down" class="caret"></span></button>
+            <button class="ctx-add" type="button"><span data-icon="paperclip" class="xs"></span>Context</button>
+            <button class="send-btn" type="button" aria-label="Send" disabled><span data-icon="arrow-up" class="sm"></span></button>
+          </div>
+        </div>
+        <p class="home-hint"><span data-icon="info" class="xs"></span>Uses the active repository and branch. Threads keep running when you switch to Workbench.</p>
+
+        <section class="home-section" aria-label="Needs you">
+          <div class="home-section-head"><h2>Needs you</h2><span class="count">1</span><span class="right">Nothing runs until you approve</span></div>
+          <article class="task-card wide">
+            <div class="task-top"><span class="badge amber" data-approved-badge>Needs approval</span><span class="right">2m ago</span></div>
+            <div class="task-title">Agent mode · evidence drawer</div>
+            <div class="task-desc">The plan is ready — 4 steps, 3 files, no edits yet. Approving starts a Build thread in <code>agent-mode/evidence</code>, branched from <code>main</code>, while this thread stays read-only.</div>
+            <div class="approve-box"><span data-icon="alert" class="sm"></span><span data-approved-note>Waiting for approval · the plan and layout artifact are attached to the thread.</span></div>
+            <div class="task-foot">
+              <span class="meta"><span data-icon="git-branch" class="xs"></span>main → agent-mode/evidence</span>
+              <span class="right">
+                <a class="btn sm" href="C-inline.html">Review plan</a>
+                <button class="btn sm primary" type="button" data-approve><span data-icon="check" class="sm"></span>Approve &amp; build</button>
+              </span>
+            </div>
+          </article>
+        </section>
+
+        <section class="home-section" aria-label="Working now">
+          <div class="home-section-head"><h2>Working now</h2><span class="count">2</span><span class="right">Runs continue in the background</span></div>
+          <div class="task-grid">
+            <article class="task-card">
+              <div class="task-top"><span class="state working"><span class="spin sm"></span>Working</span><span class="right">started 4m ago</span></div>
+              <div class="task-title">Thread rail · grouped by repo</div>
+              <div class="task-desc">Running the shell tests against the thread store, then updating the rail states in <code>AgentPanel.tsx</code>.</div>
+              <div class="progress"><i></i></div>
+              <div class="task-foot">
+                <span class="meta"><span data-icon="git-branch" class="xs"></span>agent-mode/rail</span>
+                <span class="right"><a class="btn sm ghost" href="B-split.html">Open thread <span data-icon="arrow-right" class="xs"></span></a></span>
+              </div>
+            </article>
+            <article class="task-card">
+              <div class="task-top"><span class="state working"><span class="spin sm"></span>Working</span><span class="right">Flow canvas plugin</span></div>
+              <div class="task-title">Agent canvas · layout study</div>
+              <div class="task-desc">Updating wireframe cards C2–C4 from the thread sketches — 2 of 3 artifacts refreshed in the attached artifact.</div>
+              <div class="progress"><i style="width: 68%"></i></div>
+              <div class="task-foot">
+                <span class="meta"><span data-icon="flow" class="xs"></span>flow-canvas/ workspace</span>
+                <span class="right"><a class="btn sm ghost" href="C-inline.html">Open artifact <span data-icon="arrow-right" class="xs"></span></a></span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="home-section" aria-label="Recent">
+          <div class="home-section-head"><h2>Recent</h2><span class="count">4</span><span class="right">Across all repositories</span></div>
+          <div class="home-recent">
+            <a class="recent-row" href="A-evidence.html">
+              <span class="r-status"><span data-icon="check" class="xs"></span>Done</span>
+              <span class="r-title">Fix markdown table scroll</span>
+              <span class="r-meta"><span>lantern</span><span>main</span><span>12m</span></span>
+            </a>
+            <a class="recent-row" href="C-inline.html">
+              <span class="r-status"><span data-icon="flow" class="xs"></span>Artifact</span>
+              <span class="r-title">Wireframe the handoff frame</span>
+              <span class="r-meta"><span>Flow canvas</span><span>1h</span></span>
+            </a>
+            <a class="recent-row" href="A-evidence.html">
+              <span class="r-status"><span data-icon="check" class="xs"></span>Done</span>
+              <span class="r-title">Film score sync check</span>
+              <span class="r-meta"><span>storyroom</span><span>main</span><span>Yesterday</span></span>
+            </a>
+            <a class="recent-row" href="A-evidence.html">
+              <span class="r-status"><span class="dot"></span>Idle</span>
+              <span class="r-title">Narration prompt cleanup</span>
+              <span class="r-meta"><span>storyroom</span><span>main</span><span>Mon</span></span>
+            </a>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <a class="study-pill" href="index.html"><span class="pill-dot"></span> Design study <b>D · Agent home</b><span class="pill-sep"></span>All variants <span data-icon="arrow-up-right" class="xs"></span></a>
+      <span class="status-item"><b>Terminal</b></span>
+      <span class="status-item">Problems <b>0</b></span>
+      <span class="status-item hide-sm">Output</span>
+    </div>
+    <div class="status-right">
+      <span class="status-item hide-md"><span class="dot blue pulse"></span>2 running</span>
+      <span class="status-item hide-sm"><span class="dot amber"></span>1 needs you</span>
+      <span class="status-item">Agent mode · <b>8 threads</b></span>
+    </div>
+  </footer>
+</div>
+<script src="agent-mode.js"></script>
+</body>
+</html>

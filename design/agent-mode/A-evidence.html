@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A · Evidence drawer — Lantern design study</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%232f80e8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="agent-mode.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <a class="brand" href="index.html" title="Lantern — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19 12l-7 8.8L5 12l7-8.8z" fill="currentColor"/><circle class="mark-cut" cx="12" cy="12" r="2.4"/></svg></span><span class="brand-text">Lantern</span></a>
+    <button class="icon-btn" type="button" aria-label="Toggle thread rail"><span data-icon="panel-left"></span></button>
+    <div class="vdiv"></div>
+    <button class="repo-pill" type="button" aria-label="Switch repository"><span data-icon="folder" class="sm"></span><span class="repo-name">lantern</span><span class="repo-branch"><span data-icon="git-branch" class="xs"></span>main</span><span data-icon="chevron-down" class="xs"></span></button>
+    <div class="vdiv"></div>
+    <nav class="mode-toggle" data-mode="agent" aria-label="Workspace mode">
+      <span class="mode-thumb" aria-hidden="true"></span>
+      <a class="mode-opt" href="00-workbench.html" data-mode-opt="workbench"><span data-icon="layout"></span>Workbench</a>
+      <a class="mode-opt" href="A-evidence.html" data-mode-opt="agent" aria-current="page"><span data-icon="sparkles"></span>Agent</a>
+    </nav>
+    <div class="top-context">
+      <span class="crumb hide-md">Threads</span><span class="crumb-sep hide-md">›</span>
+      <span class="crumb current">Workbench ⇄ Agent toggle</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill"><span class="dot green"></span>OpenCode ready</span>
+      <button class="jump-btn" type="button"><span data-icon="search" class="sm"></span>Jump to…<kbd>⌘K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch theme"><span class="icon-dark" data-icon="sun"></span><span class="icon-light" data-icon="moon"></span></button>
+      <button class="icon-btn" type="button" aria-label="Settings"><span data-icon="sliders"></span></button>
+    </div>
+  </header>
+
+  <div class="workspace agent-layout">
+    <aside class="rail" aria-label="Threads">
+      <div class="rail-top">
+        <button class="new-thread" type="button"><span class="plus-chip"><span data-icon="plus" class="sm"></span></span>New thread<kbd>⌘N</kbd></button>
+        <nav class="rail-nav" aria-label="Thread navigation">
+          <a class="rail-row" href="D-home.html"><span data-icon="home"></span>Home</a>
+          <button class="rail-row" type="button"><span data-icon="search"></span>Search threads<kbd>⌘K</kbd></button>
+        </nav>
+      </div>
+      <div class="rail-scroll scroll">
+        <section class="thread-group">
+          <div class="group-head"><span class="repo-avatar">L</span>lantern<span class="group-branch">main</span><span class="group-count">4</span></div>
+          <div class="thread-item active" aria-current="true">
+            <span class="thread-title">Workbench ⇄ Agent toggle</span>
+            <span class="thread-meta"><span class="state blue"><span class="dot blue"></span>Plan ready</span><span class="meta-right">main</span></span>
+          </div>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Thread rail · grouped by repo</span>
+            <span class="thread-meta"><span class="state working"><span class="spin sm"></span>Working</span><span class="meta-right">agent-mode/rail</span></span>
+          </button>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Agent mode · evidence drawer</span>
+            <span class="thread-meta"><span class="state attention"><span class="dot amber"></span>Needs approval</span><span class="meta-right">agent-mode/evidence</span></span>
+          </button>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Fix markdown table scroll</span>
+            <span class="thread-meta"><span class="state done"><span data-icon="check" class="xs"></span>Done</span><span class="meta-right">12m</span></span>
+          </button>
+        </section>
+        <section class="thread-group">
+          <div class="group-head"><span class="repo-avatar">F</span>Flow canvas<span class="plugin-tag"><span data-icon="flow" class="xs"></span>Plugin</span><span class="group-count">2</span></div>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Agent canvas · layout study</span>
+            <span class="thread-meta"><span class="state"><span class="dot"></span>Idle</span><span class="meta-right">workspace</span></span>
+          </button>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Wireframe the handoff frame</span>
+            <span class="thread-meta"><span class="state done"><span data-icon="check" class="xs"></span>Done</span><span class="meta-right">1h</span></span>
+          </button>
+        </section>
+        <section class="thread-group">
+          <div class="group-head"><span class="repo-avatar">S</span>storyroom<span class="group-branch">main</span><span class="group-count">2</span></div>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Film score sync check</span>
+            <span class="thread-meta"><span class="state done"><span data-icon="check" class="xs"></span>Done</span><span class="meta-right">Yesterday</span></span>
+          </button>
+          <button class="thread-item" type="button">
+            <span class="thread-title">Narration prompt cleanup</span>
+            <span class="thread-meta"><span class="state"><span class="dot"></span>Idle</span><span class="meta-right">Mon</span></span>
+          </button>
+        </section>
+        <div class="thread-more"><a class="thread-more-link" href="D-home.html">All threads <span data-icon="arrow-right" class="xs"></span></a></div>
+      </div>
+      <div class="rail-foot">
+        <button class="rail-row" type="button" title="Design preview"><span data-icon="clock"></span>Automations<span class="later-tag">later</span></button>
+        <div class="provider-line"><span class="dot green"></span>OpenCode ACP<span class="muted">· ready</span></div>
+      </div>
+    </aside>
+
+    <main class="thread-pane">
+      <header class="thread-head">
+        <div class="thread-head-main">
+          <h1>Workbench ⇄ Agent toggle</h1>
+          <div class="thread-sub"><span>lantern</span><span class="sep">/</span><span class="branch">main</span><span class="sep">/</span><span class="state blue"><span class="dot blue"></span>Plan ready</span><span class="sep">·</span><span>3 files to touch</span></div>
+        </div>
+        <div class="thread-head-actions">
+          <button class="btn evidence-toggle-btn" id="evidence-toggle" type="button" aria-controls="evidence" aria-expanded="true" title="Show evidence"><span data-icon="panel-right"></span>Evidence</button>
+          <a class="btn" href="00-workbench.html" title="Open in workbench"><span data-icon="layout"></span><span class="btn-label-long">Open in workbench</span></a>
+          <button class="icon-btn" type="button" aria-label="More thread actions"><span data-icon="more"></span></button>
+        </div>
+      </header>
+
+      <div class="thread-scroll scroll" id="thread-scroll">
+        <div class="thread">
+          <div class="day-divider"><span>Today</span></div>
+
+          <div class="msg-user">
+            <div class="bubble"><p>Add a mode toggle in the top bar: <code>Workbench</code> stays the IDE, <code>Agent</code> becomes a thread-first workspace. Threads should keep running when I switch, and plugin artifacts should stay attached to the conversation.</p></div>
+            <div class="msg-actions"><button class="msg-action" type="button" aria-label="Copy message"><span data-icon="copy" class="sm"></span></button></div>
+          </div>
+
+          <div class="msg-assistant">
+            <div class="msg-who"><span class="avatar"><span data-icon="sparkles" class="xs"></span></span><span class="who-name">Lantern agent</span><span class="who-tag">OpenCode</span><span>10:42</span></div>
+            <div class="body"><p>I read the shell and the Agent dock. The toggle is presentation only — <strong>threads become the shared unit</strong> underneath both modes, so the classic dock and the Agent workspace show the same conversation.</p></div>
+            <div class="tool-group">
+              <button class="tool-summary" type="button" data-tool-toggle aria-expanded="false"><span data-icon="layers" class="sm"></span><span class="t-label">3 steps</span><span class="t-sum">· inspected the shell, history store and plugin host</span><span class="chev"><span data-icon="chevron-right" class="sm"></span></span></button>
+              <div class="tool-body"><div class="tool-body-inner">
+                <div class="tool-row"><span class="t-icon"><span data-icon="file-text" class="sm"></span></span><span class="t-name">Read</span><code>app/src/App.tsx</code><span class="t-meta">142 lines <span data-icon="check" class="sm"></span></span></div>
+                <div class="tool-row"><span class="t-icon"><span data-icon="search" class="sm"></span></span><span class="t-name">Searched</span><code>agent threads · history store</code><span class="t-meta">6 matches <span data-icon="check" class="sm"></span></span></div>
+                <div class="tool-row"><span class="t-icon"><span data-icon="layers" class="sm"></span></span><span class="t-name">Read</span><code>app/src/model/pluginUi.ts</code><span class="t-meta">agent context bridge <span data-icon="check" class="sm"></span></span></div>
+              </div></div>
+            </div>
+            <div class="body"><p>Here is the plan. The meeting point is a small <strong>thread store</strong>: a thread owns its ACP session, scope, context chips and status, and both layouts are just views over it.</p></div>
+
+            <div class="card plan-card">
+              <div class="card-head">
+                <span class="card-icon blue"><span data-icon="clipboard" class="md"></span></span>
+                <div><div class="card-title">Plan · Workbench ⇄ Agent</div><div class="card-sub">4 steps · 3 files · read-only until approved</div></div>
+                <span class="badge blue" data-approved-badge>Plan ready</span>
+              </div>
+              <div class="plan-steps">
+                <div class="plan-step"><span class="plan-num">1</span><div><div class="plan-step-title">Extract a thread store from AgentPanel</div><div class="plan-step-desc">Key conversation state, ACP session and status by thread so a run survives a thread switch.</div></div><span class="step-aside">new</span></div>
+                <div class="plan-step"><span class="plan-num">2</span><div><div class="plan-step-title">Add the Workbench ⇄ Agent layout mode</div><div class="plan-step-desc">A shell-level view switch in the top bar; both layouts read the same store and selection.</div></div><span class="step-aside">app</span></div>
+                <div class="plan-step"><span class="plan-num">3</span><div><div class="plan-step-title">Build the thread rail</div><div class="plan-step-desc">Group by repository or plugin, with branch, running, approval and unread states.</div></div><span class="step-aside">new</span></div>
+                <div class="plan-step"><span class="plan-num">4</span><div><div class="plan-step-title">Attach an Evidence surface to the thread</div><div class="plan-step-desc">Context, plan, changes and plugin artifacts in a collapsible drawer; Open in workbench keeps the object.</div></div><span class="step-aside">ui</span></div>
+              </div>
+              <div class="plan-foot">
+                <span class="plan-note"><span data-icon="info" class="sm"></span><span data-approved-note>Read-only until approved</span></span>
+                <button class="btn sm ghost" type="button">Request changes</button>
+                <button class="btn sm primary" type="button" data-approve><span data-icon="check" class="sm"></span>Approve &amp; build</button>
+              </div>
+            </div>
+
+            <div class="body"><p>The layout board from Flow canvas is attached too — it sketches the three candidates: <strong>A · Evidence drawer</strong>, <strong>B · Full split</strong> and <strong>C · Inline</strong>.</p></div>
+            <button class="inline-attach" type="button" data-open-sheet>
+              <span class="ia-thumb"><span class="ia-card"><i></i><i></i><i></i></span></span>
+              <span class="ia-text"><span class="ia-name">Agent mode — layout study</span><span class="ia-meta">Flow canvas artifact · 3 candidates</span></span>
+              <span class="ia-arrow"><span data-icon="arrow-up-right" class="sm"></span></span>
+            </button>
+            <div class="msg-foot"><span class="msg-time">10:43</span><button class="msg-action" type="button" aria-label="Copy reply"><span data-icon="copy" class="sm"></span></button><button class="msg-action" type="button" aria-label="Regenerate reply"><span data-icon="rotate" class="sm"></span></button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <div class="composer-box">
+            <div class="composer-chips">
+              <span class="ctx-chip"><span data-icon="layout" class="xs"></span><span class="ctx-label">Context · Workbench shell</span><button class="ctx-x" type="button" aria-label="Remove context"><span data-icon="x" class="xs"></span></button></span>
+              <span class="ctx-chip"><span data-icon="file-code" class="xs"></span><span class="ctx-label">AgentPanel.tsx</span><button class="ctx-x" type="button" aria-label="Remove context"><span data-icon="x" class="xs"></span></button></span>
+              <button class="ctx-add" type="button"><span data-icon="paperclip" class="xs"></span>Add context</button>
+            </div>
+            <textarea rows="1" data-composer placeholder="Reply to the plan, or add context…" aria-label="Reply to the agent"></textarea>
+            <div class="composer-foot">
+              <button class="comp-ctrl plan" type="button"><span data-icon="clipboard" class="sm"></span>Plan<span data-icon="chevron-down" class="caret"></span></button>
+              <button class="comp-ctrl model" type="button">OpenCode<span data-icon="chevron-down" class="caret"></span></button>
+              <button class="comp-ctrl effort" type="button">High<span data-icon="chevron-down" class="caret"></span></button>
+              <span class="comp-spacer"></span>
+              <button class="send-btn" type="button" aria-label="Send" disabled><span data-icon="arrow-up" class="sm"></span></button>
+            </div>
+          </div>
+          <p class="composer-hint"><span class="dot"></span><span>OpenCode ACP · read-only until the plan is approved</span><span class="comp-spacer"></span><span><kbd>Enter</kbd> send · <kbd>Shift</kbd> <kbd>Enter</kbd> newline</span></p>
+        </div>
+      </div>
+    </main>
+
+    <aside class="evidence" id="evidence" aria-label="Thread evidence" aria-hidden="false">
+      <div class="evidence-inner">
+        <div class="evidence-head">
+          <span class="evidence-title"><span data-icon="layers"></span>Evidence<span class="badge neutral">4</span></span>
+          <button class="icon-btn sm" id="evidence-close" type="button" aria-label="Collapse evidence" title="Collapse evidence"><span data-icon="panel-right"></span></button>
+        </div>
+        <div class="evidence-scroll scroll">
+          <section class="ev-section">
+            <div class="ev-section-head"><h3>Context</h3><span class="right">attached to this thread</span></div>
+            <div class="ev-chips">
+              <button class="file-chip" type="button"><span data-icon="layout" class="xs"></span>Workbench shell</button>
+              <button class="file-chip" type="button"><span data-icon="file-code" class="xs"></span>AgentPanel.tsx</button>
+              <button class="file-chip" type="button"><span data-icon="file-text" class="xs"></span>spec 0075</button>
+            </div>
+            <p class="ev-note">Selection and files travel with the thread in both modes.</p>
+          </section>
+          <section class="ev-section">
+            <div class="ev-section-head"><h3>Plan</h3><span class="right"><span class="badge blue">4 steps</span></span></div>
+            <div class="ev-plan">
+              <div class="ev-step active"><span class="plan-num">1</span><div><div class="ev-step-title">Extract a thread store from AgentPanel</div><div class="ev-step-desc">Lift conversation state and ACP session by thread.</div></div></div>
+              <div class="ev-step"><span class="plan-num">2</span><div><div class="ev-step-title">Add the Workbench ⇄ Agent layout mode</div><div class="ev-step-desc">Top-bar view switch over one shared store.</div></div></div>
+              <div class="ev-step"><span class="plan-num">3</span><div><div class="ev-step-title">Build the thread rail</div><div class="ev-step-desc">Repo and plugin groups with live run states.</div></div></div>
+              <div class="ev-step"><span class="plan-num">4</span><div><div class="ev-step-title">Attach an Evidence surface to the thread</div><div class="ev-step-desc">Collapsible; Open in workbench keeps the object.</div></div></div>
+            </div>
+          </section>
+          <section class="ev-section">
+            <div class="ev-section-head"><h3>Changes</h3><span class="right"><span class="diffstat"><span class="add">+184</span><span class="del">−22</span></span></span></div>
+            <div class="ev-file"><span class="status-letter m">M</span><span class="ev-path">app/src/App.tsx</span><span class="ev-num"><span class="add">+64</span><span class="del">−6</span></span></div>
+            <div class="ev-file"><span class="status-letter m">M</span><span class="ev-path">app/src/components/AgentPanel.tsx</span><span class="ev-num"><span class="add">+38</span><span class="del">−16</span></span></div>
+            <div class="ev-file"><span class="status-letter a">A</span><span class="ev-path">app/src/components/ThreadView.tsx</span><span class="ev-num"><span class="add">+82</span><span class="del">−0</span></span></div>
+          </section>
+          <section class="ev-section">
+            <div class="ev-section-head"><h3>Artifacts</h3><span class="right">1</span></div>
+            <div class="ev-artifact">
+              <div class="ev-artifact-top">
+                <span class="plugin-ico"><span data-icon="flow" class="sm"></span></span>
+                <div><div class="ev-artifact-name">Agent mode — layout study</div><div class="ev-artifact-meta">Flow canvas · 3 candidates</div></div>
+                <button class="icon-btn xs" type="button" data-open-sheet aria-label="Open artifact"><span data-icon="expand" class="sm"></span></button>
+              </div>
+              <div class="artifact-preview" data-open-sheet role="button" tabindex="0" aria-label="Open Agent mode layout study artifact">
+                <div class="flow-mini">
+                  <div class="mini-art"><span class="mk">A · LAYOUT</span><span class="mk-title">Threads first</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-a"><i></i><i></i><i></i></span></div>
+                  <div class="mini-art"><span class="mk">B · LAYOUT</span><span class="mk-title">Split view</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-b"><i></i><i></i></span></div>
+                  <div class="mini-art"><span class="mk">C · LAYOUT</span><span class="mk-title">Inline cards</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-c"><i></i><i></i><i></i></span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+          <div class="ev-quote"><b>Verification</b> · not run yet · <code>pnpm test</code> runs after approval.</div>
+        </div>
+        <div class="evidence-foot">
+          <a class="btn primary wide" href="00-workbench.html"><span data-icon="layout" class="sm"></span>Open in workbench<span data-icon="arrow-right" class="sm"></span></a>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <a class="study-pill" href="index.html"><span class="pill-dot"></span> Design study <b>A · Evidence drawer</b><span class="pill-sep"></span>All variants <span data-icon="arrow-up-right" class="xs"></span></a>
+      <span class="status-item"><b>Terminal</b></span>
+      <span class="status-item">Problems <b>0</b></span>
+      <span class="status-item hide-sm">Output</span>
+    </div>
+    <div class="status-right">
+      <span class="status-item hide-md"><span class="dot blue pulse"></span>1 running</span>
+      <span class="status-item hide-sm"><span class="dot amber"></span>1 needs you</span>
+      <span class="status-item">Agent mode · <b>8 threads</b></span>
+    </div>
+  </footer>
+
+  <div class="sheet-backdrop" data-close-sheet></div>
+  <aside class="sheet" role="dialog" aria-modal="true" aria-label="Flow canvas artifact — Agent mode layout study" aria-hidden="true">
+    <div class="sheet-head">
+      <span class="sheet-title"><span class="avatar"><span data-icon="flow" class="xs"></span></span>Flow canvas<span class="badge neutral">Artifact</span></span>
+      <button class="icon-btn sm" type="button" data-close-sheet aria-label="Close artifact"><span data-icon="x"></span></button>
+    </div>
+    <div class="sheet-body scroll">
+      <div class="sheet-artifact-preview">
+        <div class="flow-mini">
+          <div class="mini-art tall"><span class="mk">A · EVIDENCE</span><span class="mk-title">Threads lead, evidence follows</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-a"><i></i><i></i><i></i></span><span class="art-note">Dismissible drawer · 356 px</span></div>
+          <div class="mini-art tall"><span class="mk">B · SPLIT</span><span class="mk-title">Thread and workbench side by side</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-b"><i></i><i></i></span><span class="art-note">Live plugin surface in split</span></div>
+          <div class="mini-art tall"><span class="mk">C · INLINE</span><span class="mk-title">Artifacts live in the conversation</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-c"><i></i><i></i><i></i></span><span class="art-note">Overlay on demand</span></div>
+        </div>
+      </div>
+      <div class="sheet-meta">
+        <div class="sheet-row"><span class="k">Title</span><span>Agent mode — layout study</span></div>
+        <div class="sheet-row"><span class="k">Source</span><span>Flow canvas · <code>flow-canvas/artifacts/agent-mode/</code></span></div>
+        <div class="sheet-row"><span class="k">Attached</span><span>by you at turn 1 · stays on this thread in both Workbench and Agent mode</span></div>
+      </div>
+      <div class="sheet-actions">
+        <a class="btn primary" href="00-workbench.html"><span data-icon="flow" class="sm"></span>Open in Flow canvas</a>
+        <a class="btn" href="00-workbench.html"><span data-icon="layout" class="sm"></span>Open in workbench</a>
+      </div>
+    </div>
+  </aside>
+</div>
+<script src="agent-mode.js"></script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>00 · Workbench with the toggle — Lantern design study</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%232f80e8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="agent-mode.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <a class="brand" href="index.html" title="Lantern — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19 12l-7 8.8L5 12l7-8.8z" fill="currentColor"/><circle class="mark-cut" cx="12" cy="12" r="2.4"/></svg></span><span class="brand-text">Lantern</span></a>
+    <button class="icon-btn" type="button" aria-label="Toggle sidebar"><span data-icon="panel-left"></span></button>
+    <div class="vdiv"></div>
+    <button class="repo-pill" type="button" aria-label="Switch repository"><span data-icon="folder" class="sm"></span><span class="repo-name">lantern</span><span class="repo-branch"><span data-icon="git-branch" class="xs"></span>main</span><span data-icon="chevron-down" class="xs"></span></button>
+    <div class="vdiv"></div>
+    <nav class="mode-toggle" data-mode="workbench" aria-label="Workspace mode">
+      <span class="mode-thumb" aria-hidden="true"></span>
+      <a class="mode-opt" href="00-workbench.html" data-mode-opt="workbench" aria-current="page"><span data-icon="layout"></span>Workbench</a>
+      <a class="mode-opt" href="A-evidence.html" data-mode-opt="agent"><span data-icon="sparkles"></span>Agent</a>
+    </nav>
+    <div class="top-context">
+      <span class="sync-line hide-md"><span class="dot green"></span>Code map · In sync</span>
+      <span class="crumb-sep hide-md">›</span>
+      <span class="crumb">System map</span><span class="crumb-sep">›</span><span class="crumb current">lantern</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill"><span class="dot blue"></span>Read-only</span>
+      <button class="jump-btn" type="button"><span data-icon="search" class="sm"></span>Jump to…<kbd>⌘K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch theme"><span class="icon-dark" data-icon="sun"></span><span class="icon-light" data-icon="moon"></span></button>
+      <button class="icon-btn" type="button" aria-label="Settings"><span data-icon="sliders"></span></button>
+    </div>
+  </header>
+
+  <div class="workspace classic-workspace">
+    <aside class="classic-sidebar">
+      <nav class="c-rail" aria-label="Surfaces">
+        <button class="c-rail-btn active" type="button" title="System map" aria-label="System map"><span data-icon="map"></span></button>
+        <button class="c-rail-btn" type="button" title="Files" aria-label="Files"><span data-icon="file-text"></span></button>
+        <button class="c-rail-btn" type="button" title="Git" aria-label="Git"><span data-icon="git-branch"></span></button>
+        <button class="c-rail-btn" type="button" title="Coverage" aria-label="Coverage"><span data-icon="check-circle"></span></button>
+        <button class="c-rail-btn" type="button" title="Flow canvas" aria-label="Flow canvas"><span data-icon="flow"></span></button>
+        <span class="c-rail-spacer"></span>
+        <button class="c-rail-btn" type="button" title="Plugins &amp; Marketplace" aria-label="Plugins and Marketplace"><span data-icon="layers"></span></button>
+        <button class="c-rail-btn" type="button" title="Settings" aria-label="Settings"><span data-icon="sliders"></span></button>
+      </nav>
+      <div class="c-side">
+        <div class="c-side-top">
+          <div>
+            <div class="eyebrow">Where you are</div>
+            <h2>Workbench shell</h2>
+            <div class="c-side-sub">App frame, rail and plugin shelf.<br>Selected on the map.</div>
+          </div>
+        </div>
+        <button class="c-open-btn" type="button">Open area <span data-icon="arrow-right" class="sm"></span></button>
+        <div class="c-next-head"><h3>What next</h3><span>from agent reading</span></div>
+        <button class="c-next-card" type="button">
+          <div class="c-next-tag-row"><span class="c-num">01</span><span class="c-next-tag">Chapter</span></div>
+          <h4>Start with the plugin contract</h4>
+          <p>One manifest, three plugin levels and the hooks the agent reads in every surface.</p>
+          <span class="c-next-link">Open chapter 04 <span data-icon="arrow-right" class="xs"></span></span>
+        </button>
+        <button class="c-next-card" type="button">
+          <div class="c-next-tag-row"><span class="c-num">02</span><span class="c-next-tag blue">Flow</span></div>
+          <h4>Follow a surface to the renderer</h4>
+          <p>From the plugin registry through the sandboxed host to a Flow canvas artifact.</p>
+          <span class="c-next-link">Open flow <span data-icon="arrow-right" class="xs"></span></span>
+        </button>
+        <div class="c-side-foot"><span data-icon="lock" class="sm"></span> Read-only workbench · local only</div>
+      </div>
+    </aside>
+
+    <main class="classic-stage scroll">
+      <div class="stage-inner">
+        <div class="stage-head">
+          <span class="eyebrow"><span class="dot blue"></span>Territory · Whole system</span>
+          <span class="graph-chip">graph 4f0694d6bf54d9c</span>
+        </div>
+        <div class="stage-title">
+          <h1>lantern, at a glance</h1>
+          <p>A local-first desktop workbench where every surface is a plugin, every plugin shares one agent, and the workbench is yours to compose.</p>
+        </div>
+
+        <div class="change-entry">
+          <div class="change-entry-main">
+            <div class="ce-top"><span class="dot amber"></span>Change entry · Working tree</div>
+            <h3>3 changed files across 1 derived unit</h3>
+            <p>+184 −22 diff lines. Read them together as one unit before opening the thread that produced them.</p>
+          </div>
+          <button class="btn primary" type="button"><span data-icon="git-branch" class="sm"></span>Open change entry<span data-icon="arrow-right" class="sm"></span></button>
+        </div>
+
+        <section class="system-panel" aria-label="System map">
+          <div class="sp-head">
+            <div>
+              <h2>System map</h2>
+              <p>Areas come from the agent reading, anchored to real repository files. Counts, cross-area links and staleness are verified against the local Trail code map.</p>
+            </div>
+            <span class="sp-reading"><span class="dot amber"></span>agent reading</span>
+          </div>
+          <div class="sp-cols"><span>Workbench</span><span>Agent</span><span>Platform</span></div>
+          <div class="sp-grid">
+            <button class="area-card selected" type="button">
+              <div class="area-card-top"><span class="area-ico"><span data-icon="layout" class="sm"></span></span><h4>Workbench shell</h4></div>
+              <div class="area-desc">The frame, the rail and the plugin shelf that hosts every surface.</div>
+              <div class="area-path">app/src/App.tsx</div>
+              <div class="area-foot"><span><b>14 files</b> · 96 nodes</span><span>2 links out</span></div>
+            </button>
+            <button class="area-card" type="button">
+              <div class="area-card-top"><span class="area-ico"><span data-icon="sparkles" class="sm"></span></span><h4>Agent dock</h4></div>
+              <div class="area-desc">Scoped chats beside every surface, with context chips and plugin skills.</div>
+              <div class="area-path">app/src/components/AgentPanel.tsx</div>
+              <div class="area-foot"><span><b>9 files</b> · 88 nodes</span><span>2 links out</span></div>
+            </button>
+            <button class="area-card" type="button">
+              <div class="area-card-top"><span class="area-ico"><span data-icon="layers" class="sm"></span></span><h4>Plugin host</h4></div>
+              <div class="area-desc">Three plugin levels behind one public contract, with explicit capabilities.</div>
+              <div class="area-path">app/src/model/pluginUi.ts</div>
+              <div class="area-foot"><span><b>18 files</b> · 130 nodes</span><span>2 links out</span></div>
+            </button>
+            <button class="area-card" type="button">
+              <div class="area-card-top"><span class="area-ico"><span data-icon="flow" class="sm"></span></span><h4>Flow canvas</h4></div>
+              <div class="area-desc">An infinite canvas for living HTML artifacts in a sandboxed plugin surface.</div>
+              <div class="area-path">plugins/flow-canvas/</div>
+              <div class="area-foot"><span><b>22 files</b> · 141 nodes</span><span>1 link out</span></div>
+            </button>
+            <button class="area-card" type="button">
+              <div class="area-card-top"><span class="area-ico"><span data-icon="git-branch" class="sm"></span></span><h4>Agent runtime</h4></div>
+              <div class="area-desc">ACP sessions, providers, skills and the context bridge plugins share.</div>
+              <div class="area-path">app/src/model/agent.ts</div>
+              <div class="area-foot"><span><b>12 files</b> · 74 nodes</span><span>1 link out</span></div>
+            </button>
+            <button class="area-card" type="button">
+              <div class="area-card-top"><span class="area-ico"><span data-icon="file-text" class="sm"></span></span><h4>System reading</h4></div>
+              <div class="area-desc">Trail map, chapters and flows explained in plain language first.</div>
+              <div class="area-path">app/src/components/Overview.tsx</div>
+              <div class="area-foot"><span><b>16 files</b> · 109 nodes</span><span>0 links out</span></div>
+            </button>
+          </div>
+          <div class="sp-foot">
+            <span class="l"><span class="dot blue"></span>graph 34 of 124 mapped files sit in areas</span>
+            <span>90 mapped files are outside these areas — open Files to read them.</span>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <aside class="classic-dock" aria-label="Agent dock">
+      <div class="dock-head">
+        <span class="dock-pill"><span class="dot blue"></span>Agent</span>
+        <span class="spacer"></span>
+        <button class="icon-btn" type="button" aria-label="New chat"><span data-icon="plus"></span></button>
+        <button class="icon-btn" type="button" aria-label="Restart session"><span data-icon="rotate"></span></button>
+        <button class="icon-btn" type="button" aria-label="More"><span data-icon="more"></span></button>
+      </div>
+      <div class="dock-scope">
+        <span class="ds-label">Thread</span>
+        <span class="ds-title">Workbench ⇄ Agent toggle</span>
+        <a class="open-agent" href="A-evidence.html">Open in Agent <span data-icon="arrow-up-right" class="xs"></span></a>
+      </div>
+      <div class="dock-chat">
+        <div class="dock-msg-user">Add a mode toggle in the top bar: <code>Workbench</code> stays the IDE, <code>Agent</code> becomes thread-first. Threads keep running when I switch.</div>
+        <div class="dock-agent">
+          <div class="who"><span class="avatar"><span data-icon="sparkles" class="xs"></span></span><b>Lantern agent</b><span>OpenCode</span></div>
+          <div class="txt">I read the shell and the Agent dock. The toggle is presentation only — <strong>threads become the shared unit</strong> underneath both modes.</div>
+          <div class="dock-tools">
+            <div class="dock-tool"><span data-icon="file-text" class="sm"></span><code>app/src/App.tsx</code><span class="ok"><span data-icon="check" class="sm"></span></span></div>
+            <div class="dock-tool"><span data-icon="search" class="sm"></span><code>agent threads · history store</code><span class="ok"><span data-icon="check" class="sm"></span></span></div>
+          </div>
+          <div class="dock-plan">
+            <div class="dock-plan-top"><span data-icon="clipboard" class="sm"></span>Plan · 4 steps<span class="badge blue">Draft</span></div>
+            <div class="dock-plan-step active"><span class="pn">1</span>Extract a thread store from the panel</div>
+            <div class="dock-plan-step"><span class="pn">2</span>Add the Workbench ⇄ Agent layout mode</div>
+            <div class="dock-plan-step"><span class="pn">3</span>Thread rail with live states</div>
+            <div class="dock-plan-step"><span class="pn">4</span>Evidence drawer + Open in workbench</div>
+          </div>
+          <div class="txt">The full plan and the layout artifact are attached to the thread. Nothing is edited until you approve.</div>
+        </div>
+      </div>
+      <div class="dock-composer">
+        <div class="composer-box">
+          <div class="composer-chips">
+            <span class="ctx-chip"><span class="ctx-label">Context · Workbench shell</span><button class="ctx-x" type="button" aria-label="Remove context"><span data-icon="x" class="xs"></span></button></span>
+          </div>
+          <textarea rows="1" data-composer placeholder="Reply or refine the plan…" aria-label="Message the agent"></textarea>
+          <div class="composer-foot">
+            <button class="comp-ctrl" type="button" aria-label="Attach context"><span data-icon="plus" class="sm"></span></button>
+            <button class="comp-ctrl plan" type="button"><span data-icon="clipboard" class="sm"></span>Plan<span data-icon="chevron-down" class="caret"></span></button>
+            <button class="comp-ctrl model" type="button">OpenCode<span data-icon="chevron-down" class="caret"></span></button>
+            <button class="comp-ctrl effort" type="button">High<span data-icon="chevron-down" class="caret"></span></button>
+            <span class="comp-spacer"></span>
+            <button class="send-btn" type="button" aria-label="Send" disabled><span data-icon="arrow-up" class="sm"></span></button>
+          </div>
+        </div>
+        <p class="dock-hint">OpenCode ACP · read-only · shell, edit and web tools disabled</p>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <a class="study-pill" href="index.html"><span class="pill-dot"></span> Design study <b>00 · Workbench with the toggle</b><span class="pill-sep"></span>All variants <span data-icon="arrow-up-right" class="xs"></span></a>
+      <span class="status-item"><b>Terminal</b></span>
+      <span class="status-item">Problems <b>0</b></span>
+      <span class="status-item hide-sm">Output</span>
+    </div>
+    <div class="status-right">
+      <span class="status-item hide-md">Code map · 1,633 nodes · <b>In sync</b></span>
+      <span class="status-item"><span class="dot blue"></span>Agent · <b>OpenCode ready</b></span>
+      <span class="status-item hide-sm">Read-only</span>
+    </div>
+  </footer>
+</div>
+<script src="agent-mode.js"></script>
+</body>
+</html>

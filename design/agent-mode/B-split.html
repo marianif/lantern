@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B · Agent workspace — Light thread rail + Context toggle — Lantern design study</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%232f80e8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="agent-mode.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <a class="brand" href="index.html" title="Lantern — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19 12l-7 8.8L5 12l7-8.8z" fill="currentColor"/><circle class="mark-cut" cx="12" cy="12" r="2.4"/></svg></span><span class="brand-text">Lantern</span></a>
+    <button class="icon-btn" type="button" aria-label="Toggle thread rail"><span data-icon="panel-left"></span></button>
+    <div class="vdiv"></div>
+    <button class="repo-pill" type="button" aria-label="Switch repository"><span data-icon="folder" class="sm"></span><span class="repo-name">lantern</span><span class="repo-branch"><span data-icon="git-branch" class="xs"></span>main</span><span data-icon="chevron-down" class="xs"></span></button>
+    <div class="vdiv"></div>
+    <nav class="mode-toggle" data-mode="agent" aria-label="Workspace mode">
+      <span class="mode-thumb" aria-hidden="true"></span>
+      <a class="mode-opt" href="00-workbench.html" data-mode-opt="workbench"><span data-icon="layout"></span>Workbench</a>
+      <a class="mode-opt" href="B-split.html" data-mode-opt="agent" aria-current="page"><span data-icon="sparkles"></span>Agent</a>
+    </nav>
+    <div class="top-context">
+      <span class="crumb hide-md">Threads</span><span class="crumb-sep hide-md">›</span>
+      <span class="crumb current" id="top-thread-crumb">Workbench ⇄ Agent toggle</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill"><span class="dot green"></span>OpenCode ready</span>
+      <button class="jump-btn" type="button" aria-label="Jump to…"><span data-icon="search" class="sm"></span>Jump to…<kbd>⌘K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch theme"><span class="icon-dark" data-icon="sun"></span><span class="icon-light" data-icon="moon"></span></button>
+      <button class="icon-btn" type="button" aria-label="Settings"><span data-icon="sliders"></span></button>
+    </div>
+  </header>
+
+  <div class="workspace context-workspace" id="context-workspace">
+    <aside class="rail rail-light" id="rail" aria-label="Threads">
+      <div class="rail-head">
+        <div class="rail-head-row">
+          <h2 class="rail-title">Threads</h2><span class="rail-count" id="rail-total">7</span>
+          <span class="rail-head-spacer"></span>
+          <button class="rail-icon-btn" id="search-toggle" type="button" aria-label="Search threads" title="Search threads" aria-expanded="false"><span data-icon="search"></span></button>
+          <button class="rail-icon-btn add" id="new-thread" type="button" aria-label="New thread" title="New thread"><span data-icon="plus"></span></button>
+        </div>
+        <div class="rail-search" id="rail-search" hidden>
+          <span data-icon="search" class="sm"></span>
+          <input type="text" id="thread-search-input" placeholder="Search threads…" autocomplete="off" spellcheck="false" aria-label="Search threads">
+          <button type="button" id="search-clear" aria-label="Clear search" title="Clear search"><span data-icon="x" class="sm"></span></button>
+        </div>
+      </div>
+      <div class="rail-scroll scroll" id="rail-scroll"></div>
+      <div class="undo-toast" id="undo-toast" role="status" aria-live="polite" hidden>
+        <span data-icon="trash" class="sm"></span>
+        <span id="undo-text">Thread deleted</span>
+        <button class="undo-btn" id="undo-btn" type="button">Undo</button>
+      </div>
+    </aside>
+
+    <main class="thread-pane">
+      <header class="thread-head">
+        <div class="thread-head-main">
+          <h1 id="thread-title">Workbench ⇄ Agent toggle</h1>
+          <div class="thread-sub" id="thread-sub"></div>
+        </div>
+        <div class="thread-head-actions">
+          <button class="btn context-btn" id="context-toggle" type="button" aria-controls="context-pane" aria-expanded="true" aria-label="Close reference context" title="Hide reference context"><span data-icon="panel-right"></span><span class="ctx-btn-label">Context</span></button>
+          <a class="btn" href="00-workbench.html" title="Open in workbench"><span data-icon="layout"></span><span class="btn-label-long">Open in workbench</span></a>
+          <button class="icon-btn" id="thread-more" type="button" aria-label="Thread actions"><span data-icon="more"></span></button>
+        </div>
+      </header>
+
+      <div class="thread-scroll scroll" id="thread-scroll">
+        <div class="thread" id="thread-mount"></div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <div class="composer-box">
+            <div class="composer-chips" id="composer-chips"></div>
+            <textarea rows="1" data-composer placeholder="Reply to the plan, or add context…" aria-label="Reply to the agent"></textarea>
+            <div class="composer-foot">
+              <button class="comp-ctrl plan" type="button"><span data-icon="clipboard" class="sm"></span>Plan<span data-icon="chevron-down" class="caret"></span></button>
+              <button class="comp-ctrl model" type="button">OpenCode<span data-icon="chevron-down" class="caret"></span></button>
+              <button class="comp-ctrl effort" type="button">High<span data-icon="chevron-down" class="caret"></span></button>
+              <span class="comp-spacer"></span>
+              <button class="send-btn" type="button" aria-label="Send" disabled><span data-icon="arrow-up" class="sm"></span></button>
+            </div>
+          </div>
+          <p class="composer-hint"><span class="dot"></span><span id="composer-hint-text">OpenCode ACP · read-only until the plan is approved</span><span class="comp-spacer"></span><span><kbd>Enter</kbd> send · <kbd>Shift</kbd> <kbd>Enter</kbd> newline</span></p>
+        </div>
+      </div>
+    </main>
+
+    <aside class="context-pane" id="context-pane" aria-label="Reference context" aria-hidden="false">
+      <div class="context-inner">
+        <div class="split-head">
+          <div class="split-tabs" id="context-tabs" role="tablist" aria-label="Reference context"></div>
+          <div class="split-head-actions">
+            <button class="icon-btn sm" id="context-expand" type="button" aria-label="Expand artifact" title="Expand artifact" data-open-sheet><span data-icon="expand"></span></button>
+            <button class="icon-btn sm" id="context-close" type="button" aria-label="Close context" title="Close context"><span data-icon="x"></span></button>
+          </div>
+        </div>
+        <div class="split-body" id="context-body">
+          <section class="split-pane active" data-pane="flow" role="tabpanel" aria-label="Flow canvas">
+            <div class="flow-canvas-pane">
+              <div class="plugin-bar">
+                <span class="plugin-name"><span class="plugin-dot"><span data-icon="flow" class="xs"></span></span>Flow canvas</span>
+                <span class="badge neutral">3 artifacts</span>
+                <span class="bar-gap"></span>
+                <div class="plugin-seg"><span class="on">Design</span><span>Wireframe</span></div>
+                <button class="plugin-toolbar-btn" type="button"><span data-icon="plus" class="xs"></span>Artifact</button>
+              </div>
+              <div class="flow-board">
+                <div class="mini-art picked"><span class="mk">A · EVIDENCE</span><span class="mk-title">Threads lead, evidence follows</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-a"><i></i><i></i><i></i></span><span class="art-note">Dismissible drawer · 356 px</span></div>
+                <div class="mini-art"><span class="mk">B · SPLIT</span><span class="mk-title">Thread and workbench side by side</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-b"><i></i><i></i></span><span class="art-note">Live plugin surface in split</span></div>
+                <div class="mini-art"><span class="mk">C · INLINE</span><span class="mk-title">Artifacts live in the conversation</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-c"><i></i><i></i><i></i></span><span class="art-note">Overlay on demand</span></div>
+              </div>
+              <span class="canvas-caption"><span class="dot"></span>Agent mode — layout study · 3 artifacts</span>
+              <div class="canvas-zoom"><span>−</span><span class="zoom-val">85%</span><span>+</span><span>Fit</span></div>
+            </div>
+          </section>
+
+          <section class="split-pane" data-pane="map" role="tabpanel" aria-label="System map">
+            <div class="mini-map-pane scroll">
+              <div class="mini-map-head"><h3>System map</h3><span>lantern · live from the Trail code map</span></div>
+              <div class="mini-map-grid">
+                <button class="map-card selected" type="button">
+                  <span class="map-card-top"><span class="mc-ico"><span data-icon="layout" class="xs"></span></span>Workbench shell</span>
+                  <span class="mc-desc">The frame, rail and plugin shelf.</span>
+                  <span class="mc-path">app/src/App.tsx</span>
+                  <span class="mc-foot"><span><b>14 files</b> · 96 nodes</span><span>2 out</span></span>
+                </button>
+                <button class="map-card" type="button">
+                  <span class="map-card-top"><span class="mc-ico"><span data-icon="sparkles" class="xs"></span></span>Agent dock</span>
+                  <span class="mc-desc">Scoped chats beside every surface.</span>
+                  <span class="mc-path">app/src/components/AgentPanel.tsx</span>
+                  <span class="mc-foot"><span><b>9 files</b> · 88 nodes</span><span>2 out</span></span>
+                </button>
+                <button class="map-card" type="button">
+                  <span class="map-card-top"><span class="mc-ico"><span data-icon="layers" class="xs"></span></span>Plugin host</span>
+                  <span class="mc-desc">Three plugin levels, one contract.</span>
+                  <span class="mc-path">app/src/model/pluginUi.ts</span>
+                  <span class="mc-foot"><span><b>18 files</b> · 130 nodes</span><span>2 out</span></span>
+                </button>
+                <button class="map-card" type="button">
+                  <span class="map-card-top"><span class="mc-ico"><span data-icon="flow" class="xs"></span></span>Flow canvas</span>
+                  <span class="mc-desc">A canvas for living HTML artifacts.</span>
+                  <span class="mc-path">plugins/flow-canvas/</span>
+                  <span class="mc-foot"><span><b>22 files</b> · 141 nodes</span><span>1 out</span></span>
+                </button>
+                <button class="map-card" type="button">
+                  <span class="map-card-top"><span class="mc-ico"><span data-icon="git-branch" class="xs"></span></span>Agent runtime</span>
+                  <span class="mc-desc">ACP sessions, skills and context.</span>
+                  <span class="mc-path">app/src/model/agent.ts</span>
+                  <span class="mc-foot"><span><b>12 files</b> · 74 nodes</span><span>1 out</span></span>
+                </button>
+                <button class="map-card" type="button">
+                  <span class="map-card-top"><span class="mc-ico"><span data-icon="file-text" class="xs"></span></span>System reading</span>
+                  <span class="mc-desc">Chapters and flows in plain language.</span>
+                  <span class="mc-path">app/src/components/Overview.tsx</span>
+                  <span class="mc-foot"><span><b>16 files</b> · 109 nodes</span><span>0 out</span></span>
+                </button>
+              </div>
+              <div class="mini-map-foot"><span>● graph 34 of 124 mapped files sit in areas</span><span>Open area →</span></div>
+            </div>
+          </section>
+
+          <section class="split-pane" data-pane="files" role="tabpanel" aria-label="Files">
+            <div class="mini-files-pane">
+              <div class="mini-filetree">
+                <div class="tree-label">lantern / app / src</div>
+                <div class="tree-row active"><span data-icon="file-code" class="sm"></span>App.tsx<span class="tree-badge">M</span></div>
+                <div class="tree-row"><span data-icon="folder" class="sm"></span>components</div>
+                <div class="tree-row indent"><span data-icon="file-code" class="sm"></span>AgentPanel.tsx<span class="tree-badge">M</span></div>
+                <div class="tree-row indent"><span data-icon="file-code" class="sm"></span>ThreadView.tsx<span class="tree-badge" style="color: var(--green)">A</span></div>
+                <div class="tree-row"><span data-icon="folder" class="sm"></span>model</div>
+                <div class="tree-row indent"><span data-icon="file-code" class="sm"></span>agent.ts</div>
+                <div class="tree-row"><span data-icon="folder" class="sm"></span>plugins</div>
+                <div class="tree-row indent"><span data-icon="file-code" class="sm"></span>store.ts</div>
+                <div class="tree-row"><span data-icon="file-text" class="sm"></span>styles.css</div>
+              </div>
+              <div class="mini-code">
+                <div class="mini-code-head"><span class="file-act">app/src/App.tsx</span><span>M</span><span class="diffstat"><span class="add">+64</span><span class="del">−6</span></span></div>
+                <div class="mini-code-body">
+                  <div class="code-line"><span class="ln">14</span><span class="sign"></span><span> </span><span class="kw">export function</span> <span class="fn">App</span>() {</div>
+                  <div class="code-line"><span class="ln">15</span><span class="sign"></span><span> </span>  <span class="kw">const</span> { threadId, setThreadId } = <span class="fn">useActiveThread</span>();</div>
+                  <div class="code-line del"><span class="ln">16</span><span class="sign">−</span><span> </span>  <span class="kw">return</span> &lt;WorkbenchShell dock={&lt;AgentPanel /&gt;} /&gt;;</div>
+                  <div class="code-line add"><span class="ln">16</span><span class="sign">+</span><span> </span>  <span class="kw">const</span> [mode, setMode] = <span class="fn">useShellMode</span>();</div>
+                  <div class="code-line add"><span class="ln">17</span><span class="sign">+</span><span> </span>  <span class="kw">const</span> store = <span class="fn">useThreadStore</span>(threadId);</div>
+                  <div class="code-line add"><span class="ln">18</span><span class="sign">+</span><span> </span>  <span class="kw">return</span> (</div>
+                  <div class="code-line add"><span class="ln">19</span><span class="sign">+</span><span> </span>    &lt;<span class="fn">Shell</span> mode={mode} onModeChange={setMode}&gt;</div>
+                  <div class="code-line add"><span class="ln">20</span><span class="sign">+</span><span> </span>      {mode === <span class="str">'agent'</span> ? (</div>
+                  <div class="code-line add"><span class="ln">21</span><span class="sign">+</span><span> </span>        &lt;<span class="fn">AgentWorkspace</span> store={store} /&gt;</div>
+                  <div class="code-line add"><span class="ln">22</span><span class="sign">+</span><span> </span>      ) : (</div>
+                  <div class="code-line add"><span class="ln">23</span><span class="sign">+</span><span> </span>        &lt;<span class="fn">WorkbenchShell</span> store={store} /&gt;</div>
+                  <div class="code-line add"><span class="ln">24</span><span class="sign">+</span><span> </span>      )}</div>
+                  <div class="code-line add"><span class="ln">25</span><span class="sign">+</span><span> </span>      &lt;<span class="fn">ModeToggle</span> value={mode} onChange={setMode} /&gt;</div>
+                  <div class="code-line add"><span class="ln">26</span><span class="sign">+</span><span> </span>    &lt;/<span class="fn">Shell</span>&gt;</div>
+                  <div class="code-line add"><span class="ln">27</span><span class="sign">+</span><span> </span>  );</div>
+                  <div class="code-line"><span class="ln">28</span><span class="sign"></span><span> </span>}</div>
+                  <div class="code-line"><span class="ln">29</span><span class="sign"></span><span> </span></div>
+                  <div class="code-line"><span class="ln">30</span><span class="sign"></span><span> </span><span class="cm">// both views read the same thread store —</span></div>
+                  <div class="code-line"><span class="ln">31</span><span class="sign"></span><span> </span><span class="cm">// switching never stops an ACP session</span></div>
+                  <div class="code-line"><span class="ln">32</span><span class="sign"></span><span> </span><span class="kw">export function</span> <span class="fn">ModeToggle</span>({ value, onChange }) {</div>
+                  <div class="code-line"><span class="ln">33</span><span class="sign"></span><span> </span>  <span class="kw">return</span> (</div>
+                  <div class="code-line"><span class="ln">34</span><span class="sign"></span><span> </span>    &lt;<span class="fn">Segmented</span> label=<span class="str">"Workspace mode"</span>&gt;</div>
+                  <div class="code-line"><span class="ln">35</span><span class="sign"></span><span> </span>      &lt;<span class="fn">Option</span> value=<span class="str">"workbench"</span>&gt;Workbench&lt;/<span class="fn">Option</span>&gt;</div>
+                  <div class="code-line"><span class="ln">36</span><span class="sign"></span><span> </span>      &lt;<span class="fn">Option</span> value=<span class="str">"agent"</span>&gt;Agent&lt;/<span class="fn">Option</span>&gt;</div>
+                  <div class="code-line"><span class="ln">37</span><span class="sign"></span><span> </span>    &lt;/<span class="fn">Segmented</span>&gt;</div>
+                  <div class="code-line"><span class="ln">38</span><span class="sign"></span><span> </span>  );</div>
+                  <div class="code-line"><span class="ln">39</span><span class="sign"></span><span> </span>}</div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="split-foot"><span class="dot blue"></span><span data-foot-label>Flow canvas · live plugin surface</span><span class="right" data-foot-meta>HTML artifact · sandboxed plugin origin</span></div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <a class="study-pill" href="index.html"><span class="pill-dot"></span> Design study <b>B · Agent workspace</b><span class="pill-sep"></span>All variants <span data-icon="arrow-up-right" class="xs"></span></a>
+      <span class="status-item"><b>Terminal</b></span>
+      <span class="status-item">Problems <b>0</b></span>
+      <span class="status-item hide-sm">Output</span>
+    </div>
+    <div class="status-right">
+      <span class="status-item hide-md" id="stat-running"><span class="dot blue pulse"></span><span id="stat-running-text">1 running</span></span>
+      <span class="status-item hide-sm" id="stat-needs"><span class="dot amber"></span><span id="stat-needs-text">1 needs you</span></span>
+      <span class="status-item">Agent mode · <b id="stat-threads">7 threads</b></span>
+    </div>
+  </footer>
+
+  <div class="floating-menu" id="row-menu" role="menu" hidden></div>
+  <div class="floating-menu" id="sort-menu" role="menu" hidden></div>
+
+  <div class="sheet-backdrop" data-close-sheet></div>
+  <aside class="sheet" role="dialog" aria-modal="true" aria-label="Flow canvas artifact — Agent mode layout study" aria-hidden="true">
+    <div class="sheet-head">
+      <span class="sheet-title"><span class="avatar"><span data-icon="flow" class="xs"></span></span>Flow canvas<span class="badge neutral">Artifact</span></span>
+      <button class="icon-btn sm" type="button" data-close-sheet aria-label="Close artifact"><span data-icon="x"></span></button>
+    </div>
+    <div class="sheet-body scroll">
+      <div class="sheet-artifact-preview">
+        <div class="flow-mini">
+          <div class="mini-art tall"><span class="mk">A · EVIDENCE</span><span class="mk-title">Threads lead, evidence follows</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-a"><i></i><i></i><i></i></span><span class="art-note">Dismissible drawer · 356 px</span></div>
+          <div class="mini-art tall"><span class="mk">B · SPLIT</span><span class="mk-title">Thread and workbench side by side</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-b"><i></i><i></i></span><span class="art-note">Live plugin surface in split</span></div>
+          <div class="mini-art tall"><span class="mk">C · INLINE</span><span class="mk-title">Artifacts live in the conversation</span><span class="mk-copy"></span><span class="mk-copy w80"></span><span class="mk-btn"><i></i></span><span class="mw mw-c"><i></i><i></i><i></i></span><span class="art-note">Overlay on demand</span></div>
+        </div>
+      </div>
+      <div class="sheet-meta">
+        <div class="sheet-row"><span class="k">Title</span><span>Agent mode — layout study</span></div>
+        <div class="sheet-row"><span class="k">Source</span><span>Flow canvas · <code>flow-canvas/artifacts/agent-mode/</code></span></div>
+        <div class="sheet-row"><span class="k">Attached</span><span>by you at turn 1 · stays on this thread in both Workbench and Agent mode</span></div>
+      </div>
+      <div class="sheet-actions">
+        <a class="btn primary" href="00-workbench.html"><span data-icon="flow" class="sm"></span>Open in Flow canvas</a>
+        <a class="btn" href="00-workbench.html"><span data-icon="layout" class="sm"></span>Open in workbench</a>
+      </div>
+    </div>
+  </aside>
+</div>
+<script src="agent-mode.js"></script>
+<script src="agent-workspace.js"></script>
+</body>
+</html>

@@ -52,6 +52,7 @@ import { choosePartAfterSnapshot, errorMessage, isTypingTarget, upsertRecent } f
 import { PALETTE_ENTRIES, plannedMessage, type PaletteItem } from './model/palette';
 import {
   AGENT_PROVIDER_IDS,
+  agentHistoryScope,
   agentProviderLabel,
   attachmentFromGuideScope,
   makeAgentAttachment,
@@ -59,6 +60,20 @@ import {
   resolveAgentProviderId,
   type AgentAttachment,
 } from './model/agent';
+import {
+  AGENT_CONTEXT_STORAGE_KEY,
+  SHELL_MODE_STORAGE_KEY,
+  contextThreadKey,
+  parseContextStore,
+  parseShellMode,
+  serializeContextStore,
+  workspaceStateKey,
+  type AgentContextPref,
+  type AgentContextTab,
+  type AgentWorkspaceApi,
+  type AgentWorkspaceSnapshot,
+  type ShellMode,
+} from './model/agentWorkspace';
 import { buildPluginSkillBundle, type PluginSkillState } from './model/pluginSkills';
 import type { PluginUiPanel } from './model/pluginUi';
 import {
@@ -165,6 +180,7 @@ import { FlowView } from './components/FlowView';
 import { StopStage } from './components/StopView';
 import { AgentPanel } from './components/AgentPanel';
 import { AgentDock } from './components/AgentDock';
+import { AgentContextBar, AgentThreadHeader, AgentThreadRail, useAgentWorkspaceState, type AgentContextTabDef } from './components/AgentWorkspace';
 import { ReadingControl } from './components/ReadingControl';
 import { ReadingFlowLayer, type ReadingFlowOutcome, type ReadingFlowProgress } from './components/ReadingFlowLayer';
 import { JourneySidebar } from './components/JourneySidebar';
@@ -258,6 +274,22 @@ function readAgentDockPrefs(): AgentDockPrefs {
     return parseAgentDockPrefs(window.localStorage.getItem(AGENT_DOCK_STORAGE_KEY));
   } catch {
     return { ...DEFAULT_AGENT_DOCK_PREFS };
+  }
+}
+
+function readShellMode(): ShellMode {
+  try {
+    return parseShellMode(window.localStorage.getItem(SHELL_MODE_STORAGE_KEY));
+  } catch {
+    return 'workbench';
+  }
+}
+
+function readAgentContextStore(): Record<string, AgentContextPref> {
+  try {
+    return parseContextStore(window.localStorage.getItem(AGENT_CONTEXT_STORAGE_KEY));
+  } catch {
+    return {};
   }
 }
 
@@ -392,6 +424,20 @@ export default function App() {
   const [agentModels, setAgentModels] = useState<Partial<Record<AgentProviderId, string | null>>>({});
   const [agentDockOpen, setAgentDockOpen] = useState<boolean>(() => readAgentDockPrefs().open);
   const [agentDockWidth, setAgentDockWidth] = useState<number>(() => readAgentDockPrefs().width);
+  const [shellMode, setShellMode] = useState<ShellMode>(() => readShellMode());
+  const [agentWorkspace, setAgentWorkspace] = useState<AgentWorkspaceSnapshot | null>(null);
+  const agentWorkspaceApiRef = useRef<AgentWorkspaceApi | null>(null);
+  const [agentContextStore, setAgentContextStore] = useState<Record<string, AgentContextPref>>(() => readAgentContextStore());
+  const agentRailScope = agentHistoryScope(null, agentProviderId);
+  const agentUiKey = snapshot ? workspaceStateKey(snapshot.repoPath, agentRailScope) : null;
+  const workspaceUi = useAgentWorkspaceState(agentUiKey);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_CONTEXT_STORAGE_KEY, serializeContextStore(agentContextStore));
+    } catch {
+      // Storing UI preferences is best-effort.
+    }
+  }, [agentContextStore]);
   const dockPrefsRef = useRef({ open: agentDockOpen, width: agentDockWidth });
   dockPrefsRef.current = { open: agentDockOpen, width: agentDockWidth };
   const [agentFocusSignal, setAgentFocusSignal] = useState(0);
@@ -2609,6 +2655,67 @@ export default function App() {
     return null;
   }, [snapshot, guideScope, view, pluginAgentAttachment, syllabusOverview, selectedChapter, tourStep, changeEntry, selectedChangeFile, history, selectedDecision, selectedDecisionCheck, selectedCommit, selectedCommitCheck, commitDetail, selectedCommitFilePath, blastRadius, blastLeaf, activeScenario]);
 
+  /* ---------- Agent workspace mode (B′) ---------- */
+  const agentMode = shellMode === 'agent';
+  const changeShellMode = (mode: ShellMode) => {
+    setShellMode(mode);
+    try {
+      window.localStorage.setItem(SHELL_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Persisting the mode is best-effort.
+    }
+  };
+  const flowCanvasAvailable = Boolean(activeRepoPath && pluginStatus(pluginsState, 'flow-canvas', activeRepoPath) === 'installed-enabled');
+  const agentContextTabs: AgentContextTabDef[] = [];
+  if (flowCanvasAvailable) agentContextTabs.push({ id: 'flow', label: 'Flow canvas', icon: 'flow' });
+  if (pluginsState.builtins.system !== false) agentContextTabs.push({ id: 'system', label: 'System map', icon: 'map' });
+  if (pluginsState.builtins.files !== false) agentContextTabs.push({ id: 'files', label: 'Files', icon: 'files' });
+  const agentContextKey = snapshot ? contextThreadKey(snapshot.repoPath, agentRailScope, agentWorkspace?.conversationId ?? null) : null;
+  const savedAgentContext = agentContextKey ? agentContextStore[agentContextKey] ?? null : null;
+  const defaultAgentContextTab: AgentContextTab | null = agentContextTabs.some((tab) => tab.id === 'system')
+    ? 'system'
+    : (agentContextTabs[0]?.id ?? null);
+  const effectiveAgentContextTab: AgentContextTab | null = savedAgentContext && agentContextTabs.some((tab) => tab.id === savedAgentContext.tab)
+    ? savedAgentContext.tab
+    : defaultAgentContextTab;
+  const agentContextOpen = agentMode && Boolean(effectiveAgentContextTab) && Boolean(savedAgentContext?.open);
+  const updateAgentContext = (next: AgentContextPref) => {
+    if (!agentContextKey) return;
+    setAgentContextStore((prev) => ({ ...prev, [agentContextKey]: next }));
+  };
+  const toggleAgentContext = () => {
+    if (!effectiveAgentContextTab) return;
+    updateAgentContext({ open: !agentContextOpen, tab: effectiveAgentContextTab });
+  };
+  const selectAgentContextTab = (tab: AgentContextTab) => {
+    if (!agentContextTabs.some((item) => item.id === tab)) return;
+    updateAgentContext({ open: true, tab });
+  };
+  const closeAgentContext = () => {
+    if (!effectiveAgentContextTab) return;
+    updateAgentContext({ open: false, tab: effectiveAgentContextTab });
+  };
+  const agentContextNavRef = useRef({ view, activePluginId, openPluginSurface, openBuiltinSurface });
+  agentContextNavRef.current = { view, activePluginId, openPluginSurface, openBuiltinSurface };
+  const lastAgentContextViewRef = useRef('');
+  useEffect(() => {
+    if (!agentMode || !agentContextOpen || !effectiveAgentContextTab) {
+      lastAgentContextViewRef.current = '';
+      return;
+    }
+    const key = (agentContextKey ?? '') + '::' + effectiveAgentContextTab;
+    if (lastAgentContextViewRef.current === key) return;
+    lastAgentContextViewRef.current = key;
+    const nav = agentContextNavRef.current;
+    if (effectiveAgentContextTab === 'flow') {
+      if (!(nav.view === 'plugin' && nav.activePluginId === 'flow-canvas')) nav.openPluginSurface('flow-canvas');
+    } else if (effectiveAgentContextTab === 'system') {
+      if (nav.view !== 'overview') nav.openBuiltinSurface('system');
+    } else if (effectiveAgentContextTab === 'files') {
+      if (nav.view !== 'files') nav.openBuiltinSurface('files');
+    }
+  }, [agentMode, agentContextOpen, agentContextKey, effectiveAgentContextTab]);
+
   return (
     <div className="app-root">
       {phase === 'welcome' && (
@@ -2682,9 +2789,21 @@ export default function App() {
             blastAnchorName={blastRadius?.anchor.name ?? null}
             pluginTitle={view === 'plugin' ? pluginSurfaceTitle ?? activePluginEntry?.definition.name ?? null : view === 'plugins' ? pluginDetailLabel : null}
             onOpenPlugins={openPluginsPage}
+            shellMode={shellMode}
+            onShellModeChange={changeShellMode}
           />
 
-          <div className="workspace">
+          <div className={'workspace' + (agentMode ? ' shell-agent' + (agentContextOpen ? ' context-open' : ' context-closed') : '')}>
+            {agentMode && (
+              <AgentThreadRail
+                key={agentRailScope ?? 'repo'}
+                workspace={agentWorkspace}
+                ui={workspaceUi.state}
+                apiRef={agentWorkspaceApiRef}
+                onSortChange={workspaceUi.setSort}
+                onMetaChange={workspaceUi.setMeta}
+              />
+            )}
             <div className="side-card">
             <Rail
               view={view}
@@ -2851,6 +2970,26 @@ export default function App() {
             </aside>
             )}
             </div>
+
+            <section className={'stage-wrap' + (agentMode && agentContextOpen && effectiveAgentContextTab === 'files' ? ' files-context' : '')} aria-label={agentMode ? 'Reference context' : undefined}>
+            {agentMode && agentContextOpen && effectiveAgentContextTab && (
+              <AgentContextBar
+                tabs={agentContextTabs}
+                active={effectiveAgentContextTab}
+                onSelect={selectAgentContextTab}
+                onClose={closeAgentContext}
+              />
+            )}
+            {agentMode && agentContextOpen && effectiveAgentContextTab === 'files' && (
+              <aside className="agent-context-filetree" aria-label="Files in this repository">
+                <FilesSidebar
+                  repoFiles={snapshot.repoFiles}
+                  activePath={files.activePath}
+                  showSupport={appState.showSupportFolders}
+                  onOpenFile={openFile}
+                />
+              </aside>
+            )}
 
             {view === 'overview' && (
               <>
@@ -3265,9 +3404,23 @@ export default function App() {
                 />
               </Suspense>
             )}
+            </section>
 
             <AgentDock
-              open={agentDockOpen}
+              variant={agentMode ? 'workspace' : 'dock'}
+              header={agentMode ? (
+                <AgentThreadHeader
+                  workspace={agentWorkspace}
+                  ui={workspaceUi.state}
+                  repoName={snapshot.repoName}
+                  branch={snapshot.branch ?? null}
+                  contextOpen={agentContextOpen}
+                  contextAvailable={agentContextTabs.length > 0}
+                  onToggleContext={toggleAgentContext}
+                  onOpenInWorkbench={() => changeShellMode('workbench')}
+                />
+              ) : null}
+              open={agentMode ? true : agentDockOpen}
               width={agentDockRenderWidth}
               maxWidth={agentDockMaxWidth}
               ready={agentReady}
@@ -3275,7 +3428,7 @@ export default function App() {
               onClose={() => setAgentDockOpen(false)}
             >
               <AgentPanel
-                active={agentDockOpen}
+                active={agentMode ? true : agentDockOpen}
                 repoPath={snapshot.repoPath}
                 repoFiles={snapshot.repoFiles}
                 providers={agentProviders}
@@ -3291,11 +3444,14 @@ export default function App() {
                 onOpenFile={openFile}
                 focusSignal={agentFocusSignal}
                 pluginContextClear={agentClearSignal}
-                threadScope={view === 'plugin' && activePluginEntry ? 'plugin:' + activePluginEntry.definition.id : null}
-                scopeLabel={view === 'plugin' && activePluginEntry ? activePluginEntry.definition.name : null}
-                pluginSkill={activePluginSkill}
-                pluginSkillName={pluginSkillName && activePluginEntry && pluginSkillName.pluginId === activePluginEntry.definition.id ? pluginSkillName.name : null}
-                threadWorkspacePath={view === 'plugin' && activePluginEntry ? activePluginWorkspacePath : null}
+                threadScope={agentMode ? null : view === 'plugin' && activePluginEntry ? 'plugin:' + activePluginEntry.definition.id : null}
+                scopeLabel={agentMode ? null : view === 'plugin' && activePluginEntry ? activePluginEntry.definition.name : null}
+                pluginSkill={agentMode ? null : activePluginSkill}
+                pluginSkillName={agentMode ? null : pluginSkillName && activePluginEntry && pluginSkillName.pluginId === activePluginEntry.definition.id ? pluginSkillName.name : null}
+                threadWorkspacePath={agentMode ? null : view === 'plugin' && activePluginEntry ? activePluginWorkspacePath : null}
+                syncWorkspace={agentMode}
+                onWorkspaceSync={setAgentWorkspace}
+                workspaceApiRef={agentWorkspaceApiRef}
               />
             </AgentDock>
           </div>

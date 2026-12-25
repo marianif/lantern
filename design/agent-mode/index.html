@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workbench ⇄ Agent — B′ Agent workspace · Lantern design study</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%232f80e8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="agent-mode.css">
+</head>
+<body class="review">
+  <header class="review-top">
+    <a class="brand" href="index.html" title="Lantern — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19 12l-7 8.8L5 12l7-8.8z" fill="currentColor"/><circle class="mark-cut" cx="12" cy="12" r="2.4"/></svg></span><span class="brand-text">Lantern</span></a>
+    <span class="rt-label">Design study<span class="rt-tag">static HTML · not shipped</span></span>
+    <div class="rt-right">
+      <span class="badge neutral">Design only</span>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch theme"><span class="icon-dark" data-icon="sun"></span><span class="icon-light" data-icon="moon"></span></button>
+    </div>
+  </header>
+
+  <main class="review-wrap">
+    <section class="review-hero">
+      <div class="review-hero-main">
+        <div class="eyebrow"><span class="dot blue"></span>Prototipo scelto · B′ · rail leggera + Context toggle</div>
+        <h1>Workbench <span class="swap">⇄</span> Agent</h1>
+        <p>La direzione è la <b>B</b>, aggiornata con il tuo feedback: la rail di sinistra ora contiene <b>solo thread</b>, il <b>Context</b> di riferimento si apre e si chiude con un toggle nell'header del thread, e i thread si salvano, pinnano, riordinano, rinominano e cancellano. Il prototipo è cliccabile e le azioni funzionano davvero — aprilo e provalo.</p>
+      </div>
+      <div class="review-meta">
+        <div class="rm-row"><span class="k">Prototipo</span><span>B′ · 1440×900 · 1 schermata + stati</span></div>
+        <div class="rm-row"><span class="k">Tema</span><span>Dark / Light · toggle in alto</span></div>
+        <div class="rm-row"><span class="k">Dati</span><span>Di esempio · ricarica per resettare</span></div>
+      </div>
+    </section>
+
+    <div class="review-grid">
+      <a class="rev-card span-2" href="B-split.html">
+        <div class="rev-shot">
+          <img src="previews/b.jpg" alt="Agent workspace B′: rail dei thread, conversazione al centro e Context aperto su Flow canvas" loading="lazy">
+        </div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">B′</span><h2>Agent workspace, con Context a scomparsa</h2><span class="rev-tag rec">LA DIREZIONE</span></div>
+          <p>Rail dei thread a sinistra, thread al centro, <b>Context</b> a destra quando serve. Di default questo thread apre con il Context su <b>Flow canvas</b>; chiudi il pannello e la conversazione prende tutta la larghezza. Il toggle <code>Workbench ⇄ Agent</code> resta in alto; <code>Open in workbench</code> porta alla surface piena.</p>
+          <div class="rev-points">
+            <div class="rev-point"><b>Cambiato</b><span>via le macro-aree dei plugin, Home, All threads, Automations e il footer del provider: la rail è un elenco di thread, e basta.</span></div>
+            <div class="rev-point"><b>Context</b><span>il pulsante nell'header apre e chiude il pannello; ogni thread ricorda se era aperto e su quale tab.</span></div>
+            <div class="rev-point"><b>Thread</b><span>pin, riordino via drag o menu, sort, rinomina inline, ricerca, nuovo thread e cancellazione con Undo.</span></div>
+          </div>
+          <span class="rev-open">Apri il prototipo B′ <span data-icon="arrow-up-right" class="sm"></span></span>
+        </div>
+      </a>
+
+      <a class="rev-card" href="B-split.html">
+        <div class="rev-shot">
+          <img src="previews/b-menu.jpg" alt="Rail leggera con sezione Pinned, menu contestuale di un thread e azioni in hover" loading="lazy">
+        </div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">01</span><h2>Rail leggera, solo thread</h2><span class="rev-tag">THREAD</span></div>
+          <p>Intestazione <code>Threads</code> con ricerca e <code>+</code>, poi <b>Pinned</b> e <b>Recent</b>. Ogni riga porta titolo, stato, repo/branch (o la micro-icona del plugin) e tempo. Una chat scoped di un plugin è un thread normale, non una sezione a parte.</p>
+          <div class="rev-points">
+            <div class="rev-point"><b>A riposo</b><span>titolo, stato, repo/branch e tempo: niente pulsanti sempre visibili.</span></div>
+            <div class="rev-point"><b>In hover</b><span>grip per il drag, pin e <code>⋯</code>. Il menu ha Unpin, Rename, Move up / Move down e Delete.</span></div>
+            <div class="rev-point"><b>Esempio</b><span>2 pinnati (uno Flow canvas) e 5 recenti; il thread selezionato è la proposta Workbench ⇄ Agent.</span></div>
+          </div>
+          <span class="rev-open">Apri B′ — la rail <span data-icon="arrow-up-right" class="sm"></span></span>
+        </div>
+      </a>
+
+      <a class="rev-card" href="B-split.html">
+        <div class="rev-shot">
+          <img src="previews/b-files.jpg" alt="Context aperto sul tab Files con albero dei file e diff del thread" loading="lazy">
+        </div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">02</span><h2>Context toggle, ricordato per thread</h2><span class="rev-tag">CONTEXT</span></div>
+          <p>Il pulsante <code>Context</code> nell'header apre a destra il pannello di riferimento: <b>Flow canvas</b>, <b>System map</b> o <b>Files</b>, a seconda di cosa è agganciato al thread. Chiuso, il thread si allarga; riaperto, torna sul tab di prima.</p>
+          <div class="rev-points">
+            <div class="rev-point"><b>Artefatti</b><span>cliccare <code>Agent mode — layout study</code> nel thread (o <code>Add context</code>) apre il Context su Flow canvas.</span></div>
+            <div class="rev-point"><b>Tab</b><span>qui è attivo <code>Files</code>: albero, file modificati e diff di <code>App.tsx</code>; il footer segue la surface.</span></div>
+            <div class="rev-point"><b>Espandi</b><span><code>⤢</code> apre l’artefatto nell’overlay; <code>×</code> chiude il Context e riporta il focus al toggle.</span></div>
+          </div>
+          <span class="rev-open">Apri B′ — il Context <span data-icon="arrow-up-right" class="sm"></span></span>
+        </div>
+      </a>
+
+      <a class="rev-card span-2" href="B-split.html">
+        <div class="rev-shot">
+          <img src="previews/b-undo.jpg" alt="Thread cancellato con toast Undo nella rail; sort Custom attivo e thread rinominato" loading="lazy">
+        </div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">03</span><h2>Thread: salva, pinna, ordina, rinomina, cancella</h2><span class="rev-tag">LIFECYCLE</span></div>
+          <p>Niente pulsante <code>Save</code>: il thread store salva tutto in locale (in questo prototipo resta in memoria, ricarica per ripartire dai dati di esempio). <code>+</code> crea un thread e apre subito la rinomina inline; la ricerca filtra per titolo, repo, branch e stato. Il sort <code>Recent / Custom / A–Z</code> sta nell'header di <code>Recent</code>; i pinnati tengono sempre il loro ordine manuale.</p>
+          <div class="rev-points">
+            <div class="rev-point"><b>Pin</b><span>icona in hover o dal menu: il thread passa in <code>Pinned</code>, in coda; Unpin lo riporta tra i recenti.</span></div>
+            <div class="rev-point"><b>Ordine</b><span>trascina una riga (o Move up / Move down): un drag tra i recenti porta il sort a <code>Custom</code> e l’ordine resta.</span></div>
+            <div class="rev-point"><b>Rename</b><span>dal menu <code>⋯</code>: input inline nella riga, <code>Enter</code> conferma, <code>Esc</code> annulla; l’header si aggiorna.</span></div>
+            <div class="rev-point"><b>Delete</b><span>rimozione immediata con toast <code>Undo</code> (7 s). Se il thread sta lavorando il menu diventa <code>Stop &amp; delete…</code> con conferma.</span></div>
+          </div>
+          <span class="rev-open">Apri B′ — gestione thread <span data-icon="arrow-up-right" class="sm"></span></span>
+        </div>
+      </a>
+    </div>
+
+    <section class="howto">
+      <h2>Come provarlo in 30 secondi</h2>
+      <div class="howto-grid">
+        <div class="howto-item"><span class="n">01</span><span>Clicca <code>Context</code> nell'header: il pannello si chiude e il thread si allarga. Scegli un altro thread e torna qui: <code>Workbench ⇄ Agent toggle</code> ricorda lo stato.</span></div>
+        <div class="howto-item"><span class="n">02</span><span>Riapri il Context e cambia tab: <code>Flow canvas</code>, <code>System map</code>, <code>Files</code>. Poi clicca la pill <code>Agent mode — layout study</code> nel thread per riaprirlo su Flow canvas.</span></div>
+        <div class="howto-item"><span class="n">03</span><span>Passa in hover su un thread: compaiono grip, pin e <code>⋯</code>. Da lì fai <b>Pin</b>, <b>Rename</b> o <b>Delete</b>; <code>Esc</code> chiude il menu.</span></div>
+        <div class="howto-item"><span class="n">04</span><span>Trascina un thread recente sopra un altro: l'ordine cambia e il sort passa a <code>Custom</code>. Nel menu <code>Sort</code> torna a <code>Recent</code> o prova <code>A–Z</code>.</span></div>
+        <div class="howto-item"><span class="n">05</span><span>Premi <code>+</code> nella rail: nasce un thread con rinomina inline. Poi cancellalo dal menu e premi <code>Undo</code> sul toast; riprova con un thread in <code>Working</code> per vedere la conferma.</span></div>
+        <div class="howto-item"><span class="n">06</span><span>Nella rail, la lente apre la ricerca (<code>⌘K</code>): prova <code>storyroom</code> o <code>approval</code>. Nel thread, <code>Approve &amp; build</code> lo fa passare a <code>Working</code>.</span></div>
+      </div>
+    </section>
+
+    <div class="review-note">
+      <span data-icon="info" class="sm"></span>
+      <span><b>Note.</b> Tutto è statico: nessuna modifica ad <code>app/</code> o al sito; i dati (thread, file, diff) sono di esempio. Lo stato dei thread vive nella pagina e si resetta ricaricando; il tema chiaro/scuro si cambia dal pulsante in alto a destra. Il prototipo è <code>B-split.html</code>; gli altri file sono in <code>design/agent-mode/</code>.</span>
+    </div>
+
+    <div class="archive">
+      <span class="arch-label">Altri studi:</span>
+      <div class="archive-links">
+        <a class="archive-link" href="00-workbench.html"><span data-icon="layout" class="xs"></span>00 · Workbench col toggle in alto</a>
+        <a class="archive-link" href="A-evidence.html"><span data-icon="layers" class="xs"></span>A · Evidence drawer</a>
+        <a class="archive-link" href="C-inline.html"><span data-icon="message" class="xs"></span>C · Inline</a>
+        <a class="archive-link" href="D-home.html"><span data-icon="home" class="xs"></span>D · Agent home</a>
+      </div>
+      <span class="archive-note">A, C e D sono gli studi precedenti: non li ho aggiornati con la rail leggera. Il 00 resta valido per la modalità Workbench.</span>
+    </div>
+  </main>
+
+  <script src="agent-mode.js"></script>
+</body>
+</html>

@@ -1,7 +1,9 @@
 import type { CSSProperties } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft5,
+  ArrowUp,
   ArrowRight5,
   Ban,
   Book2,
@@ -21,8 +23,11 @@ import {
   Hierarchy2,
   History,
   InfoCircle,
+  Layers,
   Lock,
   Magnifier,
+  MoreH,
+  Pin,
   Play,
   PuzzlePiece,
   Map,
@@ -33,6 +38,8 @@ import {
   Setting2,
   ShieldTick,
   SidebarLeft,
+  Sort,
+  Sparkle,
   SidebarRight,
   Sun2,
   Trash2,
@@ -77,7 +84,14 @@ export type IconName =
   | 'plus'
   | 'edit'
   | 'lock'
-  | 'copy';
+  | 'copy'
+  | 'pin'
+  | 'more'
+  | 'sort'
+  | 'arrowUp'
+  | 'arrowDown'
+  | 'sparkle'
+  | 'layers';
 
 // Reicon Outline icons are drawn at a 1.5 px stroke on a 24x24 grid and in
 // currentColor; 1.5 maps to exactly 1 css px at 16 px, keeping the flat line look.
@@ -121,6 +135,13 @@ const ICONS: Record<IconName, IconComponent> = {
   edit: Edit,
   lock: Lock,
   copy: Copy3,
+  pin: Pin,
+  more: MoreH,
+  sort: Sort,
+  arrowUp: ArrowUp,
+  arrowDown: ArrowDown,
+  sparkle: Sparkle,
+  layers: Layers,
 };
 
 export function Icon({ name, size = 16, className, style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {
