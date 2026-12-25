@@ -720,6 +720,8 @@ fn detect_local_agents_blocking() -> Vec<String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 trail::init_tools_dir(dir.join("tools"));

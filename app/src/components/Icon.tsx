@@ -7,6 +7,7 @@ import {
   Book2,
   Book6,
   Check,
+  Copy3,
   ChevronDown,
   ChevronRight,
   Code,
@@ -75,7 +76,8 @@ export type IconName =
   | 'ban'
   | 'plus'
   | 'edit'
-  | 'lock';
+  | 'lock'
+  | 'copy';
 
 // Reicon Outline icons are drawn at a 1.5 px stroke on a 24x24 grid and in
 // currentColor; 1.5 maps to exactly 1 css px at 16 px, keeping the flat line look.
@@ -118,6 +120,7 @@ const ICONS: Record<IconName, IconComponent> = {
   plus: Plus,
   edit: Edit,
   lock: Lock,
+  copy: Copy3,
 };
 
 export function Icon({ name, size = 16, className, style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {

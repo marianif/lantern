@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AgentCommandInfo, AgentHistoryIndex, AgentProviderInfo, AgentSessionInfo } from '../types';
 import {
   agentCancel,
@@ -40,9 +40,7 @@ import {
   normalizeAgentProviderId,
   normalizeAgentThread,
   openCodeCommandFor,
-  parseInlineAgentText,
   sessionConfigOption,
-  splitAgentMessage,
   type AgentConversationState,
   type AgentEvent,
   type AgentHistoryGroup,
@@ -54,6 +52,8 @@ import type { AgentAttachment } from '../model/agent';
 import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
+import { AgentMarkdown } from './AgentMarkdown';
+import { CopyButton } from './CopyButton';
 
 const EMPTY_HISTORY: AgentHistoryIndex = { version: 1, activeId: null, conversations: [] };
 const HISTORY_GROUPS: AgentHistoryGroup[] = ['Today', 'Yesterday', 'Previous 7 days', 'Older'];
@@ -164,66 +164,6 @@ function ProviderOption({
     </button>
   );
 }
-
-const AgentMessageBody = memo(function AgentMessageBody({
-  text,
-  repoFiles,
-  onOpenFile,
-}: {
-  text: string;
-  repoFiles: string[];
-  onOpenFile: (path: string) => void;
-}) {
-  const segments = splitAgentMessage(text);
-  return (
-    <div className="agent-message-body">
-      {segments.map((segment, index) => {
-        if (segment.type === 'code') {
-          return (
-            <pre className="agent-code-block" key={index}>
-              <code>{segment.text}</code>
-            </pre>
-          );
-        }
-        const tokens = parseInlineAgentText(segment.text, repoFiles);
-        return (
-          <span className="agent-text-segment" key={index}>
-            {tokens.map((token, tokenIndex) => {
-              if (token.type === 'code') {
-                return (
-                  <code className="agent-inline-code" key={tokenIndex}>
-                    {token.text}
-                  </code>
-                );
-              }
-              if (token.type === 'citation') {
-                if (token.resolved && token.path) {
-                  return (
-                    <button
-                      type="button"
-                      className="agent-cite verified"
-                      key={tokenIndex}
-                      onClick={() => onOpenFile(token.path!)}
-                      title={`Verified in current repository files · open ${token.path} in Files`}
-                    >
-                      {token.text}
-                    </button>
-                  );
-                }
-                return (
-                  <span className="agent-cite unresolved" key={tokenIndex} title="Path not found in the current repository file list">
-                    {token.text}
-                  </span>
-                );
-              }
-              return <span key={tokenIndex}>{token.text}</span>;
-            })}
-          </span>
-        );
-      })}
-    </div>
-  );
-});
 
 export function AgentPanel({
   active = true,
@@ -1594,13 +1534,6 @@ export function AgentPanel({
           <span className="sk-meta">v{pluginSkill.bundle.pluginVersion}</span>
         </div>
       )}
-      {conv.running && (
-        <div className="agent-turn-state" role="status" aria-live="polite">
-          <span className="spinner small" aria-hidden="true" />
-          <span><b>{providerName} is working…</b> · turn in progress</span>
-        </div>
-      )}
-
       {sessionError && (
         <div className="agent-session-error" role="alert">
           <div>
@@ -1646,14 +1579,20 @@ export function AgentPanel({
                   )}
                   <p>{item.text}</p>
                   {item.contextLabel && <span className="agent-ctx-chip" title={item.contextLabel}>⌖ Context · {item.contextLabel}</span>}
+                  <div className="agent-msg-user-actions">
+                    <CopyButton text={item.text} label="Copy message" className="agent-msg-copy" />
+                  </div>
                 </div>
               );
             }
             if (item.kind === 'assistant') {
               return (
                 <div className="agent-msg-assistant" key={item.id}>
-                  <div className="agent-msg-who"><span className="dot blue" /> <b>{providerName}</b><span>· agent session</span></div>
-                  <AgentMessageBody text={item.text} repoFiles={repoFiles} onOpenFile={onOpenFile} />
+                  <div className="agent-msg-who">
+                    <span className="dot blue" /> <b>{providerName}</b><span>· agent session</span>
+                    <CopyButton text={item.text} label="Copy message" className="agent-msg-copy" />
+                  </div>
+                  <AgentMarkdown text={item.text} repoFiles={repoFiles} onOpenFile={onOpenFile} />
                   {item.streaming && <span className="agent-stream-cursor" aria-hidden="true" />}
                 </div>
               );
@@ -1693,6 +1632,16 @@ export function AgentPanel({
           <div className="agent-loading-row" role="status">
             <span className="spinner small" aria-hidden="true" />
             <span>Opening {providerName} ACP session…</span>
+          </div>
+        )}
+        {conv.running && (
+          <div className="agent-turn-indicator" role="status" aria-live="polite">
+            <span className="agent-typing-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>{providerName} is working…</span>
           </div>
         )}
       </div>
