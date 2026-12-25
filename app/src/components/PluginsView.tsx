@@ -27,6 +27,7 @@ import {
 import { buildSpecVisualizerDocument, selectGoverningDocs, type GoverningDoc } from '../model/specVisualizer';
 import { readRepoFile, runLocalPluginSurface } from '../api/bridge';
 import { errorMessage } from '../model/state';
+import type { PluginUiPanel } from '../model/pluginUi';
 import { Icon } from './Icon';
 import { RichPluginSurface } from './RichPluginSurface';
 import { PluginAccessCard } from './PluginAccessCard';
@@ -230,7 +231,18 @@ export function PluginsSidebar({ tab, state, category, catalog, onTab, onCategor
 
 /* ---------- sidebar for an installed plugin's surface ---------- */
 
-export function PluginSurfaceSidebar({ definition, version }: { definition: PluginDefinition; version: string }) {
+export function PluginSurfaceSidebar({
+  definition,
+  version,
+  panel = null,
+  onPanelSelect,
+}: {
+  definition: PluginDefinition;
+  version: string;
+  panel?: PluginUiPanel | null;
+  onPanelSelect?: (id: string) => void;
+}) {
+  const richUi = definition.source === 'local' && Boolean(definition.ui);
   return (
     <div className="sidebar-inner pg-side" aria-label={definition.name}>
       <div className="pg-side-scroll">
@@ -239,20 +251,47 @@ export function PluginSurfaceSidebar({ definition, version }: { definition: Plug
           <span className="pg-chip plain">{definition.source === 'local' ? 'Local' : 'v' + version}</span>
         </div>
         <p className="pg-side-sub">{definition.tagline}</p>
-        <div className="pg-side-section">Surface</div>
-        <div className="pg-side-nav">
-          <div className="pg-side-item active"><span>Summary</span></div>
-          {definition.id === 'spec-visualizer' ? (
-            <>
-              <div className="pg-side-item"><span>In force</span></div>
-              <div className="pg-side-item"><span>Decisions</span></div>
-            </>
-          ) : (
-            (definition.surface?.sections ?? []).map((section) => (
-              <div className="pg-side-item" key={section.heading}><span>{section.heading}</span></div>
+        {richUi ? (
+          panel && panel.sections.length > 0 ? (
+            panel.sections.map((section) => (
+              <div key={section.heading}>
+                <div className="pg-side-section">{section.heading}</div>
+                <div className="pg-side-nav" role="group" aria-label={section.heading}>
+                  {section.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={'pg-side-item' + (item.active ? ' active' : '')}
+                      aria-current={item.active ? 'page' : undefined}
+                      disabled={item.disabled}
+                      onClick={() => onPanelSelect?.(item.id)}
+                    >
+                      <span>{item.label}</span>
+                      {item.count !== undefined && <span className="pg-side-count">{item.count}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))
-          )}
-        </div>
+          ) : null
+        ) : (
+          <>
+            <div className="pg-side-section">Surface</div>
+            <div className="pg-side-nav">
+              <div className="pg-side-item active"><span>Summary</span></div>
+              {definition.id === 'spec-visualizer' ? (
+                <>
+                  <div className="pg-side-item"><span>In force</span></div>
+                  <div className="pg-side-item"><span>Decisions</span></div>
+                </>
+              ) : (
+                (definition.surface?.sections ?? []).map((section) => (
+                  <div className="pg-side-item" key={section.heading}><span>{section.heading}</span></div>
+                ))
+              )}
+            </div>
+          </>
+        )}
         <div className="pg-side-foot">
           {!(definition.source === 'local' && definition.ui) && (
             <p className="pg-side-note">
@@ -331,6 +370,8 @@ interface SurfaceProps {
   onAgentClear?: (pluginId: string) => void;
   onAgentSkill?: (name: string | null) => void;
   onWorkspaceChanged?: () => void;
+  onPanel?: (panel: PluginUiPanel | null) => void;
+  panelEvent?: { id: string; seq: number } | null;
 }
 
 function LocalPluginSurface({ definition, record, snapshot, onOpenFile }: { definition: PluginDefinition; record: InstalledPlugin; snapshot: RepoSnapshot; onOpenFile: (path: string) => void }) {
@@ -475,7 +516,7 @@ function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot:
   );
 }
 
-export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged }: SurfaceProps) {
+export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent }: SurfaceProps) {
   if (definition.id === 'spec-visualizer') {
     return <SpecVisualizerSurface snapshot={snapshot} onOpenFile={onOpenFile} definition={definition} />;
   }
@@ -490,7 +531,7 @@ export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, o
         </div>
       );
     }
-    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onAgentSkill={onAgentSkill} onWorkspaceChanged={onWorkspaceChanged} />;
+    return <RichPluginSurface definition={definition} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onAgentSkill={onAgentSkill} onWorkspaceChanged={onWorkspaceChanged} onPanel={onPanel} panelEvent={panelEvent} />;
   }
   if (definition.source === 'local' && definition.entry) {
     if (!record?.path) {

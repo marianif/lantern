@@ -8,6 +8,10 @@
     const data = event.data;
     if (!data || data.source !== 'lantern-host') return;
     if (data.type === 'init') { document.body.dataset.pluginId = String(data.pluginId || ''); return; }
+    if (data.type === 'event' && data.name === 'panel.select' && typeof data.id === 'string') {
+      if (STUDIO_VIEWS.includes(data.id)) setView(data.id);
+      return;
+    }
     if (data.type === 'response' && pending.has(data.id)) {
       const resolve = pending.get(data.id);
       pending.delete(data.id);
@@ -77,7 +81,6 @@
   const root = document.getElementById('app');
   const el = {
     count: document.getElementById('count'),
-    viewSeg: document.getElementById('view-seg'),
     modeSeg: document.getElementById('mode-seg'),
     saved: document.getElementById('saved-status'),
     savedWrap: document.getElementById('saved-wrap'),
@@ -167,6 +170,7 @@
     viewport: { x: 20, y: 20, zoom: 0.75 },
     revisions: [],
     revisionsLoading: false,
+    revisionsLoaded: false,
     dragging: null,
     resizing: null,
     panning: null,
@@ -186,6 +190,7 @@
     missingSources: new Set(),
     renameCommittedAt: 0,
     surfaceSkill: null,
+    surfacePanelSig: null,
     ds: { loaded: false, checking: false, missing: false, error: null, data: null, cssExists: false, signature: null },
     comps: { loaded: false, checking: false, missing: false, error: null, items: [], raw: null, signature: null, focused: {}, nonce: 0 },
   };
@@ -861,12 +866,6 @@
     el.reloadBtn.setAttribute('aria-label', reloadLabel);
     el.reloadBtn.setAttribute('data-tip', reloadLabel);
     el.reloadBtn.title = reloadLabel;
-    el.viewSeg.querySelectorAll('button').forEach((button) => {
-      const on = button.dataset.view === state.view;
-      button.classList.toggle('on', on);
-      button.setAttribute('aria-pressed', on ? 'true' : 'false');
-      button.disabled = disabled;
-    });
     el.modeSeg.querySelectorAll('button').forEach((button) => {
       const on = Boolean(state.project) && button.dataset.mode === state.project.viewMode;
       button.classList.toggle('on', on);
@@ -881,6 +880,7 @@
     el.previewBtn.title = previewTip;
     el.previewBtn.setAttribute('data-tip', previewTip);
     el.previewBtn.setAttribute('aria-label', candidate ? 'Full preview of ' + candidate.title : 'Full preview');
+    syncSurfacePanel();
   }
   function applyViewport() {
     el.world.style.transform = 'translate(' + state.viewport.x + 'px, ' + state.viewport.y + 'px) scale(' + state.viewport.zoom + ')';
@@ -1073,6 +1073,8 @@
     el.previewLayer.hidden = true;
     el.previewFrame.src = 'about:blank';
     state.missingSources = new Set();
+    state.revisions = [];
+    state.revisionsLoaded = false;
     state.ds = { loaded: false, checking: false, missing: false, error: null, data: null, cssExists: false, signature: null };
     state.comps = { loaded: false, checking: false, missing: false, error: null, items: [], raw: null, signature: null, focused: {}, nonce: 0 };
     el.onboarding.hidden = true;
@@ -1202,6 +1204,8 @@
     }
     state.revisions = revisions;
     state.revisionsLoading = false;
+    state.revisionsLoaded = true;
+    renderViewState();
     if (state.view === 'revisions') renderRevisions();
   }
   function renderRevisions() {
@@ -1280,6 +1284,31 @@
     state.surfaceSkill = name;
     // The host injects this surface skill at session start, on view change and after /compact.
     request('agent.useSkill', { name }).catch(() => undefined);
+  }
+  // The native surface sidebar lists the studio views; the host renders this panel and
+  // sends surface events (panel.select) back when the user picks one.
+  function surfacePanelModel() {
+    const ready = Boolean(state.ready && state.project);
+    const artifacts = state.project ? state.project.artifacts.length : 0;
+    const tokens = state.ds.loaded && !state.ds.missing && !state.ds.error ? designSystemTokenCount(state.ds.data) : null;
+    const components = state.comps.loaded && !state.comps.missing && !state.comps.error ? state.comps.items.length : null;
+    const items = [
+      { id: 'canvas', label: 'Canvas', count: artifacts, active: state.view === 'canvas', disabled: !ready },
+      { id: 'system', label: 'Design system', active: state.view === 'system', disabled: !ready },
+      { id: 'components', label: 'Components', active: state.view === 'components', disabled: !ready },
+      { id: 'revisions', label: 'Revisions', active: state.view === 'revisions', disabled: !ready },
+    ];
+    if (tokens !== null) items[1].count = tokens;
+    if (components !== null) items[2].count = components;
+    if (state.revisionsLoaded) items[3].count = state.revisions.length;
+    return { sections: [{ heading: 'Surface', items }] };
+  }
+  function syncSurfacePanel(force) {
+    const model = surfacePanelModel();
+    const sig = JSON.stringify(model);
+    if (!force && state.surfacePanelSig === sig) return;
+    state.surfacePanelSig = sig;
+    request('surface.setPanel', model).catch(() => undefined);
   }
   function reloadActiveView() {
     if (!state.ready) return;
@@ -2790,10 +2819,6 @@
   }
 
   /* ---------- event wiring ---------- */
-  el.viewSeg.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-view]');
-    if (button) setView(button.dataset.view);
-  });
   el.modeSeg.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-mode]');
     if (button) setViewMode(button.dataset.mode);

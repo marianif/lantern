@@ -15,7 +15,7 @@ import {
   prepareLocalPluginUi,
 } from '../api/bridge';
 import { errorMessage } from '../model/state';
-import { PLUGIN_UI_HOST_SOURCE, normalizeSurfaceTitle, parsePluginUiMessage } from '../model/pluginUi';
+import { PLUGIN_UI_HOST_SOURCE, normalizeSurfacePanel, normalizeSurfaceTitle, parsePluginUiMessage, type PluginUiPanel } from '../model/pluginUi';
 import type { InstalledPlugin, PluginCapabilities, PluginDefinition } from '../model/plugins';
 import { makeAgentAttachment, type AgentAttachment } from '../model/agent';
 import { Icon } from './Icon';
@@ -30,6 +30,8 @@ interface RichPluginSurfaceProps {
   onAgentClear?: (pluginId: string) => void;
   onAgentSkill?: (name: string | null) => void;
   onWorkspaceChanged?: () => void;
+  onPanel?: (panel: PluginUiPanel | null) => void;
+  panelEvent?: { id: string; seq: number } | null;
 }
 
 /**
@@ -37,7 +39,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -49,6 +51,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
   const onAgentClearRef = useRef(onAgentClear);
   const onAgentSkillRef = useRef(onAgentSkill);
   const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
+  const onPanelRef = useRef(onPanel);
   const specRef = useRef({ definition, pluginDir: record?.path ?? '' });
   specRef.current = { definition, pluginDir: record?.path ?? '' };
   const pluginDir = record?.path ?? '';
@@ -60,11 +63,13 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
     onAgentClearRef.current = onAgentClear;
     onAgentSkillRef.current = onAgentSkill;
     onWorkspaceChangedRef.current = onWorkspaceChanged;
-  }, [onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged]);
+    onPanelRef.current = onPanel;
+  }, [onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel]);
 
   useEffect(() => () => {
     onTitleRef.current?.(null);
     onAgentClearRef.current?.(specRef.current.definition.id);
+    onPanelRef.current?.(null);
   }, []);
 
   useEffect(() => {
@@ -74,6 +79,7 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
     setError(null);
     setTitle(null);
     onTitleRef.current?.(null);
+    onPanelRef.current?.(null);
     if (!ui) {
       setError('The manifest does not name a UI entry.');
       setPhase('error');
@@ -285,6 +291,12 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
           onAgentClearRef.current?.(pluginId);
           break;
         }
+        case 'surface.setPanel': {
+          const parsed = normalizeSurfacePanel(params);
+          if (parsed.error || !parsed.panel) throw new Error(parsed.error ?? 'Surface panel is not valid.');
+          onPanelRef.current?.(parsed.panel);
+          break;
+        }
         case 'agent.useSkill': {
           // The active surface selects which declared plugin skill guides this chat; injected at session start/switch/compact.
           requireAgent();
@@ -305,6 +317,14 @@ export function RichPluginSurface({ definition, record, onTitle, onAgentAttach, 
       respond({ ok: false, error: errorMessage(reason) });
     }
   };
+
+  useEffect(() => {
+    if (!panelEvent || phase !== 'ready') return;
+    iframeRef.current?.contentWindow?.postMessage(
+      { source: PLUGIN_UI_HOST_SOURCE, type: 'event', name: 'panel.select', id: panelEvent.id },
+      '*',
+    );
+  }, [panelEvent, phase]);
 
   const sendInit = () => {
     const frame = iframeRef.current;

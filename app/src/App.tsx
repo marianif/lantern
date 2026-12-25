@@ -61,6 +61,7 @@ import {
   type AgentAttachment,
 } from './model/agent';
 import { buildPluginSkillBundle, type PluginSkillState } from './model/pluginSkills';
+import type { PluginUiPanel } from './model/pluginUi';
 import {
   buildNarrative,
   deriveFlowFromNode,
@@ -410,13 +411,16 @@ export default function App() {
   const [pluginDetail, setPluginDetail] = useState<string | null>(null);
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const [pluginSurfaceTitle, setPluginSurfaceTitle] = useState<string | null>(null);
+  const [pluginPanel, setPluginPanel] = useState<PluginUiPanel | null>(null);
+  const [pluginPanelEvent, setPluginPanelEvent] = useState<{ id: string; seq: number } | null>(null);
   const [pluginSkillState, setPluginSkillState] = useState<PluginSkillState | null>(null);
   const [pluginSkillName, setPluginSkillName] = useState<{ pluginId: string; name: string | null } | null>(null);
   const [activePluginWorkspacePath, setActivePluginWorkspacePath] = useState<string | null>(null);
   const [pluginWorkspaceTick, setPluginWorkspaceTick] = useState(0);
   const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
   const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
-  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginSkillName(null); }, [activePluginId]);
+  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); }, [activePluginId]);
+  useEffect(() => { if (view !== 'plugin') { setPluginPanel(null); setPluginPanelEvent(null); } }, [view]);
   const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
   const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
@@ -2713,7 +2717,12 @@ export default function App() {
                   onAddLocal={() => setPluginDialog({ kind: 'add-local' })}
                 />
               ) : view === 'plugin' && activePluginEntry ? (
-                <PluginSurfaceSidebar definition={activePluginEntry.definition} version={activePluginEntry.record.version} />
+                <PluginSurfaceSidebar
+                  definition={activePluginEntry.definition}
+                  version={activePluginEntry.record.version}
+                  panel={pluginPanel}
+                  onPanelSelect={(id) => setPluginPanelEvent((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }))}
+                />
               ) : view === 'files' ? (
                 <FilesSidebar
                   repoFiles={snapshot.repoFiles}
@@ -3205,6 +3214,8 @@ export default function App() {
                   onAgentClear={clearPluginAgentContext}
                   onAgentSkill={(name) => setPluginSkillName({ pluginId: activePluginEntry.definition.id, name })}
                   onWorkspaceChanged={refreshPluginWorkspace}
+                  onPanel={setPluginPanel}
+                  panelEvent={pluginPanelEvent}
                 />
               </main>
             )}
