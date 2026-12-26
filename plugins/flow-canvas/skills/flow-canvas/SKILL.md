@@ -13,7 +13,7 @@ Never create files outside that folder, build a separate site folder or touch re
 
 ## Artistic freedom
 
-HTML artifacts are complete HTML documents you author freely: layout, typography, colour, imagery, motion and interaction follow the user's brief. No style, palette, copy tone or template is imposed. Use whatever stack fits (inline or sibling CSS/JS, SVG, CSS/JS animation, external https fonts or CDNs). Relative files live in `artifacts/<id>/`. Only the frame size (width × height) is fixed.
+HTML artifacts are complete HTML documents you author freely: layout, typography, colour, imagery, motion and interaction follow the user's brief. Use whatever stack fits (inline or sibling CSS/JS, SVG, CSS/JS animation, external https fonts or CDNs). Relative files live in `artifacts/<id>/`. Only the frame size (width × height) is fixed.
 
 ## Project file (schema version 2)
 
@@ -32,7 +32,7 @@ HTML artifacts are complete HTML documents you author freely: layout, typography
 ```
 
 - Keep `version: 2`. `viewMode` is `"design"` or `"wireframe"`. Artifact ids are unique kebab-case slugs.
-- **HTML artifacts** (`type: "html"`): `source` is the entry HTML file relative to .lantern/flow-canvas/ (default `artifacts/<id>/index.html`); `rev` is a non-negative integer. Frame presets: Desktop 1440×900, Laptop 1280×800, Tablet 768×1024, Mobile 390×844; any width 160–1600 and height 140–1200 is valid. Coordinates clamp to −10000..30000. Optional `device: "iphone"` adds an iPhone shell for mobile mockups: presentation only, pair with Mobile 390×844 (which it sets); never change the HTML or expect a different viewport for it. Omit for plain frames.
+- **HTML artifacts** (`type: "html"`): `source` is the entry HTML file relative to .lantern/flow-canvas/ (default `artifacts/<id>/index.html`); `rev` is a non-negative integer. Frame presets: Desktop 1440×900, Laptop 1280×800, Tablet 768×1024, Mobile 390×844; any width 160–1600 and height 140–1200 is valid. Coordinates clamp to −10000..30000. Optional `device: "iphone"` shows an iPhone shell for mobile mockups: presentation only, pairs with Mobile 390×844; never change the HTML or expect a different viewport. Omit for plain frames.
 - **Wireframe artifacts** (`type: "wireframe"`): the only structured artifacts. `elements` have ids unique within the artifact and kinds `eyebrow`, `heading`, `body`, `button`, `image`, `card`, `caption`; `image` uses no text.
 - **Links**: `{ "from", "to", "label" }` between existing distinct artifacts.
 
@@ -52,7 +52,7 @@ To turn an approved wireframe (or one the user asks to design) into HTML, keep t
 
 ## Shared sources
 
-Duplicate artifacts can share one `source`. Never edit a shared source in place for one artifact — that silently changes every artifact using it. To diverge, create a new artifact id and folder (`artifacts/<new-id>/index.html`), update `project.json` (new entry; point the changed artifact at the new `source` and bump its `rev`), and leave the original file untouched. Use a distinct source folder for every screen you intend to edit independently.
+Duplicate artifacts can share one `source`. Never edit a shared source in place for one artifact — that silently changes every artifact using it. To diverge, create a new artifact id and folder (`artifacts/<new-id>/index.html`), update `project.json` (new entry; point the changed artifact at the new `source` and bump its `rev`), and leave the original file untouched.
 
 ## Preview runtime
 
@@ -65,7 +65,7 @@ Artifact frames and variant previews render in a `sandbox="allow-scripts"` ifram
 
 ## Shared design system and components
 
-- If `design-system/tokens.css` exists, link it from each artifact's HTML — `<link rel="stylesheet" href="../../design-system/tokens.css">` from `artifacts/<id>/index.html`; from a deeper entry (`artifacts/<id>/pages/x.html`) use `../../../design-system/tokens.css`. Use its custom properties (`var(--token)`) for colors, type, spacing, radii, shadows and motion instead of inventing values; `design-system/tokens.json` names tokens and roles.
+- If the design system is missing or empty and the user has not answered yet, do not invent values or write artifact files: first ask, with clickable options plus Other, whether they want the short Design system interview in the Design system view, and wait. When `design-system/tokens.css` exists, link it from each artifact's HTML (`<link rel="stylesheet" href="../../design-system/tokens.css">` from `artifacts/<id>/index.html`; one more `../` per deeper folder) and use its custom properties (`var(--token)`) for colors, type, spacing, radii, shadows and motion instead of inventing values; `design-system/tokens.json` names tokens and roles.
 - Updated `tokens.css` reaches linked artifacts on the frame's next reload/refresh (not instantly). If you copied values inline, update them, bump `rev` and save `project.json`.
 - If `components/index.json` exists, use each component's `chosen` variant as the canonical reference when designing screens: read the chosen variant file and reuse its markup and styles (or link shared CSS). Do not edit `components/` or `design-system/` unless asked.
 

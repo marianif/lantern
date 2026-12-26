@@ -1886,10 +1886,10 @@
       copy = 'Fix <code>design-system/tokens.json</code> and keep <code>design-system/tokens.css</code> in sync, then Reload or ask the Agent to repair the file.';
     } else {
       title = 'No tokens defined yet';
-      copy = 'Ask the Agent to fill <code>design-system/tokens.json</code> and mirror the values in <code>design-system/tokens.css</code>.';
+      copy = 'Ask the Agent: it first asks whether you want a short interview, then fills <code>design-system/tokens.json</code> and mirrors the values in <code>design-system/tokens.css</code>.';
     }
     return '<div class="studio-empty"><div class="empty-icon">◈</div><b>' + title + '</b><p>' + copy + '</p>' +
-      '<button type="button" class="studio-btn primary" data-action="ds-ask">Ask Agent to design the system →</button></div>';
+      '<button type="button" class="studio-btn primary" data-action="ds-ask">Ask Agent to set up the design system →</button></div>';
   }
   function dsSectionHtml(title, count, body) {
     return '<section class="ds-section"><div class="ds-section-head"><span class="ds-section-title">' + esc(title) + '</span><span class="ds-section-count">' + count + '</span></div>' + body + '</section>';
@@ -1957,8 +1957,8 @@
     }
     if (ds.missing) {
       host.innerHTML = '<div class="studio-scroll"><div class="studio-head"><div class="studio-head-copy"><div class="studio-eyebrow">Design system</div><h2 class="studio-title">Design system</h2><p class="studio-lede">Create a shared vocabulary of colors, type, spacing, radii, shadows and motion for this project. Artifacts and components can link <code>tokens.css</code> so changes propagate.</p></div></div>' +
-        '<div class="studio-empty"><div class="empty-icon">◈</div><b>No design system yet</b><p>The Agent can write <code>design-system/tokens.json</code> and <code>design-system/tokens.css</code> from a brief or your brand.</p>' +
-        '<button type="button" class="studio-btn primary" data-action="ds-ask">Ask Agent to create the design system →</button></div></div>';
+        '<div class="studio-empty"><div class="empty-icon">◈</div><b>No design system yet</b><p>The Agent first asks whether you want a short interview — a few clickable questions about product, color, type and motion — then writes <code>design-system/tokens.json</code> and <code>design-system/tokens.css</code>.</p>' +
+        '<button type="button" class="studio-btn primary" data-action="ds-ask">Ask Agent to set up the design system →</button></div></div>';
       return;
     }
     if (ds.error) {
@@ -1996,7 +1996,7 @@
     const tokenCount = designSystemTokenCount(data);
     const lines = [];
     // The request goes first so truncation can never drop it.
-    if (mode === 'create') lines.push('Request: create a complete design system for this project. Choose a direction that fits the existing artifacts and the user brief; ask a clarifying question only if the brief is missing. Write design-system/tokens.json first, then design-system/tokens.css with matching :root variables.');
+    if (mode === 'create') lines.push('Request: no design system exists yet (missing or no tokens). Do not write design-system/tokens.json or design-system/tokens.css yet. First ask the user, in the user language, whether they want a short guided interview to create the design system together: offer clickable options plus a free-text Other (for example Yes, interview me / No, propose a direction / I already have a brief) and wait for the answer. If they accept, run the structured 3-round interview from the design-system skill (product and tone; color and type; shape, depth and motion), one form per round with 3–4 questions, every question offering 3–5 clickable choices plus Other, waiting between rounds. Then summarize the direction and ask for confirmation with clickable Yes, create / Change something / Cancel plus Other. Only after confirmation write design-system/tokens.json first, then design-system/tokens.css with matching :root variables. If they decline, propose one direction from their brief and write it. Never write files before the user answers.');
     else lines.push('Request: refine or extend the current design system from the user next message. Keep token names stable unless asked to change them; update both tokens.json and tokens.css together.');
     lines.push('Flow canvas project: ' + (state.project ? state.project.title : 'Untitled flow'));
     lines.push('Design system folder: design-system/ (inside this repository at .lantern/flow-canvas/)');
@@ -2166,8 +2166,10 @@
     if (component) {
       if (mode === 'variants') lines.push('Request: propose 3–5 distinct new variants of this component. Add them as new variant files under components/' + component.id + '/ and append entries to this component variants in components/index.json. Keep every existing variant and keep chosen unchanged; each new variant is a complete HTML document.');
       else lines.push('Request: refine this component from the user next message. Keep chosen and existing variants unless asked; update components/index.json when adding or renaming variants.');
-    } else {
+    } else if (tokenCount > 0) {
       lines.push('Request: create the first components for this project (for example button, input, card, navigation and badge) in components/index.json with initial variant sets and standalone HTML files under components/<component>/<variant>.html. Link the design system tokens when available.');
+    } else {
+      lines.push('Request: the components lab is empty and no usable design system tokens exist yet. Do not create components or invent values yet. First ask the user, in the user language, whether they want the short guided interview in the Design system view to create the design system together, offering clickable options plus a free-text Other; wait for the answer. Only create components if they decline and ask you to proceed, or once the design system exists.');
     }
     lines.push('Flow canvas project: ' + (state.project ? state.project.title : 'Untitled flow'));
     lines.push('Components folder: components/ (inside this repository at .lantern/flow-canvas/)');
@@ -2175,9 +2177,9 @@
     if (tokenCount > 0) {
       lines.push('Design system available: ' + tokenCount + (tokenCount === 1 ? ' token' : ' tokens') + ' in design-system/tokens.json and design-system/tokens.css (link ../../design-system/tokens.css from component HTML when useful).');
     } else if (state.ds.cssExists) {
-      lines.push('Design system: design-system/tokens.css exists' + (state.ds.cssEmpty ? ' (empty)' : '') + ' but tokens.json has no tokens yet; link it when useful or use sensible values.');
+      lines.push('Design system: design-system/tokens.css exists' + (state.ds.cssEmpty ? ' (empty)' : '') + ' but tokens.json has no tokens yet' + (component ? '; do not invent values beyond the existing variants — ask the user first.' : '.'));
     } else {
-      lines.push('No design system tokens exist yet (design-system/tokens.css not created); use sensible values or ask the user first.');
+      lines.push('Design system: no design-system files exist yet.');
     }
     if (component) {
       const chosen = component.variants.find((variant) => variant.id === component.chosen) || component.variants[0];
@@ -2298,7 +2300,7 @@
     return '<div class="studio-head"><div class="studio-head-copy"><div class="studio-eyebrow">Components</div><h2 class="studio-title">Component lab</h2><p class="studio-lede">Compare variants the Agent creates, then choose the canonical one. Canvas artifacts and future components reuse chosen variants and the design system tokens.</p></div><div class="studio-actions">' + actions + '</div></div>';
   }
   function compsEmptyHintHtml(hasError) {
-    return '<div class="studio-empty"><div class="empty-icon">◇</div><b>' + (hasError ? 'No valid components yet' : 'No components yet') + '</b><p>The Agent can create <code>components/index.json</code> and standalone HTML variant files under <code>components/&lt;component&gt;/&lt;variant&gt;.html</code>. Choose the canonical variant here.</p>' +
+    return '<div class="studio-empty"><div class="empty-icon">◇</div><b>' + (hasError ? 'No valid components yet' : 'No components yet') + '</b><p>The Agent can create <code>components/index.json</code> and standalone HTML variant files under <code>components/&lt;component&gt;/&lt;variant&gt;.html</code>. Choose the canonical variant here. With no design system yet, it first offers the short Design system interview.</p>' +
       '<button type="button" class="studio-btn primary" data-action="comps-ask">Ask Agent to create components →</button></div>';
   }
   function renderComponents() {

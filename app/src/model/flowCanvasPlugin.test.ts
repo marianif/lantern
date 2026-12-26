@@ -22,7 +22,7 @@ import {
   type PluginDefinition,
 } from './plugins';
 
-const EXPECTED_VERSION = '0.2.7';
+const EXPECTED_VERSION = '0.2.8';
 const EXPECTED_SKILL_NAMES = ['flow-canvas', 'design-system', 'components'];
 
 function findRepoRoot(): string {
@@ -212,6 +212,43 @@ describe('flow-canvas plugin skills (real files)', () => {
       expect(skill.body.trim().length).toBeGreaterThan(0);
     }
     expect(totalBytes).toBeLessThanOrEqual(PLUGIN_SKILL_MAX_TOTAL_BYTES);
+  });
+
+  it('gates an empty design system behind consent, clickable options and confirmation', () => {
+    const dsSkill = readPluginFile('skills', 'design-system', 'SKILL.md');
+    const flowSkill = readPluginFile('skills', 'flow-canvas', 'SKILL.md');
+    const componentsSkill = readPluginFile('skills', 'components', 'SKILL.md');
+
+    // The Design system skill owns the full interview protocol.
+    expect(dsSkill).toContain('create nothing yet');
+    expect(dsSkill).toContain('Consent first');
+    expect(dsSkill).toContain('Every question needs clickable options plus a free-text Other answer');
+    expect(dsSkill).toContain('never ask a text-only question');
+    expect(dsSkill).toContain('interview in 3 rounds, one form per round');
+    expect(dsSkill).toContain('Confirm before writing');
+    expect(dsSkill).toContain('Only "Sì" writes');
+    expect(dsSkill).toContain('If they cancel mid-interview');
+
+    // Canvas and Components point to the same interview instead of inventing values.
+    expect(flowSkill).toContain('If the design system is missing or empty and the user has not answered yet, do not invent values or write artifact files');
+    expect(flowSkill).toContain('short Design system interview in the Design system view');
+    expect(componentsSkill).toContain('check the design system first. If it is missing or has no tokens, do not create components or invent values yet');
+    expect(componentsSkill).toContain('short Design system interview (in the Design system view)');
+    for (const text of [dsSkill, flowSkill, componentsSkill]) {
+      expect(text).toMatch(/clickable options plus/i);
+    }
+  });
+
+  it('sends an interview-first create request from the empty Design system state', () => {
+    expect(appJs).not.toContain('create a complete design system for this project');
+    expect(appJs).toContain('Request: no design system exists yet (missing or no tokens). Do not write design-system/tokens.json or design-system/tokens.css yet.');
+    expect(appJs).toContain('First ask the user, in the user language, whether they want a short guided interview to create the design system together');
+    expect(appJs).toContain('every question offering 3–5 clickable choices plus Other');
+    expect(appJs).toContain('Only after confirmation write design-system/tokens.json first');
+    expect(appJs).toContain('Never write files before the user answers.');
+    expect(appJs).toContain('The Agent first asks whether you want a short interview');
+    expect(appJs).toContain('no usable design system tokens exist yet. Do not create components or invent values yet.');
+    expect(appJs).not.toContain('use sensible values or ask the user first');
   });
 
   it('builds a bundle with the three skills in manifest order', () => {

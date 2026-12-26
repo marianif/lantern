@@ -212,7 +212,7 @@ UI form (interface bundle under `ui/`; `ui` and `entry` are mutually exclusive):
 {
   "id": "flow-canvas",
   "name": "Flow canvas",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "author": "Lantern",
   "license": "MIT",
   "category": "Visual",
@@ -247,5 +247,5 @@ The HTML entry loads its own external JS/CSS (inline scripts are blocked by CSP)
 - Online marketplace site/backend, catalogue feed, publishing/review flow and real downloads or updates.
 - Persistent long-lived extension host and module loading/async plugin APIs (current host is one process per invocation, synchronous CommonJS-style entry with `lang.tern.readFile`).
 - Plugin platform slices still pending: general plugin network access beyond the web-enabled workspace asset CSP (plugin UI bundles and extension host stay offline), a persistent host, bundling reference plugins into the catalogue, and the online marketplace.
-- **Reference plugin:** **Flow canvas 0.2.7** in `plugins/flow-canvas/` is built only on the public plugin contract above (UI surface, storage prefs, workspace project + revisions and artifact text-file snapshots, agent context, three plugin-chat skills, repository-scoped workspace and storage inside `<repo>/.lantern/`, atomic/symlink-safe writes, and web-enabled workspace asset frames through `permissions.network: ["*"]`). It declares no `agentFolder` because `.lantern/flow-canvas/` is already its workspace root. See `docs/08-flow-canvas.md`.
+- **Reference plugin:** **Flow canvas 0.2.8** in `plugins/flow-canvas/` is built only on the public plugin contract above (UI surface, storage prefs, workspace project + revisions and artifact text-file snapshots, agent context, three plugin-chat skills, repository-scoped workspace and storage inside `<repo>/.lantern/`, atomic/symlink-safe writes, and web-enabled workspace asset frames through `permissions.network: ["*"]`). Its empty design system is interview-first in `skills/design-system/SKILL.md` (consent, 3 rounds with clickable options plus Other, confirmation before writing), and the Canvas and Components skills point to the same interview instead of inventing values. It declares no `agentFolder` because `.lantern/flow-canvas/` is already its workspace root. See `docs/08-flow-canvas.md`.
 - Richer Spec visualizer features (PRODUCT.md and other docs, supersession chains, links to areas/files/commits, agent summaries) remain the pending “Spec visualizer” evolution beyond the bundled plugin delivered here.

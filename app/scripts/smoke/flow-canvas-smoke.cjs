@@ -716,6 +716,32 @@ async function main() {
       await shot('wireframe-cta-attached');
     });
 
+    await step('empty Design system asks the Agent to interview first before writing tokens', async () => {
+      await selectView('Design system', 'system');
+      await waitFor(async () => (await plugin().locator('#system-view .studio-empty').count()) === 1, 'empty design system state', 6000);
+      const empty = plugin().locator('#system-view .studio-empty');
+      const copy = (await empty.innerText()).replace(/\s+/g, ' ').trim();
+      assert(/No design system yet/.test(copy), 'empty DS title: ' + copy);
+      assert(/first asks whether you want a short interview/i.test(copy), 'empty DS copy should mention the interview: ' + copy);
+      const ask = empty.locator('[data-action="ds-ask"]');
+      assertEq((await ask.innerText()).trim(), 'Ask Agent to set up the design system →', 'DS ask label');
+      await ask.click();
+      const attach = await waitFor(async () => {
+        const list = await smokeAttach();
+        return list.find((item) => item && item.label === 'Design system') || null;
+      }, 'design system agent context', 6000);
+      const text = String(attach.text || '');
+      assert(/^Request: no design system exists yet/i.test(text), 'DS context should start from an empty system: ' + text.slice(0, 160));
+      assert(/do not write design-system\/tokens\.json or design-system\/tokens\.css yet/i.test(text), 'DS context should forbid writing before consent');
+      assert(/clickable options plus a free-text Other/i.test(text), 'DS context should require clickable options + Other');
+      assert(/3-round interview/i.test(text), 'DS context should describe the structured interview');
+      assert(/before the user answers/i.test(text), 'DS context should wait for the user answer');
+      await waitToast(/Context sent to the Agent composer/);
+      await shot('design-system-empty-interview-request');
+      // Return to Canvas before the catalog step writes tokens.json externally.
+      await selectView('Canvas', 'canvas');
+    });
+
     // ---------- 7. design system ----------
     const tokensJson = {
       name: 'Smoke DS',
@@ -738,7 +764,10 @@ async function main() {
     await step('Design system view renders the catalog; poll keeps DOM and focus; tokens.css edit reloads canvas frames', async () => {
       writeText('design-system/tokens.json', JSON.stringify(tokensJson, null, 2) + '\n');
       await selectView('Design system', 'system');
-      await waitFor(async () => (await plugin().locator('#system-view .studio-title').count()) === 1, 'design system rendered', 8000);
+      await waitFor(async () => {
+        const title = plugin().locator('#system-view .studio-title');
+        return (await title.count()) === 1 && (await title.innerText()).trim() === 'Smoke DS';
+      }, 'design system rendered', 8000);
       assertEq((await plugin().locator('#system-view .studio-title').innerText()).trim(), 'Smoke DS', 'design system title');
       assertEq(await plugin().locator('#system-view .ds-section').count(), 7, 'design system sections');
       assertEq(await plugin().locator('#system-view .ds-color').count(), 2, 'color tokens');

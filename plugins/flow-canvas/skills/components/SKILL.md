@@ -61,7 +61,7 @@ Each variant renders in the lab in a card roughly 320 px wide × 190 px tall (ca
 
 ## Workflow
 
-1. When the lab is empty, ask nothing if the brief is clear: read `design-system/tokens.json` (when present) and the existing artifacts, then create 3–6 foundational components with 2–4 variants each, starting with button, input, card and navigation where they fit the product. Write the variant files first, `components/index.json` last.
+1. When the lab is empty, check the design system first. If it is missing or has no tokens, do not create components or invent values yet: ask, with clickable options plus a free-text Other, whether the user wants the short Design system interview (in the Design system view) to create it together, and wait. If they decline or a design system exists, read `design-system/tokens.json` and the existing artifacts, then create 3–6 foundational components with 2–4 variants each, starting with button, input, card and navigation where they fit the product. Write the variant files first, `components/index.json` last.
 2. **Ask for variants** on a component: propose 3–5 distinct new variants. Write each new variant as its own file under `components/<component>/` and append entries with new ids to that component's `variants` in `index.json`. Preserve existing entries, order and `chosen`. Never overwrite an existing variant file unless the user asked to refine that variant.
 3. **Refining a component**: change only what the user asked for, keep ids and files stable, and keep `chosen` as is.
 4. The user chooses the canonical variant in the plugin; do not flip `chosen` yourself unless the user explicitly asks. Do not hand-write revisions.
