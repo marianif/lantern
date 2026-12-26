@@ -1,10 +1,13 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::fs;
+use std::collections::{HashMap, VecDeque};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{Request, Response, StatusCode};
 use tauri::AppHandle;
 
@@ -37,6 +40,7 @@ pub struct WorkspaceGrantInfo {
 pub struct WorkspaceFileEntry {
     pub path: String,
     pub size: u64,
+    pub mtime: u64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -50,6 +54,8 @@ pub struct WorkspaceFiles {
 struct AssetRoot {
     root: PathBuf,
     web: bool,
+    /// Declared network hosts for web artifacts (`Some(vec!["*"])` = wildcard, `None` = no external hosts).
+    hosts: Option<Vec<String>>,
 }
 
 fn asset_roots() -> &'static Mutex<HashMap<String, AssetRoot>> {
@@ -57,9 +63,16 @@ fn asset_roots() -> &'static Mutex<HashMap<String, AssetRoot>> {
     ROOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Scope key (plugin id + repo root + web + network declaration) -> asset token.
 fn plugin_asset_tokens() -> &'static Mutex<HashMap<String, String>> {
     static TOKENS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     TOKENS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Insertion order of registered asset tokens (oldest first) for deterministic FIFO eviction.
+fn asset_token_order() -> &'static Mutex<VecDeque<String>> {
+    static ORDER: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+    ORDER.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn validate_plugin_id(id: &str) -> Result<(), String> {
@@ -117,10 +130,27 @@ fn ensure_child_dir(parent: &Path, name: &str, label: &str) -> Result<PathBuf, S
     }
 }
 
+/// Keep `.lantern/.gitignore` containing `*` so plugin workspaces and data are never committed.
+/// An existing file (or symlink) is never overwritten or followed.
+fn ensure_lantern_gitignore(lantern: &Path) -> Result<(), String> {
+    let target = lantern.join(".gitignore");
+    match OpenOptions::new().write(true).create_new(true).open(&target) {
+        Ok(mut file) => {
+            file.write_all(b"*\n")
+                .and_then(|_| file.flush())
+                .map_err(|error| format!("Could not write .lantern/.gitignore: {error}"))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(format!("Could not create .lantern/.gitignore: {error}")),
+    }
+}
+
 /// `<repo>/.lantern`: the internal folder where Lantern keeps plugin workspaces and data.
 fn repository_lantern_dir(raw_repo: &str) -> Result<PathBuf, String> {
     let repo = canonical_repo_root(raw_repo)?;
-    ensure_child_dir(&repo, ".lantern", "The .lantern folder")
+    let lantern = ensure_child_dir(&repo, ".lantern", "The .lantern folder")?;
+    ensure_lantern_gitignore(&lantern)?;
+    Ok(lantern)
 }
 
 /// `<repo>/.lantern/<pluginId>`: the repository-scoped workspace root of one plugin.
@@ -144,16 +174,89 @@ fn repository_storage_path(raw_repo: &str, plugin_id: &str) -> Result<PathBuf, S
     Ok(path)
 }
 
-fn write_atomic(path: &Path, payload: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("Could not create plugin data folder: {error}"))?;
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn unique_temp_path(dir: &Path, base_name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let count = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".{base_name}.tmp-{}-{count}-{nanos}", std::process::id()))
+}
+
+fn reject_symlink_target(path: &Path, what: &str) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!("{what} cannot be a symbolic link.")),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not inspect {what}: {error}")),
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, payload).map_err(|error| format!("Could not write plugin data: {error}"))?;
+}
+
+/// Symlink-safe atomic write: creates a unique temp file in the destination directory with
+/// O_CREAT|O_EXCL (which fails on existing files, symlinks and dangling symlinks), writes and
+/// syncs it, re-checks the destination, then renames it into place. The temp file is removed on
+/// any failure.
+fn write_atomic_bytes(path: &Path, bytes: &[u8], what: &str) -> Result<(), String> {
+    let parent = path.parent().ok_or_else(|| format!("Could not resolve the folder for {what}."))?;
+    if !parent.is_dir() {
+        fs::create_dir_all(parent).map_err(|error| format!("Could not create folder for {what}: {error}"))?;
+    }
+    reject_symlink_target(path, what)?;
+    let base_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("file");
+    let mut tmp_and_file = None;
+    for _ in 0..32 {
+        let tmp = unique_temp_path(parent, base_name);
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => {
+                tmp_and_file = Some((tmp, file));
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Could not write {what}: {error}")),
+        }
+    }
+    let Some((tmp, mut file)) = tmp_and_file else {
+        return Err(format!("Could not create a temporary file for {what}."));
+    };
+    let write_result = file
+        .write_all(bytes)
+        .and_then(|_| file.flush())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Could not write {what}: {error}"));
+    }
+    let verify = fs::symlink_metadata(&tmp)
+        .map(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        .unwrap_or(false);
+    if !verify {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Could not verify the temporary file for {what}."));
+    }
+    if let Err(error) = reject_symlink_target(path, what) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
     fs::rename(&tmp, path).map_err(|error| {
         let _ = fs::remove_file(&tmp);
-        format!("Could not move plugin data into place: {error}")
+        format!("Could not move {what} into place: {error}")
     })
+}
+
+fn write_atomic(path: &Path, payload: &str) -> Result<(), String> {
+    write_atomic_bytes(path, payload.as_bytes(), "plugin data")
+}
+
+fn storage_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn lock_storage() -> std::sync::MutexGuard<'static, ()> {
+    storage_lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn validate_storage_key(key: &str) -> Result<(), String> {
@@ -203,6 +306,7 @@ fn storage_set_at(repo_path: &str, plugin_id: &str, key: &str, value: Value) -> 
     if value_bytes > STORAGE_MAX_VALUE_BYTES {
         return Err("A stored value is larger than 256 KB.".into());
     }
+    let _guard = lock_storage();
     let path = repository_storage_path(repo_path, plugin_id)?;
     let mut map = read_storage_map(&path)?;
     map.insert(key.to_string(), value);
@@ -211,6 +315,7 @@ fn storage_set_at(repo_path: &str, plugin_id: &str, key: &str, value: Value) -> 
 
 fn storage_delete_at(repo_path: &str, plugin_id: &str, key: &str) -> Result<(), String> {
     validate_storage_key(key)?;
+    let _guard = lock_storage();
     let path = repository_storage_path(repo_path, plugin_id)?;
     let mut map = read_storage_map(&path)?;
     if map.remove(key).is_none() {
@@ -228,6 +333,7 @@ fn storage_list_at(repo_path: &str, plugin_id: &str) -> Result<Vec<String>, Stri
 }
 
 fn storage_clear_at(repo_path: &str, plugin_id: &str) -> Result<(), String> {
+    let _guard = lock_storage();
     let path = repository_storage_path(repo_path, plugin_id)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -236,34 +342,45 @@ fn storage_clear_at(repo_path: &str, plugin_id: &str) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
-pub fn plugin_storage_get(app: AppHandle, plugin_id: String, key: String, repo_path: String) -> Result<Option<Value>, String> {
-    let _ = app;
-    storage_get_at(&repo_path, &plugin_id, &key)
+/// Run a blocking filesystem helper off the main thread.
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| format!("Background task failed: {error}"))?
 }
 
 #[tauri::command]
-pub fn plugin_storage_set(app: AppHandle, plugin_id: String, key: String, value: Value, repo_path: String) -> Result<(), String> {
-    let _ = app;
-    storage_set_at(&repo_path, &plugin_id, &key, value)
+pub async fn plugin_storage_get(app: AppHandle, plugin_id: String, key: String, repo_path: String) -> Result<Option<Value>, String> {
+    drop(app);
+    run_blocking(move || storage_get_at(&repo_path, &plugin_id, &key)).await
 }
 
 #[tauri::command]
-pub fn plugin_storage_delete(app: AppHandle, plugin_id: String, key: String, repo_path: String) -> Result<(), String> {
-    let _ = app;
-    storage_delete_at(&repo_path, &plugin_id, &key)
+pub async fn plugin_storage_set(app: AppHandle, plugin_id: String, key: String, value: Value, repo_path: String) -> Result<(), String> {
+    drop(app);
+    run_blocking(move || storage_set_at(&repo_path, &plugin_id, &key, value)).await
 }
 
 #[tauri::command]
-pub fn plugin_storage_list(app: AppHandle, plugin_id: String, repo_path: String) -> Result<Vec<String>, String> {
-    let _ = app;
-    storage_list_at(&repo_path, &plugin_id)
+pub async fn plugin_storage_delete(app: AppHandle, plugin_id: String, key: String, repo_path: String) -> Result<(), String> {
+    drop(app);
+    run_blocking(move || storage_delete_at(&repo_path, &plugin_id, &key)).await
 }
 
 #[tauri::command]
-pub fn plugin_storage_clear(app: AppHandle, plugin_id: String, repo_path: String) -> Result<(), String> {
-    let _ = app;
-    storage_clear_at(&repo_path, &plugin_id)
+pub async fn plugin_storage_list(app: AppHandle, plugin_id: String, repo_path: String) -> Result<Vec<String>, String> {
+    drop(app);
+    run_blocking(move || storage_list_at(&repo_path, &plugin_id)).await
+}
+
+#[tauri::command]
+pub async fn plugin_storage_clear(app: AppHandle, plugin_id: String, repo_path: String) -> Result<(), String> {
+    drop(app);
+    run_blocking(move || storage_clear_at(&repo_path, &plugin_id)).await
 }
 
 fn repo_workspace_info(raw_repo: &str, plugin_id: &str) -> Result<WorkspaceGrantInfo, String> {
@@ -279,15 +396,15 @@ fn repo_workspace_info(raw_repo: &str, plugin_id: &str) -> Result<WorkspaceGrant
 }
 
 #[tauri::command]
-pub fn plugin_workspace_info(app: AppHandle, plugin_id: String, repo_path: String) -> Result<WorkspaceGrantInfo, String> {
-    let _ = app;
-    repo_workspace_info(&repo_path, &plugin_id)
+pub async fn plugin_workspace_info(app: AppHandle, plugin_id: String, repo_path: String) -> Result<WorkspaceGrantInfo, String> {
+    drop(app);
+    run_blocking(move || repo_workspace_info(&repo_path, &plugin_id)).await
 }
 
 #[tauri::command]
-pub fn plugin_data_clear(app: AppHandle, plugin_id: String, repo_path: String) -> Result<(), String> {
-    let _ = app;
-    storage_clear_at(&repo_path, &plugin_id)
+pub async fn plugin_data_clear(app: AppHandle, plugin_id: String, repo_path: String) -> Result<(), String> {
+    drop(app);
+    run_blocking(move || storage_clear_at(&repo_path, &plugin_id)).await
 }
 
 fn normalize_rel_path(raw: &str, allow_empty: bool) -> Result<String, String> {
@@ -327,6 +444,14 @@ fn resolve_existing_dir(root: &Path, raw_subpath: &str) -> Result<PathBuf, Strin
     Ok(canonical)
 }
 
+fn modified_millis(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
 fn collect_workspace_files(root: &Path, dir: &Path, rel: &str, depth: usize, out: &mut Vec<WorkspaceFileEntry>, truncated: &mut bool) {
     if out.len() >= MAX_WORKSPACE_FILES {
         *truncated = true;
@@ -364,7 +489,7 @@ fn collect_workspace_files(root: &Path, dir: &Path, rel: &str, depth: usize, out
         if meta.is_dir() {
             collect_workspace_files(root, &path, &child_rel, depth + 1, out, truncated);
         } else if meta.is_file() {
-            out.push(WorkspaceFileEntry { path: child_rel, size: meta.len() });
+            out.push(WorkspaceFileEntry { path: child_rel, size: meta.len(), mtime: modified_millis(&meta) });
         }
     }
     let _ = root;
@@ -423,33 +548,86 @@ fn workspace_write_text_at(repo_path: &str, plugin_id: &str, raw_path: &str, tex
             return Err("Not a file.".into());
         }
     }
-    let tmp = current.join(format!(".{last}.tmp-{}", std::process::id()));
-    fs::write(&tmp, text.as_bytes()).map_err(|error| format!("Could not write file: {error}"))?;
-    fs::rename(&tmp, &target).map_err(|error| {
-        let _ = fs::remove_file(&tmp);
-        format!("Could not move file into place: {error}")
-    })
+    write_atomic_bytes(&target, text.as_bytes(), "file")
 }
 
 #[tauri::command]
-pub fn plugin_workspace_files(app: AppHandle, plugin_id: String, subpath: Option<String>, repo_path: String) -> Result<WorkspaceFiles, String> {
-    let _ = app;
-    workspace_files_at(&repo_path, &plugin_id, subpath.as_deref().unwrap_or(""))
+pub async fn plugin_workspace_files(app: AppHandle, plugin_id: String, subpath: Option<String>, repo_path: String) -> Result<WorkspaceFiles, String> {
+    drop(app);
+    run_blocking(move || workspace_files_at(&repo_path, &plugin_id, subpath.as_deref().unwrap_or(""))).await
 }
 
 #[tauri::command]
-pub fn plugin_workspace_read_text(app: AppHandle, plugin_id: String, path: String, repo_path: String) -> Result<String, String> {
-    let _ = app;
-    workspace_read_text_at(&repo_path, &plugin_id, &path)
+pub async fn plugin_workspace_read_text(app: AppHandle, plugin_id: String, path: String, repo_path: String) -> Result<String, String> {
+    drop(app);
+    run_blocking(move || workspace_read_text_at(&repo_path, &plugin_id, &path)).await
 }
 
 #[tauri::command]
-pub fn plugin_workspace_write_text(app: AppHandle, plugin_id: String, path: String, text: String, repo_path: String) -> Result<(), String> {
-    let _ = app;
-    workspace_write_text_at(&repo_path, &plugin_id, &path, &text)
+pub async fn plugin_workspace_write_text(app: AppHandle, plugin_id: String, path: String, text: String, repo_path: String) -> Result<(), String> {
+    drop(app);
+    run_blocking(move || workspace_write_text_at(&repo_path, &plugin_id, &path, &text)).await
 }
 
-fn make_asset_token(plugin_id: &str, root: &Path, web: bool) -> String {
+/// Normalize a plugin's declared network permission for a web-enabled artifact.
+/// `None` keeps the legacy wildcard behaviour; an explicit empty/invalid list grants no hosts.
+fn normalize_network_hosts(web: bool, network: Option<&[String]>) -> Option<Vec<String>> {
+    if !web {
+        return None;
+    }
+    let Some(list) = network else {
+        return Some(vec!["*".to_string()]);
+    };
+    let mut hosts: Vec<String> = Vec::new();
+    for raw in list {
+        let host = raw.trim().to_ascii_lowercase();
+        if host == "*" {
+            return Some(vec!["*".to_string()]);
+        }
+        if host.is_empty() {
+            continue;
+        }
+        let bytes = host.as_bytes();
+        let first_ok = bytes.first().is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+        let last_ok = bytes.last().is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+        let body_ok = bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'.' || *byte == b'-');
+        if !(first_ok && last_ok && body_ok) {
+            continue;
+        }
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    if hosts.is_empty() {
+        None
+    } else {
+        Some(hosts)
+    }
+}
+
+fn network_scope_key(web: bool, hosts: Option<&[String]>) -> String {
+    if !web {
+        return "static".to_string();
+    }
+    match hosts {
+        Some(list) if list.iter().any(|host| host == "*") => "*".to_string(),
+        Some(list) => list.join(","),
+        None => String::new(),
+    }
+}
+
+fn asset_scope_key(plugin_id: &str, root: &Path, web: bool, hosts: Option<&[String]>) -> String {
+    format!(
+        "{plugin_id}\0{}\0{}\0{}",
+        root.to_string_lossy(),
+        if web { "web" } else { "static" },
+        network_scope_key(web, hosts)
+    )
+}
+
+fn make_asset_token(plugin_id: &str, root: &Path, web: bool, hosts: Option<&[String]>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"asset\0");
     hasher.update(plugin_id.as_bytes());
@@ -457,6 +635,7 @@ fn make_asset_token(plugin_id: &str, root: &Path, web: bool) -> String {
     hasher.update(root.to_string_lossy().as_bytes());
     if web {
         hasher.update(b"\0web");
+        hasher.update(network_scope_key(web, hosts).as_bytes());
     } else {
         hasher.update(b"\0static");
     }
@@ -476,33 +655,59 @@ fn asset_base_for(token: &str) -> String {
     }
 }
 
-pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str, web: bool, repo_path: &str) -> Result<Option<String>, String> {
-    let _ = app;
-    let root = repository_workspace_root(repo_path, plugin_id)?;
-    let token = make_asset_token(plugin_id, &root, web);
+fn register_asset_root(scope: String, token: String, entry: AssetRoot) {
+    // Lock order: tokens -> order -> roots (roots alone is read by the request handler).
     if let Ok(mut tokens) = plugin_asset_tokens().lock() {
-        if let Some(previous) = tokens.insert(plugin_id.to_string(), token.clone()) {
-            if previous != token {
-                if let Ok(mut roots) = asset_roots().lock() {
-                    roots.remove(&previous);
+        if tokens.get(&scope).map(|existing| existing.as_str()) != Some(token.as_str()) {
+            tokens.insert(scope, token.clone());
+            if let Ok(mut order) = asset_token_order().lock() {
+                if !order.contains(&token) {
+                    order.push_back(token.clone());
                 }
             }
         }
-    }
-    if let Ok(mut roots) = asset_roots().lock() {
-        if roots.len() >= MAX_ASSET_TOKENS && !roots.contains_key(&token) {
-            if let Some(oldest) = roots.keys().next().cloned() {
+        if let Ok(mut roots) = asset_roots().lock() {
+            while roots.len() >= MAX_ASSET_TOKENS && !roots.contains_key(&token) {
+                let oldest = asset_token_order()
+                    .lock()
+                    .ok()
+                    .and_then(|mut order| order.pop_front());
+                let Some(oldest) = oldest else {
+                    break;
+                };
                 roots.remove(&oldest);
+                tokens.retain(|_, value| value != &oldest);
             }
+            roots.insert(token, entry);
         }
-        roots.insert(token.clone(), AssetRoot { root, web });
     }
+}
+
+pub fn workspace_asset_base_with_network(plugin_id: &str, web: bool, network: Option<&[String]>, repo_path: &str) -> Result<Option<String>, String> {
+    let root = repository_workspace_root(repo_path, plugin_id)?;
+    let hosts = normalize_network_hosts(web, network);
+    let token = make_asset_token(plugin_id, &root, web, hosts.as_deref());
+    let scope = asset_scope_key(plugin_id, &root, web, hosts.as_deref());
+    register_asset_root(scope, token.clone(), AssetRoot { root, web, hosts });
     Ok(Some(asset_base_for(&token)))
 }
 
+#[allow(dead_code)]
+pub fn plugin_workspace_asset_base_for(app: &AppHandle, plugin_id: &str, web: bool, network: Option<&[String]>, repo_path: &str) -> Result<Option<String>, String> {
+    let _ = app;
+    workspace_asset_base_with_network(plugin_id, web, network, repo_path)
+}
+
 #[tauri::command]
-pub fn plugin_workspace_asset_base(app: AppHandle, plugin_id: String, web: Option<bool>, repo_path: String) -> Result<Option<String>, String> {
-    plugin_workspace_asset_base_for(&app, &plugin_id, web.unwrap_or(false), &repo_path)
+pub async fn plugin_workspace_asset_base(
+    app: AppHandle,
+    plugin_id: String,
+    web: Option<bool>,
+    network: Option<Vec<String>>,
+    repo_path: String,
+) -> Result<Option<String>, String> {
+    drop(app);
+    run_blocking(move || workspace_asset_base_with_network(&plugin_id, web.unwrap_or(false), network.as_deref(), &repo_path)).await
 }
 
 /// Resolve the repository-scoped workspace root (or its declared agent subfolder), creating it on demand.
@@ -529,9 +734,9 @@ fn workspace_agent_root_at(repo_path: &str, plugin_id: &str, folder: Option<&str
 }
 
 #[tauri::command]
-pub fn plugin_workspace_agent_root(app: AppHandle, plugin_id: String, folder: Option<String>, repo_path: String) -> Result<String, String> {
-    let _ = app;
-    workspace_agent_root_at(&repo_path, &plugin_id, folder.as_deref())
+pub async fn plugin_workspace_agent_root(app: AppHandle, plugin_id: String, folder: Option<String>, repo_path: String) -> Result<String, String> {
+    drop(app);
+    run_blocking(move || workspace_agent_root_at(&repo_path, &plugin_id, folder.as_deref())).await
 }
 
 fn percent_decode(input: &str) -> Option<String> {
@@ -594,24 +799,38 @@ fn asset_csp(token: &str) -> String {
     )
 }
 
+/// CSP source expressions derived from declared hosts: wildcard => `https:`, host list => `https://host`.
+fn declared_network_sources(hosts: Option<&[String]>) -> Option<String> {
+    let hosts = hosts?;
+    if hosts.is_empty() {
+        return None;
+    }
+    if hosts.iter().any(|host| host == "*") {
+        return Some("https:".to_string());
+    }
+    Some(hosts.iter().map(|host| format!("https://{host}")).collect::<Vec<_>>().join(" "))
+}
+
 /// Web-enabled artifact CSP: scripts, forms and external https assets (fonts, CDN styles/images)
-/// are allowed for plugins that declare network permission; the frame stays sandboxed and opaque.
-fn asset_web_csp(token: &str) -> String {
+/// are limited to the hosts declared by the plugin; the frame stays sandboxed and opaque.
+fn asset_web_csp(token: &str, hosts: Option<&[String]>) -> String {
     let scope = format!("{}/{token}/", asset_origin());
+    let declared = declared_network_sources(hosts).unwrap_or_else(|| "'none'".to_string());
+    let external = if declared == "'none'" { String::new() } else { format!(" {declared}") };
     format!(
-        "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src {scope} 'unsafe-inline' 'unsafe-eval' https:; style-src {scope} 'unsafe-inline' https:; img-src {scope} data: blob: https:; font-src {scope} data: https:; media-src {scope} data: blob: https:; connect-src {scope} https:; frame-src https:; object-src 'none'; base-uri 'none'; form-action {scope} https:"
+        "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src {scope} 'unsafe-inline' 'unsafe-eval'{external}; style-src {scope} 'unsafe-inline'{external}; img-src {scope} data: blob:{external}; font-src {scope} data:{external}; media-src {scope} data: blob:{external}; connect-src {scope}{external}; frame-src {declared}; object-src 'none'; base-uri 'none'; form-action {declared}"
     )
 }
 
-fn asset_csp_for(token: &str, web: bool) -> String {
+fn asset_csp_for(token: &str, web: bool, hosts: Option<&[String]>) -> String {
     if web {
-        asset_web_csp(token)
+        asset_web_csp(token, hosts)
     } else {
         asset_csp(token)
     }
 }
 
-fn serve_asset_from(root: &Path, token: &str, rel_raw: &str, web: bool) -> Response<Vec<u8>> {
+fn serve_asset_from_with_hosts(root: &Path, token: &str, rel_raw: &str, web: bool, hosts: Option<&[String]>) -> Response<Vec<u8>> {
     let Some(rel) = decode_asset_rel(rel_raw) else {
         return crate::plugin_ui::error_response(StatusCode::BAD_REQUEST, "Invalid workspace asset path.");
     };
@@ -634,8 +853,14 @@ fn serve_asset_from(root: &Path, token: &str, rel_raw: &str, web: bool) -> Respo
         Err(_) => return crate::plugin_ui::error_response(StatusCode::NOT_FOUND, "Workspace asset not readable."),
     };
     let content_type = crate::plugin_ui::content_type_for(&canonical);
-    let csp = if content_type.starts_with("text/html") { Some(asset_csp_for(token, web)) } else { None };
+    let csp = if content_type.starts_with("text/html") { Some(asset_csp_for(token, web, hosts)) } else { None };
     crate::plugin_ui::response_with(StatusCode::OK, content_type, bytes, csp.as_deref())
+}
+
+#[cfg(test)]
+fn serve_asset_from(root: &Path, token: &str, rel_raw: &str, web: bool) -> Response<Vec<u8>> {
+    let legacy_hosts = if web { Some(vec!["*".to_string()]) } else { None };
+    serve_asset_from_with_hosts(root, token, rel_raw, web, legacy_hosts.as_deref())
 }
 
 /// Tauri custom-protocol handler for read-only workspace assets shown inside UI plugin previews.
@@ -655,7 +880,7 @@ pub fn handle_asset_request(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(entry) = root else {
         return crate::plugin_ui::error_response(StatusCode::NOT_FOUND, "Workspace asset not found.");
     };
-    serve_asset_from(&entry.root, &token, rel, entry.web)
+    serve_asset_from_with_hosts(&entry.root, &token, rel, entry.web, entry.hosts.as_deref())
 }
 
 #[cfg(test)]
@@ -751,6 +976,7 @@ mod tests {
         let files = workspace_files_at(&repo_a, "workspace-demo", "").unwrap();
         let paths: Vec<&str> = files.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, vec!["screens/new.html"]);
+        assert!(files.files[0].mtime > 0, "workspace file entries carry an epoch-millisecond mtime");
         let other = workspace_files_at(&repo_b, "workspace-demo", "").unwrap();
         assert!(other.files.is_empty(), "another repo starts with an empty workspace");
         assert!(workspace_read_text_at(&repo_b, "workspace-demo", "screens/new.html").is_err());
@@ -839,5 +1065,246 @@ mod tests {
             assert!(workspace_agent_root_at(&repo, "flow-canvas", Some("escape")).is_err());
             assert!(workspace_agent_root_at(&repo, "flow-canvas", Some("escape/inner")).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_writes_do_not_follow_planted_temp_symlinks() {
+        use std::os::unix::fs::symlink;
+        let temp = TempDir::new("symlink-temp");
+        let repo = repo_dir(&temp, "repo");
+        let outside = temp.root.join("outside.txt");
+        fs::write(&outside, "untouched").unwrap();
+
+        // Legacy predictable storage temp path.
+        let data_dir = Path::new(&repo).join(".lantern/plugin-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let storage_tmp = data_dir.join("flow-canvas.json.tmp");
+        symlink(&outside, &storage_tmp).unwrap();
+        storage_set_at(&repo, "flow-canvas", "k", Value::String("v".into())).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        assert_eq!(storage_get_at(&repo, "flow-canvas", "k").unwrap(), Some(Value::String("v".into())));
+        assert!(fs::symlink_metadata(&storage_tmp).unwrap().file_type().is_symlink());
+
+        // Legacy predictable workspace temp path.
+        let ws = Path::new(&repo).join(".lantern/workspace-demo");
+        fs::create_dir_all(&ws).unwrap();
+        let legacy_tmp = ws.join(format!(".page.html.tmp-{}", std::process::id()));
+        symlink(&outside, &legacy_tmp).unwrap();
+        workspace_write_text_at(&repo, "workspace-demo", "page.html", "<p>ok</p>").unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        assert_eq!(workspace_read_text_at(&repo, "workspace-demo", "page.html").unwrap(), "<p>ok</p>");
+        assert!(fs::symlink_metadata(&legacy_tmp).unwrap().file_type().is_symlink());
+
+        // A symlinked destination target is rejected and never followed.
+        let target = ws.join("target.html");
+        symlink(&outside, &target).unwrap();
+        assert!(workspace_write_text_at(&repo, "workspace-demo", "target.html", "no").is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        let storage_target = data_dir.join("flow-canvas.json");
+        fs::remove_file(&storage_target).unwrap();
+        symlink(&outside, &storage_target).unwrap();
+        assert!(storage_set_at(&repo, "flow-canvas", "k", Value::String("v".into())).unwrap_err().contains("symbolic link"));
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+
+        // A symlinked .lantern/.gitignore is never followed or overwritten.
+        let repo_c = repo_dir(&temp, "repo-c");
+        fs::create_dir_all(Path::new(&repo_c).join(".lantern")).unwrap();
+        let ignore = Path::new(&repo_c).join(".lantern/.gitignore");
+        symlink(&outside, &ignore).unwrap();
+        storage_set_at(&repo_c, "workspace-demo", "k", Value::Bool(true)).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        assert!(fs::symlink_metadata(&ignore).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn concurrent_storage_mutations_keep_every_key() {
+        let temp = TempDir::new("concurrent");
+        let repo = repo_dir(&temp, "repo");
+        let keys: Vec<String> = (0..12).map(|index| format!("key-{index}")).collect();
+        std::thread::scope(|scope| {
+            for key in &keys {
+                let repo = repo.clone();
+                let key = key.clone();
+                scope.spawn(move || {
+                    storage_set_at(&repo, "workspace-demo", &key, Value::String(key.clone())).unwrap();
+                });
+            }
+        });
+        for key in &keys {
+            assert_eq!(storage_get_at(&repo, "workspace-demo", key).unwrap(), Some(Value::String(key.clone())));
+        }
+        assert_eq!(storage_list_at(&repo, "workspace-demo").unwrap().len(), keys.len());
+        std::thread::scope(|scope| {
+            for key in &keys {
+                let repo = repo.clone();
+                let key = key.clone();
+                scope.spawn(move || {
+                    storage_delete_at(&repo, "workspace-demo", &key).unwrap();
+                });
+            }
+        });
+        assert!(storage_list_at(&repo, "workspace-demo").unwrap().is_empty());
+    }
+
+    #[test]
+    fn lantern_gitignore_is_created_once_and_never_overwritten() {
+        let temp = TempDir::new("gitignore");
+        let repo_a = repo_dir(&temp, "repo-a");
+        storage_set_at(&repo_a, "workspace-demo", "k", Value::Bool(true)).unwrap();
+        let ignore_a = Path::new(&repo_a).join(".lantern/.gitignore");
+        assert_eq!(fs::read_to_string(&ignore_a).unwrap(), "*\n");
+        fs::write(&ignore_a, "custom\n").unwrap();
+        storage_set_at(&repo_a, "workspace-demo", "k2", Value::Bool(true)).unwrap();
+        workspace_write_text_at(&repo_a, "workspace-demo", "a.txt", "x").unwrap();
+        assert_eq!(fs::read_to_string(&ignore_a).unwrap(), "custom\n");
+        let repo_b = repo_dir(&temp, "repo-b");
+        workspace_write_text_at(&repo_b, "workspace-demo", "a.txt", "x").unwrap();
+        let ignore_b = Path::new(&repo_b).join(".lantern/.gitignore");
+        assert_eq!(fs::read_to_string(&ignore_b).unwrap(), "*\n");
+        let files = workspace_files_at(&repo_b, "workspace-demo", "").unwrap();
+        let paths: Vec<&str> = files.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, vec!["a.txt"]);
+    }
+
+    #[test]
+    fn network_permissions_are_normalized_for_web_artifacts_only() {
+        assert_eq!(normalize_network_hosts(false, Some(&["fonts.googleapis.com".into()])), None);
+        assert_eq!(normalize_network_hosts(true, None), Some(vec!["*".to_string()]));
+        let list = vec![
+            " Fonts.GoogleAPIs.com ".to_string(),
+            "bad host".to_string(),
+            "../etc/passwd".to_string(),
+            "fonts.googleapis.com".to_string(),
+            "-bad.example".to_string(),
+            "cdn.example.com".to_string(),
+        ];
+        assert_eq!(
+            normalize_network_hosts(true, Some(&list)),
+            Some(vec!["fonts.googleapis.com".to_string(), "cdn.example.com".to_string()])
+        );
+        assert_eq!(normalize_network_hosts(true, Some(&["bad host".into(), "http://x".into()])), None);
+        assert_eq!(normalize_network_hosts(true, Some(&[])), None);
+        assert_eq!(normalize_network_hosts(true, Some(&["a".into(), "*".into()])), Some(vec!["*".to_string()]));
+        assert_eq!(normalize_network_hosts(true, Some(&["a".into(), "b".into()])), Some(vec!["a".to_string(), "b".to_string()]));
+    }
+
+    #[test]
+    fn asset_csp_is_scoped_to_declared_hosts() {
+        let token = "token123";
+        let hosts = vec!["fonts.googleapis.com".to_string()];
+        let scoped = asset_web_csp(token, Some(&hosts));
+        assert!(scoped.starts_with("sandbox allow-scripts allow-forms allow-popups;"));
+        assert!(scoped.contains("script-src lantern-asset://localhost/token123/ 'unsafe-inline' 'unsafe-eval' https://fonts.googleapis.com;"));
+        let script_sources = scoped.split("; ").find(|part| part.starts_with("script-src ")).unwrap();
+        assert!(
+            script_sources.split_whitespace().all(|source| source != "https:"),
+            "scoped CSP must not keep the bare https: wildcard: {script_sources}"
+        );
+        assert!(scoped.contains("style-src lantern-asset://localhost/token123/ 'unsafe-inline' https://fonts.googleapis.com;"));
+        assert!(scoped.contains("font-src lantern-asset://localhost/token123/ data: https://fonts.googleapis.com;"));
+        assert!(scoped.contains("frame-src https://fonts.googleapis.com;"));
+        assert!(scoped.contains("form-action https://fonts.googleapis.com"));
+        assert!(!scoped.contains("https:;"));
+
+        let wildcard = asset_web_csp(token, Some(&["*".to_string()]));
+        assert!(wildcard.contains("script-src lantern-asset://localhost/token123/ 'unsafe-inline' 'unsafe-eval' https:;"));
+        assert!(wildcard.contains("style-src lantern-asset://localhost/token123/ 'unsafe-inline' https:;"));
+        assert!(wildcard.contains("font-src lantern-asset://localhost/token123/ data: https:;"));
+        assert!(wildcard.contains("connect-src lantern-asset://localhost/token123/ https:;"));
+        assert!(wildcard.contains("frame-src https:;"));
+        assert!(wildcard.contains("form-action https:"));
+
+        let no_hosts = asset_web_csp(token, None);
+        assert!(no_hosts.contains("script-src lantern-asset://localhost/token123/ 'unsafe-inline' 'unsafe-eval';"));
+        assert!(no_hosts.contains("connect-src lantern-asset://localhost/token123/;"));
+        assert!(no_hosts.contains("frame-src 'none';"));
+        assert!(no_hosts.contains("object-src 'none'; base-uri 'none'; form-action 'none'"));
+        assert!(!no_hosts.contains("https:"));
+
+        let strict = asset_csp(token);
+        assert!(strict.starts_with("sandbox;"));
+        assert!(strict.contains("script-src 'none';"));
+        assert!(strict.contains("connect-src 'none';"));
+        assert!(strict.contains("frame-src 'none';"));
+        assert!(strict.contains("object-src 'none'; base-uri 'none'; form-action 'none'"));
+        assert!(!strict.contains("https:"));
+
+        let temp = TempDir::new("csp-hosts");
+        let workspace = temp.root.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("index.html"), "<!doctype html>").unwrap();
+        let root = fs::canonicalize(&workspace).unwrap();
+        let scoped_html = serve_asset_from_with_hosts(&root, token, "index.html", true, Some(&hosts));
+        let header = scoped_html.headers().get("content-security-policy").unwrap().to_str().unwrap();
+        assert!(header.contains("script-src lantern-asset://localhost/token123/ 'unsafe-inline' 'unsafe-eval' https://fonts.googleapis.com;"));
+        assert!(!header.contains("https:;"));
+    }
+
+    fn reset_asset_registry() {
+        plugin_asset_tokens().lock().unwrap_or_else(|p| p.into_inner()).clear();
+        asset_token_order().lock().unwrap_or_else(|p| p.into_inner()).clear();
+        asset_roots().lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
+
+    fn token_from_base(base: &str) -> String {
+        base.trim_end_matches('/').rsplit('/').next().unwrap().to_string()
+    }
+
+    #[test]
+    fn asset_tokens_are_scoped_by_network_and_evict_fifo() {
+        static REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = REGISTRY_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let temp = TempDir::new("asset-tokens");
+        let repo = repo_dir(&temp, "repo");
+        reset_asset_registry();
+
+        let fonts = vec!["fonts.googleapis.com".to_string()];
+        let cdn = vec!["cdn.example.com".to_string()];
+        let base_a = workspace_asset_base_with_network("workspace-demo", true, Some(&fonts), &repo).unwrap().unwrap();
+        let token_a = token_from_base(&base_a);
+        let base_b = workspace_asset_base_with_network("workspace-demo", true, Some(&cdn), &repo).unwrap().unwrap();
+        let token_b = token_from_base(&base_b);
+        assert_ne!(token_a, token_b, "different network declarations get distinct tokens");
+        {
+            let roots = asset_roots().lock().unwrap();
+            assert!(roots.contains_key(&token_a), "first network variant root stays registered");
+            assert!(roots.contains_key(&token_b), "second network variant root coexists");
+            assert_eq!(roots.get(&token_a).unwrap().hosts.as_deref(), Some(fonts.as_slice()));
+            assert_eq!(roots.get(&token_b).unwrap().hosts.as_deref(), Some(cdn.as_slice()));
+        }
+        let base_static = workspace_asset_base_with_network("workspace-demo", false, Some(&fonts), &repo).unwrap().unwrap();
+        let token_static = token_from_base(&base_static);
+        assert_ne!(token_static, token_a);
+        assert!(asset_roots().lock().unwrap().contains_key(&token_static));
+        assert_eq!(asset_token_order().lock().unwrap().len(), 3);
+
+        // Re-requesting an existing variant keeps both roots and does not duplicate order entries.
+        let base_a_again = workspace_asset_base_with_network("workspace-demo", true, Some(&fonts), &repo).unwrap().unwrap();
+        assert_eq!(base_a_again, base_a);
+        assert!(asset_roots().lock().unwrap().contains_key(&token_b));
+        assert_eq!(asset_token_order().lock().unwrap().len(), 3);
+
+        reset_asset_registry();
+        let mut tokens = Vec::new();
+        for index in 0..70 {
+            let hosts = vec![format!("h{index}.example")];
+            let base = workspace_asset_base_with_network("workspace-demo", true, Some(&hosts), &repo).unwrap().unwrap();
+            tokens.push(token_from_base(&base));
+        }
+        {
+            let roots = asset_roots().lock().unwrap();
+            assert_eq!(roots.len(), MAX_ASSET_TOKENS);
+            assert_eq!(roots.len(), 64);
+            for token in &tokens[..6] {
+                assert!(!roots.contains_key(token), "oldest token should be evicted");
+            }
+            for token in &tokens[6..] {
+                assert!(roots.contains_key(token), "newer token should stay registered");
+            }
+        }
+        assert_eq!(plugin_asset_tokens().lock().unwrap().len(), 64);
+        assert_eq!(asset_token_order().lock().unwrap().len(), 64);
+        reset_asset_registry();
     }
 }

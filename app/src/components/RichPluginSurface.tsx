@@ -180,13 +180,16 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
         return { granted: false, missing: false, name: null, read: false, write: false, assetBaseUrl: null, scope: 'repository', ...extra };
       }
       const info = await pluginWorkspaceInfo(pluginId, repoPath);
-      const assetBaseUrl = info.granted ? await pluginWorkspaceAssetBase(pluginId, repoPath, networkAllowed) : null;
+      const assetBaseUrl = info.granted
+        ? await pluginWorkspaceAssetBase(pluginId, repoPath, networkAllowed, current.permissions.network)
+        : null;
       return {
         granted: info.granted,
         missing: info.missing,
         name: info.name,
-        read: info.read,
-        write: info.write,
+        // Report declared capabilities rather than host defaults; the bridge enforces each call.
+        read: caps.workspace.read,
+        write: caps.workspace.write,
         assetBaseUrl: assetBaseUrl ?? null,
         scope: 'repository',
         ...extra,
@@ -244,7 +247,7 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
         }
         case 'workspace.assetBase': {
           requireWorkspaceRead();
-          const baseUrl = await pluginWorkspaceAssetBase(pluginId, requireRepo(), networkAllowed);
+          const baseUrl = await pluginWorkspaceAssetBase(pluginId, requireRepo(), networkAllowed, current.permissions.network);
           result = { baseUrl: baseUrl ?? null };
           break;
         }

@@ -56,13 +56,27 @@ describe('plugin skills', () => {
     expect(pluginSkillPreamble(bundle, 'unknown')).toContain('--- skill: flow-canvas ---');
     expect(findPluginSkill(bundle, 'design-system')?.name).toBe('design-system');
     expect(findPluginSkill(bundle, null)?.name).toBe('flow-canvas');
-    expect(pluginSkillSignature(bundle, 'design-system')).toBe('flow-canvas:design-system:0.2.3');
-    expect(pluginSkillSignature(bundle, null)).toBe('flow-canvas:flow-canvas:0.2.3');
+    expect(pluginSkillSignature(bundle, 'design-system')).toBe('flow-canvas:design-system:0.2.3:0983eaa8');
+    expect(pluginSkillSignature(bundle, null)).toBe('flow-canvas:flow-canvas:0.2.3:3a5a5897');
     expect(pluginSkillSignature({ pluginId: 'p', pluginVersion: '1', skills: [] }, null)).toBeNull();
     expect(isCompactCommandName('compact')).toBe(true);
     expect(isCompactCommandName(' COMPACT ')).toBe(true);
     expect(isCompactCommandName('init')).toBe(false);
     expect(isCompactCommandName(null)).toBe(false);
+  });
+
+  it('changes the signature when only the skill content is edited without a version bump', () => {
+    const original = buildPluginSkillBundle({ id: 'flow-canvas', name: 'Flow canvas', version: '0.2.3' }, [
+      { path: 'skills/flow/SKILL.md', text: SKILL },
+    ]).bundle!;
+    const editedText = SKILL.replace('a full design.', 'a full mockup.');
+    const edited = buildPluginSkillBundle({ id: 'flow-canvas', name: 'Flow canvas', version: '0.2.3' }, [
+      { path: 'skills/flow/SKILL.md', text: editedText },
+    ]).bundle!;
+    expect(pluginSkillSignature(original, 'flow-canvas')).toBe('flow-canvas:flow-canvas:0.2.3:3a5a5897');
+    expect(pluginSkillSignature(edited, 'flow-canvas')).toBe('flow-canvas:flow-canvas:0.2.3:86f7430c');
+    expect(pluginSkillSignature(edited, 'flow-canvas')).not.toBe(pluginSkillSignature(original, 'flow-canvas'));
+    expect(pluginSkillSignature(original, 'flow-canvas')).toMatch(/^[^:]+:[^:]+:[^:]+:[0-9a-f]{8}$/);
   });
 
   it('enforces total size, count and unique names', () => {

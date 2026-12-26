@@ -11,6 +11,7 @@ import {
   buildAgentConversationMeta,
   buildAgentPrompt,
   buildAgentThread,
+  collectPendingQuestions,
   commandPaletteQuery,
   configOptionsFor,
   createEmptyAgentThread,
@@ -33,6 +34,9 @@ import {
   splitAgentMessage,
   type AgentConversationState,
   type AgentEvent,
+  type AgentItem,
+  type AgentQuestionItem,
+  type AgentSubagentItem,
   withConfigValue,
 } from './agent';
 import type { AgentProviderInfo, AgentSessionInfo } from '../types';
@@ -456,10 +460,10 @@ describe('agent providers', () => {
   });
 
   it('persists the surface skill signature with the thread and accepts compacted events', () => {
-    const thread = buildAgentThread(REPO, 'ses_skill', 'm', [{ id: 'u1', kind: 'user', text: 'Hi' }], 123, 'plugin:flow-canvas', null, 'opencode', 'flow-canvas:design-system:0.2.3');
-    expect(thread.skillSignature).toBe('flow-canvas:design-system:0.2.3');
+    const thread = buildAgentThread(REPO, 'ses_skill', 'm', [{ id: 'u1', kind: 'user', text: 'Hi' }], 123, 'plugin:flow-canvas', null, 'opencode', 'flow-canvas:design-system:0.2.3:0983eaa8');
+    expect(thread.skillSignature).toBe('flow-canvas:design-system:0.2.3:0983eaa8');
     const restored = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO, 'plugin:flow-canvas');
-    expect(restored.skillSignature).toBe('flow-canvas:design-system:0.2.3');
+    expect(restored.skillSignature).toBe('flow-canvas:design-system:0.2.3:0983eaa8');
     const nonString = normalizeAgentThread({ ...JSON.parse(JSON.stringify(thread)), skillSignature: 42 }, REPO, 'plugin:flow-canvas');
     expect(nonString.skillSignature).toBeUndefined();
     expect(buildAgentThread(REPO, 'ses_plain', null, [], 1).skillSignature).toBeUndefined();
@@ -477,5 +481,209 @@ describe('agent providers', () => {
     expect(agentHistoryScope(null, 'claude')).toBe('repo::claude');
     expect(agentHistoryScope('', 'codex')).toBe('repo::codex');
     expect(agentHistoryScope(undefined, 'opencode')).toBeNull();
+  });
+});
+
+
+describe('subagent sessions and elicitation items', () => {
+  const questionSchema = {
+    type: 'object',
+    properties: {
+      pm: { type: 'string', oneOf: [{ const: 'bun', title: 'Bun' }, { const: 'npm', title: 'npm' }] },
+      pm_custom: { type: 'string' },
+    },
+    required: ['pm'],
+  };
+
+  it('nests child session events under their subagent and settles them at turn end', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('subagent_update', {
+      subagentId: 'child', title: 'Explore the codebase', description: 'Reads relevant modules', state: 'running', depth: 1,
+    }));
+    state = applyAgentEvent(state, ev('message_chunk', { subagentId: 'child', text: 'Looking at the map. ', messageId: 'm1' }));
+    state = applyAgentEvent(state, ev('tool_call', { subagentId: 'child', toolCallId: 'c1', title: 'Read App.tsx', kind: 'read', status: 'pending', path: 'app/src/App.tsx' }));
+    state = applyAgentEvent(state, ev('permission', { subagentId: 'child', title: 'Edit App.tsx', kind: 'edit', allowed: true, reason: 'allowed edit inside the repository: edit' }));
+    state = applyAgentEvent(state, ev('turn_finished', { stopReason: 'cancelled' }));
+    const card = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(card).toBeTruthy();
+    expect(card).toMatchObject({ subagentId: 'child', title: 'Explore the codebase', state: 'cancelled', depth: 1 });
+    expect(card?.items.map((item) => item.kind)).toEqual(['assistant', 'tool', 'permission']);
+    expect(card?.items[0]).toMatchObject({ text: 'Looking at the map. ', streaming: false });
+    expect(card?.items[1]).toMatchObject({ toolCallId: 'c1', status: 'pending', path: 'app/src/App.tsx' });
+    expect(card?.items[2]).toMatchObject({ allowed: true });
+  });
+
+  it('nests subagents inside subagents and creates placeholders for early child events', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'child', title: 'Parent subagent', state: 'running' }));
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'grand', parentSubagentId: 'child', title: 'Nested reviewer', state: 'running' }));
+    state = applyAgentEvent(state, ev('message_chunk', { subagentId: 'grand', text: 'Deep findings', messageId: 'm2' }));
+    state = applyAgentEvent(state, ev('subagent_message', { subagentId: 'grand', messageId: 'msg1', direction: 'in', text: 'Review this file' }));
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'grand', parentSubagentId: 'child', state: 'requires_action' }));
+    const card = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    const nested = card?.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(nested).toMatchObject({ subagentId: 'grand', parentSubagentId: 'child', title: 'Nested reviewer', state: 'requires_action' });
+    expect(nested?.items.map((item) => item.kind)).toEqual(['assistant', 'notice']);
+    expect(nested?.items[0]).toMatchObject({ text: 'Deep findings' });
+    expect(nested?.items[1]).toMatchObject({ text: 'From parent: Review this file' });
+
+    // A child update before its announcement keeps a placeholder that the announcement later fills in.
+    let early: AgentConversationState = { items: [], running: true };
+    early = applyAgentEvent(early, ev('message_chunk', { subagentId: 'late', text: 'Early work', messageId: 'm3' }));
+    early = applyAgentEvent(early, ev('subagent_update', { subagentId: 'late', title: 'Late announced', state: 'running' }));
+    const late = early.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(late).toMatchObject({ subagentId: 'late', title: 'Late announced' });
+    expect(late?.items[0]).toMatchObject({ text: 'Early work' });
+  });
+
+  it('routes sibling child events only into their own card and nests grandchildren once', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'a', title: 'Child A', state: 'running' }));
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'b', title: 'Child B', state: 'running' }));
+    state = applyAgentEvent(state, ev('message_chunk', { subagentId: 'b', text: 'Only B', messageId: 'mb' }));
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'b1', parentSubagentId: 'b', title: 'Grandchild B1', state: 'running' }));
+    state = applyAgentEvent(state, ev('tool_call', { subagentId: 'b1', toolCallId: 't1', title: 'Nested tool', kind: 'read', status: 'pending' }));
+    state = applyAgentEvent(state, ev('message_chunk', { subagentId: 'late', text: 'Unannounced child', messageId: 'ml' }));
+
+    const roots = state.items.filter((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(roots.map((item) => item.subagentId)).toEqual(['a', 'b', 'late']);
+    const a = roots[0];
+    const b = roots[1];
+    const late = roots[2];
+    expect(a.items).toEqual([]);
+    expect(b.items.filter((item) => item.kind === 'assistant')).toHaveLength(1);
+    expect(b.items.some((item) => item.kind === 'subagent' && item.subagentId === 'late')).toBe(false);
+    const grand = b.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(grand).toMatchObject({ subagentId: 'b1', title: 'Grandchild B1' });
+    expect(grand?.items.filter((item) => item.kind === 'tool')).toHaveLength(1);
+    expect(late.items).toHaveLength(1);
+  });
+
+  it('tracks pending questions from root and child transcripts and resolves them with a summary', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('elicitation', { requestId: 'elicit-1', message: 'Which package manager?', schema: questionSchema }));
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'child', title: 'Setup helper', state: 'requires_action' }));
+    state = applyAgentEvent(state, ev('elicitation', { requestId: 'elicit-2', subagentId: 'child', message: 'Install?', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } }));
+    let pending = collectPendingQuestions(state.items);
+    expect(pending.map((entry) => entry.item.requestId)).toEqual(['elicit-1', 'elicit-2']);
+    expect(pending[1].subagentTitles).toEqual(['Setup helper']);
+
+    state = applyAgentEvent(state, ev('elicitation_resolved', { requestId: 'elicit-1', action: 'accept', content: { pm: 'bun' } }));
+    const answered = state.items.find((item): item is AgentQuestionItem => item.kind === 'question' && item.requestId === 'elicit-1');
+    expect(answered).toMatchObject({ status: 'answered', content: { pm: 'bun' } });
+    expect(answered?.answerSummary).toContain('Bun');
+    state = applyAgentEvent(state, ev('elicitation_resolved', { requestId: 'elicit-2', action: 'decline' }));
+    pending = collectPendingQuestions(state.items);
+    expect(pending).toHaveLength(0);
+    const child = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(child?.items.find((item) => item.kind === 'question')).toMatchObject({ status: 'declined' });
+
+    // Turn end dismisses any still-pending question for safety.
+    let interrupted: AgentConversationState = { items: [], running: true };
+    interrupted = applyAgentEvent(interrupted, ev('elicitation', { requestId: 'elicit-3', message: 'Q?', schema: questionSchema }));
+    interrupted = applyAgentEvent(interrupted, ev('turn_finished', { stopReason: 'cancelled' }));
+    expect(interrupted.items.find((item) => item.kind === 'question')).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('persists nested subagent and question records with safe normalization caps', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'child', title: 'Explore', state: 'running' }));
+    state = applyAgentEvent(state, ev('message_chunk', { subagentId: 'child', text: 'child text', messageId: 'm1' }));
+    state = applyAgentEvent(state, ev('elicitation', { requestId: 'elicit-9', subagentId: 'child', message: 'Pick', schema: questionSchema }));
+    const thread = buildAgentThread(REPO, 'ses_1', null, state.items, 100);
+    const restored = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO);
+    const card = restored.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(card).toMatchObject({ title: 'Explore', state: 'idle' });
+    const question = card?.items.find((item): item is AgentQuestionItem => item.kind === 'question');
+    expect(question).toMatchObject({ status: 'expired', requestId: 'elicit-9' });
+
+    const deeplyNested = {
+      version: 1, repoPath: REPO, provider: 'opencode', sessionId: 'ses_1', model: null, updatedAt: 1, items: [],
+    } as unknown as Record<string, unknown>;
+    let node: Record<string, unknown> = { id: 'subagent:root', kind: 'subagent', subagentId: 'root', parentSubagentId: null, depth: 1, title: 'Root', description: '', state: 'done', items: [] };
+    deeplyNested.items = [node];
+    for (let index = 2; index <= 8; index += 1) {
+      const child = { id: 'subagent:s' + index, kind: 'subagent', subagentId: 's' + index, parentSubagentId: 's' + (index - 1), depth: index, title: 'Level ' + index, description: '', state: 'done', items: [] };
+      node.items = [child];
+      node = child;
+    }
+    const normalized = normalizeAgentThread(deeplyNested, REPO);
+    let current: AgentItem[] = normalized.items;
+    let levels = 0;
+    while (current.length > 0) {
+      const next = current[0];
+      if (next.kind !== 'subagent') break;
+      levels += 1;
+      current = next.items;
+    }
+    expect(levels).toBe(5);
+  });
+});
+
+describe('agent activity trace items', () => {
+  it('accumulates thought chunks, freezes them at tool boundaries and merges compact tool metadata', () => {
+    let state: AgentConversationState = beginAgentUserTurn({ items: [], running: false }, 'Run the suite', null);
+    state = applyAgentEvent(state, ev('turn_started'));
+    state = applyAgentEvent(state, ev('thought_chunk', { text: 'Looking at the bridge ', messageId: 'th1' }));
+    state = applyAgentEvent(state, ev('thought_chunk', { text: 'and the reducer.', messageId: 'th1' }));
+    let thought = state.items.find((item) => item.kind === 'thought');
+    expect(thought).toMatchObject({ text: 'Looking at the bridge and the reducer.', streaming: true, messageId: 'th1' });
+
+    state = applyAgentEvent(state, ev('tool_call', { toolCallId: 't1', title: 'Run tests', kind: 'execute', status: 'pending', command: 'npm test' }));
+    thought = state.items.find((item) => item.kind === 'thought');
+    expect(thought).toMatchObject({ streaming: false });
+    const pending = state.items[state.items.length - 1];
+    expect(pending).toMatchObject({ kind: 'tool', toolCallId: 't1', command: 'npm test', outputLines: null, status: 'pending' });
+
+    state = applyAgentEvent(state, ev('tool_call_update', { toolCallId: 't1', status: 'completed', outputLines: 3, command: 'npm test -- --run' }));
+    const done = state.items[state.items.length - 1];
+    expect(done).toMatchObject({ kind: 'tool', command: 'npm test -- --run', outputLines: 3, status: 'completed' });
+
+    state = applyAgentEvent(state, ev('thought_chunk', { text: 'Green.', messageId: 'th2' }));
+    state = applyAgentEvent(state, ev('tool_call', { toolCallId: 't2', title: 'Read README', kind: 'read', status: 'failed', path: 'README.md', outputLines: 2 }));
+    state = applyAgentEvent(state, ev('message_chunk', { text: 'Final answer.', messageId: 'm1' }));
+    expect(state.items.map((item) => item.kind)).toEqual(['user', 'thought', 'tool', 'thought', 'tool', 'assistant']);
+    expect(state.items.filter((item) => item.kind === 'thought').every((item) => item.kind === 'thought' && !item.streaming)).toBe(true);
+    expect(state.items[state.items.length - 1]).toMatchObject({ kind: 'assistant', text: 'Final answer.', streaming: true });
+  });
+
+  it('normalizes thought and tool metadata backward-safely with caps', () => {
+    const thread = buildAgentThread(REPO, 'ses_1', null, [
+      { id: 'th1', kind: 'thought', text: 'x'.repeat(20000), streaming: true, messageId: 'th' },
+      { id: 'tool:long', kind: 'tool', toolCallId: 'long', title: 'Run', toolKind: 'execute', status: 'completed', command: 'y'.repeat(300), outputLines: 64 },
+      { id: 'tool:bad', kind: 'tool', toolCallId: 'bad', title: 'Run', toolKind: 'execute', status: 'completed', command: '   ', outputLines: -3 },
+    ], 100);
+    const restored = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO);
+    const thought = restored.items.find((item) => item.kind === 'thought');
+    expect(thought).toMatchObject({ streaming: false, messageId: 'th' });
+    expect(thought?.kind === 'thought' && thought.text.length).toBe(16000);
+    expect(thought?.kind === 'thought' && thought.text.endsWith('…')).toBe(true);
+    expect(restored.items[1]).toMatchObject({ kind: 'tool', outputLines: 64 });
+    const command = restored.items[1].kind === 'tool' ? restored.items[1].command : '';
+    expect(command?.length).toBe(200);
+    expect(command?.endsWith('…')).toBe(true);
+    expect(restored.items[2]).toMatchObject({ kind: 'tool', command: null, outputLines: null });
+    expect(normalizeAgentThread({ version: 1, repoPath: REPO, items: [{ id: 'th', kind: 'thought', text: 4 }] }, REPO).items).toEqual([]);
+  });
+
+  it('routes child thought and tool metadata into subagent cards and settles streaming thoughts', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'child', title: 'Review child', state: 'running' }));
+    state = applyAgentEvent(state, ev('thought_chunk', { subagentId: 'child', text: 'Checking the fold boundary.', messageId: 'cth' }));
+    state = applyAgentEvent(state, ev('tool_call', { subagentId: 'child', toolCallId: 'c1', title: 'Run child check', kind: 'execute', status: 'pending', command: 'npm test' }));
+    state = applyAgentEvent(state, ev('message_chunk', { subagentId: 'child', text: 'Child done.', messageId: 'cm' }));
+    state = applyAgentEvent(state, ev('turn_finished', { stopReason: 'end_turn' }));
+    const card = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(card?.items.map((item) => item.kind)).toEqual(['thought', 'tool', 'assistant']);
+    expect(card?.items[0]).toMatchObject({ streaming: false, text: 'Checking the fold boundary.' });
+    expect(card?.items[1]).toMatchObject({ command: 'npm test', kind: 'tool' });
+    expect(card?.items[2]).toMatchObject({ streaming: false });
+
+    let early: AgentConversationState = { items: [], running: true };
+    early = applyAgentEvent(early, ev('thought_chunk', { subagentId: 'late', text: 'Early thought', messageId: 'eth' }));
+    early = applyAgentEvent(early, ev('subagent_update', { subagentId: 'late', title: 'Late announced', state: 'running' }));
+    const late = early.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(late).toMatchObject({ subagentId: 'late', title: 'Late announced' });
+    expect(late?.items[0]).toMatchObject({ kind: 'thought', text: 'Early thought' });
   });
 });

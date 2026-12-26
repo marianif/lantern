@@ -33,7 +33,7 @@ export function Welcome({ recentRepos, resolvedTheme, onToggleTheme, onOpenFolde
               <Icon name="folder" size={16} />
               Open folder…
             </button>
-            <span className="w-hint">Repository stays read-only · plugin edits need a grant</span>
+            <span className="w-hint">Plan is read-only · Build edits inside the repository</span>
           </div>
 
           <div className="w-label">Recent on this Mac</div>

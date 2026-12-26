@@ -8,9 +8,9 @@ import {
   bundledById,
   installedDefinition,
   installedRecord,
+  installedRecordsForRepo,
   localPluginKind,
   permissionSummary,
-  recordAvailableInRepo,
   pluginEnabledInRepo,
   pluginStatus,
   statusLabel,
@@ -85,7 +85,7 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           <span className="pg-perm-ic"><Icon name="folder" size={15} /></span>
           <div>
             <b>Keeps local plugin data</b>
-            <span>Declared by the manifest. Local plugin data lives on this Mac and is removed with the plugin.</span>
+            <span>Declared by the manifest. Local plugin data lives inside the open repository in .lantern/plugin-data/.</span>
           </div>
         </div>
       )}
@@ -695,6 +695,7 @@ function PluginDetail({ definition, state, record, repoPath, repoName, onInstall
           <div className="pg-side-card">
             <h3>Details</h3>
             <div className="pg-kv"><span>Version</span><b>{version}{updatable ? ' → ' + definition.version : ''}</b></div>
+            {definition.license && <div className="pg-kv"><span>License</span><b>{definition.license}</b></div>}
             <div className="pg-kv"><span>Source</span><b>{local ? 'Local folder' : 'Bundled with Lantern'}</b></div>
             <div className="pg-kv"><span>Runtime</span><b>{local ? (localPluginKind(definition) === 'ui' ? 'Sandboxed UI' : localPluginKind(definition) === 'entry' ? 'Extension host' : 'Manifest blocks') : 'Lantern'}</b></div>
             <div className="pg-kv"><span>Plugin ID</span><b className="mono">{definition.id}</b></div>
@@ -999,8 +1000,7 @@ export interface PluginsStageProps {
 export function PluginsStage(props: PluginsStageProps) {
   const { state: rawState, repoPath, repoName, catalog, tab, detail, category, onTab, onDetail, onCategory, onInstallRequest, onUninstallRequest, onToggle, onUpdate, onOpenPlugin, onOpenBuiltin, onAddLocal, onReloadLocal, onScopeChange } = props;
   const [query, setQuery] = useState('');
-  const availableInstalled = rawState.installed
-    .filter((record) => recordAvailableInRepo(record, repoPath))
+  const availableInstalled = installedRecordsForRepo(rawState, repoPath)
     .map((record) => ({ ...record, enabled: repoPath === undefined ? record.enabled : pluginEnabledInRepo(record, repoPath) }));
   const state: PluginsState = { ...rawState, installed: availableInstalled };
 
@@ -1058,7 +1058,7 @@ export function PluginsStage(props: PluginsStageProps) {
               <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace</div>
               <h1>Installed</h1>
               <p className="stage-lede">
-                Everything installed in Lantern. <b>Enabled</b> plugins appear in the rail; <b>disabled</b> plugins stay installed with their data but stay out of the rail; <b>uninstalling</b> removes a third-party plugin and its local data. Built-in plugins can be disabled, never uninstalled.
+                Everything installed in Lantern. <b>Enabled</b> plugins appear in the rail; <b>disabled</b> plugins stay installed with their data but stay out of the rail; <b>uninstalling</b> removes a third-party plugin while its .lantern/ data stays in the repository. Built-in plugins can be disabled, never uninstalled.
               </p>
             </div>
             <div className="stage-tools">

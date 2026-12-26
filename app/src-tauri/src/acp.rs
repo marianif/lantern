@@ -301,6 +301,15 @@ fn initialize_params() -> Value {
     })
 }
 
+/// Interactive sessions opt into ACP form elicitation (agent questions) and subagent child sessions.
+/// Probe, reading, narration and one-shot sessions keep the read-only initialize params above.
+fn interactive_initialize_params() -> Value {
+    let mut params = initialize_params();
+    params["clientCapabilities"]["elicitation"] = json!({ "form": {} });
+    params["clientCapabilities"]["subagents"] = json!({});
+    params
+}
+
 fn config_option_value(config_options: &[Value], id: &str) -> Option<String> {
     config_options
         .iter()
@@ -343,6 +352,41 @@ fn write_json(stdin: &Mutex<ChildStdin>, message: &Value) -> Result<(), String> 
     guard.flush().map_err(|error| format!("Could not flush ACP: {error}"))
 }
 
+const MAX_ELICITATION_MESSAGE_CHARS: usize = 4000;
+const MAX_ELICITATION_SCHEMA_BYTES: usize = 64 * 1024;
+const MAX_ELICITATION_FIELDS: usize = 40;
+const MAX_ELICITATION_OPTIONS: usize = 40;
+const MAX_ELICITATION_CONTENT_BYTES: usize = 32 * 1024;
+const MAX_SUBAGENT_DEPTH: u32 = 8;
+
+#[derive(Clone, Debug)]
+struct SubagentInfo {
+    parent: String,
+    depth: u32,
+    title: Option<String>,
+    description: Option<String>,
+    state: String,
+    stop_reason: Option<String>,
+    cancelable: bool,
+}
+
+#[derive(Clone)]
+struct PendingElicitation {
+    jsonrpc_id: Value,
+    /// Root interactive session used for routing and answer validation.
+    session_id: String,
+    subagent_id: Option<String>,
+    schema: Value,
+}
+
+#[derive(Clone, Debug)]
+struct OpencodeChild {
+    id: String,
+    parent_id: String,
+    depth: u32,
+    title: Option<String>,
+}
+
 struct AcpShared {
     provider: ProviderId,
     repo_path: String,
@@ -353,12 +397,17 @@ struct AcpShared {
     stderr_tail: Mutex<String>,
     emitter: AppHandle,
     next_id: AtomicU64,
-    /// Session-scoped writable plugin workspace roots; empty for repository sessions.
+    /// Session-scoped authorized write roots (canonical repository root for repository chats, plugin workspace for plugin-scoped chats).
     session_grants: Mutex<HashMap<String, Vec<PathBuf>>>,
     /// Logical Lantern session mode (plan/build) per ACP session, independent of provider mode ids.
     session_modes: Mutex<HashMap<String, String>>,
     /// Last raw provider configOptions per session (before normalization).
     session_options: Mutex<HashMap<String, Vec<Value>>>,
+    /// Subagent child sessions keyed by child session id, pointing at their parent session/child.
+    subagents: Mutex<HashMap<String, SubagentInfo>>,
+    /// Pending ACP form elicitations keyed by Lantern request id.
+    elicitations: Mutex<HashMap<String, PendingElicitation>>,
+    next_elicitation: AtomicU64,
 }
 
 impl AcpShared {
@@ -499,9 +548,9 @@ fn resolve_permission_target(candidate: &Path) -> Option<PathBuf> {
     }
 }
 
-/// True only when the candidate resolves inside the canonical granted root (symlink escapes refused).
-fn path_under_granted_root(candidate: &Path, root: &Path) -> bool {
-    resolve_permission_target(candidate).is_some_and(|resolved| resolved.starts_with(root) && resolved != root)
+fn path_in_git_metadata(resolved: &Path, repo_root: &Path) -> bool {
+    let Ok(relative) = resolved.strip_prefix(repo_root) else { return false };
+    relative.components().any(|component| component.as_os_str() == ".git")
 }
 
 fn permission_target_paths(tool: &Value, repo_root: &Path) -> Vec<PathBuf> {
@@ -539,6 +588,7 @@ fn permission_target_paths(tool: &Value, repo_root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Every edit target must resolve inside one of the authorized roots; repository `.git` metadata and symlink escapes are refused.
 fn edit_allowed_under_grants(tool: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> bool {
     if allowed_roots.is_empty() {
         return false;
@@ -547,21 +597,161 @@ fn edit_allowed_under_grants(tool: &Value, allowed_roots: &[PathBuf], repo_root:
     if targets.is_empty() {
         return false;
     }
-    targets
-        .iter()
-        .all(|target| allowed_roots.iter().any(|root| path_under_granted_root(target, root)))
+    targets.iter().all(|target| {
+        let Some(resolved) = resolve_permission_target(target) else { return false };
+        if path_in_git_metadata(&resolved, repo_root) {
+            return false;
+        }
+        allowed_roots.iter().any(|root| resolved.starts_with(root) && resolved != *root)
+    })
 }
 
-fn permission_policy(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> (Value, bool, String) {
-    permission_policy_in_mode(params, allowed_roots, repo_root, true)
+fn tool_title_lower(tool: &Value) -> String {
+    tool.get("title").and_then(Value::as_str).unwrap_or("").trim().to_lowercase()
 }
 
-fn permission_policy_in_mode(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path, build_mode: bool) -> (Value, bool, String) {
+fn tool_raw_input(tool: &Value) -> Option<&Value> {
+    tool.get("rawInput").or_else(|| tool.get("raw_input"))
+}
+
+/// Recognizes provider web fetch/search requests even when an adapter labels them as a generic search kind.
+fn tool_is_web_request(tool: &Value, kind: &str) -> bool {
+    let lowered = kind.trim().to_lowercase();
+    if matches!(lowered.as_str(), "fetch" | "web" | "webfetch" | "web_search" | "websearch" | "browse") {
+        return true;
+    }
+    let title = tool_title_lower(tool);
+    if title.contains("web search")
+        || title.contains("websearch")
+        || title.contains("web_search")
+        || title.contains("web-search")
+        || title.contains("web fetch")
+        || title.contains("webfetch")
+        || title.contains("fetch url")
+        || title.contains("search the web")
+        || title.contains("internet search")
+    {
+        return true;
+    }
+    if let Some(raw) = tool_raw_input(tool) {
+        if let Some(url) = raw.get("url").and_then(Value::as_str) {
+            let trimmed = url.trim().to_lowercase();
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                return true;
+            }
+        }
+        if lowered == "search" && raw.get("query").is_some() {
+            let file_like = ["pattern", "path", "glob", "include", "filePath", "file"].iter().any(|key| raw.get(*key).is_some());
+            if !file_like {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Only known delegation tools may spawn a child session; arbitrary `other` tools stay rejected.
+fn tool_is_subagent_spawn(tool: &Value, kind: &str) -> bool {
+    let lowered = kind.trim().to_lowercase();
+    if matches!(lowered.as_str(), "subagent" | "task" | "agent" | "delegate") {
+        return true;
+    }
+    let title = tool_title_lower(tool);
+    let title_like = title == "task"
+        || title.starts_with("task:")
+        || title.contains("subagent")
+        || title.contains("sub-agent")
+        || title.contains("spawn_agent")
+        || title.contains("spawn agent")
+        || title.contains("agent task")
+        || title.contains("delegate");
+    let raw = tool_raw_input(tool);
+    let raw_specific = raw
+        .map(|value| {
+            ["subagent_type", "subagentType", "agent_type", "agentType"]
+                .iter()
+                .any(|key| value.get(*key).is_some())
+        })
+        .unwrap_or(false);
+    if raw_specific {
+        return true;
+    }
+    let raw_prompt_like = raw
+        .map(|value| value.get("prompt").is_some() || value.get("description").is_some())
+        .unwrap_or(false);
+    if title_like && raw_prompt_like {
+        return true;
+    }
+    // OpenCode/Claude often report delegation tools as generic kind `other`; only known task/subagent titles pass.
+    lowered == "other"
+        && (title == "task"
+            || title.starts_with("task:")
+            || title.contains("subagent")
+            || title.contains("sub-agent")
+            || title.contains("agent task")
+            || title.contains("spawn_agent")
+            || title.contains("spawn agent")
+            || title.contains("delegate"))
+}
+
+fn permission_policy_core(
+    params: &Value,
+    allowed_roots: &[PathBuf],
+    repo_root: &Path,
+    build_mode: bool,
+    allow_subagents: bool,
+) -> (Value, bool, String) {
     let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
-    let read_only_kind = matches!(kind.as_str(), "read" | "search" | "think");
-    let granted_edit = build_mode && kind == "edit" && edit_allowed_under_grants(&tool, allowed_roots, repo_root);
-    let allowed = read_only_kind || granted_edit;
+    let lowered_kind = kind.trim().to_lowercase();
+    let read_only_kind = matches!(lowered_kind.as_str(), "read" | "search" | "think");
+    let web_request = tool_is_web_request(&tool, &kind);
+    let shell_request = matches!(lowered_kind.as_str(), "execute" | "shell" | "terminal");
+    let subagent_request = tool_is_subagent_spawn(&tool, &kind);
+    let has_scope = !allowed_roots.is_empty();
+    let repo_wide = build_mode
+        && !repo_root.as_os_str().is_empty()
+        && allowed_roots.iter().any(|root| root == repo_root);
+    let granted_edit = build_mode && lowered_kind == "edit" && edit_allowed_under_grants(&tool, allowed_roots, repo_root);
+    let (allowed, reason): (bool, String) = if web_request {
+        if build_mode && has_scope {
+            (true, format!("allowed web request in Build mode: {kind}"))
+        } else {
+            (false, format!("read-only phase: web request rejected: {kind}"))
+        }
+    } else if read_only_kind {
+        (true, format!("allowed read-only tool kind: {kind}"))
+    } else if lowered_kind == "edit" {
+        if granted_edit {
+            if repo_wide {
+                (true, format!("allowed edit inside the repository: {kind}"))
+            } else {
+                (true, format!("allowed edit inside the granted plugin workspace: {kind}"))
+            }
+        } else if build_mode {
+            (false, format!("edit outside the authorized write scope: {kind}"))
+        } else {
+            (false, format!("read-only phase: {kind} request rejected"))
+        }
+    } else if shell_request {
+        if build_mode && repo_wide {
+            (true, format!("allowed shell command in repository Build mode: {kind}"))
+        } else if build_mode {
+            (false, format!("plugin-scoped Build keeps shell disabled: {kind}"))
+        } else {
+            (false, format!("read-only phase: {kind} request rejected"))
+        }
+    } else if subagent_request {
+        if allow_subagents {
+            (true, format!("allowed subagent delegation with inherited permissions: {kind}"))
+        } else {
+            (false, format!("read-only helper session: {kind} request rejected"))
+        }
+    } else if build_mode {
+        (false, format!("permission request rejected: {kind}"))
+    } else {
+        (false, format!("read-only phase: {kind} request rejected"))
+    };
     let options = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
     let wanted = if allowed {
         options
@@ -583,32 +773,49 @@ fn permission_policy_in_mode(params: &Value, allowed_roots: &[PathBuf], repo_roo
         Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
         None => json!({ "outcome": { "outcome": "cancelled" } }),
     };
-    let reason = if granted_edit {
-        format!("allowed edit inside the granted plugin workspace: {kind}")
-    } else if read_only_kind {
-        format!("allowed read-only tool kind: {kind}")
-    } else {
-        format!("read-only phase: {kind} request rejected")
-    };
     (outcome, allowed, reason)
 }
 
-fn emit_permission(shared: &AcpShared, params: &Value, allowed: bool, reason: &str) {
-    let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+/// Read-only helper sessions (reading, narration, one-shot ask) never allow edits, shell, web or subagents.
+fn permission_policy(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> (Value, bool, String) {
+    permission_policy_core(params, allowed_roots, repo_root, false, false)
+}
+
+fn permission_policy_in_mode(
+    params: &Value,
+    allowed_roots: &[PathBuf],
+    repo_root: &Path,
+    build_mode: bool,
+) -> (Value, bool, String) {
+    permission_policy_core(params, allowed_roots, repo_root, build_mode, true)
+}
+
+fn emit_permission(
+    shared: &AcpShared,
+    params: &Value,
+    allowed: bool,
+    reason: &str,
+    root_session: &str,
+    subagent_id: Option<&str>,
+) {
     let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let tool_call_id = tool.get("toolCallId").and_then(Value::as_str).map(String::from);
     let title = tool.get("title").and_then(Value::as_str).unwrap_or("Tool permission").to_string();
     let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
-    shared.emit(json!({
+    let mut payload = json!({
         "repoPath": shared.repo_path,
-        "sessionId": session_id,
+        "sessionId": root_session,
         "type": "permission",
         "toolCallId": tool_call_id,
         "title": title,
         "kind": kind,
         "allowed": allowed,
         "reason": reason
-    }));
+    });
+    if let Some(subagent_id) = subagent_id {
+        payload["subagentId"] = json!(subagent_id);
+    }
+    shared.emit(payload);
 }
 
 fn available_commands_from_update(update: &Value) -> Vec<Value> {
@@ -640,7 +847,108 @@ fn available_commands_from_update(update: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
+const MAX_TOOL_COMMAND_CHARS: usize = 200;
+
+fn single_line_trimmed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_tool_command(text: &str) -> String {
+    if text.chars().count() <= MAX_TOOL_COMMAND_CHARS {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(MAX_TOOL_COMMAND_CHARS - 1).collect();
+    out.push('…');
+    out
+}
+
+fn command_text_from_value(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(items) => {
+            let parts: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+            if parts.is_empty() { None } else { Some(parts.join(" ")) }
+        }
+        Value::Object(map) => ["command", "cmd", "script", "shell"]
+            .iter()
+            .find_map(|key| map.get(*key).and_then(command_text_from_value)),
+        _ => None,
+    }
+}
+
+fn tool_command_summary(tool: &Value, kind: Option<&str>) -> Option<String> {
+    let raw = tool.get("rawInput").or_else(|| tool.get("raw_input"))?;
+    let lowered_kind = kind.unwrap_or("").trim().to_lowercase();
+    let command_like = matches!(lowered_kind.as_str(), "execute" | "shell" | "terminal" | "bash");
+    let command = match raw {
+        Value::Object(map) => ["command", "cmd", "script", "shell"]
+            .iter()
+            .find_map(|key| map.get(*key).and_then(command_text_from_value))?,
+        Value::String(text) if command_like => text.clone(),
+        Value::Array(_) if command_like => command_text_from_value(raw)?,
+        _ => return None,
+    };
+    let normalized = single_line_trimmed(&command);
+    if normalized.is_empty() { None } else { Some(truncate_tool_command(&normalized)) }
+}
+
+fn output_text_from_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(output_text_from_value)
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(map) => ["output", "stdout", "stderr", "text", "content"]
+            .iter()
+            .filter_map(|key| map.get(*key))
+            .map(output_text_from_value)
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn tool_output_text(tool: &Value) -> Option<String> {
+    if let Some(raw) = tool.get("rawOutput").or_else(|| tool.get("raw_output")) {
+        if !raw.is_null() {
+            return Some(output_text_from_value(raw));
+        }
+    }
+    let content = tool.get("content")?;
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(blocks) = content.as_array() {
+        for block in blocks {
+            match block.get("type").and_then(Value::as_str) {
+                Some("content") => {
+                    if let Some(inner) = block.get("content") {
+                        let text = content_blocks_text(inner);
+                        if !text.is_empty() { parts.push(text); }
+                    }
+                }
+                Some("text") => {
+                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                        if !text.is_empty() { parts.push(text.to_string()); }
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else if let Some(text) = content.get("text").and_then(Value::as_str) {
+        if !text.is_empty() { parts.push(text.to_string()); }
+    }
+    if parts.is_empty() { None } else { Some(parts.join("\n")) }
+}
+
+fn tool_output_line_count(tool: &Value) -> Option<usize> {
+    let text = tool_output_text(tool)?;
+    Some(text.lines().count())
+}
+
+fn emit_update(shared: &AcpShared, session_id: &str, subagent_id: Option<&str>, update: &Value) {
     let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
     match kind {
         "agent_message_chunk" => {
@@ -649,13 +957,35 @@ fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
                 return;
             }
             let message_id = update.get("messageId").and_then(Value::as_str).map(String::from);
-            shared.emit(json!({
+            let mut payload = json!({
                 "repoPath": shared.repo_path,
                 "sessionId": session_id,
                 "type": "message_chunk",
                 "messageId": message_id,
                 "text": text
-            }));
+            });
+            if let Some(subagent_id) = subagent_id {
+                payload["subagentId"] = json!(subagent_id);
+            }
+            shared.emit(payload);
+        }
+        "agent_thought_chunk" => {
+            let text = update.pointer("/content/text").and_then(Value::as_str).unwrap_or("");
+            if text.is_empty() {
+                return;
+            }
+            let message_id = update.get("messageId").and_then(Value::as_str).map(String::from);
+            let mut payload = json!({
+                "repoPath": shared.repo_path,
+                "sessionId": session_id,
+                "type": "thought_chunk",
+                "messageId": message_id,
+                "text": text
+            });
+            if let Some(subagent_id) = subagent_id {
+                payload["subagentId"] = json!(subagent_id);
+            }
+            shared.emit(payload);
         }
         "tool_call" | "tool_call_update" => {
             let tool_call_id = update.get("toolCallId").and_then(Value::as_str).unwrap_or("");
@@ -680,15 +1010,28 @@ fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
             if let Some(title) = update.get("title").and_then(Value::as_str) {
                 payload["title"] = json!(title);
             }
-            if let Some(tool_kind) = update.get("kind").and_then(Value::as_str) {
+            let tool_kind = update.get("kind").and_then(Value::as_str);
+            if let Some(tool_kind) = tool_kind {
                 payload["kind"] = json!(tool_kind);
+            }
+            if let Some(command) = tool_command_summary(update, tool_kind) {
+                payload["command"] = json!(command);
+            }
+            if let Some(lines) = tool_output_line_count(update) {
+                payload["outputLines"] = json!(lines);
             }
             if let Some(path) = path {
                 payload["path"] = json!(path);
             }
+            if let Some(subagent_id) = subagent_id {
+                payload["subagentId"] = json!(subagent_id);
+            }
             shared.emit(payload);
         }
         "available_commands_update" => {
+            if subagent_id.is_some() {
+                return;
+            }
             let commands = available_commands_from_update(update);
             shared.emit(json!({
                 "repoPath": shared.repo_path,
@@ -698,6 +1041,9 @@ fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
             }));
         }
         "compaction_update" => {
+            if subagent_id.is_some() {
+                return;
+            }
             let status = update.get("status").and_then(Value::as_str).unwrap_or("completed");
             if matches!(status, "completed" | "complete" | "succeeded" | "finished") {
                 shared.emit(json!({
@@ -709,6 +1055,512 @@ fn emit_update(shared: &AcpShared, session_id: &str, update: &Value) {
         }
         _ => {}
     }
+}
+
+fn subagent_state_for(raw: Option<&str>, stop_reason: Option<&str>) -> String {
+    let value = raw.unwrap_or("").trim().to_lowercase();
+    let reason = stop_reason.unwrap_or("").trim().to_lowercase();
+    match value.as_str() {
+        "requires_action" | "requiresaction" | "waiting" => "requires_action",
+        "running" | "in_progress" | "inprogress" | "started" => "running",
+        "failed" | "error" => "failed",
+        "cancelled" | "canceled" => "cancelled",
+        "done" | "completed" | "complete" | "succeeded" | "end_turn" => "done",
+        "idle" => {
+            if reason == "cancelled" || reason == "canceled" {
+                "cancelled"
+            } else if reason == "error" || reason == "failed" {
+                "failed"
+            } else {
+                "done"
+            }
+        }
+        _ => "idle",
+    }
+    .to_string()
+}
+
+fn root_session_for(shared: &AcpShared, session_id: &str) -> String {
+    let Ok(map) = shared.subagents.lock() else { return session_id.to_string() };
+    let mut current = session_id.to_string();
+    for _ in 0..64 {
+        match map.get(&current) {
+            Some(info) if !info.parent.trim().is_empty() && info.parent != current => current = info.parent.clone(),
+            _ => break,
+        }
+    }
+    current
+}
+
+fn session_is_suppressed(shared: &AcpShared, root_session: &str) -> bool {
+    shared
+        .suppress_session
+        .lock()
+        .map(|guard| guard.as_deref() == Some(root_session))
+        .unwrap_or(false)
+}
+
+fn opencode_child_meta(value: &Value) -> Option<OpencodeChild> {
+    let meta = value.get("_meta")?.get("opencode/child-session")?;
+    let id = meta.get("id").and_then(Value::as_str)?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let parent_id = meta.get("parentID").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if parent_id.is_empty() {
+        return None;
+    }
+    let depth = meta.get("depth").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_SUBAGENT_DEPTH as u64) as u32;
+    let title = meta
+        .get("title")
+        .and_then(Value::as_str)
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty());
+    Some(OpencodeChild { id: id.to_string(), parent_id, depth, title })
+}
+
+fn emit_subagent_snapshot(shared: &AcpShared, root_session: &str, child_id: &str, info: &SubagentInfo) {
+    let parent_id = if info.parent == root_session { Value::Null } else { json!(info.parent) };
+    shared.emit(json!({
+        "repoPath": shared.repo_path,
+        "sessionId": root_session,
+        "type": "subagent_update",
+        "subagentId": child_id,
+        "parentSubagentId": parent_id,
+        "depth": info.depth,
+        "title": info.title,
+        "description": info.description,
+        "state": info.state,
+        "stopReason": info.stop_reason,
+        "cancelable": info.cancelable
+    }));
+}
+
+/// Records an OpenCode child session announced through `_meta["opencode/child-session"]` and emits its snapshot when new/changed.
+fn register_opencode_child(shared: &AcpShared, outer_session_id: &str, child: &OpencodeChild, allow_emit: bool) -> (String, SubagentInfo) {
+    let mut changed = false;
+    let info = {
+        let Ok(mut map) = shared.subagents.lock() else {
+            let fallback = SubagentInfo {
+                parent: child.parent_id.clone(),
+                depth: child.depth,
+                title: child.title.clone(),
+                description: None,
+                state: "running".to_string(),
+                stop_reason: None,
+                cancelable: false,
+            };
+            return (outer_session_id.to_string(), fallback);
+        };
+        let target_state = if allow_emit { "running" } else { "idle" };
+        if let Some(existing) = map.get_mut(&child.id) {
+            if let Some(title) = &child.title {
+                if existing.title.as_deref() != Some(title.as_str()) {
+                    existing.title = Some(title.clone());
+                    changed = true;
+                }
+            }
+            if existing.state != target_state {
+                existing.state = target_state.to_string();
+                existing.stop_reason = None;
+                changed = true;
+            }
+            existing.clone()
+        } else {
+            let parent_depth = map.get(&child.parent_id).map(|parent| parent.depth + 1);
+            let depth = parent_depth.unwrap_or(child.depth).clamp(1, MAX_SUBAGENT_DEPTH);
+            let info = SubagentInfo {
+                parent: child.parent_id.clone(),
+                depth,
+                title: child.title.clone(),
+                description: None,
+                state: target_state.to_string(),
+                stop_reason: None,
+                cancelable: false,
+            };
+            map.insert(child.id.clone(), info.clone());
+            changed = true;
+            info
+        }
+    };
+    let outer_is_child = shared.subagents.lock().ok().map(|map| map.contains_key(outer_session_id)).unwrap_or(false);
+    let root = if outer_is_child { root_session_for(shared, outer_session_id) } else { outer_session_id.to_string() };
+    if changed && allow_emit {
+        emit_subagent_snapshot(shared, &root, &child.id, &info);
+    }
+    (root, info)
+}
+
+fn handle_standard_subagent_update(shared: &AcpShared, outer_session_id: &str, update: &Value) {
+    let Some(child_id) = update.get("sessionId").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()) else { return };
+    if child_id == outer_session_id {
+        return;
+    }
+    let (raw_state, stop_reason) = match update.get("state") {
+        Some(Value::Object(state)) => (
+            state.get("state").and_then(Value::as_str).map(String::from),
+            state.get("stopReason").and_then(Value::as_str).map(String::from),
+        ),
+        Some(Value::String(state)) => (Some(state.clone()), None),
+        _ => (None, None),
+    };
+    let title = update.get("title").and_then(Value::as_str).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+    let description = update
+        .get("description")
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let cancelable = update.get("capabilities").map(|caps| caps.get("cancel").map(|cancel| cancel.is_object()).unwrap_or(false));
+    let root = root_session_for(shared, outer_session_id);
+    let parent_depth = shared.subagents.lock().ok().and_then(|map| map.get(outer_session_id).map(|info| info.depth));
+    let info = {
+        let Ok(mut map) = shared.subagents.lock() else { return };
+        if let Some(existing) = map.get_mut(child_id) {
+            if let Some(title) = title {
+                existing.title = Some(title);
+            }
+            if let Some(description) = description {
+                existing.description = Some(description);
+            }
+            if let Some(raw_state) = raw_state {
+                existing.state = subagent_state_for(Some(&raw_state), stop_reason.as_deref());
+                existing.stop_reason = stop_reason;
+            }
+            if let Some(cancelable) = cancelable {
+                existing.cancelable = cancelable;
+            }
+            existing.clone()
+        } else {
+            let depth = parent_depth.map(|depth| (depth + 1).min(MAX_SUBAGENT_DEPTH)).unwrap_or(1);
+            let state = raw_state
+                .as_deref()
+                .map(|value| subagent_state_for(Some(value), stop_reason.as_deref()))
+                .unwrap_or_else(|| "running".to_string());
+            let info = SubagentInfo {
+                parent: outer_session_id.to_string(),
+                depth,
+                title,
+                description,
+                state,
+                stop_reason,
+                cancelable: cancelable.unwrap_or(false),
+            };
+            map.insert(child_id.to_string(), info.clone());
+            info
+        }
+    };
+    if !session_is_suppressed(shared, &root) {
+        emit_subagent_snapshot(shared, &root, child_id, &info);
+    }
+}
+
+fn resolve_update_context(shared: &AcpShared, outer_session_id: &str, update: &Value) -> (String, Option<String>) {
+    let outer_is_child = shared.subagents.lock().ok().map(|map| map.contains_key(outer_session_id)).unwrap_or(false);
+    let base_root = if outer_is_child { root_session_for(shared, outer_session_id) } else { outer_session_id.to_string() };
+    if let Some(child) = opencode_child_meta(update) {
+        let allow_emit = !session_is_suppressed(shared, &base_root);
+        let (root, _) = register_opencode_child(shared, &base_root, &child, allow_emit);
+        return (root, Some(child.id));
+    }
+    if outer_is_child {
+        (base_root, Some(outer_session_id.to_string()))
+    } else {
+        (outer_session_id.to_string(), None)
+    }
+}
+
+fn content_blocks_text(value: &Value) -> String {
+    if let Some(blocks) = value.as_array() {
+        return blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("");
+    }
+    value.get("text").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn handle_subagent_message(shared: &AcpShared, root_session: &str, subagent_id: &str, outer_session_id: &str, update: &Value) {
+    let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
+    let message_id = update.get("messageId").and_then(Value::as_str).unwrap_or("");
+    if message_id.is_empty() {
+        return;
+    }
+    let text = content_blocks_text(update.get("content").unwrap_or(&Value::Null));
+    if text.is_empty() {
+        return;
+    }
+    let append = kind == "session_message_chunk";
+    let direction = if kind == "session_message" && update.get("senderSessionId").and_then(Value::as_str) == Some(outer_session_id) {
+        "out"
+    } else {
+        "in"
+    };
+    shared.emit(json!({
+        "repoPath": shared.repo_path,
+        "sessionId": root_session,
+        "type": "subagent_message",
+        "subagentId": subagent_id,
+        "messageId": message_id,
+        "direction": direction,
+        "text": text,
+        "append": append
+    }));
+}
+
+fn elicitation_option_values(schema: &Value) -> Option<Vec<Value>> {
+    if let Some(members) = schema.get("oneOf").or_else(|| schema.get("anyOf")).and_then(Value::as_array) {
+        return Some(
+            members
+                .iter()
+                .filter_map(|member| {
+                    member.get("const").cloned().or_else(|| {
+                        let values = member.get("enum").and_then(Value::as_array)?;
+                        if values.len() == 1 { values.first().cloned() } else { None }
+                    })
+                })
+                .collect(),
+        );
+    }
+    schema.get("enum").and_then(Value::as_array).cloned()
+}
+
+fn value_matches_elicitation_field(value: &Value, schema: &Value) -> bool {
+    if let Some(options) = elicitation_option_values(schema) {
+        if !options.contains(value) {
+            return false;
+        }
+    }
+    match schema.get("type").and_then(Value::as_str).unwrap_or("") {
+        "string" => value.is_string(),
+        "number" => value.as_f64().is_some(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some() || value.as_f64().map(|number| number.fract() == 0.0).unwrap_or(false),
+        "boolean" => value.is_boolean(),
+        "array" => {
+            let Some(items) = value.as_array() else { return false };
+            let item_schema = schema.get("items").unwrap_or(&Value::Null);
+            items.iter().all(|item| value_matches_elicitation_field(item, item_schema))
+        }
+        _ => true,
+    }
+}
+
+fn validate_elicitation_schema(schema: &Value) -> Result<(), String> {
+    let Some(object) = schema.as_object() else { return Err("requestedSchema must be an object.".into()) };
+    if object.get("type").and_then(Value::as_str) != Some("object") {
+        return Err("requestedSchema must be a flat object schema.".into());
+    }
+    let Some(properties) = object.get("properties").and_then(Value::as_object) else {
+        return Err("requestedSchema needs a properties object.".into());
+    };
+    if properties.len() > MAX_ELICITATION_FIELDS {
+        return Err("The question has too many fields.".into());
+    }
+    for (key, schema) in properties {
+        if !schema.is_object() {
+            return Err(format!("Invalid schema for field {key}."));
+        }
+        if let Some(options) = elicitation_option_values(schema) {
+            if options.len() > MAX_ELICITATION_OPTIONS {
+                return Err(format!("Too many options for field {key}."));
+            }
+        }
+        if let Some(items) = schema.get("items") {
+            if let Some(options) = elicitation_option_values(items) {
+                if options.len() > MAX_ELICITATION_OPTIONS {
+                    return Err(format!("Too many options for field {key}."));
+                }
+            }
+        }
+    }
+    let bytes = serde_json::to_string(schema).map(|text| text.len()).unwrap_or(usize::MAX);
+    if bytes > MAX_ELICITATION_SCHEMA_BYTES {
+        return Err("The question schema is too large.".into());
+    }
+    Ok(())
+}
+
+fn validate_elicitation_content(schema: &Value, content: &Value) -> Result<(), String> {
+    let Some(object) = content.as_object() else { return Err("Elicitation content must be an object.".into()) };
+    let size = serde_json::to_string(content).map(|text| text.len()).unwrap_or(usize::MAX);
+    if size > MAX_ELICITATION_CONTENT_BYTES {
+        return Err("Elicitation answer is too large.".into());
+    }
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Err("Question schema is invalid.".into());
+    };
+    if let Some(required) = schema.get("required").and_then(Value::as_array) {
+        for key in required.iter().filter_map(Value::as_str) {
+            let present = object.get(key).map(|value| !value.is_null()).unwrap_or(false);
+            if !present {
+                return Err(format!("Missing required answer: {key}"));
+            }
+        }
+    }
+    for (key, value) in object {
+        let Some(field_schema) = properties.get(key) else {
+            return Err(format!("Unknown answer field: {key}"));
+        };
+        if value.is_null() {
+            return Err(format!("Answer field {key} cannot be null."));
+        }
+        if !value_matches_elicitation_field(value, field_schema) {
+            return Err(format!("Answer field {key} has an invalid value."));
+        }
+    }
+    Ok(())
+}
+
+fn emit_elicitation_resolved(
+    shared: &AcpShared,
+    request_id: &str,
+    session_id: &str,
+    subagent_id: Option<&str>,
+    action: &str,
+    content: Option<&Value>,
+    reason: Option<&str>,
+) {
+    let mut payload = json!({
+        "repoPath": shared.repo_path,
+        "sessionId": session_id,
+        "type": "elicitation_resolved",
+        "requestId": request_id,
+        "action": action
+    });
+    if let Some(subagent_id) = subagent_id {
+        payload["subagentId"] = json!(subagent_id);
+    }
+    if let Some(content) = content {
+        payload["content"] = content.clone();
+    }
+    if let Some(reason) = reason {
+        payload["reason"] = json!(reason);
+    }
+    shared.emit(payload);
+}
+
+fn cancel_pending_elicitations(shared: &AcpShared, session_root: Option<&str>, reason: &str, respond: bool) {
+    let removed: Vec<(String, PendingElicitation)> = {
+        let Ok(mut map) = shared.elicitations.lock() else { return };
+        let keys: Vec<String> = map
+            .iter()
+            .filter(|(_, pending)| session_root.map(|root| pending.session_id == root).unwrap_or(true))
+            .map(|(key, _)| key.clone())
+            .collect();
+        keys.into_iter().filter_map(|key| map.remove(&key).map(|pending| (key, pending))).collect()
+    };
+    for (request_id, pending) in removed {
+        if respond {
+            let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": pending.jsonrpc_id, "result": { "action": "cancel" } }));
+        }
+        emit_elicitation_resolved(shared, &request_id, &pending.session_id, pending.subagent_id.as_deref(), "cancel", None, Some(reason));
+    }
+}
+
+fn respond_elicitation_error(shared: &AcpShared, id: &Value, code: i64, message: &str) {
+    let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }));
+}
+
+fn permission_context(shared: &AcpShared, params: &Value) -> (String, Option<String>) {
+    let raw_session = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
+    let tool = params.get("toolCall");
+    if let Some(child) = tool.and_then(opencode_child_meta) {
+        let (root, _) = register_opencode_child(shared, raw_session, &child, true);
+        return (root, Some(child.id));
+    }
+    if let Some(child) = opencode_child_meta(params) {
+        let (root, _) = register_opencode_child(shared, raw_session, &child, true);
+        return (root, Some(child.id));
+    }
+    let is_child = shared.subagents.lock().ok().map(|map| map.contains_key(raw_session)).unwrap_or(false);
+    if is_child {
+        let root = root_session_for(shared, raw_session);
+        return (root, Some(raw_session.to_string()));
+    }
+    // OpenCode prefixes child tool call ids with "<childSessionId>:" even when permission metadata is absent.
+    if let Some(tool_call_id) = tool.and_then(|tool| tool.get("toolCallId")).and_then(Value::as_str) {
+        if let Ok(map) = shared.subagents.lock() {
+            if let Some(child) = map.keys().find(|key| tool_call_id.starts_with(&format!("{key}:"))) {
+                return (raw_session.to_string(), Some(child.clone()));
+            }
+        }
+    }
+    (raw_session.to_string(), None)
+}
+
+fn handle_elicitation_create(shared: &AcpShared, id: &Value, params: &Value) {
+    let mode = params.get("mode").and_then(Value::as_str).unwrap_or("");
+    if mode != "form" {
+        respond_elicitation_error(shared, id, -32602, "Only form elicitation is supported by Lantern.");
+        return;
+    }
+    let raw_session = params.get("sessionId").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if raw_session.is_empty() {
+        respond_elicitation_error(shared, id, -32602, "A session-scoped form elicitation is required.");
+        return;
+    }
+    let raw_message = params.get("message").and_then(Value::as_str).unwrap_or("").trim();
+    if raw_message.is_empty() {
+        respond_elicitation_error(shared, id, -32602, "An elicitation message is required.");
+        return;
+    }
+    let message: String = raw_message.chars().take(MAX_ELICITATION_MESSAGE_CHARS).collect();
+    let schema = params.get("requestedSchema").cloned().unwrap_or(Value::Null);
+    if let Err(error) = validate_elicitation_schema(&schema) {
+        respond_elicitation_error(shared, id, -32602, &error);
+        return;
+    }
+    let tool_call_id = params.get("toolCallId").and_then(Value::as_str).map(String::from);
+    let mut root = raw_session.clone();
+    let mut subagent_id: Option<String> = None;
+    if let Some(child) = opencode_child_meta(params) {
+        let (resolved_root, _) = register_opencode_child(shared, &raw_session, &child, true);
+        root = resolved_root;
+        subagent_id = Some(child.id);
+    } else {
+        let is_child = shared.subagents.lock().ok().map(|map| map.contains_key(&raw_session)).unwrap_or(false);
+        if is_child {
+            root = root_session_for(shared, &raw_session);
+            subagent_id = Some(raw_session.clone());
+        }
+    }
+    if subagent_id.is_none() {
+        if let Some(tool_call_id) = &tool_call_id {
+            if let Ok(map) = shared.subagents.lock() {
+                if let Some(child) = map.keys().find(|key| tool_call_id.starts_with(&format!("{key}:"))) {
+                    subagent_id = Some(child.clone());
+                }
+            }
+        }
+    }
+    let request_id = format!("elicit-{}", shared.next_elicitation.fetch_add(1, Ordering::SeqCst));
+    let pending = PendingElicitation {
+        jsonrpc_id: id.clone(),
+        session_id: root.clone(),
+        subagent_id: subagent_id.clone(),
+        schema: schema.clone(),
+    };
+    if let Ok(mut map) = shared.elicitations.lock() {
+        map.insert(request_id.clone(), pending);
+    } else {
+        respond_elicitation_error(shared, id, -32603, "Could not store the question.");
+        return;
+    }
+    let mut payload = json!({
+        "repoPath": shared.repo_path,
+        "sessionId": root,
+        "type": "elicitation",
+        "requestId": request_id,
+        "message": message,
+        "schema": schema
+    });
+    if let Some(subagent_id) = subagent_id {
+        payload["subagentId"] = json!(subagent_id);
+    }
+    if let Some(tool_call_id) = tool_call_id {
+        payload["toolCallId"] = json!(tool_call_id);
+    }
+    shared.emit(payload);
 }
 
 fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
@@ -724,25 +1576,50 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
             let id = message.get("id").cloned();
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             if method == "session/request_permission" {
-                let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
-                let roots = shared.session_grants_for(session_id);
-                let build_mode = shared.session_mode_for(session_id) == "build";
+                let (root_session, subagent_id) = permission_context(&shared, &params);
+                let roots = shared.session_grants_for(&root_session);
+                let build_mode = shared.session_mode_for(&root_session) == "build";
                 let (outcome, allowed, reason) = permission_policy_in_mode(&params, &roots, Path::new(&shared.repo_path), build_mode);
                 if let Some(id) = id {
                     let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
                 }
-                emit_permission(&shared, &params, allowed, &reason);
+                emit_permission(&shared, &params, allowed, &reason, &root_session, subagent_id.as_deref());
+            } else if method == "elicitation/create" {
+                if let Some(id) = id {
+                    handle_elicitation_create(&shared, &id, &params);
+                }
+            } else if method == "$/cancel_request" {
+                let request_id = params.get("requestId").cloned().unwrap_or(Value::Null);
+                let cancelled: Vec<(String, PendingElicitation)> = {
+                    let Ok(mut map) = shared.elicitations.lock() else { continue };
+                    let key = map.iter().find(|(_, pending)| pending.jsonrpc_id == request_id).map(|(key, _)| key.clone());
+                    key.and_then(|key| map.remove(&key).map(|pending| (key, pending))).into_iter().collect()
+                };
+                for (request_id, pending) in cancelled {
+                    emit_elicitation_resolved(&shared, &request_id, &pending.session_id, pending.subagent_id.as_deref(), "cancel", None, Some("The agent cancelled the question."));
+                }
             } else if method == "session/update" {
-                let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
-                let suppressed = shared
-                    .suppress_session
-                    .lock()
-                    .map(|guard| guard.as_deref() == Some(session_id))
-                    .unwrap_or(false);
+                let outer_session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
                 if let Some(update) = params.get("update") {
-                    let keep_catalog = update.get("sessionUpdate").and_then(Value::as_str) == Some("available_commands_update");
-                    if !suppressed || keep_catalog {
-                        emit_update(&shared, session_id, update);
+                    let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
+                    if kind == "subagent_update" {
+                        handle_standard_subagent_update(&shared, outer_session_id, update);
+                    } else {
+                        let (root_session, subagent_id) = resolve_update_context(&shared, outer_session_id, update);
+                        let suppressed = session_is_suppressed(&shared, &root_session);
+                        if kind == "session_message" || kind == "session_message_chunk" {
+                            if let Some(subagent_id) = subagent_id.as_deref() {
+                                if !suppressed {
+                                    handle_subagent_message(&shared, &root_session, subagent_id, outer_session_id, update);
+                                }
+                            }
+                        } else if kind == "available_commands_update" {
+                            if subagent_id.is_none() && !suppressed {
+                                emit_update(&shared, &root_session, None, update);
+                            }
+                        } else if !suppressed {
+                            emit_update(&shared, &root_session, subagent_id.as_deref(), update);
+                        }
                     }
                 }
             } else if let Some(id) = id {
@@ -778,10 +1655,18 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
                 "stopReason": stop_reason,
                 "error": error
             }));
+            cancel_pending_elicitations(&shared, Some(&session_id), "The turn ended before the question was answered.", true);
         }
     }
     // The agent process ended: wake every waiter with a synthetic error.
     let closed = format!("{} closed the connection.", shared.provider.acp_label());
+    if let Ok(mut map) = shared.elicitations.lock() {
+        let drained: Vec<(String, PendingElicitation)> = map.drain().collect();
+        drop(map);
+        for (request_id, pending) in drained {
+            emit_elicitation_resolved(&shared, &request_id, &pending.session_id, pending.subagent_id.as_deref(), "cancel", None, Some(&closed));
+        }
+    }
     if let Ok(mut pending) = shared.pending.lock() {
         for (_, tx) in pending.drain() {
             let _ = tx.send(json!({ "error": { "message": closed.clone() } }));
@@ -836,12 +1721,15 @@ impl AcpRuntime {
             session_grants: Mutex::new(HashMap::new()),
             session_modes: Mutex::new(HashMap::new()),
             session_options: Mutex::new(HashMap::new()),
+            subagents: Mutex::new(HashMap::new()),
+            elicitations: Mutex::new(HashMap::new()),
+            next_elicitation: AtomicU64::new(1),
         });
         let reader_shared = shared.clone();
         thread::spawn(move || reader_loop(stdout, reader_shared));
         let stderr_shared = shared.clone();
         thread::spawn(move || stderr_reader(stderr, stderr_shared));
-        let init = shared.request("initialize", initialize_params(), RPC_TIMEOUT);
+        let init = shared.request("initialize", interactive_initialize_params(), RPC_TIMEOUT);
         if let Err(error) = init {
             let _ = child.kill();
             let _ = child.wait();
@@ -1003,7 +1891,7 @@ fn mode_change_error(value: &str, granted_roots: usize) -> Option<String> {
     match value {
         "plan" => None,
         "build" if granted_roots > 0 => None,
-        "build" => Some("Build mode requires a granted plugin workspace.".into()),
+        "build" => Some("Build mode requires an authorized write scope.".into()),
         other => Some(format!("Unknown session mode: {other}")),
     }
 }
@@ -1342,6 +2230,7 @@ fn agent_prompt_for_blocking(
     if let Ok(mut prompts) = runtime.shared.prompts.lock() {
         prompts.insert(id, session_id.clone());
     }
+    cancel_pending_elicitations(&runtime.shared, Some(&session_id), "A new turn started before the question was answered.", true);
     runtime.shared.emit(json!({
         "repoPath": runtime.repo_path,
         "sessionId": session_id,
@@ -1400,7 +2289,10 @@ fn agent_cancel_for_blocking(
     if runtime.provider != provider || runtime.repo_path != root.to_string_lossy() {
         return Ok(());
     }
-    runtime.shared.notify("session/cancel", json!({ "sessionId": session_id }))
+    let root_session = root_session_for(&runtime.shared, &session_id);
+    let notify_result = runtime.shared.notify("session/cancel", json!({ "sessionId": session_id }));
+    cancel_pending_elicitations(&runtime.shared, Some(&root_session), "The turn was cancelled.", true);
+    notify_result
 }
 
 #[tauri::command]
@@ -1430,6 +2322,8 @@ fn agent_delete_session_for_blocking(manager: &AgentManager, provider: ProviderI
     if runtime.provider != provider || runtime.repo_path != root.to_string_lossy() || !runtime.is_alive() {
         return Ok(());
     }
+    let root_session = root_session_for(&runtime.shared, &session_id);
+    cancel_pending_elicitations(&runtime.shared, Some(&root_session), "The session was deleted.", true);
     runtime.shared.request("session/delete", json!({ "sessionId": session_id }), RPC_TIMEOUT)?;
     Ok(())
 }
@@ -1983,6 +2877,104 @@ pub(crate) async fn agent_set_session_grants(
     })
     .await
     .map_err(|error| format!("agent_set_session_grants failed: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn agent_answer_elicitation(
+    state: State<'_, AgentManager>,
+    repo_path: String,
+    session_id: String,
+    request_id: String,
+    action: String,
+    content: Option<Value>,
+    provider: Option<String>,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_answer_elicitation_for_blocking(&manager, provider, repo_path, session_id, request_id, action, content)
+    })
+    .await
+    .map_err(|error| format!("agent_answer_elicitation failed: {error}"))?
+}
+
+fn agent_answer_elicitation_for_blocking(
+    manager: &AgentManager,
+    provider: ProviderId,
+    repo_path: String,
+    session_id: String,
+    request_id: String,
+    action: String,
+    content: Option<Value>,
+) -> Result<(), String> {
+    let action = action.trim().to_lowercase();
+    if !matches!(action.as_str(), "accept" | "decline" | "cancel") {
+        return Err("Unknown elicitation action.".into());
+    }
+    if request_id.trim().is_empty() {
+        return Err("An elicitation request id is required.".into());
+    }
+    let root = crate::expand_repo_path(&repo_path)?;
+    let runtime = {
+        let guard = manager.inner.runtime.lock().map_err(|_| "Agent lock poisoned.".to_string())?;
+        let Some(runtime) = guard.as_ref() else {
+            return Err("The agent session is not running.".into());
+        };
+        if runtime.provider != provider || runtime.repo_path != root.to_string_lossy() || !runtime.is_alive() {
+            return Err("The agent session is not running.".into());
+        }
+        runtime.clone()
+    };
+    let pending = runtime
+        .shared
+        .elicitations
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&request_id).cloned())
+        .ok_or_else(|| "That question is no longer pending.".to_string())?;
+    let trimmed_session = session_id.trim();
+    if !trimmed_session.is_empty() && pending.session_id != trimmed_session {
+        return Err("That question does not belong to this session.".into());
+    }
+    let result_payload = match action.as_str() {
+        "accept" => {
+            let content = match content {
+                Some(value) => value,
+                None => json!({}),
+            };
+            validate_elicitation_content(&pending.schema, &content)?;
+            json!({ "action": "accept", "content": content })
+        }
+        "decline" => json!({ "action": "decline" }),
+        _ => json!({ "action": "cancel" }),
+    };
+    let removed = runtime
+        .shared
+        .elicitations
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&request_id));
+    if removed.is_none() {
+        return Err("That question is no longer pending.".into());
+    }
+    let response = json!({ "jsonrpc": "2.0", "id": pending.jsonrpc_id, "result": result_payload });
+    if let Err(error) = write_json(&runtime.shared.stdin, &response) {
+        if let Ok(mut map) = runtime.shared.elicitations.lock() {
+            map.insert(request_id.clone(), pending);
+        }
+        return Err(error);
+    }
+    let content_ref = if action == "accept" { result_payload.get("content") } else { None };
+    emit_elicitation_resolved(
+        &runtime.shared,
+        &request_id,
+        &pending.session_id,
+        pending.subagent_id.as_deref(),
+        &action,
+        content_ref,
+        None,
+    );
+    Ok(())
 }
 
 /* ---------- warm read-only ACP session for one-shot asks (Change narration) ---------- */
@@ -3668,6 +4660,119 @@ mod tests {
     }
 
     #[test]
+    fn interactive_initialize_capabilities_and_read_only_probe_differ() {
+        let interactive = interactive_initialize_params();
+        assert_eq!(interactive["clientCapabilities"]["elicitation"]["form"], json!({}));
+        assert!(interactive["clientCapabilities"]["subagents"].is_object());
+        let read_only = initialize_params();
+        assert!(read_only["clientCapabilities"].get("elicitation").is_none());
+        assert!(read_only["clientCapabilities"].get("subagents").is_none());
+    }
+
+    #[test]
+    fn build_permission_policy_is_scoped_to_repository_or_plugin_workspace() {
+        let options = json!([
+            { "optionId": "once", "kind": "allow_once", "name": "Allow once" },
+            { "optionId": "always", "kind": "allow_always", "name": "Always allow" },
+            { "optionId": "reject", "kind": "reject_once", "name": "Reject" }
+        ]);
+        let unique = format!("lantern-build-policy-{}-{}", std::process::id(), crate::now_millis());
+        let base = std::env::temp_dir().join(unique);
+        let repo = base.join("repo");
+        let workspace = repo.join(".lantern").join("plugin");
+        let outside = base.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let repo = fs::canonicalize(&repo).unwrap();
+        let workspace = fs::canonicalize(&workspace).unwrap();
+        let outside = fs::canonicalize(&outside).unwrap();
+        let check = |kind: &str, title: &str, path: Option<&Path>, raw: Option<Value>, roots: &[PathBuf], build: bool| {
+            let mut tool = json!({ "toolCallId": "t1", "title": title, "kind": kind });
+            if let Some(path) = path {
+                tool["locations"] = json!([{ "path": path.to_string_lossy() }]);
+            }
+            if let Some(raw) = raw {
+                tool["rawInput"] = raw;
+            }
+            permission_policy_in_mode(
+                &json!({ "sessionId": "s1", "toolCall": tool, "options": options }),
+                roots,
+                &repo,
+                build,
+            )
+        };
+
+        // Repository-wide Build: edits inside the repo (but not .git), shell and web are allowed.
+        let repo_roots = vec![repo.clone()];
+        let edit_inside = check("edit", "Edit src/new.rs", Some(&repo.join("src").join("new.rs")), None, &repo_roots, true);
+        assert!(edit_inside.1, "repo edit should be allowed");
+        assert!(edit_inside.2.contains("inside the repository"));
+        assert_eq!(edit_inside.0["outcome"]["optionId"], "once");
+        let edit_git = check("edit", "Edit git config", Some(&repo.join(".git").join("config")), None, &repo_roots, true);
+        assert!(!edit_git.1, ".git metadata must stay read-only");
+        let edit_outside = check("edit", "Edit outside", Some(&outside.join("x.txt")), None, &repo_roots, true);
+        assert!(!edit_outside.1);
+        let edit_dotdot = check("edit", "Edit dotdot", Some(&repo.join("..").join("outside").join("x.txt")), None, &repo_roots, true);
+        assert!(!edit_dotdot.1);
+        let shell = check("execute", "Run tests", None, None, &repo_roots, true);
+        assert!(shell.1, "repository Build allows shell");
+        assert!(shell.2.contains("repository Build mode"));
+        let web_fetch = check("fetch", "Fetch URL", None, None, &repo_roots, true);
+        assert!(web_fetch.1);
+        let web_search = check("search", "Web search", None, Some(json!({ "query": "rust" })), &repo_roots, true);
+        assert!(web_search.1, "web search must be recognized even with search kind");
+        let file_search = check("search", "Grep", None, Some(json!({ "pattern": "fn", "path": "src" })), &repo_roots, true);
+        assert!(file_search.1);
+        let other = check("other", "MCP custom tool", None, None, &repo_roots, true);
+        assert!(!other.1, "unknown other tools stay rejected in Build");
+
+        // Plan keeps everything read-only, including web search, while interactive subagent delegation inherits read-only permissions.
+        let plan_edit = check("edit", "Edit", Some(&repo.join("src").join("new.rs")), None, &repo_roots, false);
+        assert!(!plan_edit.1);
+        let plan_shell = check("execute", "Run", None, None, &repo_roots, false);
+        assert!(!plan_shell.1);
+        let plan_web = check("search", "Web search", None, Some(json!({ "query": "rust" })), &repo_roots, false);
+        assert!(!plan_web.1, "web search must require Build even when repos are granted");
+        let plan_file_search = check("search", "Grep", None, Some(json!({ "pattern": "fn", "path": "src" })), &repo_roots, false);
+        assert!(plan_file_search.1);
+        let plan_subagent = check("other", "Task", None, Some(json!({ "description": "Explore", "prompt": "Read files" })), &repo_roots, false);
+        assert!(plan_subagent.1, "interactive subagent delegation is allowed with read-only inheritance");
+
+        // Plugin-scoped Build allows edits inside the plugin workspace + web, but never shell or edits outside it.
+        let plugin_roots = vec![workspace.clone()];
+        let plugin_edit = check("edit", "Edit artifact", Some(&workspace.join("index.html")), None, &plugin_roots, true);
+        assert!(plugin_edit.1);
+        assert!(plugin_edit.2.contains("granted plugin workspace"));
+        let plugin_outside = check("edit", "Edit repo", Some(&repo.join("src").join("main.rs")), None, &plugin_roots, true);
+        assert!(!plugin_outside.1);
+        let plugin_shell = check("execute", "Run shell", None, None, &plugin_roots, true);
+        assert!(!plugin_shell.1, "plugin-scoped Build keeps shell off so repository files stay protected");
+        let plugin_web = check("fetch", "Fetch URL", None, None, &plugin_roots, true);
+        assert!(plugin_web.1);
+
+        // Read-only helper sessions never allow edits, shell, web or subagents.
+        let helper_shell = permission_policy(
+            &json!({ "sessionId": "s1", "toolCall": { "toolCallId": "t1", "title": "Run", "kind": "execute" }, "options": options }),
+            &repo_roots,
+            &repo,
+        );
+        assert!(!helper_shell.1);
+        let helper_web = permission_policy(
+            &json!({ "sessionId": "s1", "toolCall": { "toolCallId": "t1", "title": "Fetch URL", "kind": "fetch" }, "options": options }),
+            &repo_roots,
+            &repo,
+        );
+        assert!(!helper_web.1);
+        let helper_subagent = permission_policy(
+            &json!({ "sessionId": "s1", "toolCall": { "toolCallId": "t1", "title": "Task", "kind": "task" }, "options": options }),
+            &repo_roots,
+            &repo,
+        );
+        assert!(!helper_subagent.1);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn permission_policy_allows_edits_only_inside_granted_workspace_roots() {
         let options = json!([
             { "optionId": "once", "kind": "allow_once", "name": "Allow once" },
@@ -3685,7 +4790,7 @@ mod tests {
         let root = fs::canonicalize(&workspace).unwrap();
         let outside_real = fs::canonicalize(&outside).unwrap();
         let grant = |path: &Path, roots: &[PathBuf]| {
-            permission_policy(
+            permission_policy_in_mode(
                 &json!({
                     "sessionId": "s1",
                     "toolCall": { "toolCallId": "e1", "title": "Edit", "kind": "edit", "locations": [{ "path": path.to_string_lossy() }] },
@@ -3693,6 +4798,7 @@ mod tests {
                 }),
                 roots,
                 &repo,
+                true,
             )
         };
         let allowed = grant(&workspace.join("out").join("new-file.txt"), &[root.clone()]);
@@ -3715,8 +4821,8 @@ mod tests {
             let denied_symlink = grant(&workspace.join("out").join("link.txt"), &[root.clone()]);
             assert!(!denied_symlink.1, "symlink leaving the grant must be refused");
         }
-        // Non-edit tools stay denied even inside the granted folder.
-        let shell = permission_policy(
+        // Shell stays denied in plugin-scoped Build and in read-only helper sessions.
+        let shell = permission_policy_in_mode(
             &json!({
                 "sessionId": "s1",
                 "toolCall": { "toolCallId": "e2", "title": "Run", "kind": "execute", "locations": [{ "path": workspace.join("out").to_string_lossy() }] },
@@ -3724,9 +4830,65 @@ mod tests {
             }),
             &[root.clone()],
             &repo,
+            true,
         );
         assert!(!shell.1);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn elicitation_schema_and_content_validation_are_strict() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "pm": { "type": "string", "oneOf": [{ "const": "bun", "title": "Bun" }, { "const": "npm", "title": "npm" }] },
+                "pm_custom": { "type": "string" },
+                "count": { "type": "integer" },
+                "confirm": { "type": "boolean" }
+            },
+            "required": ["pm"]
+        });
+        assert!(validate_elicitation_schema(&schema).is_ok());
+        assert!(validate_elicitation_content(&schema, &json!({ "pm": "bun" })).is_ok());
+        assert!(validate_elicitation_content(&schema, &json!({ "pm": "npm", "pm_custom": "pnpm", "count": 2, "confirm": false })).is_ok());
+        assert!(validate_elicitation_content(&schema, &json!({})).is_err());
+        assert!(validate_elicitation_content(&schema, &json!({ "pm": "yarn" })).is_err());
+        assert!(validate_elicitation_content(&schema, &json!({ "pm": "bun", "count": 1.5 })).is_err());
+        assert!(validate_elicitation_content(&schema, &json!({ "pm": "bun", "confirm": "yes" })).is_err());
+        assert!(validate_elicitation_content(&schema, &json!({ "pm": "bun", "unknown": true })).is_err());
+        let multi = json!({
+            "type": "object",
+            "properties": { "q": { "type": "array", "items": { "anyOf": [{ "const": "a" }, { "const": "b" }] } } }
+        });
+        assert!(validate_elicitation_schema(&multi).is_ok());
+        assert!(validate_elicitation_content(&multi, &json!({ "q": ["a", "b"] })).is_ok());
+        assert!(validate_elicitation_content(&multi, &json!({ "q": ["c"] })).is_err());
+        assert!(validate_elicitation_schema(&json!({ "type": "string" })).is_err());
+        assert!(validate_elicitation_schema(&json!({ "type": "object", "properties": [] })).is_err());
+        let many: serde_json::Map<String, Value> = (0..=MAX_ELICITATION_FIELDS)
+            .map(|index| (format!("f{index}"), json!({ "type": "string" })))
+            .collect();
+        assert!(validate_elicitation_schema(&json!({ "type": "object", "properties": many })).is_err());
+    }
+
+    #[test]
+    fn subagent_state_and_opencode_child_meta_are_parsed() {
+        assert_eq!(subagent_state_for(Some("requires_action"), None), "requires_action");
+        assert_eq!(subagent_state_for(Some("running"), None), "running");
+        assert_eq!(subagent_state_for(Some("idle"), Some("cancelled")), "cancelled");
+        assert_eq!(subagent_state_for(Some("idle"), Some("error")), "failed");
+        assert_eq!(subagent_state_for(Some("idle"), Some("end_turn")), "done");
+        assert_eq!(subagent_state_for(None, None), "idle");
+        let update = json!({
+            "sessionUpdate": "tool_call",
+            "_meta": { "opencode/child-session": { "id": "ses_child", "parentID": "ses_root", "depth": 1, "title": "Explore" } }
+        });
+        let child = opencode_child_meta(&update).expect("opencode child meta");
+        assert_eq!(child.id, "ses_child");
+        assert_eq!(child.parent_id, "ses_root");
+        assert_eq!(child.depth, 1);
+        assert_eq!(child.title.as_deref(), Some("Explore"));
+        assert!(opencode_child_meta(&json!({ "sessionUpdate": "tool_call" })).is_none());
     }
 
     #[test]
@@ -4611,5 +5773,49 @@ for line in sys.stdin:
         assert_eq!(commands[1]["name"], "trail");
         assert_eq!(commands[1]["inputHint"], "task");
         assert!(available_commands_from_update(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn tool_activity_metadata_extracts_command_and_output_lines() {
+        let execute = json!({
+            "kind": "execute",
+            "rawInput": { "command": "cd /repo && npm test\n  -- --run " },
+            "rawOutput": "one\ntwo\nthree\n",
+            "content": [{ "type": "content", "content": { "type": "text", "text": "ignored when rawOutput exists" } }]
+        });
+        assert_eq!(
+            tool_command_summary(&execute, Some("execute")).as_deref(),
+            Some("cd /repo && npm test -- --run")
+        );
+        assert_eq!(tool_output_line_count(&execute), Some(3));
+
+        let multiline = json!({
+            "kind": "execute",
+            "rawInput": { "command": ["bash", "-lc", "rg foo"] }
+        });
+        assert_eq!(tool_command_summary(&multiline, Some("execute")).as_deref(), Some("bash -lc rg foo"));
+
+        let read = json!({
+            "kind": "read",
+            "rawInput": { "filePath": "README.md" },
+            "content": [
+                { "type": "content", "content": { "type": "text", "text": "line one\nline two" } },
+                { "type": "diff", "path": "README.md", "oldText": "a", "newText": "b" }
+            ]
+        });
+        assert_eq!(tool_command_summary(&read, Some("read")), None);
+        assert_eq!(tool_output_line_count(&read), Some(2));
+
+        let empty_output = json!({ "kind": "execute", "rawOutput": "" });
+        assert_eq!(tool_output_line_count(&empty_output), Some(0));
+        assert_eq!(tool_output_line_count(&json!({ "content": [{ "type": "diff", "path": "a" }] })), None);
+
+        let long_command = json!({ "rawInput": { "command": format!("echo {}", "x".repeat(400)) } });
+        let summary = tool_command_summary(&long_command, Some("execute")).expect("long command summary");
+        assert_eq!(summary.chars().count(), MAX_TOOL_COMMAND_CHARS);
+        assert!(summary.ends_with('…'));
+        assert_eq!(tool_command_summary(&json!({ "rawInput": { "command": "   " } }), Some("execute")), None);
+        assert_eq!(tool_command_summary(&json!({ "rawInput": { "command": "x" } }), Some("execute")), Some("x".to_string()));
+        assert_eq!(tool_command_summary(&json!({ "kind": "read", "rawInput": "README.md" }), Some("read")), None);
     }
 }

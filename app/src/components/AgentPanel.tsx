@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AgentCommandInfo, AgentHistoryIndex, AgentProviderInfo, AgentSessionInfo } from '../types';
 import {
+  agentAnswerElicitation,
   agentCancel,
   agentClose,
   agentDeleteSession,
@@ -22,6 +23,7 @@ import {
   agentProviderDefaultName,
   agentProviderVersionLabel,
   applyAgentEvent,
+  collectPendingQuestions,
   attachmentFromGuideScope,
   beginAgentUserTurn,
   buildAgentConversationMeta,
@@ -34,7 +36,6 @@ import {
   failAgentTurn,
   filterAgentCommands,
   groupModelOptions,
-  mergeToolStatusLabel,
   modelOptionsFor,
   newAgentConversationId,
   normalizeAgentProviderId,
@@ -49,12 +50,13 @@ import {
 } from '../model/agent';
 import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
+import type { AgentElicitationAction } from '../api/bridge';
 import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
 import type { AgentWorkspaceApi, AgentWorkspaceSnapshot, DeletedAgentConversation } from '../model/agentWorkspace';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
-import { AgentMarkdown } from './AgentMarkdown';
-import { CopyButton } from './CopyButton';
+import { AgentQuestionCard } from './AgentQuestionCard';
+import { AgentTranscriptItems } from './AgentTranscriptItems';
 
 const EMPTY_HISTORY: AgentHistoryIndex = { version: 1, activeId: null, conversations: [] };
 const HISTORY_GROUPS: AgentHistoryGroup[] = ['Today', 'Yesterday', 'Previous 7 days', 'Older'];
@@ -98,8 +100,10 @@ export interface AgentPanelProps {
   pluginSkill?: PluginSkillState | null;
   /** Name of the surface skill selected by the plugin UI; null/unknown falls back to the first declared skill. */
   pluginSkillName?: string | null;
-  /** Granted, writable plugin workspace folder for this conversation (null for repository/read-only chats). */
+  /** Canonical plugin workspace folder for a plugin-scoped chat (null for repository chats and plugin scope without a declared writable workspace). */
   threadWorkspacePath?: string | null;
+  /** True when this plugin chat declares a writable plugin workspace (edits stay scoped to it). */
+  pluginWorkspaceScoped?: boolean;
   /** Publish conversation/history state for the Agent workspace shell (only while Agent mode is visible). */
   syncWorkspace?: boolean;
   onWorkspaceSync?: (snapshot: AgentWorkspaceSnapshot) => void;
@@ -193,6 +197,7 @@ export function AgentPanel({
   pluginSkill = null,
   pluginSkillName = null,
   threadWorkspacePath = null,
+  pluginWorkspaceScoped = false,
   syncWorkspace = false,
   onWorkspaceSync,
   workspaceApiRef,
@@ -202,6 +207,8 @@ export function AgentPanel({
   const providerVersion = agentProviderVersionLabel(provider?.version);
   const ready = Boolean(provider?.available && provider?.acp);
   const workspaceRoot = threadWorkspacePath?.trim() || null;
+  const pluginScoped = Boolean(pluginWorkspaceScoped);
+  const defaultModeForScope = (): 'plan' | 'build' => (pluginScoped && workspaceRoot ? 'build' : 'plan');
   type ComposerPopover = 'mode' | 'model' | 'effort';
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
   const [activated, setActivated] = useState(active);
@@ -209,7 +216,8 @@ export function AgentPanel({
   const flushTimerRef = useRef<number | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(model);
   const [selectedEffort, setSelectedEffort] = useState<string | null>(null);
-  const [selectedMode, setSelectedMode] = useState<'plan' | 'build'>(workspaceRoot ? 'build' : 'plan');
+  const [selectedMode, setSelectedMode] = useState<'plan' | 'build'>(() => (pluginScoped && workspaceRoot ? 'build' : 'plan'));
+  const [answeringQuestionId, setAnsweringQuestionId] = useState<string | null>(null);
   const [popover, setPopover] = useState<ComposerPopover | null>(null);
   const [providerPopoverOpen, setProviderPopoverOpen] = useState(false);
   const providerButtonRef = useRef<HTMLButtonElement>(null);
@@ -268,9 +276,10 @@ export function AgentPanel({
   const effectiveEffort = selectedEffort ?? currentConfigValue(session, 'effort');
   const effortLabel = effortOptions.find((option) => option.value === effectiveEffort)?.name?.trim() || effectiveEffort || 'Effort';
   const modeOption = sessionConfigOption(session, 'mode');
-  const effectiveMode: 'plan' | 'build' = workspaceRoot ? selectedMode : 'plan';
+  const effectiveMode: 'plan' | 'build' = selectedMode;
   const workspaceParts = workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean) : [];
   const workspaceName = workspaceParts.length ? workspaceParts.slice(-2).join('/') : '';
+  const writeScopeName = workspaceRoot ? workspaceName : repoPath.split(/[\\/]/).filter(Boolean).pop() || 'repository';
   const currentModelOption = useMemo(() => {
     const raw = sessionConfigOption(session, 'model')?.options?.find((option) => option.value === effectiveModel);
     return raw?.name?.trim() || effectiveModel || '';
@@ -316,6 +325,23 @@ export function AgentPanel({
     && !switching
     && !configBusy;
   const activeCommandIndex = paletteCommands.length ? Math.min(commandIndex, paletteCommands.length - 1) : 0;
+  const pendingQuestions = useMemo(() => collectPendingQuestions(conv.items), [conv.items]);
+  const activeQuestion = pendingQuestions[0] ?? null;
+
+  const answerQuestion = async (
+    requestId: string,
+    action: AgentElicitationAction,
+    content?: Record<string, unknown> | null,
+  ) => {
+    const active = sessionIdRef.current;
+    if (!active) throw new Error('The agent session is not ready.');
+    setAnsweringQuestionId(requestId);
+    try {
+      await agentAnswerElicitation(repoPath, active, requestId, action, content ?? null, activeProviderId);
+    } finally {
+      setAnsweringQuestionId((current) => (current === requestId ? null : current));
+    }
+  };
 
   useEffect(() => {
     if (!commandPaletteVisible) return;
@@ -385,20 +411,28 @@ export function AgentPanel({
     };
   }, [repoPath, threadScopeKey, activeProviderId]);
 
-  // Keep the session's write grant and mode aligned: Build is allowed only while a workspace is granted.
+  // Keep the session's write scope and mode aligned. Repository chats write inside the repo;
+  // plugin chats that declare a workspace stay scoped to that workspace instead.
   useEffect(() => {
-    setSelectedMode(workspaceRoot ? 'build' : 'plan');
-  }, [workspaceRoot, repoPath, threadScopeKey, activeProviderId]);
+    setSelectedMode(defaultModeForScope());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceRoot, repoPath, threadScopeKey, activeProviderId, pluginScoped]);
 
   useEffect(() => {
     if (!sessionId || !providerReady) return undefined;
     let cancelled = false;
-    const desired: 'plan' | 'build' = workspaceRoot && selectedMode === 'build' ? 'build' : 'plan';
+    const writeRoot = pluginScoped ? workspaceRoot : repoPath;
+    if (!writeRoot && selectedMode === 'build') {
+      setConfigError('The plugin workspace is unavailable; staying in Plan.');
+      setSelectedMode('plan');
+      return undefined;
+    }
+    const desired: 'plan' | 'build' = writeRoot && selectedMode === 'build' ? 'build' : 'plan';
     const current = currentConfigValue(session, 'mode');
     setConfigBusy(true);
     const sync = async () => {
       try {
-        await agentSetSessionGrants(repoPath, sessionId, workspaceRoot ? [workspaceRoot] : [], activeProviderId);
+        await agentSetSessionGrants(repoPath, sessionId, writeRoot ? [writeRoot] : [], activeProviderId);
         if (cancelled) return;
         if (modeOption && current && current !== desired) {
           await agentSetConfig(repoPath, sessionId, 'mode', desired, activeProviderId);
@@ -419,7 +453,7 @@ export function AgentPanel({
     };
     // session/modeOption are read once to compare the advertised mode; config changes update the session explicitly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady, activeProviderId]);
+  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady, activeProviderId, pluginScoped]);
 
   useEffect(() => {
     if (!popover) return undefined;
@@ -623,7 +657,7 @@ export function AgentPanel({
     setConv({ items: [], running: false });
     setSelectedModel(model);
     setSelectedEffort(null);
-    setSelectedMode(workspaceRoot ? 'build' : 'plan');
+    setSelectedMode(defaultModeForScope());
     setPopover(null);
     setModelQuery('');
     setConfigBusy(false);
@@ -895,7 +929,7 @@ export function AgentPanel({
     setConfigBusy(false);
     setPopover(null);
     setModelQuery('');
-    setSelectedMode(workspaceRoot ? 'build' : 'plan');
+    setSelectedMode(defaultModeForScope());
     setAttached(null);
     setInput('');
     setCommandIndex(0);
@@ -969,7 +1003,7 @@ export function AgentPanel({
     setConfigBusy(false);
     setPopover(null);
     setModelQuery('');
-    setSelectedMode(workspaceRoot ? 'build' : 'plan');
+    setSelectedMode(defaultModeForScope());
     setAttached(null);
     setInput('');
     setCommands([]);
@@ -1036,7 +1070,7 @@ export function AgentPanel({
       setConfigBusy(false);
       setPopover(null);
       setModelQuery('');
-      setSelectedMode(workspaceRoot ? 'build' : 'plan');
+      setSelectedMode(defaultModeForScope());
       setAttached(null);
       setInput('');
       setCommandIndex(0);
@@ -1287,7 +1321,6 @@ export function AgentPanel({
   };
 
   const chooseMode = (mode: 'plan' | 'build') => {
-    if (mode === 'build' && !workspaceRoot) return;
     setConfigError(null);
     setSelectedMode(mode);
     closeComposerPopover();
@@ -1691,9 +1724,9 @@ export function AgentPanel({
             <b>{scopeLabel ? 'Work on ' + scopeLabel + ' with the Agent' : 'Start with the system or the selected object'}</b>
             <p>{scopeLabel
               ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + (workspaceRoot
-                ? '. Edits are allowed only inside the plugin workspace folder; repository writes, shell and web tools stay disabled.'
-                : '. The agent stays read-only: shell, edit and web tools are disabled.')
-              : providerName + ' can read and search this repository through ACP. Shell, edit and web tools are disabled in this phase.'}</p>
+                ? '. Plan is read-only. Build edits only inside the plugin workspace and can use web; shell stays off here. Subagents inherit this scope.'
+                : '. Plan is read-only. Build unlocks when the plugin workspace is available; subagents inherit the mode and scope.')
+              : providerName + ' can read and search this repository through ACP. Plan is read-only; switch to Build for edits, shell and web in this repository. Subagents inherit the mode.'}</p>
             <div className="agent-suggestions">
               <button type="button" className="agent-suggestion" onClick={() => useSuggestion('Summarize what this repository does and where reading should start.', false)}>
                 Summarize what this repository does
@@ -1706,65 +1739,17 @@ export function AgentPanel({
             </div>
           </div>
         ) : (
-          conv.items.map((item) => {
-            if (item.kind === 'user') {
-              return (
-                <div className={'agent-msg-user' + (item.command ? ' command' : '')} key={item.id}>
-                  {item.command && (
-                    <span className="agent-msg-command">
-                      <Icon name="command" size={10} /> {providerName} command
-                    </span>
-                  )}
-                  <p>{item.text}</p>
-                  {item.contextLabel && <span className="agent-ctx-chip" title={item.contextLabel}>⌖ Context · {item.contextLabel}</span>}
-                  <div className="agent-msg-user-actions">
-                    <CopyButton text={item.text} label="Copy message" className="agent-msg-copy" />
-                  </div>
-                </div>
-              );
-            }
-            if (item.kind === 'assistant') {
-              return (
-                <div className="agent-msg-assistant" key={item.id}>
-                  <div className="agent-msg-who">
-                    <span className="dot blue" /> <b>{providerName}</b><span>· agent session</span>
-                    <CopyButton text={item.text} label="Copy message" className="agent-msg-copy" />
-                  </div>
-                  <AgentMarkdown text={item.text} repoFiles={repoFiles} onOpenFile={onOpenFile} />
-                  {item.streaming && <span className="agent-stream-cursor" aria-hidden="true" />}
-                </div>
-              );
-            }
-            if (item.kind === 'tool') {
-              return (
-                <div className="agent-tool-row" key={item.id} title={item.path ?? item.title}>
-                  <span className="agent-tool-kind">{item.toolKind}</span>
-                  <span className="agent-tool-main">
-                    <span className="agent-tool-title">{item.title}</span>
-                    {item.path && <span className="agent-tool-path">{item.path.replace(repoPath + '/', '')}</span>}
-                  </span>
-                  <span className={`agent-tool-status status-${item.status}`}>{mergeToolStatusLabel(item.status)}</span>
-                </div>
-              );
-            }
-            if (item.kind === 'permission') {
-              return (
-                <div className={`agent-permission-row ${item.allowed ? 'allowed' : 'denied'}`} key={item.id} role="status">
-                  <span className="agent-permission-icon"><Icon name="shield" size={13} /></span>
-                  <span className="agent-permission-main">
-                    <b>{item.allowed ? (item.toolKind === 'edit' ? 'Write allowed in plugin workspace' : 'Permission allowed') : 'Read-only · write blocked'}</b>
-                    <small>{item.title} · {item.reason}</small>
-                  </span>
-                  <span className={`agent-permission-tag ${item.allowed ? 'allowed' : 'denied'}`}>{item.allowed ? 'allowed' : 'denied'}</span>
-                </div>
-              );
-            }
-            return (
-              <div className={`agent-notice ${item.tone}`} key={item.id} role={item.tone === 'error' ? 'alert' : 'status'}>
-                {item.text}
-              </div>
-            );
-          })
+          <AgentTranscriptItems
+            items={conv.items}
+            context={{
+              providerName,
+              repoPath,
+              repoFiles,
+              onOpenFile,
+              onAnswerQuestion: answerQuestion,
+            }}
+            running={conv.running}
+          />
         )}
         {initializing && (
           <div className="agent-loading-row" role="status">
@@ -1784,6 +1769,21 @@ export function AgentPanel({
         )}
       </div>
 
+      {activeQuestion && (
+        <div className="agent-question-dock" role="region" aria-label="Agent question" aria-busy={answeringQuestionId === activeQuestion.item.requestId || undefined}>
+          {pendingQuestions.length > 1 && (
+            <div className="agent-question-queue">1 of {pendingQuestions.length} · answer this to see the next</div>
+          )}
+          <AgentQuestionCard
+            key={activeQuestion.item.requestId}
+            item={activeQuestion.item}
+            providerName={providerName}
+            subagentLabel={activeQuestion.subagentTitles.length ? activeQuestion.subagentTitles.join(' / ') : null}
+            variant="interactive"
+            onSubmit={answerQuestion}
+          />
+        </div>
+      )}
       <div className="agent-composer">
         {commandPaletteVisible && (
           <div className="agent-command-palette" role="listbox" aria-label={providerName + ' commands and skills'}>
@@ -1830,7 +1830,7 @@ export function AgentPanel({
                 <span className="agent-pop-item-icon"><Icon name="lock" size={13} /></span>
                 <span className="agent-pop-item-main">
                   <span className="agent-pop-item-title">Plan</span>
-                  <span className="agent-pop-item-desc">Read-only exploration and planning. No file edits, shell, web or subagents.</span>
+                  <span className="agent-pop-item-desc">Read-only exploration and planning. No file edits, shell or web. Subagents inherit read-only permissions.</span>
                 </span>
                 {effectiveMode === 'plan' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
               </button>
@@ -1838,25 +1838,22 @@ export function AgentPanel({
                 type="button"
                 className="agent-pop-item"
                 aria-pressed={effectiveMode === 'build'}
-                disabled={!workspaceRoot}
                 onClick={() => chooseMode('build')}
               >
                 <span className="agent-pop-item-icon"><Icon name="edit" size={13} /></span>
                 <span className="agent-pop-item-main">
                   <span className="agent-pop-item-title">Build</span>
-                  <span className="agent-pop-item-desc">Edits inside the plugin workspace. Repository files stay read-only; shell, web and subagents stay off.</span>
-                  {workspaceRoot && <span className="agent-pop-item-meta">Writes only inside <code>{workspaceName}</code> · plugin folder</span>}
+                  <span className="agent-pop-item-desc">{pluginScoped
+                    ? 'Edits inside the plugin workspace and web access. Shell stays off here so other repository files stay untouched. Subagents inherit this scope.'
+                    : 'Edits, shell commands and web inside this repository. Subagents inherit these permissions.'}</span>
+                  <span className="agent-pop-item-meta">{pluginScoped
+                    ? (workspaceRoot ? <>Writes only inside <code>{workspaceName}</code> · plugin workspace</> : 'Waiting for the plugin workspace')
+                    : <>Writes inside <code>{writeScopeName}</code> · repository</>}</span>
                 </span>
                 {effectiveMode === 'build' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
               </button>
             </div>
-            {!workspaceRoot && (
-              <div className="agent-pop-note">
-                <Icon name="folder" size={13} />
-                <div className="agent-pop-note-main">Grant a writable folder for {scopeLabel ?? 'this plugin'} to unlock Build.</div>
-              </div>
-            )}
-            <div className="agent-pop-footer"><span>Plan is the read-only mode</span></div>
+            <div className="agent-pop-footer"><span>Plan is the read-only mode · subagents inherit the mode</span></div>
           </div>
         )}
         {popover === 'model' && (
@@ -1993,8 +1990,8 @@ export function AgentPanel({
                   aria-expanded={popover === 'mode'}
                   onClick={() => togglePopover('mode')}
                   disabled={toolLocked}
-                  aria-label={effectiveMode === 'plan' ? 'Session mode: Plan, read-only' : 'Session mode: Build, workspace edits'}
-                  title={configLockTitle ?? (effectiveMode === 'plan' ? 'Plan · read-only — no file edits' : 'Build · edits only inside the plugin workspace')}
+                  aria-label={effectiveMode === 'plan' ? 'Session mode: Plan, read-only' : pluginScoped ? 'Session mode: Build, plugin workspace edits and web' : 'Session mode: Build, repository edits, shell and web'}
+                  title={configLockTitle ?? (effectiveMode === 'plan' ? 'Plan · read-only — no file edits, shell or web' : pluginScoped ? 'Build · edits only inside the plugin workspace + web' : 'Build · edits, shell and web inside this repository')}
                 >
                   <span>{effectiveMode === 'plan' ? 'Plan' : 'Build'}</span>
                   <Icon name="chevronDown" size={10} />
@@ -2057,10 +2054,10 @@ export function AgentPanel({
         </form>
         <p className="agent-hint">
           <b>{providerName} ACP</b> · {effectiveMode === 'build'
-            ? 'build · edits only in the plugin workspace · shell/web tools disabled'
-            : workspaceRoot
-              ? 'plan · read-only · shell/edit/web tools disabled'
-              : 'read-only · shell/edit/web tools disabled'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
+            ? pluginScoped
+              ? 'build · edits in the plugin workspace + web · shell off'
+              : 'build · edits, shell and web inside the repository'
+            : 'plan · read-only · subagents inherit read-only'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
         </p>
       </div>
     </aside>

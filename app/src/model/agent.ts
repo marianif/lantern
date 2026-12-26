@@ -8,6 +8,7 @@ import type {
   AgentSessionInfo,
 } from '../types';
 import type { GuideScope } from './guide';
+import { isElicitationSchemaObject, summarizeElicitationAnswer } from './agentElicitation';
 
 export const AGENT_PROVIDER_IDS: AgentProviderId[] = ['opencode', 'codex', 'claude'];
 
@@ -114,6 +115,18 @@ export interface AgentToolItem {
   toolKind: string;
   status: AgentToolStatus;
   path?: string | null;
+  /** Single-line, bounded shell command extracted from the provider's raw input. */
+  command?: string | null;
+  /** Number of output lines reported by the provider; the output body itself is never stored. */
+  outputLines?: number | null;
+}
+
+export interface AgentThoughtItem {
+  id: string;
+  kind: 'thought';
+  text: string;
+  streaming?: boolean;
+  messageId?: string | null;
 }
 
 export interface AgentPermissionItem {
@@ -132,18 +145,57 @@ export interface AgentNoticeItem {
   text: string;
 }
 
+export type AgentSubagentState = 'running' | 'requires_action' | 'idle' | 'done' | 'failed' | 'cancelled';
+
+export interface AgentSubagentItem {
+  id: string;
+  kind: 'subagent';
+  subagentId: string;
+  parentSubagentId: string | null;
+  depth: number;
+  title: string;
+  description: string;
+  state: AgentSubagentState;
+  stopReason?: string | null;
+  cancelable?: boolean;
+  items: AgentItem[];
+}
+
+export type AgentQuestionStatus = 'pending' | 'answered' | 'declined' | 'cancelled' | 'expired';
+
+export interface AgentQuestionItem {
+  id: string;
+  kind: 'question';
+  requestId: string;
+  message: string;
+  schema: Record<string, unknown>;
+  status: AgentQuestionStatus;
+  content?: Record<string, unknown> | null;
+  answerSummary?: string | null;
+  toolCallId?: string | null;
+}
+
 export type AgentItem =
   | AgentUserItem
   | AgentAssistantItem
   | AgentToolItem
+  | AgentThoughtItem
   | AgentPermissionItem
-  | AgentNoticeItem;
+  | AgentNoticeItem
+  | AgentSubagentItem
+  | AgentQuestionItem;
+
+export interface AgentElicitationAnswerAction {
+  action: 'accept' | 'decline' | 'cancel';
+  content?: Record<string, unknown> | null;
+}
 
 export type AgentEvent =
   | { repoPath: string; sessionId: string; type: 'turn_started' }
   | { repoPath: string; sessionId: string; type: 'compacted' }
   | { repoPath: string; sessionId: string; type: 'commands_update'; commands: AgentCommandInfo[] }
-  | { repoPath: string; sessionId: string; type: 'message_chunk'; messageId?: string | null; text: string }
+  | { repoPath: string; sessionId: string; type: 'message_chunk'; messageId?: string | null; text: string; subagentId?: string | null }
+  | { repoPath: string; sessionId: string; type: 'thought_chunk'; messageId?: string | null; text: string; subagentId?: string | null }
   | {
       repoPath: string;
       sessionId: string;
@@ -153,6 +205,9 @@ export type AgentEvent =
       kind?: string;
       status?: string;
       path?: string | null;
+      command?: string | null;
+      outputLines?: number | null;
+      subagentId?: string | null;
     }
   | {
       repoPath: string;
@@ -163,6 +218,51 @@ export type AgentEvent =
       kind: string;
       allowed: boolean;
       reason: string;
+      subagentId?: string | null;
+    }
+  | {
+      repoPath: string;
+      sessionId: string;
+      type: 'subagent_update';
+      subagentId: string;
+      parentSubagentId?: string | null;
+      depth?: number;
+      title?: string | null;
+      description?: string | null;
+      state?: string | null;
+      stopReason?: string | null;
+      cancelable?: boolean | null;
+    }
+  | {
+      repoPath: string;
+      sessionId: string;
+      type: 'subagent_message';
+      subagentId?: string | null;
+      messageId: string;
+      direction?: 'in' | 'out' | string | null;
+      text: string;
+      append?: boolean;
+    }
+  | {
+      repoPath: string;
+      sessionId: string;
+      type: 'elicitation';
+      requestId: string;
+      message: string;
+      schema: Record<string, unknown>;
+      toolCallId?: string | null;
+      subagentId?: string | null;
+    }
+  | {
+      repoPath: string;
+      sessionId: string;
+      type: 'elicitation_resolved';
+      requestId: string;
+      action: 'accept' | 'decline' | 'cancel' | string;
+      content?: Record<string, unknown> | null;
+      reason?: string | null;
+      expired?: boolean;
+      subagentId?: string | null;
     }
   | {
       repoPath: string;
@@ -221,6 +321,16 @@ export function normalizeToolStatus(raw: unknown): AgentToolStatus {
   return 'unknown';
 }
 
+const MAX_SUBAGENT_DEPTH = 5;
+const MAX_SUBAGENT_ITEMS = 140;
+const MAX_SUBAGENT_TITLE = 160;
+const MAX_SUBAGENT_DESCRIPTION = 600;
+const MAX_QUESTION_MESSAGE = 4000;
+const MAX_SUBAGENT_ASSISTANT_CHARS = 16000;
+const MAX_SUBAGENT_NOTICE_CHARS = 6000;
+const MAX_THOUGHT_CHARS = 16000;
+const MAX_TOOL_COMMAND_CHARS = 200;
+
 function nextItemId(items: AgentItem[], prefix: string): string {
   let index = items.length + 1;
   const existing = new Set(items.map((item) => item.id));
@@ -235,14 +345,71 @@ function freezeStreaming(items: AgentItem[]): AgentItem[] {
       changed = true;
       return { ...item, streaming: false };
     }
+    if (item.kind === 'thought' && item.streaming) {
+      changed = true;
+      return { ...item, streaming: false };
+    }
+    if (item.kind === 'subagent') {
+      const nested = freezeStreaming(item.items);
+      if (nested !== item.items) {
+        changed = true;
+        return { ...item, items: nested };
+      }
+    }
     return item;
   });
   return changed ? next : items;
 }
 
+function settleSubagents(items: AgentItem[], outcome: 'done' | 'failed' | 'cancelled'): AgentItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind !== 'subagent') return item;
+    const nested = settleSubagents(item.items, outcome);
+    let state = item.state;
+    const stopReason = item.stopReason ?? null;
+    let nextStopReason = stopReason;
+    if (state === 'running' || state === 'requires_action') {
+      state = outcome;
+      nextStopReason = outcome === 'cancelled' ? 'cancelled' : outcome === 'failed' ? 'error' : 'end_turn';
+    }
+    if (nested !== item.items || state !== item.state || nextStopReason !== stopReason) {
+      changed = true;
+      return { ...item, items: nested, state, stopReason: nextStopReason };
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
+function expirePendingQuestions(items: AgentItem[]): AgentItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind === 'question' && item.status === 'pending') {
+      changed = true;
+      return { ...item, status: 'cancelled' as const, answerSummary: itIsExpiredSummary };
+    }
+    if (item.kind === 'subagent') {
+      const nested = expirePendingQuestions(item.items);
+      if (nested !== item.items) {
+        changed = true;
+        return { ...item, items: nested };
+      }
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
+const itIsExpiredSummary = 'No answer submitted before the turn ended.';
+
 function appendNotice(state: AgentConversationState, tone: 'info' | 'error', text: string): AgentConversationState {
   const items = [...freezeStreaming(state.items), { id: nextItemId(state.items, 'notice-'), kind: 'notice' as const, tone, text }];
   return { ...state, items };
+}
+
+function finalizeAgentItems(items: AgentItem[], outcome: 'done' | 'failed' | 'cancelled'): AgentItem[] {
+  return expirePendingQuestions(settleSubagents(freezeStreaming(items), outcome));
 }
 
 export function beginAgentUserTurn(
@@ -264,7 +431,320 @@ export function beginAgentUserTurn(
 }
 
 export function failAgentTurn(state: AgentConversationState, message: string): AgentConversationState {
-  return appendNotice({ items: freezeStreaming(state.items), running: false }, 'error', message);
+  return appendNotice({ items: finalizeAgentItems(state.items, 'failed'), running: false }, 'error', message);
+}
+
+export function normalizeSubagentState(raw: unknown, stopReason: unknown = null): AgentSubagentState {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const reason = typeof stopReason === 'string' ? stopReason.trim().toLowerCase() : '';
+  if (value === 'requires_action' || value === 'waiting' || value === 'requiresaction') return 'requires_action';
+  if (value === 'running' || value === 'in_progress' || value === 'inprogress' || value === 'started') return 'running';
+  if (value === 'failed' || value === 'error') return 'failed';
+  if (value === 'cancelled' || value === 'canceled') return 'cancelled';
+  if (value === 'done' || value === 'completed' || value === 'complete' || value === 'succeeded' || value === 'end_turn') return 'done';
+  if (value === 'idle') {
+    if (reason === 'cancelled' || reason === 'canceled') return 'cancelled';
+    if (reason === 'error' || reason === 'failed') return 'failed';
+    return 'done';
+  }
+  return 'idle';
+}
+
+function boundedText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return text.slice(0, maxChars - 1) + '…';
+}
+
+function pushBounded(items: AgentItem[], item: AgentItem, nested: boolean): AgentItem[] {
+  if (!nested) return [...items, item];
+  if (items.length < MAX_SUBAGENT_ITEMS) return [...items, item];
+  return [...items.slice(items.length - (MAX_SUBAGENT_ITEMS - 1)), item];
+}
+
+function containsSubagent(items: AgentItem[], subagentId: string): boolean {
+  for (const item of items) {
+    if (item.kind !== 'subagent') continue;
+    if (item.subagentId === subagentId) return true;
+    if (containsSubagent(item.items, subagentId)) return true;
+  }
+  return false;
+}
+
+function applyItemEvent(
+  items: AgentItem[],
+  event: Exclude<AgentEvent, { type: 'turn_started' } | { type: 'turn_finished' } | { type: 'commands_update' } | { type: 'compacted' } | { type: 'subagent_update' } | { type: 'elicitation_resolved' }>,
+  nested: boolean,
+): AgentItem[] {
+  if (event.type === 'thought_chunk') {
+    if (!event.text) return items;
+    const last = items[items.length - 1];
+    if (last && last.kind === 'thought' && last.streaming) {
+      const next = [...items];
+      const combined = last.text + event.text;
+      next[next.length - 1] = { ...last, text: boundedText(combined, MAX_THOUGHT_CHARS) };
+      return next;
+    }
+    const next = [...freezeStreaming(items)];
+    const item: AgentThoughtItem = {
+      id: nextItemId(next, 'thought-'),
+      kind: 'thought',
+      text: boundedText(event.text, MAX_THOUGHT_CHARS),
+      streaming: true,
+      messageId: event.messageId ?? null,
+    };
+    return pushBounded(next, item, nested);
+  }
+  if (event.type === 'message_chunk') {
+    if (!event.text) return items;
+    const next = [...items];
+    const last = next[next.length - 1];
+    if (last && last.kind === 'assistant' && last.streaming) {
+      const combined = last.text + event.text;
+      next[next.length - 1] = { ...last, text: nested ? boundedText(combined, MAX_SUBAGENT_ASSISTANT_CHARS) : combined };
+      return next;
+    }
+    const item: AgentAssistantItem = {
+      id: nextItemId(next, 'assistant-'),
+      kind: 'assistant',
+      text: nested ? boundedText(event.text, MAX_SUBAGENT_ASSISTANT_CHARS) : event.text,
+      streaming: true,
+      messageId: event.messageId ?? null,
+    };
+    return pushBounded([...freezeStreaming(next)], item, nested);
+  }
+  if (event.type === 'tool_call' || event.type === 'tool_call_update') {
+    const next = [...freezeStreaming(items)];
+    const index = next.findIndex((item) => item.kind === 'tool' && item.toolCallId === event.toolCallId);
+    const status = normalizeToolStatus(event.status);
+    if (index !== -1) {
+      const existing = next[index] as AgentToolItem;
+      next[index] = {
+        ...existing,
+        title: event.title ?? existing.title,
+        toolKind: event.kind ?? existing.toolKind,
+        status,
+        path: event.path ?? existing.path ?? null,
+        command: event.command ?? existing.command ?? null,
+        outputLines: typeof event.outputLines === 'number' && Number.isFinite(event.outputLines)
+          ? Math.max(0, Math.floor(event.outputLines))
+          : existing.outputLines ?? null,
+      };
+      return next;
+    }
+    const item: AgentToolItem = {
+      id: 'tool:' + event.toolCallId,
+      kind: 'tool',
+      toolCallId: event.toolCallId,
+      title: event.title ?? event.toolCallId,
+      toolKind: event.kind ?? 'tool',
+      status,
+      path: event.path ?? null,
+      command: event.command ?? null,
+      outputLines: typeof event.outputLines === 'number' && Number.isFinite(event.outputLines)
+        ? Math.max(0, Math.floor(event.outputLines))
+        : null,
+    };
+    return pushBounded(next, item, nested);
+  }
+  if (event.type === 'permission') {
+    const next = [...freezeStreaming(items)];
+    const item: AgentPermissionItem = {
+      id: nextItemId(items, 'permission-'),
+      kind: 'permission',
+      title: event.title || 'Tool permission',
+      toolKind: event.kind || 'other',
+      allowed: event.allowed,
+      reason: event.reason || (event.allowed ? 'Allowed by permission policy.' : 'Blocked by permission policy.'),
+    };
+    return pushBounded(next, item, nested);
+  }
+  if (event.type === 'subagent_message') {
+    if (!event.text) return items;
+    const direction = event.direction === 'out' ? 'out' : 'in';
+    const id = 'submsg:' + direction + ':' + event.messageId;
+    const next = [...freezeStreaming(items)];
+    const index = next.findIndex((item) => item.id === id && item.kind === 'notice');
+    const prefix = direction === 'in' ? 'From parent: ' : 'To parent: ';
+    if (index !== -1) {
+      const existing = next[index] as AgentNoticeItem;
+      const combined = event.append ? existing.text + event.text : prefix + event.text;
+      next[index] = { ...existing, text: boundedText(combined, MAX_SUBAGENT_NOTICE_CHARS) };
+      return next;
+    }
+    const item: AgentNoticeItem = {
+      id,
+      kind: 'notice',
+      tone: 'info',
+      text: boundedText(prefix + event.text, MAX_SUBAGENT_NOTICE_CHARS),
+    };
+    return pushBounded(next, item, nested);
+  }
+  if (event.type === 'elicitation') {
+    const schema = isElicitationSchemaObject(event.schema) ? event.schema : {};
+    const next = [...freezeStreaming(items)];
+    const id = 'question:' + event.requestId;
+    const index = next.findIndex((item) => item.id === id && item.kind === 'question');
+    if (index !== -1) {
+      const existing = next[index] as AgentQuestionItem;
+      next[index] = {
+        ...existing,
+        message: boundedText(event.message || 'The agent asked a question.', MAX_QUESTION_MESSAGE),
+        schema,
+        toolCallId: event.toolCallId ?? existing.toolCallId ?? null,
+      };
+      return next;
+    }
+    const item: AgentQuestionItem = {
+      id,
+      kind: 'question',
+      requestId: event.requestId,
+      message: boundedText(event.message || 'The agent asked a question.', MAX_QUESTION_MESSAGE),
+      schema,
+      status: 'pending',
+      toolCallId: event.toolCallId ?? null,
+    };
+    return pushBounded(next, item, nested);
+  }
+  return items;
+}
+
+function questionResolution(event: Extract<AgentEvent, { type: 'elicitation_resolved' }>): Pick<AgentQuestionItem, 'status' | 'content' | 'answerSummary'> {
+  const action = String(event.action || '').toLowerCase();
+  if (action === 'accept') {
+    const content = event.content && typeof event.content === 'object' && !Array.isArray(event.content)
+      ? event.content
+      : {};
+    return { status: 'answered', content, answerSummary: null };
+  }
+  if (action === 'decline') return { status: 'declined', content: null, answerSummary: null };
+  return {
+    status: event.expired ? 'expired' : 'cancelled',
+    content: null,
+    answerSummary: typeof event.reason === 'string' && event.reason.trim() ? boundedText(event.reason.trim(), 240) : null,
+  };
+}
+
+function resolveQuestionInTree(items: AgentItem[], event: Extract<AgentEvent, { type: 'elicitation_resolved' }>): AgentItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind === 'question' && item.requestId === event.requestId) {
+      changed = true;
+      const resolved = questionResolution(event);
+      const summary = resolved.status === 'answered' && resolved.content
+        ? summarizeElicitationAnswer(item.schema, resolved.content)
+        : resolved.answerSummary;
+      return { ...item, ...resolved, answerSummary: summary };
+    }
+    if (item.kind === 'subagent') {
+      const nested = resolveQuestionInTree(item.items, event);
+      if (nested !== item.items) {
+        changed = true;
+        return { ...item, items: nested };
+      }
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
+function updateSubagentDirect(items: AgentItem[], event: Extract<AgentEvent, { type: 'subagent_update' }>): AgentItem[] {
+  const id = 'subagent:' + event.subagentId;
+  const index = items.findIndex((item) => item.kind === 'subagent' && item.subagentId === event.subagentId);
+  if (index !== -1) {
+    const existing = items[index] as AgentSubagentItem;
+    const nextState = typeof event.state === 'string' ? normalizeSubagentState(event.state, event.stopReason) : existing.state;
+    const nextTitle = typeof event.title === 'string' && event.title.trim() ? boundedText(event.title.trim(), MAX_SUBAGENT_TITLE) : existing.title;
+    const nextDescription = typeof event.description === 'string' && event.description.trim()
+      ? boundedText(event.description.trim(), MAX_SUBAGENT_DESCRIPTION)
+      : existing.description;
+    const nextDepth = typeof event.depth === 'number' && Number.isFinite(event.depth) ? Math.max(1, Math.min(MAX_SUBAGENT_DEPTH, Math.round(event.depth))) : existing.depth;
+    const nextStop = event.stopReason !== undefined ? (typeof event.stopReason === 'string' ? event.stopReason : null) : existing.stopReason;
+    const nextCancelable = typeof event.cancelable === 'boolean' ? event.cancelable : existing.cancelable;
+    const nextParent = event.parentSubagentId !== undefined ? event.parentSubagentId ?? null : existing.parentSubagentId;
+    const next: AgentSubagentItem = {
+      ...existing,
+      title: nextTitle,
+      description: nextDescription,
+      depth: nextDepth,
+      state: nextState,
+      stopReason: nextStop,
+      cancelable: nextCancelable,
+      parentSubagentId: nextParent,
+    };
+    if (
+      next.title === existing.title && next.description === existing.description && next.depth === existing.depth
+      && next.state === existing.state && (next.stopReason ?? null) === (existing.stopReason ?? null)
+      && next.cancelable === existing.cancelable && next.parentSubagentId === existing.parentSubagentId
+    ) return items;
+    const copy = [...items];
+    copy[index] = next;
+    return copy;
+  }
+  const item: AgentSubagentItem = {
+    id,
+    kind: 'subagent',
+    subagentId: event.subagentId,
+    parentSubagentId: event.parentSubagentId ?? null,
+    depth: typeof event.depth === 'number' && Number.isFinite(event.depth) ? Math.max(1, Math.min(MAX_SUBAGENT_DEPTH, Math.round(event.depth))) : 1,
+    title: typeof event.title === 'string' && event.title.trim() ? boundedText(event.title.trim(), MAX_SUBAGENT_TITLE) : 'Subagent',
+    description: typeof event.description === 'string' ? boundedText(event.description.trim(), MAX_SUBAGENT_DESCRIPTION) : '',
+    state: typeof event.state === 'string' ? normalizeSubagentState(event.state, event.stopReason) : 'running',
+    stopReason: typeof event.stopReason === 'string' ? event.stopReason : null,
+    cancelable: event.cancelable === true,
+    items: [],
+  };
+  return [...items, item];
+}
+
+function applySubagentUpdate(items: AgentItem[], event: Extract<AgentEvent, { type: 'subagent_update' }>): AgentItem[] {
+  const parentId = event.parentSubagentId ?? null;
+  if (!parentId || !containsSubagent(items, parentId)) {
+    return updateSubagentDirect(items, event);
+  }
+  return items.map((item) => {
+    if (item.kind !== 'subagent') return item;
+    if (item.subagentId === parentId) {
+      const nested = updateSubagentDirect(item.items, event);
+      return nested === item.items ? item : { ...item, items: nested };
+    }
+    if (!containsSubagent(item.items, parentId)) return item;
+    const nested = applySubagentUpdate(item.items, event);
+    return nested === item.items ? item : { ...item, items: nested };
+  });
+}
+
+function routeEventToSubagent(
+  items: AgentItem[],
+  subagentId: string,
+  event: Exclude<AgentEvent, { type: 'turn_started' } | { type: 'turn_finished' } | { type: 'commands_update' } | { type: 'compacted' } | { type: 'subagent_update' } | { type: 'elicitation_resolved' }>,
+): AgentItem[] {
+  if (!containsSubagent(items, subagentId)) {
+    // A child event can arrive just before its announcement: keep a single placeholder that the update can fill in.
+    const placeholder: AgentSubagentItem = {
+      id: 'subagent:' + subagentId,
+      kind: 'subagent',
+      subagentId,
+      parentSubagentId: null,
+      depth: 1,
+      title: 'Subagent',
+      description: '',
+      state: 'running',
+      stopReason: null,
+      cancelable: false,
+      items: [],
+    };
+    return [...items, { ...placeholder, items: applyItemEvent([], event, true) }];
+  }
+  return items.map((item) => {
+    if (item.kind !== 'subagent') return item;
+    if (item.subagentId === subagentId) {
+      const nested = applyItemEvent(item.items, event, true);
+      return nested === item.items ? item : { ...item, items: nested };
+    }
+    if (!containsSubagent(item.items, subagentId)) return item;
+    const nested = routeEventToSubagent(item.items, subagentId, event);
+    return nested === item.items ? item : { ...item, items: nested };
+  });
 }
 
 export function applyAgentEvent(state: AgentConversationState, event: AgentEvent): AgentConversationState {
@@ -274,64 +754,9 @@ export function applyAgentEvent(state: AgentConversationState, event: AgentEvent
   if (event.type === 'commands_update' || event.type === 'compacted') {
     return state;
   }
-  if (event.type === 'message_chunk') {
-    if (!event.text) return state;
-    const items = [...state.items];
-    const last = items[items.length - 1];
-    if (last && last.kind === 'assistant' && last.streaming) {
-      items[items.length - 1] = { ...last, text: last.text + event.text };
-      return { ...state, items };
-    }
-    items.push({
-      id: nextItemId(state.items, 'assistant-'),
-      kind: 'assistant',
-      text: event.text,
-      streaming: true,
-      messageId: event.messageId ?? null,
-    });
-    return { ...state, items };
-  }
-  if (event.type === 'tool_call' || event.type === 'tool_call_update') {
-    const items = [...freezeStreaming(state.items)];
-    const index = items.findIndex((item) => item.kind === 'tool' && item.toolCallId === event.toolCallId);
-    const status = normalizeToolStatus(event.status);
-    if (index !== -1) {
-      const existing = items[index] as AgentToolItem;
-      items[index] = {
-        ...existing,
-        title: event.title ?? existing.title,
-        toolKind: event.kind ?? existing.toolKind,
-        status,
-        path: event.path ?? existing.path ?? null,
-      };
-    } else {
-      const item: AgentToolItem = {
-        id: 'tool:' + event.toolCallId,
-        kind: 'tool',
-        toolCallId: event.toolCallId,
-        title: event.title ?? event.toolCallId,
-        toolKind: event.kind ?? 'tool',
-        status,
-        path: event.path ?? null,
-      };
-      items.push(item);
-    }
-    return { ...state, items };
-  }
-  if (event.type === 'permission') {
-    const items = [...freezeStreaming(state.items)];
-    items.push({
-      id: nextItemId(state.items, 'permission-'),
-      kind: 'permission',
-      title: event.title || 'Tool permission',
-      toolKind: event.kind || 'other',
-      allowed: event.allowed,
-      reason: event.reason || (event.allowed ? 'Allowed in read-only policy.' : 'Read-only phase: request rejected.'),
-    });
-    return { ...state, items };
-  }
   if (event.type === 'turn_finished') {
-    const frozen = freezeStreaming(state.items);
+    const outcome: 'done' | 'failed' | 'cancelled' = event.error ? 'failed' : event.stopReason === 'cancelled' ? 'cancelled' : 'done';
+    const frozen = finalizeAgentItems(state.items, outcome);
     let next: AgentConversationState = { items: frozen, running: false };
     if (event.error) {
       next = appendNotice(next, 'error', 'Agent error: ' + event.error);
@@ -345,7 +770,22 @@ export function applyAgentEvent(state: AgentConversationState, event: AgentEvent
     }
     return next;
   }
-  return state;
+  if (event.type === 'subagent_update') {
+    if (!event.subagentId.trim()) return state;
+    const items = applySubagentUpdate(state.items, event);
+    return items === state.items ? state : { ...state, items };
+  }
+  if (event.type === 'elicitation_resolved') {
+    const items = resolveQuestionInTree(state.items, event);
+    return items === state.items ? state : { ...state, items };
+  }
+  const subagentId = typeof (event as { subagentId?: unknown }).subagentId === 'string' ? String((event as { subagentId: string }).subagentId) : null;
+  if (subagentId) {
+    const items = routeEventToSubagent(state.items, subagentId, event);
+    return { ...state, items };
+  }
+  const items = applyItemEvent(state.items, event, false);
+  return items === state.items ? state : { ...state, items };
 }
 
 export function mergeToolStatusLabel(status: AgentToolStatus): string {
@@ -356,7 +796,13 @@ export function mergeToolStatusLabel(status: AgentToolStatus): string {
   return 'unknown';
 }
 
-function normalizeItem(value: unknown): AgentItem | null {
+function normalizeSubagentStateForStorage(value: unknown): AgentSubagentState {
+  const state = normalizeSubagentState(value);
+  if (state === 'running' || state === 'requires_action') return 'idle';
+  return state;
+}
+
+function normalizeItem(value: unknown, depth: number = 0): AgentItem | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== 'string') return null;
@@ -376,13 +822,24 @@ function normalizeItem(value: unknown): AgentItem | null {
     return {
       id: raw.id,
       kind: 'assistant',
-      text: raw.text,
+      text: depth > 0 ? boundedText(raw.text, MAX_SUBAGENT_ASSISTANT_CHARS) : raw.text,
+      streaming: false,
+      messageId: typeof raw.messageId === 'string' ? raw.messageId : null,
+    };
+  }
+  if (raw.kind === 'thought') {
+    if (typeof raw.text !== 'string') return null;
+    return {
+      id: raw.id,
+      kind: 'thought',
+      text: boundedText(raw.text, MAX_THOUGHT_CHARS),
       streaming: false,
       messageId: typeof raw.messageId === 'string' ? raw.messageId : null,
     };
   }
   if (raw.kind === 'tool') {
     if (typeof raw.toolCallId !== 'string' || typeof raw.title !== 'string') return null;
+    const rawCommand = typeof raw.command === 'string' ? raw.command.trim() : '';
     return {
       id: raw.id,
       kind: 'tool',
@@ -391,6 +848,10 @@ function normalizeItem(value: unknown): AgentItem | null {
       toolKind: typeof raw.toolKind === 'string' ? raw.toolKind : 'tool',
       status: normalizeToolStatus(raw.status),
       path: typeof raw.path === 'string' ? raw.path : null,
+      command: rawCommand ? boundedText(rawCommand, MAX_TOOL_COMMAND_CHARS) : null,
+      outputLines: typeof raw.outputLines === 'number' && Number.isFinite(raw.outputLines) && raw.outputLines >= 0
+        ? Math.floor(raw.outputLines)
+        : null,
     };
   }
   if (raw.kind === 'permission') {
@@ -413,7 +874,76 @@ function normalizeItem(value: unknown): AgentItem | null {
       text: raw.text,
     };
   }
+  if (raw.kind === 'question') {
+    if (typeof raw.requestId !== 'string' || !raw.requestId.trim() || typeof raw.message !== 'string') return null;
+    if (!isElicitationSchemaObject(raw.schema)) return null;
+    const statusRaw = typeof raw.status === 'string' ? raw.status : '';
+    const status: AgentQuestionStatus = statusRaw === 'pending'
+      ? 'expired'
+      : statusRaw === 'answered' || statusRaw === 'declined' || statusRaw === 'cancelled' || statusRaw === 'expired'
+        ? statusRaw
+        : 'cancelled';
+    const content = raw.content && typeof raw.content === 'object' && !Array.isArray(raw.content)
+      ? raw.content as Record<string, unknown>
+      : null;
+    const summary = status === 'answered' && content
+      ? summarizeElicitationAnswer(raw.schema, content)
+      : typeof raw.answerSummary === 'string' && raw.answerSummary.trim()
+        ? boundedText(raw.answerSummary.trim(), 400)
+        : null;
+    return {
+      id: raw.id,
+      kind: 'question',
+      requestId: raw.requestId,
+      message: boundedText(raw.message, MAX_QUESTION_MESSAGE),
+      schema: raw.schema,
+      status,
+      content: status === 'answered' ? content : null,
+      answerSummary: summary,
+      toolCallId: typeof raw.toolCallId === 'string' ? raw.toolCallId : null,
+    };
+  }
+  if (raw.kind === 'subagent') {
+    const subagentId = typeof raw.subagentId === 'string' ? raw.subagentId.trim() : '';
+    if (!subagentId) return null;
+    const storedDepth = Math.max(1, Math.min(MAX_SUBAGENT_DEPTH, depth + 1));
+    const nestedRaw = Array.isArray(raw.items) && storedDepth < MAX_SUBAGENT_DEPTH ? raw.items : [];
+    const nestedItems = nestedRaw
+      .map((item) => normalizeItem(item, storedDepth))
+      .filter((item): item is AgentItem => item !== null)
+      .slice(-MAX_SUBAGENT_ITEMS);
+    return {
+      id: raw.id,
+      kind: 'subagent',
+      subagentId,
+      parentSubagentId: typeof raw.parentSubagentId === 'string' && raw.parentSubagentId.trim() ? raw.parentSubagentId : null,
+      depth: storedDepth,
+      title: typeof raw.title === 'string' && raw.title.trim() ? boundedText(raw.title.trim(), MAX_SUBAGENT_TITLE) : 'Subagent',
+      description: typeof raw.description === 'string' ? boundedText(raw.description.trim(), MAX_SUBAGENT_DESCRIPTION) : '',
+      state: normalizeSubagentStateForStorage(raw.state),
+      stopReason: typeof raw.stopReason === 'string' ? raw.stopReason : null,
+      cancelable: raw.cancelable === true,
+      items: nestedItems,
+    };
+  }
   return null;
+}
+
+export interface PendingAgentQuestion {
+  item: AgentQuestionItem;
+  subagentTitles: string[];
+}
+
+export function collectPendingQuestions(items: AgentItem[], subagentTitles: string[] = []): PendingAgentQuestion[] {
+  const pending: PendingAgentQuestion[] = [];
+  for (const item of items) {
+    if (item.kind === 'question' && item.status === 'pending') {
+      pending.push({ item, subagentTitles });
+    } else if (item.kind === 'subagent') {
+      pending.push(...collectPendingQuestions(item.items, [...subagentTitles, item.title]));
+    }
+  }
+  return pending;
 }
 
 export function normalizeAgentThread(value: unknown, repoPath: string, scope: string | null = null): AgentThread {
@@ -425,7 +955,7 @@ export function normalizeAgentThread(value: unknown, repoPath: string, scope: st
   const rawScope = typeof raw.scope === 'string' && raw.scope.trim() ? raw.scope.trim() : null;
   if (rawScope !== (scope ?? null)) return empty;
   const items = Array.isArray(raw.items)
-    ? raw.items.map(normalizeItem).filter((item): item is AgentItem => item !== null)
+    ? raw.items.map((item) => normalizeItem(item, 0)).filter((item): item is AgentItem => item !== null)
     : [];
   return {
     version: 1,

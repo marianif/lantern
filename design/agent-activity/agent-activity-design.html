@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent activity trace — design proposal</title>
+<style>
+:root {
+  --frame: #101011;
+  --canvas: #101011;
+  --panel: #19191b;
+  --surface: #212124;
+  --surface-2: #29292d;
+  --surface-3: #313136;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #eeedef;
+  --text-2: #aaa9b1;
+  --text-3: #82818a;
+  --text-4: #64636c;
+  --blue: #6faaf9;
+  --blue-fill: #2f80e8;
+  --blue-fill-hover: #3c8df2;
+  --blue-soft: rgba(76, 157, 240, 0.14);
+  --blue-line: rgba(76, 157, 240, 0.42);
+  --amber: #e0a36b;
+  --amber-soft: rgba(224, 163, 107, 0.12);
+  --amber-line: rgba(224, 163, 107, 0.32);
+  --green: #7fc99a;
+  --green-soft: rgba(127, 201, 154, 0.13);
+  --red: #e58780;
+  --red-soft: rgba(229, 135, 128, 0.1);
+  --red-line: rgba(229, 135, 128, 0.28);
+  --code-bg: #161618;
+  --focus-ring: rgba(76, 157, 240, 0.28);
+  --r-panel: 13px;
+  --r-card: 11px;
+  --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.22);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', system-ui, sans-serif;
+  --mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color-scheme: dark;
+}
+html[data-theme='light'] {
+  --frame: #e7e7e4;
+  --canvas: #e7e7e4;
+  --panel: #ffffff;
+  --surface: #f7f7f5;
+  --surface-2: #f0f0ee;
+  --surface-3: #e8e8e6;
+  --line: rgba(18, 20, 28, 0.08);
+  --line-strong: rgba(18, 20, 28, 0.16);
+  --text: #1d1e22;
+  --text-2: #5f6068;
+  --text-3: #80818a;
+  --text-4: #9e9fa8;
+  --blue: #2378d6;
+  --blue-fill: #2383e2;
+  --blue-fill-hover: #1a73ce;
+  --blue-soft: rgba(35, 131, 226, 0.1);
+  --blue-line: rgba(35, 131, 226, 0.45);
+  --amber: #b86e26;
+  --amber-soft: rgba(217, 115, 13, 0.1);
+  --amber-line: rgba(217, 115, 13, 0.28);
+  --green: #2c8a57;
+  --green-soft: rgba(47, 143, 91, 0.11);
+  --red: #c4433a;
+  --red-soft: rgba(196, 67, 58, 0.08);
+  --red-line: rgba(196, 67, 58, 0.24);
+  --code-bg: #f7f7f5;
+  --focus-ring: rgba(35, 131, 226, 0.22);
+  --panel-shadow: 0 1px 2px rgba(20, 22, 30, 0.06), 0 12px 30px rgba(20, 22, 30, 0.08);
+  --card-shadow: 0 1px 2px rgba(20, 22, 30, 0.04);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  --preview-w: 380px;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+body[data-width='wide'] { --preview-w: 740px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+code { font-family: var(--mono); font-size: 0.86em; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2); color: var(--text-2); }
+::selection { background: var(--blue-soft); }
+
+.page { max-width: 1400px; margin: 0 auto; padding: 30px 28px 48px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; flex-wrap: wrap; margin-bottom: 22px; }
+.page-intro { min-width: 0; }
+.page-kicker { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--blue); margin-bottom: 8px; }
+.page-head h1 { margin: 0; font-size: clamp(30px, 3.4vw, 42px); line-height: 1.04; letter-spacing: -0.035em; font-weight: 650; }
+.page-lede { margin: 11px 0 0; max-width: 680px; color: var(--text-2); font-size: 13.5px; line-height: 1.55; }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar-label { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-4); margin-right: 1px; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
+.seg button { height: 27px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font-size: 11px; font-weight: 500; }
+.seg button:hover { color: var(--text-2); }
+.seg button[aria-pressed='true'] { background: var(--panel); color: var(--text); box-shadow: var(--card-shadow); }
+.seg button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.swatch { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--line-strong); display: inline-block; }
+.swatch.dark { background: #101011; }
+.swatch.light { background: #ffffff; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 304px; gap: 18px; align-items: start; }
+
+/* Stage / transcript preview */
+.stage-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); padding: 12px 12px 12px; box-shadow: var(--card-shadow); }
+.stage-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 2px 4px 11px; }
+.stage-bar-left { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.stage-title { font-size: 11.5px; font-weight: 600; color: var(--text-2); letter-spacing: -0.005em; }
+.stage-sub { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 8.6px; letter-spacing: 0.03em; color: var(--text-4); white-space: nowrap; }
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.blue { background: var(--blue); }
+.stage-actions { display: inline-flex; align-items: center; gap: 6px; }
+.ghost-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); color: var(--text-2); font-size: 10.8px; font-weight: 500; line-height: 1; white-space: nowrap; transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease; }
+.ghost-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.ghost-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.ghost-btn:disabled { opacity: 0.5; }
+.ghost-btn svg { width: 10px; height: 10px; flex: none; color: var(--blue); }
+.play-btn { border-color: var(--blue-line); background: var(--blue-soft); color: var(--text); }
+.play-btn:hover:not(:disabled) { background: var(--blue-soft); border-color: var(--blue-line); color: var(--text); }
+
+.stage { display: flex; justify-content: center; padding: 22px 18px 26px; min-height: 640px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--frame); }
+.transcript { width: 100%; max-width: var(--preview-w); min-width: 0; display: flex; flex-direction: column; gap: 13px; color: var(--text); font-size: 13px; line-height: 1.5; transition: max-width 0.22s ease; }
+
+/* Transcript messages */
+.live-turn { display: flex; flex-direction: column; gap: 13px; min-width: 0; }
+.msg-user { align-self: flex-end; max-width: 86%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 14px 14px 5px 14px; background: var(--surface); font-size: 12.5px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.msg-user p { margin: 0; }
+.msg-assistant { min-width: 0; }
+.msg-who { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 10.5px; color: var(--text-3); line-height: 1.3; }
+.msg-who b { font-weight: 600; color: var(--text-2); }
+.msg-who .who-meta { color: var(--text-4); }
+.msg-body { font-size: 12.5px; line-height: 1.62; color: var(--text); overflow-wrap: anywhere; }
+.msg-body p { margin: 0 0 6px; }
+.msg-body p:last-child { margin-bottom: 0; }
+.msg-body code { font-size: 10.5px; }
+.msg-body.is-typing::after { content: ''; display: inline-block; width: 2px; height: 12px; margin-left: 2px; vertical-align: -1px; background: var(--blue); animation: blink 1s steps(2, start) infinite; }
+
+/* Activity trace */
+.trace { min-width: 0; }
+.trace-head { display: flex; align-items: center; gap: 7px; width: calc(100% + 12px); margin: 0 -6px; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); text-align: left; font-size: 11.8px; line-height: 1.4; font-weight: 500; transition: background 0.12s ease, color 0.12s ease; }
+.trace-head:hover { background: var(--surface); color: var(--text); }
+.trace-head:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.trace-chevron { flex: none; width: 13px; height: 13px; display: inline-grid; place-items: center; color: var(--text-4); transition: transform 0.16s ease; }
+.trace-chevron svg { width: 11px; height: 11px; display: block; }
+.trace-head[aria-expanded='false'] .trace-chevron { transform: rotate(-90deg); }
+.trace-head:hover .trace-chevron { color: var(--text-3); }
+.trace-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-summary .live-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-right { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.trace-failed { font-family: var(--mono); font-size: 8.4px; line-height: 1.5; letter-spacing: 0.04em; text-transform: uppercase; color: var(--red); background: var(--red-soft); border: 1px solid var(--red-line); border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+.trace-live-count { font-family: var(--mono); font-size: 8.6px; color: var(--text-4); white-space: nowrap; }
+.trace-head .mini-spinner { flex: none; }
+.trace-body { margin: 5px 0 1px 6px; padding: 3px 0 4px 15px; border-left: 1px solid var(--line); }
+.trace-rail { display: flex; flex-direction: column; gap: 11px; min-width: 0; }
+.step { min-width: 0; }
+.step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.step-label { font-size: 11px; line-height: 1.4; font-weight: 500; color: var(--text-2); }
+.step.is-thought .step-label { color: var(--text-3); }
+.step-tag { flex: none; font-family: var(--mono); font-size: 8.2px; line-height: 1.5; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 999px; padding: 1px 6px; border: 1px solid var(--line); color: var(--text-3); background: var(--surface); }
+.step-tag.failed { color: var(--red); border-color: var(--red-line); background: var(--red-soft); }
+.step-text { margin-top: 2px; font-size: 11.5px; line-height: 1.56; color: var(--text-3); overflow-wrap: anywhere; }
+.step-text strong { font-weight: 600; color: var(--text-2); }
+.step-text code { font-size: 10px; }
+.step-detail { margin-top: 2px; font-family: var(--mono); font-size: 10px; line-height: 1.45; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step-meta { margin-top: 2px; font-size: 10.5px; line-height: 1.4; color: var(--text-3); }
+.step.is-failed .step-meta { color: var(--red); }
+.step-enter { animation: stepIn 0.18s ease both; }
+
+.mini-spinner { width: 10px; height: 10px; display: inline-block; border: 1.5px solid var(--surface-3); border-top-color: var(--blue); border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
+
+/* Subagent card + nested trace */
+.subagent { min-width: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.subagent-head { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 9px 10px 9px 9px; border: 0; background: transparent; text-align: left; color: var(--text); transition: background 0.12s ease; }
+.subagent-head:hover { background: var(--surface); }
+.subagent-head:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.subagent-chevron { flex: none; width: 13px; height: 13px; margin-top: 2px; display: inline-grid; place-items: center; color: var(--text-4); transition: transform 0.16s ease; }
+.subagent-chevron svg { width: 11px; height: 11px; display: block; }
+.subagent-head[aria-expanded='false'] .subagent-chevron { transform: rotate(-90deg); }
+.subagent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.subagent-kicker { font-family: var(--mono); font-size: 8.1px; line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.subagent-title { font-size: 12px; line-height: 1.35; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.subagent-desc { font-size: 10.5px; line-height: 1.4; color: var(--text-3); overflow-wrap: anywhere; }
+.subagent-state { flex: none; font-family: var(--mono); font-size: 8px; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase; border: 1px solid var(--line); border-radius: 999px; padding: 1px 6px; color: var(--text-3); background: var(--surface); white-space: nowrap; }
+.subagent-state.state-done { color: var(--green); background: var(--green-soft); border-color: var(--line); }
+.subagent-state.state-running { color: var(--blue); background: var(--blue-soft); border-color: var(--blue-line); }
+.subagent-body { border-top: 1px solid var(--line); padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 8px; }
+.subagent-note { margin: 0; font-size: 10.5px; line-height: 1.45; color: var(--text-3); overflow-wrap: anywhere; }
+.subagent-note span { font-family: var(--mono); font-size: 8px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-4); margin-right: 6px; }
+.subagent-body .trace-head { font-size: 11.2px; }
+.subagent-body .trace-body { margin-left: 4px; padding-left: 13px; }
+
+/* Permission row — never folded */
+.permission { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.permission-icon { flex: none; width: 21px; height: 21px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--amber-line); background: var(--amber-soft); color: var(--amber); }
+.permission-icon svg { width: 12px; height: 12px; display: block; }
+.permission-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.permission-main b { font-size: 11px; line-height: 1.4; font-weight: 600; color: var(--text-2); }
+.permission-main small { font-size: 10px; line-height: 1.45; color: var(--text-3); overflow-wrap: anywhere; }
+.permission-tag { flex: none; font-family: var(--mono); font-size: 8px; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase; color: var(--red); background: var(--red-soft); border: 1px solid var(--red-line); border-radius: 999px; padding: 1px 6px; }
+
+/* Right notes */
+.notes { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card { border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); padding: 15px 15px 16px; box-shadow: var(--card-shadow); min-width: 0; }
+.card-kicker { font-family: var(--mono); font-size: 8.6px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-4); margin-bottom: 7px; }
+.card h2 { margin: 0 0 6px; font-size: 12.5px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.card p { margin: 0; font-size: 11.4px; line-height: 1.55; color: var(--text-3); }
+.card p + p { margin-top: 6px; }
+.card ul { list-style: none; margin: 9px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.card li { position: relative; padding-left: 11px; font-size: 11.4px; line-height: 1.5; color: var(--text-3); }
+.card li::before { content: ''; position: absolute; left: 1px; top: 7px; width: 3px; height: 3px; border-radius: 50%; background: var(--text-4); }
+.card li b { color: var(--text-2); font-weight: 600; }
+.card code { font-size: 9.8px; padding: 1px 4px; }
+.copy-list { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }
+.copy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.copy-text { font-size: 10.6px; line-height: 1.4; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy-slot { flex: none; font-family: var(--mono); font-size: 8.2px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-4); white-space: nowrap; }
+.copy-slot.failed { color: var(--red); background: var(--red-soft); border: 1px solid var(--red-line); border-radius: 999px; padding: 1px 6px; }
+.copy-note { margin-top: 8px; font-size: 10.6px; line-height: 1.5; color: var(--text-4); }
+
+.page-foot { margin-top: 22px; padding-top: 15px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: var(--text-4); font-size: 11px; line-height: 1.5; }
+.page-foot b { color: var(--text-3); font-weight: 500; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes stepIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@keyframes blink { to { visibility: hidden; } }
+
+@media (max-width: 1120px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .notes { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+@media (max-width: 760px) {
+  .page { padding: 22px 16px 38px; }
+  .notes { grid-template-columns: minmax(0, 1fr); }
+  .stage { padding: 16px 12px 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .mini-spinner { border-top-color: var(--blue); }
+}
+</style>
+</head>
+<body data-width="dock">
+<div class="page">
+  <header class="page-head">
+    <div class="page-intro">
+      <div class="page-kicker">Lantern · Agent activity trace</div>
+      <h1>Work, folded.</h1>
+      <p class="page-lede">Ragionamento e tool call consecutivi si raccolgono in un unico trace discreto tra un messaggio e l’altro. Chiuso di default, con lo stato live nell’header e il dettaglio al click. Messaggi, domande, permessi negati e card subagent restano sempre in chiaro.</p>
+    </div>
+    <div class="toolbar" aria-label="Preview controls">
+      <span class="toolbar-label">Theme</span>
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" data-set-theme="dark" aria-pressed="true"><span class="swatch dark"></span>Dark</button>
+        <button type="button" data-set-theme="light" aria-pressed="false"><span class="swatch light"></span>Light</button>
+      </div>
+      <span class="toolbar-label">Width</span>
+      <div class="seg" role="group" aria-label="Preview width">
+        <button type="button" data-set-width="dock" aria-pressed="true">Dock · 380</button>
+        <button type="button" data-set-width="wide" aria-pressed="false">Wide · 740</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-card" aria-label="Transcript preview">
+      <div class="stage-bar">
+        <div class="stage-bar-left">
+          <span class="stage-title">Transcript preview</span>
+          <span class="stage-sub"><i class="dot blue"></i>OpenCode · Agent mode · Build</span>
+        </div>
+        <div class="stage-actions">
+          <button type="button" class="ghost-btn" id="collapse-all">Collapse all</button>
+          <button type="button" class="ghost-btn play-btn" id="play-live"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 2.2 9.6 6 3 9.8Z" fill="currentColor"/></svg><span>Play live turn</span></button>
+        </div>
+      </div>
+      <div class="stage">
+        <div class="transcript" id="transcript" aria-label="Agent transcript preview"></div>
+      </div>
+    </section>
+
+    <aside class="notes">
+      <section class="card">
+        <div class="card-kicker">Anatomy</div>
+        <h2>Un header, una rail, nessuna card annidata</h2>
+        <ul>
+          <li><b>Header:</b> chevron + riepilogo generato dai passi (es. <code>2 commands · 1 read · thinking</code>); a destra solo <b>failed</b> o il contatore live.</li>
+          <li><b>Rail:</b> hairline neutra <code>--line</code>; dentro <code>Thinking</code> con testo quieto e i tool con verbo, dettaglio mono e riga output.</li>
+          <li><b>Righe tool:</b> <code>Execute</code> → <code>shell [command=…]</code> → <code>Output 64 lines</code>; path o query per gli altri tool; tag rosso se fallisce.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <div class="card-kicker">Never folds</div>
+        <h2>Cosa resta sempre in chiaro</h2>
+        <ul>
+          <li>Messaggi utente e risposte dell’assistente.</li>
+          <li>Domande ACP: già fissate sopra il composer.</li>
+          <li>Permessi bloccati e notice: fuori dal gruppo, con tag <code>denied</code>.</li>
+          <li>Card subagent: aprono e chiudono sé stesse; il trace interno si ripiega con la stessa regola.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <div class="card-kicker">Live replay</div>
+        <h2>Mentre il turno gira</h2>
+        <p>Il gruppo attivo resta chiuso e aggiorna l’header: spinner, azione corrente e conteggio passi. Se lo apri tu, resta aperto mentre i passi arrivano. A fine turno l’header si assesta nel riepilogo.</p>
+        <p>Premi <b>Play live turn</b> nella barra del transcript: il trace parte chiuso, cresce in place e poi si chiude sul messaggio finale.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-kicker">Header copy</div>
+        <h2>Riepilogo derivato, mai fisso</h2>
+        <div class="copy-list">
+          <div class="copy-row"><span class="copy-text">Executed 8 commands</span><span class="copy-slot">solo shell</span></div>
+          <div class="copy-row"><span class="copy-text">Executed 2 commands · thinking</span><span class="copy-slot">shell + test</span></div>
+          <div class="copy-row"><span class="copy-text">2 commands · 1 read · 1 edit · thinking</span><span class="copy-slot">misto</span></div>
+          <div class="copy-row"><span class="copy-text">Ran 2 commands · thinking</span><span class="copy-slot failed">1 failed</span></div>
+        </div>
+        <p class="copy-note">Solo shell → <code>Executed N commands</code>. Misto → conteggi compatti. Un fallimento non si nasconde: cambia il verbo e resta nel right slot.</p>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="page-foot">
+    <span><b>Token:</b> stessi colori, bordi, radii e tipografia di Lantern (<code>app/src/styles.css</code>). Nessun asset esterno.</span>
+    <span><b>Dati:</b> solo <code>agent_thought_chunk</code> reali dal provider e metadati tool compatti; output completo fuori dalla history.</span>
+    <span><b>Interazione:</b> click sui gruppi per aprire/chiudere · Collapse all · Play live turn · tema e larghezza.</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var CHEV = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.25 6 7.75l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var SHIELD = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.3 10 2.6v3c0 2.3-1.6 4-4 4.9-2.4-.9-4-2.6-4-4.9v-3L6 1.3Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+
+  var TOOL_LABELS = { execute: 'Execute', read: 'Read', edit: 'Edit', search: 'Search', web: 'Fetch', other: 'Tool' };
+
+  var TRACE_ONE = {
+    id: 'trace-1',
+    open: true,
+    steps: [
+      { type: 'thought', text: 'We need to see how tool calls reach the host before touching the reducer. <code>agent_thought_chunk</code> is currently dropped in emit_update, so forwarding it comes first.' },
+      { type: 'tool', toolKind: 'execute', detail: 'shell [command=rg -n "tool_call|thought" app/src-tauri/src/acp.rs]', output: 'Output 64 lines' },
+      { type: 'tool', toolKind: 'execute', detail: 'shell [command=npm run smoke:agent]', output: 'Output 9 lines' },
+      { type: 'tool', toolKind: 'read', detail: 'app/src/model/agent.ts', output: '124 lines' },
+      { type: 'thought', text: 'The reducer freezes streaming items before appending a tool; thoughts can use the same boundary.' }
+    ]
+  };
+  var TRACE_TWO = {
+    id: 'trace-2',
+    open: false,
+    steps: [
+      { type: 'thought', text: 'Rerun the shell without the bad output path, then surface the failure as a visible tag.' },
+      { type: 'tool', toolKind: 'execute', detail: 'shell [command=npm run test:e2e]', output: 'Output 12 lines · exit 1', failed: true },
+      { type: 'tool', toolKind: 'execute', detail: 'shell [command=npm test -- --run]', output: 'Output 42 lines' },
+      { type: 'thought', text: 'The first run failed only because the fixture was missing; the suite is green now.' }
+    ]
+  };
+  var TRACE_THREE = {
+    id: 'trace-3',
+    open: false,
+    steps: [
+      { type: 'thought', text: 'Checking the fold boundary between permission rows and tool items.' },
+      { type: 'tool', toolKind: 'read', detail: 'app/src/components/AgentTranscriptItems.tsx', output: '201 lines' },
+      { type: 'tool', toolKind: 'read', detail: 'app/src/model/agent.ts', output: '88 lines' },
+      { type: 'tool', toolKind: 'search', detail: 'grep kind === "tool"', output: '6 matches' }
+    ]
+  };
+
+  function esc(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function richText(text) {
+    return esc(text).replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/g, '<code>$1</code>');
+  }
+  function plural(n, one, many) {
+    return n + ' ' + (n === 1 ? one : (many || one + 's'));
+  }
+  function summarize(steps) {
+    var commands = 0, reads = 0, searches = 0, edits = 0, webs = 0, others = 0, thoughts = 0, failed = 0;
+    for (var i = 0; i < steps.length; i++) {
+      var step = steps[i];
+      if (step.type === 'thought') { thoughts += 1; continue; }
+      if (step.failed) failed += 1;
+      if (step.toolKind === 'execute') commands += 1;
+      else if (step.toolKind === 'read') reads += 1;
+      else if (step.toolKind === 'search') searches += 1;
+      else if (step.toolKind === 'edit') edits += 1;
+      else if (step.toolKind === 'web') webs += 1;
+      else others += 1;
+    }
+    var tools = commands + reads + searches + edits + webs + others;
+    var main = '';
+    if (tools === 0) {
+      main = thoughts > 1 ? plural(thoughts, 'thought') : 'Thinking';
+    } else if (commands === tools) {
+      main = (failed > 0 ? 'Ran ' : 'Executed ') + plural(commands, 'command');
+      if (thoughts > 0) main += ' · thinking';
+    } else {
+      var parts = [];
+      if (commands) parts.push(plural(commands, 'command'));
+      if (reads) parts.push(plural(reads, 'read'));
+      if (searches) parts.push(plural(searches, 'search', 'searches'));
+      if (edits) parts.push(plural(edits, 'edit'));
+      if (webs) parts.push(plural(webs, 'web call'));
+      if (others) parts.push(plural(others, 'action'));
+      if (thoughts > 0) parts.push('thinking');
+      main = parts.join(' · ');
+    }
+    return { text: main, failed: failed };
+  }
+
+  function renderStep(step, live) {
+    var cls = 'step ' + (step.type === 'thought' ? 'is-thought' : 'is-tool') + (step.failed ? ' is-failed' : '') + (live ? ' step-enter' : '');
+    if (step.type === 'thought') {
+      return '<div class="' + cls + '"><div class="step-label">Thinking</div><div class="step-text">' + richText(step.text) + '</div></div>';
+    }
+    var label = TOOL_LABELS[step.toolKind] || TOOL_LABELS.other;
+    return '<div class="' + cls + '">' +
+      '<div class="step-head"><span class="step-label">' + esc(label) + '</span>' + (step.failed ? '<span class="step-tag failed">failed</span>' : '') + '</div>' +
+      '<div class="step-detail" title="' + esc(step.detail) + '">' + esc(step.detail) + '</div>' +
+      (step.output ? '<div class="step-meta">' + esc(step.output) + '</div>' : '') +
+      '</div>';
+  }
+
+  function renderTrace(trace, opts) {
+    opts = opts || {};
+    var sum = summarize(trace.steps);
+    var bodyId = trace.id + '-body';
+    return '<div class="trace' + (opts.nested ? ' is-nested' : '') + '">' +
+      '<button type="button" class="trace-head" aria-expanded="' + (trace.open ? 'true' : 'false') + '" aria-controls="' + bodyId + '" title="' + esc(sum.text) + '">' +
+        '<span class="trace-chevron" aria-hidden="true">' + CHEV + '</span>' +
+        '<span class="trace-summary">' + esc(sum.text) + '</span>' +
+        '<span class="trace-right">' + (sum.failed > 0 ? '<span class="trace-failed">' + sum.failed + ' failed</span>' : '') + '</span>' +
+      '</button>' +
+      '<div class="trace-body" id="' + bodyId + '"' + (trace.open ? '' : ' hidden') + '>' +
+        '<div class="trace-rail">' + trace.steps.map(function (step) { return renderStep(step, false); }).join('') + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderAssistant(html) {
+    return '<div class="msg-assistant">' +
+      '<div class="msg-who"><i class="dot blue"></i><b>OpenCode</b><span class="who-meta">· agent session</span></div>' +
+      '<div class="msg-body">' + html + '</div>' +
+    '</div>';
+  }
+  function renderUser(text) {
+    return '<div class="msg-user"><p>' + esc(text) + '</p></div>';
+  }
+  function renderPermission() {
+    return '<div class="permission" role="status">' +
+      '<span class="permission-icon" aria-hidden="true">' + SHIELD + '</span>' +
+      '<span class="permission-main"><b>Blocked by permission policy</b><small>Write outside repo · ../outside.txt · outside granted workspace</small></span>' +
+      '<span class="permission-tag">denied</span>' +
+    '</div>';
+  }
+  function renderSubagent() {
+    return '<div class="subagent">' +
+      '<button type="button" class="subagent-head" aria-expanded="true" aria-controls="subagent-body-1">' +
+        '<span class="subagent-chevron" aria-hidden="true">' + CHEV + '</span>' +
+        '<span class="subagent-main"><span class="subagent-kicker">Subagent · OpenCode</span><span class="subagent-title">Review child</span><span class="subagent-desc">Checks the fold boundary and the nested trace</span></span>' +
+        '<span class="subagent-state state-done">done</span>' +
+      '</button>' +
+      '<div class="subagent-body" id="subagent-body-1">' +
+        '<p class="subagent-note"><span>From parent</span>Review the fold rules before finishing.</p>' +
+        renderTrace(TRACE_THREE, { nested: true }) +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderStaticTranscript() {
+    return [
+      renderUser('Sistema il folding del trace e verifica che i test passino.'),
+      renderAssistant('<p>Guardo come il bridge inoltra i tool e poi adatto il reducer.</p>'),
+      renderTrace(TRACE_ONE),
+      renderAssistant('<p>Il bridge ora inoltra <code>thought_chunk</code> con lo stesso routing dei child; il reducer accumula i chunk e li congela al primo tool.</p>'),
+      renderPermission(),
+      renderTrace(TRACE_TWO),
+      renderAssistant('<p>La suite completa passa; ho lasciato il fallimento visibile come <code>1 failed</code> nel header invece di nasconderlo.</p>'),
+      renderSubagent(),
+      renderAssistant('<p>Il design regge: messaggi e permessi restano in chiaro, il lavoro si compatta.</p>')
+    ].join('');
+  }
+
+  var transcript = document.getElementById('transcript');
+  var liveTurn = null;
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function toggleSection(button) {
+    var expanded = button.getAttribute('aria-expanded') === 'true';
+    var body = document.getElementById(button.getAttribute('aria-controls'));
+    button.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+    if (body) body.hidden = expanded;
+  }
+
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var head = target.closest('.trace-head, .subagent-head');
+    if (!head || !transcript.contains(head)) return;
+    toggleSection(head);
+  });
+
+  document.getElementById('collapse-all').addEventListener('click', function () {
+    transcript.querySelectorAll('.trace-head').forEach(function (head) {
+      if (head.getAttribute('aria-expanded') !== 'true') return;
+      head.setAttribute('aria-expanded', 'false');
+      var body = document.getElementById(head.getAttribute('aria-controls'));
+      if (body) body.hidden = true;
+    });
+  });
+
+  /* Theme + width prefs */
+  document.querySelectorAll('[data-set-theme]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.documentElement.dataset.theme = btn.dataset.setTheme;
+      document.querySelectorAll('[data-set-theme]').forEach(function (other) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      });
+    });
+  });
+  document.querySelectorAll('[data-set-width]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.body.dataset.width = btn.dataset.setWidth;
+      document.querySelectorAll('[data-set-width]').forEach(function (other) {
+        other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+      });
+    });
+  });
+
+  /* Live turn replay */
+  var LIVE_STEPS = [
+    { type: 'thought', text: 'Controllo la build e la suite prima di riassumere i rischi.', live: 'Thinking', ms: 1150 },
+    { type: 'tool', toolKind: 'execute', detail: 'shell [command=npm run build]', output: 'Output 24 lines', live: 'Running shell [command=npm run build]', ms: 1150 },
+    { type: 'tool', toolKind: 'read', detail: 'app/src/styles.css', output: '110 lines', live: 'Reading app/src/styles.css', ms: 800 },
+    { type: 'tool', toolKind: 'execute', detail: 'shell [command=npm test]', output: 'Output 18 lines', live: 'Running shell [command=npm test]', ms: 1050 },
+    { type: 'thought', text: 'Build e test sono verdi: posso chiudere il turno con un riepilogo.', live: 'Thinking', ms: 900 }
+  ];
+  var LIVE_REPLY = 'Build e test sono verdi. Restano due rischi: il trace dentro i subagent non ha ancora un test di regressione, e i provider che non emettono agent_thought_chunk mostrano solo i tool.';
+  var playBtn = document.getElementById('play-live');
+  var playLabel = playBtn.querySelector('span');
+  var runToken = 0;
+  var playing = false;
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function buildLiveTurn() {
+    var wrap = document.createElement('div');
+    wrap.id = 'live-turn';
+    wrap.className = 'live-turn';
+    wrap.innerHTML = renderUser('Controlla che la build passi e riassumi i rischi rimasti.') +
+      '<div class="trace is-live" id="live-trace">' +
+        '<button type="button" class="trace-head" aria-expanded="false" aria-controls="live-trace-body">' +
+          '<span class="trace-chevron" aria-hidden="true">' + CHEV + '</span>' +
+          '<span class="trace-summary"><span class="live-slot"></span></span>' +
+          '<span class="trace-right"><span class="trace-live-count"></span></span>' +
+        '</button>' +
+        '<div class="trace-body" id="live-trace-body" hidden><div class="trace-rail"></div></div>' +
+      '</div>' +
+      '<div class="msg-assistant" id="live-reply" hidden>' +
+        '<div class="msg-who"><i class="dot blue"></i><b>OpenCode</b><span class="who-meta">· agent session</span></div>' +
+        '<div class="msg-body"><p id="live-reply-text"></p></div>' +
+      '</div>';
+    return wrap;
+  }
+
+  function setLiveHeader(slot, label, spinning) {
+    slot.innerHTML = (spinning ? '<span class="mini-spinner" aria-hidden="true"></span>' : '') + '<span class="live-text">' + esc(label) + '</span>';
+    slot.style.display = 'inline-flex';
+    slot.style.alignItems = 'center';
+    slot.style.gap = '6px';
+  }
+
+  async function playLive() {
+    if (playing) return;
+    playing = true;
+    var token = ++runToken;
+    playBtn.disabled = true;
+    playLabel.textContent = 'Playing…';
+    var old = document.getElementById('live-turn');
+    if (old) old.remove();
+    liveTurn = buildLiveTurn();
+    transcript.appendChild(liveTurn);
+    var trace = liveTurn.querySelector('#live-trace');
+    var head = trace.querySelector('.trace-head');
+    var slot = trace.querySelector('.live-slot');
+    var count = trace.querySelector('.trace-live-count');
+    var rail = trace.querySelector('.trace-rail');
+    var reply = liveTurn.querySelector('#live-reply');
+    var replyText = liveTurn.querySelector('#live-reply-text');
+    var replyWrap = liveTurn.querySelector('.msg-body');
+
+    if (reduced) liveTurn.scrollIntoView({ block: 'nearest' });
+    else liveTurn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    var steps = [];
+    for (var i = 0; i < LIVE_STEPS.length; i++) {
+      if (token !== runToken) return;
+      var step = LIVE_STEPS[i];
+      steps.push(step);
+      setLiveHeader(slot, step.live, true);
+      head.title = step.live;
+      count.textContent = plural(steps.length, 'step');
+      rail.insertAdjacentHTML('beforeend', renderStep(step, true));
+      await sleep(reduced ? 180 : step.ms);
+    }
+    if (token !== runToken) return;
+
+    var sum = summarize(steps);
+    trace.classList.remove('is-live');
+    setLiveHeader(slot, sum.text, false);
+    head.title = sum.text;
+    count.textContent = '';
+    await sleep(reduced ? 60 : 260);
+    if (token !== runToken) return;
+
+    reply.hidden = false;
+    if (reduced) {
+      replyText.textContent = LIVE_REPLY;
+    } else {
+      replyWrap.classList.add('is-typing');
+      var words = LIVE_REPLY.split(' ');
+      for (var w = 0; w < words.length; w++) {
+        if (token !== runToken) return;
+        replyText.textContent = (w === 0 ? '' : replyText.textContent + ' ') + words[w];
+        await sleep(38);
+      }
+      replyWrap.classList.remove('is-typing');
+    }
+    if (token !== runToken) return;
+    playing = false;
+    playBtn.disabled = false;
+    playLabel.textContent = 'Replay live turn';
+    if (!reduced) liveTurn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  playBtn.addEventListener('click', function () { playLive(); });
+
+  transcript.innerHTML = renderStaticTranscript();
+})();
+</script>
+</body>
+</html>

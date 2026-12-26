@@ -96,6 +96,7 @@ export interface PluginWorkspaceInfo {
 export interface PluginWorkspaceFile {
   path: string;
   size: number;
+  mtime?: number;
 }
 
 export interface PluginWorkspaceFiles {
@@ -140,8 +141,8 @@ export async function pluginWorkspaceWriteText(pluginId: string, repoPath: strin
   return call<null>('plugin_workspace_write_text', { pluginId, repoPath, path, text });
 }
 
-export async function pluginWorkspaceAssetBase(pluginId: string, repoPath: string, web = false): Promise<string | null> {
-  return call<string | null>('plugin_workspace_asset_base', { pluginId, repoPath, web });
+export async function pluginWorkspaceAssetBase(pluginId: string, repoPath: string, web = false, network: string[] = []): Promise<string | null> {
+  return call<string | null>('plugin_workspace_asset_base', { pluginId, repoPath, web, network });
 }
 
 export async function pluginWorkspaceAgentRoot(pluginId: string, repoPath: string, folder?: string | null): Promise<string> {
@@ -369,9 +370,30 @@ export async function agentHistoryDelete(
   return call<import('../types').AgentHistoryIndex>('agent_history_delete', { repoPath, scope, id });
 }
 
-/** Set (or clear, with an empty list) the session-scoped writable plugin workspace roots the agent may edit. */
+/** Set (or clear, with an empty list) the session-scoped authorized write roots (repository root or plugin workspace) the agent may edit in Build. */
 export async function agentSetSessionGrants(repoPath: string, sessionId: string, roots: string[], provider?: string | null): Promise<void> {
   await call<void>('agent_set_session_grants', { repoPath, sessionId, roots, provider: provider ?? null });
+}
+
+export type AgentElicitationAction = 'accept' | 'decline' | 'cancel';
+
+/** Answer a pending ACP form elicitation (the agent question card) for a session. */
+export async function agentAnswerElicitation(
+  repoPath: string,
+  sessionId: string,
+  requestId: string,
+  action: AgentElicitationAction,
+  content: Record<string, unknown> | null = null,
+  provider?: string | null,
+): Promise<void> {
+  await call<void>('agent_answer_elicitation', {
+    repoPath,
+    sessionId,
+    requestId,
+    action,
+    content: action === 'accept' ? content ?? {} : null,
+    provider: provider ?? null,
+  });
 }
 
 export async function agentPoll(repoPath: string): Promise<import('../model/agent').AgentEvent[]> {

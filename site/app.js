@@ -220,10 +220,10 @@
 
   const SIDEBAR = {
     flow: {
-      kicker: 'Local plugin · v0.1.0',
+      kicker: 'Local plugin · v0.2.7',
       title: 'Flow canvas',
       copy: 'Arrange artifacts on an infinite canvas, from wireframe to design.',
-      list: ['Stage · sandboxed UI, ui/index.html', 'Data · flow-canvas/project.json', 'Skill · skills/flow-canvas/SKILL.md', 'Grant · workspace read/write'],
+      list: ['Stage · sandboxed UI, ui/index.html', 'Data · .lantern/flow-canvas/project.json', 'Prefs · .lantern/plugin-data/flow-canvas.json', 'Skill · skills/flow-canvas/SKILL.md'],
       foot: 'Custom interface · sandboxed surface · no network · local, unreviewed',
       crumb: 'Flow canvas',
     },
@@ -410,24 +410,24 @@
       return {
         scope: 'Repository chat', repo: true, skill: null,
         title: 'Start with the system or the selected object',
-        copy: 'OpenCode can read and answer about this repository through ACP. Shell, edit and web tools are disabled.',
+        copy: 'OpenCode can read and answer about this repository through ACP. Plan is read-only; switch to Build for edits, shell and web inside this repository.',
         suggestions: ['Summarize what this repository does', 'What changed in the working tree?'],
         chips: [], input: 'Ask about this repository…  / for commands',
-        mode: 'Plan ▾', modeClass: '', foot: 'OpenCode ACP · read-only · shell/edit/web tools disabled',
+        mode: 'Plan ▾', modeClass: '', foot: 'OpenCode ACP · plan · read-only · subagents inherit read-only',
       };
     }
     if (active === 'flow') {
       const art = ARTIFACTS.find((item) => item.id === state.selectedArtifact) || ARTIFACTS[0];
       return {
         scope: 'Flow canvas chat', repo: false,
-        skill: { mark: 'S', title: 'Flow canvas skill', sub: 'injected in this plugin chat · v0.1.0' },
+        skill: { mark: 'S', title: 'Flow canvas skill', sub: 'injected in this plugin chat · v0.2.7' },
         title: 'Work on Flow canvas with the Agent',
-        copy: 'Scoped to Flow canvas. Selected artifacts arrive as context and the plugin skill guides the work. Edits are allowed only inside the granted workspace; repository writes, shell and web stay disabled.',
+        copy: 'Scoped to Flow canvas. Selected artifacts arrive as context and the plugin skill guides the work. Plan is read-only. Build edits only inside the plugin workspace (.lantern/flow-canvas/) and can use web; shell stays off so repository files stay untouched.',
         suggestions: [],
         chips: ['◆ Flow canvas skill', '⌖ Context · ' + art.title + ' · ' + art.stage],
         input: 'Ask about Flow canvas…  / for commands',
         mode: 'Build ▾', modeClass: 'build',
-        foot: 'OpenCode ACP · build · edits only in granted workspace · shell/web tools disabled',
+        foot: 'OpenCode ACP · build · edits in the plugin workspace + web · shell off',
       };
     }
     if (active === 'spec') {
@@ -437,7 +437,7 @@
         copy: 'This chat is scoped to Spec visualizer. Bundled plugin, native blocks, read-only.',
         suggestions: ['Summarize the latest specs', 'Which decisions are superseded?'],
         chips: [], input: 'Ask about Spec visualizer…  / for commands',
-        mode: 'Plan ▾', modeClass: '', foot: 'OpenCode ACP · read-only · shell/edit/web tools disabled',
+        mode: 'Plan ▾', modeClass: '', foot: 'OpenCode ACP · plan · read-only · subagents inherit read-only',
       };
     }
     const suggestions = {
@@ -449,10 +449,10 @@
     return {
       scope: 'Repository chat', repo: true, skill: null,
       title: 'Start with the system or the selected object',
-      copy: 'OpenCode can read and answer about this repository through ACP. Shell, edit and web tools are disabled.',
+      copy: 'OpenCode can read and answer about this repository through ACP. Plan is read-only; switch to Build for edits, shell and web inside this repository.',
       suggestions: suggestions[active] || suggestions.system,
       chips: [], input: 'Ask about this repository…  / for commands',
-      mode: 'Plan ▾', modeClass: '', foot: 'OpenCode ACP · read-only · shell/edit/web tools disabled',
+      mode: 'Plan ▾', modeClass: '', foot: 'OpenCode ACP · plan · read-only · subagents inherit read-only',
     };
   }
 

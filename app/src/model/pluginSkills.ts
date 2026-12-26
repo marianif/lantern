@@ -109,6 +109,17 @@ export function pluginSkillPreamble(
   return buildPreamble({ name: bundle.pluginName, version: bundle.pluginVersion }, [skill]);
 }
 
+/** Short deterministic FNV-1a 32-bit hash of a skill's content, so edits resend guidance without a version bump. */
+function skillContentHash(skill: PluginSkill): string {
+  const bytes = new TextEncoder().encode(skill.name + '\0' + skill.description + '\0' + skill.body);
+  let hash = 0x811c9dc5;
+  for (const byte of bytes) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 /** Stable signature of the active surface guidance, used to decide once per session/surface/compact whether to resend it. */
 export function pluginSkillSignature(
   bundle: Pick<PluginSkillBundle, 'pluginId' | 'pluginVersion' | 'skills'>,
@@ -116,7 +127,7 @@ export function pluginSkillSignature(
 ): string | null {
   const skill = findPluginSkill(bundle, name);
   if (!skill) return null;
-  return bundle.pluginId + ':' + skill.name + ':' + bundle.pluginVersion;
+  return bundle.pluginId + ':' + skill.name + ':' + bundle.pluginVersion + ':' + skillContentHash(skill);
 }
 
 /** Provider command that compacts a session and drops the earlier guidance from context. */

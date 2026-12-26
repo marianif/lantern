@@ -1,0 +1,1077 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent question — UI variants</title>
+<style>
+:root {
+  --frame: #101011;
+  --canvas: #101011;
+  --panel: #19191b;
+  --surface: #212124;
+  --surface-2: #29292d;
+  --surface-3: #313136;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #eeedef;
+  --text-2: #aaa9b1;
+  --text-3: #82818a;
+  --text-4: #64636c;
+  --blue: #6faaf9;
+  --blue-fill: #2f80e8;
+  --blue-fill-hover: #3c8df2;
+  --blue-soft: rgba(76, 157, 240, 0.14);
+  --blue-line: rgba(76, 157, 240, 0.42);
+  --amber: #e0a36b;
+  --amber-soft: rgba(224, 163, 107, 0.12);
+  --amber-line: rgba(224, 163, 107, 0.32);
+  --green: #7fc99a;
+  --green-soft: rgba(127, 201, 154, 0.13);
+  --red: #e58780;
+  --red-soft: rgba(229, 135, 128, 0.1);
+  --red-line: rgba(229, 135, 128, 0.28);
+  --code-bg: #161618;
+  --pop-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --focus-ring: rgba(76, 157, 240, 0.28);
+  --seg-track: #121213;
+  --r-panel: 13px;
+  --r-card: 11px;
+  --r-ctrl: 8px;
+  --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.22);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', system-ui, sans-serif;
+  --mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color-scheme: dark;
+}
+html[data-theme='light'] {
+  --frame: #e7e7e4;
+  --canvas: #e7e7e4;
+  --panel: #ffffff;
+  --surface: #f7f7f5;
+  --surface-2: #f0f0ee;
+  --surface-3: #e8e8e6;
+  --line: rgba(18, 20, 28, 0.08);
+  --line-strong: rgba(18, 20, 28, 0.16);
+  --text: #1d1e22;
+  --text-2: #5f6068;
+  --text-3: #80818a;
+  --text-4: #9e9fa8;
+  --blue: #2378d6;
+  --blue-fill: #2383e2;
+  --blue-fill-hover: #1a73ce;
+  --blue-soft: rgba(35, 131, 226, 0.1);
+  --blue-line: rgba(35, 131, 226, 0.45);
+  --amber: #b86e26;
+  --amber-soft: rgba(217, 115, 13, 0.1);
+  --amber-line: rgba(217, 115, 13, 0.28);
+  --green: #2c8a57;
+  --green-soft: rgba(47, 143, 91, 0.11);
+  --red: #c4433a;
+  --red-soft: rgba(196, 67, 58, 0.08);
+  --red-line: rgba(196, 67, 58, 0.24);
+  --code-bg: #f7f7f5;
+  --pop-shadow: 0 16px 40px rgba(20, 22, 30, 0.16), 0 0 0 1px rgba(20, 22, 30, 0.06);
+  --focus-ring: rgba(35, 131, 226, 0.22);
+  --seg-track: #ececeb;
+  --panel-shadow: 0 1px 2px rgba(20, 22, 30, 0.06), 0 12px 30px rgba(20, 22, 30, 0.08);
+  --card-shadow: 0 1px 2px rgba(20, 22, 30, 0.04);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  --preview-w: 380px;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+body[data-width='wide'] { --preview-w: 740px; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+::selection { background: var(--blue-soft); }
+
+.page { max-width: 1380px; margin: 0 auto; padding: 30px 28px 56px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; flex-wrap: wrap; margin-bottom: 22px; }
+.page-kicker { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--blue); margin-bottom: 8px; }
+.page-head h1 { margin: 0; font-size: clamp(26px, 3vw, 38px); line-height: 1.08; letter-spacing: -0.035em; font-weight: 650; }
+.page-lede { margin: 10px 0 0; max-width: 690px; color: var(--text-2); font-size: 13.5px; line-height: 1.55; }
+.page-lede b { color: var(--text); font-weight: 550; }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar-label { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-4); margin-right: 2px; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
+.seg button { height: 27px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font-size: 11px; font-weight: 500; }
+.seg button:hover { color: var(--text-2); }
+.seg button[aria-pressed='true'] { background: var(--panel); color: var(--text); box-shadow: var(--card-shadow); }
+.seg button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.swatch { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--line-strong); display: inline-block; }
+.swatch.dark { background: #101011; }
+.swatch.light { background: #ffffff; }
+
+.variants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+body[data-width='wide'] .variants { grid-template-columns: minmax(0, 1fr); }
+.variant-block { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); padding: 18px 18px 20px; box-shadow: var(--card-shadow); }
+.variant-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 14px; min-width: 0; }
+.variant-letter { flex: none; width: 25px; height: 25px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface-2); font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+.variant-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.variant-head h2 { margin: 0; font-size: 14px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; }
+.variant-badge { font-family: var(--mono); font-size: 8px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--blue); border: 1px solid var(--blue-line); background: var(--blue-soft); border-radius: 999px; padding: 2px 7px; }
+.variant-head p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); max-width: 640px; }
+.variant-head kbd { font-family: var(--mono); font-size: 9px; border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; background: var(--surface); color: var(--text-3); }
+.variant-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+.variant-tag { font-family: var(--mono); font-size: 8.2px; color: var(--text-4); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; background: var(--surface); }
+.preview-shell { display: flex; align-items: flex-start; justify-content: center; padding: 16px; min-height: 420px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--frame); }
+body[data-width='wide'] .preview-shell { padding: 24px; }
+.page-foot { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: var(--text-4); font-size: 11px; }
+.page-foot b { color: var(--text-3); font-weight: 500; }
+
+/* ---------- shared component primitives ---------- */
+.q-root { width: 100%; max-width: var(--preview-w); min-width: 0; color: var(--text); font-size: 13px; line-height: 1.45; transition: max-width 0.22s ease; }
+.q-form { display: block; margin: 0; }
+.q-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; outline: none; }
+.q-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.q-scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+.q-scroll::-webkit-scrollbar-track { background: transparent; }
+.q-body-wrap { position: relative; min-width: 0; }
+.q-scroll-hint { position: absolute; right: 10px; bottom: 8px; z-index: 2; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text-3); font-family: var(--mono); font-size: 8.4px; line-height: 1.5; pointer-events: none; box-shadow: var(--card-shadow); }
+.q-focus:focus { outline: none; }
+.q-focus:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+.q-req { font-family: var(--mono); font-size: 8px; line-height: 1.5; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-4); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-weight: 400; }
+.q-options { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.q-opt { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 8px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; transition: border-color 0.12s ease, background 0.12s ease; }
+.q-opt:hover { border-color: var(--line-strong); }
+.q-opt.selected { border-color: var(--blue-line); background: var(--blue-soft); }
+.q-opt:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
+.q-opt-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.q-opt-label { font-size: 12.2px; line-height: 1.4; font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+.q-opt-desc { font-size: 10.8px; line-height: 1.44; color: var(--text-3); overflow-wrap: anywhere; }
+.q-radio, .q-check { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 1px 0 0; flex: none; display: grid; place-content: center; background: transparent; cursor: pointer; }
+.q-radio { border: 1.5px solid var(--text-4); border-radius: 50%; }
+.q-radio::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); transform: scale(0); transition: transform 0.12s ease; }
+.q-radio:checked { border-color: var(--blue); }
+.q-radio:checked::before { transform: scale(1); }
+.q-check { border: 1.5px solid var(--text-4); border-radius: 4px; }
+.q-check::before { content: ''; width: 7px; height: 4px; border-left: 1.7px solid #fff; border-bottom: 1.7px solid #fff; transform: translateY(-1px) rotate(-45deg) scale(0); transition: transform 0.12s ease; }
+.q-check:checked { background: var(--blue-fill); border-color: var(--blue-fill); }
+.q-check:checked::before { transform: translateY(-1px) rotate(-45deg) scale(1); }
+.q-radio:focus-visible, .q-check:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.q-other { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.q-other-label { font-family: var(--mono); font-size: 8.4px; line-height: 1.5; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-4); }
+.q-other.has-value .q-other-label { color: var(--blue); }
+.q-input { width: 100%; min-width: 0; height: 31px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); color: var(--text); font-size: 12px; line-height: 1.4; outline: none; }
+.q-input::placeholder { color: var(--text-4); }
+.q-input:focus { border-color: var(--blue-line); box-shadow: 0 0 0 2px var(--focus-ring); }
+.q-textarea { height: auto; min-height: 82px; padding: 8px 9px; resize: vertical; line-height: 1.5; display: block; }
+.q-error { margin: 7px 0 0; font-size: 10.5px; line-height: 1.42; color: var(--amber); }
+.q-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 11.2px; font-weight: 500; line-height: 1; white-space: nowrap; transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease; }
+.q-btn svg { width: 12px; height: 12px; flex: none; }
+.q-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.q-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.q-btn:disabled { opacity: 0.42; }
+.q-btn.primary { background: var(--blue-fill); color: #fff; border-color: transparent; }
+.q-btn.primary:hover:not(:disabled) { background: var(--blue-fill-hover); color: #fff; }
+.q-btn.secondary { border-color: var(--line-strong); background: var(--panel); color: var(--text-2); }
+.q-btn.secondary:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.q-btn.quiet { color: var(--text-3); }
+.q-btn.quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.q-btn.icon { width: 27px; padding: 0; }
+.q-btn.icon svg { width: 13px; height: 13px; }
+
+/* shared result blocks */
+.q-result { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.q-result-icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line); background: var(--green-soft); color: var(--green); margin-bottom: 2px; flex: none; }
+.q-result-icon.declined, .q-result-icon.cancelled { background: var(--surface-2); color: var(--text-3); }
+.q-result-icon svg { width: 14px; height: 14px; }
+.q-result h3 { margin: 0; font-size: 16px; line-height: 1.3; letter-spacing: -0.015em; font-weight: 600; }
+.q-result-copy { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.q-summary { margin: 4px 0 2px; padding: 8px 0 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; max-height: 160px; overflow-y: auto; scrollbar-width: thin; }
+.q-summary > div { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; }
+.q-summary dt { margin: 0; padding-top: 2px; font-family: var(--mono); font-size: 8.2px; line-height: 1.4; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-4); }
+.q-summary dd { margin: 0; font-size: 10.6px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.q-result-actions { margin-top: 6px; display: flex; gap: 6px; }
+
+/* ---------- Variant A — Step dock ---------- */
+.qa-card { overflow: hidden; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 12px 28px rgba(0, 0, 0, 0.16); }
+html[data-theme='light'] .qa-card { box-shadow: var(--panel-shadow); }
+.qa-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 10px 7px 12px; }
+.qa-kicker { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 8.8px; line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.qa-kicker::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); flex: none; }
+.qa-head-right { display: inline-flex; align-items: center; gap: 4px; }
+.qa-step { font-family: var(--mono); font-size: 9px; color: var(--text-4); margin-right: 2px; white-space: nowrap; }
+.qa-progress { display: flex; gap: 4px; padding: 0 12px 9px; }
+.qa-seg { flex: 1; height: 14px; padding: 0; border: 0; border-radius: 4px; background: transparent; display: flex; align-items: center; }
+.qa-seg span { display: block; width: 100%; height: 3px; border-radius: 99px; background: var(--surface-3); transition: background 0.15s ease; }
+.qa-seg.done span { background: var(--blue-line); }
+.qa-seg.active span { background: var(--blue); }
+.qa-seg:disabled span { background: var(--surface-2); }
+.qa-seg:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.qa-scroll { max-height: 300px; padding: 3px 12px 12px; }
+.qa-question { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 15px; line-height: 1.34; letter-spacing: -0.012em; font-weight: 600; color: var(--text); }
+.qa-desc { margin: 5px 0 10px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.qa-scroll .q-other { margin-top: 2px; }
+.qa-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px 9px 9px; border-top: 1px solid var(--line); background: var(--panel); }
+.qa-nav { display: inline-flex; align-items: center; gap: 6px; }
+.qa-result { padding: 18px 14px 16px; }
+.qa-card .q-result h3 { font-size: 16px; }
+
+/* ---------- Variant B — Focus sheet ---------- */
+.qb-root .qb-sheet { position: relative; max-width: 560px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--panel); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.25); }
+html[data-theme='light'] .qb-root .qb-sheet { box-shadow: var(--pop-shadow); }
+.qb-progress-top { height: 2px; border-radius: 14px 14px 0 0; background: var(--surface-3); overflow: hidden; }
+.qb-progress-top > span { display: block; height: 100%; background: var(--blue); border-radius: 99px; transition: width 0.2s ease; }
+.qb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 10px 5px 18px; }
+.qb-kicker { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 8.8px; line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.qb-kicker-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--text-4); display: inline-block; }
+.qb-scroll { max-height: 300px; padding: 5px 18px 16px; }
+.qb-question { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 18px; line-height: 1.27; letter-spacing: -0.022em; font-weight: 600; color: var(--text); }
+.qb-desc { margin: 7px 0 12px; font-size: 12.4px; line-height: 1.55; color: var(--text-3); }
+.qb-scroll .q-options { gap: 2px; margin: 0 -8px; }
+.qb-scroll .q-opt { border-color: transparent; background: transparent; padding: 9px 8px; border-radius: 8px; }
+.qb-scroll .q-opt:hover { background: var(--surface-2); border-color: transparent; }
+.qb-scroll .q-opt.selected { background: var(--blue-soft); border-color: transparent; }
+.qb-scroll .q-other { margin: 10px 0 0; padding: 10px 8px 0; border-top: 1px solid var(--line); }
+.qb-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 11px 14px; border-top: 1px solid var(--line); }
+.qb-dots { display: inline-flex; align-items: center; gap: 2px; }
+.qb-dot { width: 18px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; display: grid; place-items: center; }
+.qb-dot::before { content: ''; width: 6px; height: 6px; border-radius: 99px; background: var(--surface-3); transition: width 0.15s ease, background 0.15s ease; }
+.qb-dot.active::before { width: 16px; background: var(--blue); }
+.qb-dot.done::before { background: var(--blue-line); }
+.qb-dot:disabled::before { opacity: 0.55; }
+.qb-dot:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; }
+.qb-result { padding: 16px 18px 18px; }
+.qb-result h3 { font-size: 18px; letter-spacing: -0.02em; }
+.q-menu-wrap { position: relative; display: inline-flex; }
+.q-menu-scrim { position: fixed; inset: 0; z-index: 60; padding: 0; border: 0; background: transparent; cursor: default; }
+.q-menu { position: absolute; top: 30px; right: 0; z-index: 61; min-width: 148px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); box-shadow: var(--pop-shadow); display: flex; flex-direction: column; gap: 1px; }
+.q-menu-item { display: flex; align-items: center; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text-2); font-size: 11px; text-align: left; }
+.q-menu-item:hover, .q-menu-item:focus-visible { background: var(--surface-3); color: var(--text); outline: none; }
+.q-menu-item.amber:hover, .q-menu-item.amber:focus-visible { color: var(--amber); }
+
+/* ---------- Variant C — Command list ---------- */
+.qc-card { overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+.qc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 7px 11px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.qc-kicker { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 8.6px; line-height: 1.5; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.qc-prompt { color: var(--blue); font-size: 11px; line-height: 1; }
+.qc-head-right { display: inline-flex; align-items: center; gap: 4px; }
+.qc-step { font-family: var(--mono); font-size: 9px; color: var(--text-4); margin-right: 2px; white-space: nowrap; }
+.qc-progress { display: flex; gap: 3px; padding: 8px 11px 0; }
+.qc-seg { flex: 1; height: 10px; padding: 0; border: 0; border-radius: 3px; background: transparent; display: flex; align-items: center; }
+.qc-seg span { display: block; width: 100%; height: 2px; border-radius: 99px; background: var(--surface-3); }
+.qc-seg.done span { background: var(--blue-line); }
+.qc-seg.active span { background: var(--blue); }
+.qc-seg:disabled span { background: var(--surface-2); }
+.qc-seg:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.qc-scroll { max-height: 270px; padding: 10px 11px 10px; }
+.qc-question { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; line-height: 1.35; letter-spacing: -0.01em; font-weight: 600; }
+.qc-desc { margin: 4px 0 9px; font-size: 11.2px; line-height: 1.48; color: var(--text-3); }
+.qc-scroll .q-options { gap: 2px; margin: 0 -4px; counter-reset: opt; }
+.qc-scroll .q-opt { counter-increment: opt; align-items: flex-start; gap: 7px; padding: 6px 6px; border-color: transparent; border-radius: 6px; background: transparent; }
+.qc-scroll .q-opt::before { content: counter(opt); flex: none; width: 16px; height: 16px; margin-top: 1px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2); font-family: var(--mono); font-size: 8.4px; color: var(--text-4); }
+.qc-scroll .q-opt:hover { background: var(--surface-2); border-color: transparent; }
+.qc-scroll .q-opt.selected { background: var(--blue-soft); border-color: transparent; }
+.qc-scroll .q-opt.selected::before { border-color: var(--blue-line); background: var(--panel); color: var(--blue); }
+.qc-scroll .q-opt .q-opt-text { order: 2; }
+.qc-scroll .q-opt input { order: 3; width: 14px; height: 14px; margin: 2px 0 0 4px; }
+.qc-scroll .q-opt-label { font-size: 11.8px; }
+.qc-scroll .q-opt-desc { font-size: 10.5px; }
+.qc-scroll .q-other { flex-direction: row; align-items: center; gap: 7px; margin: 6px 2px 0; }
+.qc-scroll .q-other-label { flex: none; font-size: 8.2px; white-space: nowrap; }
+.qc-scroll .q-other-input { height: 28px; padding: 0 8px; font-size: 11.4px; }
+.qc-foot { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px 7px 11px; border-top: 1px solid var(--line); background: var(--panel); }
+.qc-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-family: var(--mono); font-size: 8.2px; line-height: 1.5; color: var(--text-4); }
+.qc-hints kbd { display: inline-block; padding: 0 3px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-2); color: var(--text-3); font-family: var(--mono); font-size: 8px; line-height: 1.5; }
+.qc-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.qc-links { display: inline-flex; align-items: center; gap: 1px; margin-left: -4px; }
+.qc-link { height: 25px; padding: 0 5px; font-size: 10px; }
+.qc-nav { display: inline-flex; align-items: center; gap: 5px; }
+.qc-root .q-result { padding: 15px 12px 13px; }
+.qc-root .q-result h3 { font-size: 14.5px; }
+.qc-status { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 8.4px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); margin-bottom: 8px; }
+.qc-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.qc-status.declined::before, .qc-status.cancelled::before { background: var(--text-4); }
+
+/* ---------- Variant D — Split rail ---------- */
+.qd-root { container-type: inline-size; }
+.qd-card { display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 330px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 14px 32px rgba(0, 0, 0, 0.16); }
+html[data-theme='light'] .qd-card { box-shadow: var(--panel-shadow); }
+.qd-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 10px 11px 12px; border-right: 1px solid var(--line); background: var(--surface); }
+.qd-rail-top { min-width: 0; }
+.qd-kicker { font-family: var(--mono); font-size: 8.5px; line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.qd-suite { margin-top: 3px; font-size: 11.5px; line-height: 1.35; font-weight: 600; color: var(--text); }
+.qd-compact-step { display: none; margin-left: auto; font-family: var(--mono); font-size: 8.8px; color: var(--text-4); white-space: nowrap; }
+.qd-steps { flex: 1; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.qd-step { width: 100%; display: flex; align-items: center; gap: 7px; padding: 6px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-3); font-size: 10.8px; line-height: 1.35; text-align: left; }
+.qd-step:hover:not(:disabled) { background: var(--surface-2); color: var(--text-2); }
+.qd-step.active { border-color: var(--line); background: var(--panel); color: var(--text); box-shadow: var(--card-shadow); }
+.qd-step.done { color: var(--text-2); }
+.qd-step:disabled { opacity: 0.52; }
+.qd-step:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.qd-step-num { flex: none; width: 16px; font-family: var(--mono); font-size: 8.4px; color: var(--text-4); }
+.qd-step.active .qd-step-num { color: var(--blue); }
+.qd-step-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qd-step-mark { flex: none; width: 12px; height: 12px; display: inline-grid; place-items: center; color: var(--blue); }
+.qd-step-mark svg { width: 11px; height: 11px; }
+.qd-rail-bottom { display: flex; flex-direction: column; gap: 4px; padding-top: 9px; border-top: 1px solid var(--line); }
+.qd-answered { font-family: var(--mono); font-size: 8.3px; color: var(--text-4); }
+.qd-rail-links { display: flex; gap: 1px; margin-left: -5px; }
+.qd-link { height: 22px; padding: 0 5px; font-size: 10px; }
+.qd-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.qd-scroll { max-height: 256px; padding: 14px 16px 12px; }
+.qd-main-meta { margin-bottom: 6px; font-family: var(--mono); font-size: 8.4px; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-4); }
+.qd-question { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 16px; line-height: 1.32; letter-spacing: -0.012em; font-weight: 600; }
+.qd-desc { margin: 5px 0 10px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.qd-scroll .q-options { gap: 5px; }
+.qd-scroll .q-opt { padding: 7px 8px; background: var(--surface); }
+.qd-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding: 9px 12px 10px 16px; border-top: 1px solid var(--line); }
+.qd-mobile-links { display: none; gap: 1px; margin-left: -4px; }
+.qd-nav { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.qd-main .q-result { padding: 18px 16px 16px; }
+.qd-main .q-result h3 { font-size: 16px; }
+@container (max-width: 540px) {
+  .qd-card { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .qd-rail { flex-direction: row; align-items: center; gap: 8px; padding: 9px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .qd-steps, .qd-suite, .qd-rail-bottom, .qd-main-meta { display: none; }
+  .qd-compact-step { display: inline; }
+  .qd-mobile-links { display: flex; }
+  .qd-scroll { max-height: 270px; }
+  .qd-foot { padding: 9px 12px 10px; }
+  .qd-main .q-result { padding: 16px 13px 15px; }
+}
+
+@media (max-width: 980px) {
+  .variants { grid-template-columns: minmax(0, 1fr); }
+  .page { padding: 22px 16px 40px; }
+  .preview-shell { padding: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .q-root { transition: none; }
+}
+</style>
+</head>
+<body data-width="dock">
+<div class="page">
+  <header class="page-head">
+    <div>
+      <div class="page-kicker">Lantern · Agent question component</div>
+      <h1>One question at a time.</h1>
+      <p class="page-lede">Quattro direzioni per il componente domanda ACP, costruite sugli stessi token di Lantern. Ogni variante mostra <b>una domanda per volta</b>, conserva le risposte mentre navighi e ha un <b>corpo scrollabile</b> con azioni sempre visibili. Prova a selezionare, scorrere, cambiare tema o larghezza.</p>
+    </div>
+    <div class="toolbar" aria-label="Preview controls">
+      <span class="toolbar-label">Tema</span>
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" data-set-theme="dark" aria-pressed="true"><span class="swatch dark"></span>Dark</button>
+        <button type="button" data-set-theme="light" aria-pressed="false"><span class="swatch light"></span>Light</button>
+      </div>
+      <span class="toolbar-label">Larghezza</span>
+      <div class="seg" role="group" aria-label="Preview width">
+        <button type="button" data-set-width="dock" aria-pressed="true">Dock · 380</button>
+        <button type="button" data-set-width="wide" aria-pressed="false">Wide · 740</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="variants">
+    <section class="variant-block" data-variant-block="a" aria-labelledby="variant-a-title">
+      <div class="variant-head">
+        <span class="variant-letter">A</span>
+        <div>
+          <div class="variant-title-row"><h2 id="variant-a-title">Step dock</h2><span class="variant-badge">Recommended</span></div>
+          <p>Vicino al dock attuale ma ripulito: header con kicker, contatore e segmenti cliccabili; titolo e opzioni in una superficie piena; footer stabile. <strong>Decline</strong> resta quieto a sinistra, <strong>Cancel</strong> è la × nell'header.</p>
+          <div class="variant-tags"><span class="variant-tag">dock 340–640</span><span class="variant-tag">segmented progress</span><span class="variant-tag">scroll body</span><span class="variant-tag">clickable steps</span></div>
+        </div>
+      </div>
+      <div class="preview-shell"><div id="preview-a" class="q-root"></div></div>
+    </section>
+
+    <section class="variant-block" data-variant-block="b" aria-labelledby="variant-b-title">
+      <div class="variant-head">
+        <span class="variant-letter">B</span>
+        <div>
+          <div class="variant-title-row"><h2 id="variant-b-title">Focus sheet</h2></div>
+          <p>Più arioso ed editoriale: scheda con ombra leggera, titolo grande, opzioni senza card (solo righe), puntini di progresso e menu ⋯ per Decline/Cancel. Riduce il rumore visivo lasciando il fuoco sulla domanda.</p>
+          <div class="variant-tags"><span class="variant-tag">airy</span><span class="variant-tag">dot progress</span><span class="variant-tag">overflow menu</span><span class="variant-tag">scroll body</span></div>
+        </div>
+      </div>
+      <div class="preview-shell"><div id="preview-b" class="q-root"></div></div>
+    </section>
+
+    <section class="variant-block" data-variant-block="c" aria-labelledby="variant-c-title">
+      <div class="variant-head">
+        <span class="variant-letter">C</span>
+        <div>
+          <div class="variant-title-row"><h2 id="variant-c-title">Command list</h2></div>
+          <p>Densità da command palette e tastiera prima: <kbd>↑</kbd><kbd>↓</kbd> spostano il focus, <kbd>1</kbd>–<kbd>4</kbd> selezionano, <kbd>↵</kbd> avanza, <kbd>esc</kbd> annulla. Numeri monospaziati, selezione a destra, hint in basso.</p>
+          <div class="variant-tags"><span class="variant-tag">keyboard-first</span><span class="variant-tag">compact</span><span class="variant-tag">mono metadata</span><span class="variant-tag">scroll body</span></div>
+        </div>
+      </div>
+      <div class="preview-shell"><div id="preview-c" class="q-root"></div></div>
+    </section>
+
+    <section class="variant-block" data-variant-block="d" aria-labelledby="variant-d-title">
+      <div class="variant-head">
+        <span class="variant-letter">D</span>
+        <div>
+          <div class="variant-title-row"><h2 id="variant-d-title">Split rail</h2></div>
+          <p>Pensata per la vista larga di Agent mode: rail verticale con indice delle domande, stato risposto e azioni secondarie; a destra la domanda corrente, il corpo scrollabile e la navigazione. Sotto 540 px collassa in una barra compatta.</p>
+          <div class="variant-tags"><span class="variant-tag">wide 560+</span><span class="variant-tag">collapses narrow</span><span class="variant-tag">step index</span><span class="variant-tag">scroll body</span></div>
+        </div>
+      </div>
+      <div class="preview-shell"><div id="preview-d" class="q-root"></div></div>
+    </section>
+  </main>
+
+  <footer class="page-foot">
+    <span><b>Token:</b> stessi colori, bordi, radii e tipografia di Lantern (app/src/styles.css). Nessun asset esterno.</span>
+    <span><b>Comportamento:</b> una domanda per volta · risposte conservate · Submit/Decline/Cancel simulati in locale · Start over per riprovare.</span>
+    <span><b>Scroll:</b> il corpo domanda ha overflow-y auto e un hint “More below” quando c’è altro contenuto.</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const QUESTIONS = [
+    {
+      key: 'slice',
+      kind: 'single',
+      required: true,
+      label: 'Prossimo slice',
+      description: 'Test UI · scelta singola. Su quale slice partiamo?',
+      options: [
+        { value: 'beat', label: 'beat-shelf-editing (Recommended)', description: 'Rinomina, modifica, duplica ed elimina in place i beat della shelf di progetto; sovrascrittura da beat di storia; palette suggestion dal frame sheet.' },
+        { value: 'palette', label: 'palette-picker-and-presets', description: 'Parte residua: palette picker/shelf nei preset, style presets, import/export libreria, palette ad-hoc.' },
+        { value: 'project-chat', label: 'project-wide chat', description: 'Decidere e aggiungere un backend chat di progetto per il Project Agent drawer.' },
+        { value: 'audio', label: 'audio', description: "Voce, musica, SFX: l'ultimo slice del redesign studio." }
+      ],
+      otherKey: 'slice_custom',
+      otherLabel: 'Other',
+      otherPlaceholder: 'Prossimo slice (other) — type your own answer'
+    },
+    {
+      key: 'scope',
+      kind: 'multi',
+      required: true,
+      label: 'Scope shelf',
+      description: 'Cosa deve entrare in questo slice? Seleziona tutte le voci pertinenti.',
+      options: [
+        { value: 'inline', label: 'Editing in place', description: 'Rinomina, modifica, duplica ed elimina senza aprire un pannello.' },
+        { value: 'overwrite', label: 'Sovrascrittura da beat di storia', description: 'Salva il contenuto corrente sopra un beat esistente con conferma.' },
+        { value: 'suggestions', label: 'Palette suggestion', description: 'Suggerimenti derivati dal frame sheet e dalla palette di progetto.' }
+      ],
+      otherKey: 'scope_custom',
+      otherLabel: 'Other',
+      otherPlaceholder: 'Aggiungi un requisito'
+    },
+    {
+      key: 'save',
+      kind: 'single',
+      required: true,
+      label: 'Comportamento del salvataggio',
+      description: 'Quando una modifica viene confermata, cosa succede?',
+      options: [
+        { value: 'immediate', label: 'Salva subito con Undo', description: 'La modifica è immediata e reversibile dalla barra di stato.' },
+        { value: 'draft', label: 'Bozza con conferma', description: 'Le modifiche restano in bozza finché non premi Salva.' },
+        { value: 'review', label: 'Salva e apri il diff', description: 'Salva e mostra immediatamente il diff del beat modificato.' }
+      ],
+      otherKey: 'save_custom',
+      otherLabel: 'Other',
+      otherPlaceholder: 'Descrivi il comportamento'
+    },
+    {
+      key: 'notes',
+      kind: 'text',
+      required: false,
+      label: "Note per l'agente",
+      description: 'Dettagli opzionali, vincoli o riferimenti che l’agente dovrebbe tenere presenti.',
+      placeholder: 'Scrivi una nota (opzionale)…',
+      maxLength: 400
+    }
+  ];
+
+  const ICON = {
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg>',
+    minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
+  };
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function freshState() { return { step: 0, maxVisited: 0, answers: {}, result: null, menuOpen: false }; }
+  function questionAnswered(q, answers) {
+    if (!q) return false;
+    if (q.kind === 'single') return Boolean(answers[q.key]) || Boolean(String(answers[q.otherKey] || '').trim());
+    if (q.kind === 'multi') return (Array.isArray(answers[q.key]) && answers[q.key].length > 0) || Boolean(String(answers[q.otherKey] || '').trim());
+    return Boolean(String(answers[q.key] || '').trim());
+  }
+  function canAdvance(state) {
+    const q = QUESTIONS[state.step];
+    return !q.required || questionAnswered(q, state.answers);
+  }
+  function validationMessage(q) {
+    if (!q) return '';
+    if (q.kind === 'single' || q.kind === 'multi') return 'Choose an option or type your own answer to continue.';
+    return 'Type an answer to continue.';
+  }
+  function selectedValues(state, q) {
+    const raw = state.answers[q.key];
+    if (q.kind === 'multi') return Array.isArray(raw) ? raw : [];
+    return raw !== undefined && raw !== null && raw !== '' ? [raw] : [];
+  }
+  function answeredCount(state) {
+    return QUESTIONS.filter((q) => questionAnswered(q, state.answers)).length;
+  }
+  function answerSummary(q, state) {
+    const parts = [];
+    const val = state.answers[q.key];
+    if (q.kind === 'single') {
+      const option = q.options.find((item) => item.value === val);
+      if (option) parts.push(option.label);
+    } else if (q.kind === 'multi') {
+      const values = Array.isArray(val) ? val : [];
+      const labels = values.map((v) => q.options.find((item) => item.value === v)).filter(Boolean).map((item) => item.label);
+      if (labels.length) parts.push(labels.join(', '));
+    } else if (q.kind === 'text') {
+      const text = String(val || '').trim();
+      if (text) parts.push(text);
+    }
+    if (q.otherKey) {
+      const custom = String(state.answers[q.otherKey] || '').trim();
+      if (custom) parts.push(custom);
+    }
+    return parts.join(' · ');
+  }
+  function summaryRows(state) {
+    return QUESTIONS.map((q) => ({ label: q.label, value: answerSummary(q, state) })).filter((row) => row.value);
+  }
+  function summaryHtml(state) {
+    const rows = summaryRows(state);
+    if (!rows.length) return '';
+    return '<dl class="q-summary">' + rows.map((row) => '<div><dt>' + escapeHtml(row.label) + '</dt><dd>' + escapeHtml(row.value) + '</dd></div>').join('') + '</dl>';
+  }
+  function resultMeta(result) {
+    if (result === 'declined') return { title: 'Question declined', copy: 'OpenCode continues without your answers.', icon: ICON.minus, cls: 'declined', status: 'DECLINED' };
+    if (result === 'cancelled') return { title: 'Question dismissed', copy: 'No answer was sent to the agent.', icon: ICON.close, cls: 'cancelled', status: 'CANCELLED' };
+    return { title: 'Answers submitted', copy: 'OpenCode will continue with your answers.', icon: ICON.check, cls: 'submitted', status: 'SUBMITTED' };
+  }
+
+  function renderOption(q, option, index, state, uid) {
+    const selected = q.kind === 'multi'
+      ? selectedValues(state, q).includes(option.value)
+      : state.answers[q.key] === option.value;
+    const id = uid + '-' + state.step + '-' + q.key + '-' + index;
+    const inputClass = q.kind === 'multi' ? 'q-check' : 'q-radio';
+    return '<label class="q-opt' + (selected ? ' selected' : '') + '" for="' + id + '">' +
+      '<input class="' + inputClass + '" id="' + id + '" type="' + (q.kind === 'multi' ? 'checkbox' : 'radio') + '"' +
+      (q.kind === 'single' ? ' name="' + uid + '-' + q.key + '"' : '') +
+      ' value="' + escapeHtml(option.value) + '" data-field="' + escapeHtml(q.key) + '" data-kind="' + q.kind + '"' +
+      (selected ? ' checked' : '') + '>' +
+      '<span class="q-opt-text"><span class="q-opt-label">' + escapeHtml(option.label) + '</span>' +
+      (option.description ? '<span class="q-opt-desc">' + escapeHtml(option.description) + '</span>' : '') +
+      '</span></label>';
+  }
+
+  function renderQuestionInputs(q, state, uid) {
+    if (q.kind === 'text') {
+      return '<textarea class="q-input q-textarea" data-text-key="' + escapeHtml(q.key) + '" rows="3" placeholder="' + escapeHtml(q.placeholder || 'Type your answer…') + '"' +
+        (q.maxLength ? ' maxlength="' + q.maxLength + '"' : '') + '>' + escapeHtml(state.answers[q.key] || '') + '</textarea>';
+    }
+    const optionsHtml = q.options.map((option, index) => renderOption(q, option, index, state, uid)).join('');
+    let otherHtml = '';
+    if (q.otherKey) {
+      const otherValue = String(state.answers[q.otherKey] || '');
+      const otherId = uid + '-' + state.step + '-' + q.key + '-other';
+      otherHtml = '<label class="q-other' + (otherValue.trim() ? ' has-value' : '') + '" for="' + otherId + '">' +
+        '<span class="q-other-label">' + escapeHtml(q.otherLabel || 'Other') + '</span>' +
+        '<input class="q-input q-other-input" id="' + otherId + '" type="text" data-other-key="' + escapeHtml(q.otherKey) + '" value="' + escapeHtml(otherValue) + '" placeholder="' + escapeHtml(q.otherPlaceholder || 'Type your own answer') + '" autocomplete="off" spellcheck="false">' +
+        '</label>';
+    }
+    return '<div class="q-options" role="' + (q.kind === 'multi' ? 'group' : 'radiogroup') + '" aria-label="' + escapeHtml(q.label) + '">' + optionsHtml + otherHtml + '</div>';
+  }
+
+  function questionTitle(q, tag = 'h3', cls = '') {
+    return '<' + tag + ' class="' + cls + ' q-focus" tabindex="-1"><span>' + escapeHtml(q.label) + '</span>' + (q.required ? '<span class="q-req">Required</span>' : '') + '</' + tag + '>';
+  }
+
+  function choiceSegments(state, className) {
+    return QUESTIONS.map((item, index) => {
+      const cls = index === state.step ? 'active' : (index < state.step ? 'done' : '');
+      const locked = index > state.maxVisited;
+      return '<button type="button" class="' + className + ' ' + cls + '" data-action="go-step" data-step="' + index + '"' +
+        (locked ? ' disabled' : '') + ' aria-label="Question ' + (index + 1) + ': ' + escapeHtml(item.label) + '"' +
+        (index === state.step ? ' aria-current="step"' : '') + '><span></span></button>';
+    }).join('');
+  }
+
+  function resultBlock(state) {
+    const meta = resultMeta(state.result);
+    return '<div class="q-result">' +
+      '<span class="q-result-icon ' + meta.cls + '">' + meta.icon + '</span>' +
+      '<h3 class="q-focus" tabindex="-1">' + escapeHtml(meta.title) + '</h3>' +
+      '<p class="q-result-copy">' + escapeHtml(meta.copy) + '</p>' +
+      (state.result === 'submitted' ? summaryHtml(state) : '') +
+      '<div class="q-result-actions"><button type="button" class="q-btn secondary" data-action="reset">Start over</button></div>' +
+      '</div>';
+  }
+
+  const states = { a: freshState(), b: freshState(), c: freshState(), d: freshState() };
+  const hosts = {};
+
+  /* ---------- Variant A ---------- */
+  function renderA(state) {
+    if (state.result) {
+      return '<div class="qa-card"><div class="qa-result">' + resultBlock(state) + '</div></div>';
+    }
+    const q = QUESTIONS[state.step];
+    const last = state.step === QUESTIONS.length - 1;
+    return '<form class="q-form" novalidate>' +
+      '<div class="qa-card">' +
+        '<header class="qa-head">' +
+          '<span class="qa-kicker">OpenCode asks</span>' +
+          '<div class="qa-head-right"><span class="qa-step">' + (state.step + 1) + ' / ' + QUESTIONS.length + '</span>' +
+            '<button type="button" class="q-btn quiet icon" data-action="cancel" aria-label="Cancel question" title="Cancel question">' + ICON.close + '</button></div>' +
+        '</header>' +
+        '<div class="qa-progress" role="group" aria-label="Question progress">' + choiceSegments(state, 'qa-seg') + '</div>' +
+        '<div class="q-body-wrap">' +
+          '<div class="qa-scroll q-scroll" tabindex="0">' +
+            questionTitle(q, 'h3', 'qa-question') +
+            '<p class="qa-desc">' + escapeHtml(q.description) + '</p>' +
+            renderQuestionInputs(q, state, 'a') +
+            '<p class="q-error" role="alert" hidden></p>' +
+          '</div><div class="q-scroll-hint" hidden>More below ↓</div>' +
+        '</div>' +
+        '<footer class="qa-foot">' +
+          '<button type="button" class="q-btn quiet" data-action="decline">Decline</button>' +
+          '<div class="qa-nav">' +
+            '<button type="button" class="q-btn secondary" data-action="back"' + (state.step === 0 ? ' disabled' : '') + '>Back</button>' +
+            '<button type="submit" class="q-btn primary" data-primary' + (canAdvance(state) ? '' : ' disabled') + '>' + (last ? 'Submit answers' : 'Next') + ICON.arrow + '</button>' +
+          '</div>' +
+        '</footer>' +
+      '</div></form>';
+  }
+
+  /* ---------- Variant B ---------- */
+  function renderB(state) {
+    if (state.result) {
+      return '<div class="qb-sheet">' +
+        '<div class="qb-progress-top"><span style="width:100%"></span></div>' +
+        '<div class="qb-head"><span class="qb-kicker">OpenCode <span class="qb-kicker-dot"></span> Questions</span></div>' +
+        '<div class="qb-result">' + resultBlock(state) + '</div>' +
+      '</div>';
+    }
+    const q = QUESTIONS[state.step];
+    const last = state.step === QUESTIONS.length - 1;
+    const progress = Math.round(((state.step + 1) / QUESTIONS.length) * 100);
+    const dots = QUESTIONS.map((item, index) => {
+      const cls = index === state.step ? 'active' : (index < state.step ? 'done' : '');
+      return '<button type="button" class="qb-dot ' + cls + '" data-action="go-step" data-step="' + index + '"' +
+        (index > state.maxVisited ? ' disabled' : '') + ' aria-label="Question ' + (index + 1) + ': ' + escapeHtml(item.label) + '"' +
+        (index === state.step ? ' aria-current="step"' : '') + '></button>';
+    }).join('');
+    const menu = state.menuOpen
+      ? '<button type="button" class="q-menu-scrim" data-action="close-menu" tabindex="-1" aria-label="Close menu"></button>' +
+        '<div class="q-menu" role="menu" aria-label="Question actions">' +
+          '<button type="button" class="q-menu-item" role="menuitem" data-action="decline">Decline</button>' +
+          '<button type="button" class="q-menu-item amber" role="menuitem" data-action="cancel">Cancel question</button>' +
+        '</div>'
+      : '';
+    return '<form class="q-form" novalidate><div class="qb-sheet">' +
+      '<div class="qb-progress-top"><span style="width:' + progress + '%"></span></div>' +
+      '<header class="qb-head">' +
+        '<span class="qb-kicker">OpenCode <span class="qb-kicker-dot"></span> Question ' + (state.step + 1) + ' of ' + QUESTIONS.length + '</span>' +
+        '<div class="q-menu-wrap">' +
+          '<button type="button" class="q-btn quiet icon" data-action="toggle-menu" aria-haspopup="menu" aria-expanded="' + state.menuOpen + '" aria-label="More actions" title="More actions">' + ICON.more + '</button>' +
+          menu +
+        '</div>' +
+      '</header>' +
+      '<div class="q-body-wrap">' +
+        '<div class="qb-scroll q-scroll" tabindex="0">' +
+          questionTitle(q, 'h3', 'qb-question') +
+          '<p class="qb-desc">' + escapeHtml(q.description) + '</p>' +
+          renderQuestionInputs(q, state, 'b') +
+          '<p class="q-error" role="alert" hidden></p>' +
+        '</div><div class="q-scroll-hint" hidden>More below ↓</div>' +
+      '</div>' +
+      '<footer class="qb-foot">' +
+        '<button type="button" class="q-btn quiet icon" data-action="back"' + (state.step === 0 ? ' disabled' : '') + ' aria-label="Previous question" title="Back">' + ICON.back + '</button>' +
+        '<div class="qb-dots" role="group" aria-label="Question progress">' + dots + '</div>' +
+        '<button type="submit" class="q-btn primary" data-primary' + (canAdvance(state) ? '' : ' disabled') + '>' + (last ? 'Submit answers' : 'Next') + ICON.arrow + '</button>' +
+      '</footer>' +
+    '</div></form>';
+  }
+
+  /* ---------- Variant C ---------- */
+  function renderC(state) {
+    if (state.result) {
+      const meta = resultMeta(state.result);
+      return '<div class="qc-card">' +
+        '<header class="qc-head"><span class="qc-kicker"><span class="qc-prompt">›</span> OPENCODE / QUESTIONS</span><span class="qc-step">' + pad2(QUESTIONS.length) + ' / ' + pad2(QUESTIONS.length) + '</span></header>' +
+        '<div class="qc-result">' +
+          '<div class="qc-status ' + meta.cls + '">' + meta.status + '</div>' +
+          resultBlock(state) +
+        '</div>' +
+      '</div>';
+    }
+    const q = QUESTIONS[state.step];
+    const last = state.step === QUESTIONS.length - 1;
+    const hints = q.kind === 'text'
+      ? '<span><kbd>↵</kbd> next</span><span><kbd>esc</kbd> cancel</span>'
+      : '<span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>1</kbd>–<kbd>' + q.options.length + '</kbd> pick</span><span><kbd>↵</kbd> next</span><span><kbd>esc</kbd> cancel</span>';
+    return '<form class="q-form" novalidate><div class="qc-card">' +
+      '<header class="qc-head">' +
+        '<span class="qc-kicker"><span class="qc-prompt">›</span> OPENCODE / QUESTIONS</span>' +
+        '<div class="qc-head-right"><span class="qc-step">' + pad2(state.step + 1) + ' / ' + pad2(QUESTIONS.length) + '</span>' +
+          '<button type="button" class="q-btn quiet icon" data-action="cancel" aria-label="Cancel question" title="Cancel question">' + ICON.close + '</button></div>' +
+      '</header>' +
+      '<div class="qc-progress" role="group" aria-label="Question progress">' + choiceSegments(state, 'qc-seg') + '</div>' +
+      '<div class="q-body-wrap">' +
+        '<div class="qc-scroll q-scroll" tabindex="0">' +
+          questionTitle(q, 'h3', 'qc-question') +
+          '<p class="qc-desc">' + escapeHtml(q.description) + '</p>' +
+          renderQuestionInputs(q, state, 'c') +
+          '<p class="q-error" role="alert" hidden></p>' +
+        '</div><div class="q-scroll-hint" hidden>More below ↓</div>' +
+      '</div>' +
+      '<footer class="qc-foot">' +
+        '<div class="qc-hints" aria-hidden="true">' + hints + '</div>' +
+        '<div class="qc-actions">' +
+          '<div class="qc-links"><button type="button" class="q-btn quiet qc-link" data-action="decline">Decline</button><button type="button" class="q-btn quiet qc-link" data-action="cancel">Cancel</button></div>' +
+          '<div class="qc-nav">' +
+            '<button type="button" class="q-btn quiet icon" data-action="back"' + (state.step === 0 ? ' disabled' : '') + ' aria-label="Previous question" title="Back">' + ICON.back + '</button>' +
+            '<button type="submit" class="q-btn primary" data-primary' + (canAdvance(state) ? '' : ' disabled') + '>' + (last ? 'Submit' : 'Next') + ICON.arrow + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</footer>' +
+    '</div></form>';
+  }
+
+  /* ---------- Variant D ---------- */
+  function renderDRail(state) {
+    const steps = QUESTIONS.map((item, index) => {
+      const answered = questionAnswered(item, state.answers);
+      const classes = ['qd-step'];
+      if (index === state.step && !state.result) classes.push('active');
+      if (answered) classes.push('done');
+      const disabled = state.result ? true : index > state.maxVisited;
+      return '<li><button type="button" class="' + classes.join(' ') + '" data-action="go-step" data-step="' + index + '"' +
+        (disabled ? ' disabled' : '') +
+        (index === state.step && !state.result ? ' aria-current="step"' : '') +
+        ' aria-label="Question ' + (index + 1) + ': ' + escapeHtml(item.label) + '">' +
+        '<span class="qd-step-num">' + pad2(index + 1) + '</span>' +
+        '<span class="qd-step-title">' + escapeHtml(item.label) + '</span>' +
+        '<span class="qd-step-mark">' + (answered ? ICON.check : '') + '</span></button></li>';
+    }).join('');
+    const links = state.result
+      ? ''
+      : '<div class="qd-rail-links"><button type="button" class="q-btn quiet qd-link" data-action="decline">Decline</button><button type="button" class="q-btn quiet qd-link" data-action="cancel">Cancel</button></div>';
+    return '<aside class="qd-rail">' +
+      '<div class="qd-rail-top"><div class="qd-kicker">OpenCode asks</div><div class="qd-suite">Questions</div></div>' +
+      '<span class="qd-compact-step">' + (state.result ? 'Result' : 'Question ' + (state.step + 1) + ' of ' + QUESTIONS.length) + '</span>' +
+      '<ol class="qd-steps">' + steps + '</ol>' +
+      '<div class="qd-rail-bottom"><div class="qd-answered"><span data-answered-count>' + answeredCount(state) + '</span> of ' + QUESTIONS.length + ' answered</div>' + links + '</div>' +
+    '</aside>';
+  }
+
+  function renderD(state) {
+    if (state.result) {
+      return '<div class="qd-card">' + renderDRail(state) + '<section class="qd-main"><div class="q-result">' + resultBlock(state) + '</div></section></div>';
+    }
+    const q = QUESTIONS[state.step];
+    const last = state.step === QUESTIONS.length - 1;
+    return '<form class="q-form" novalidate><div class="qd-card">' +
+      renderDRail(state) +
+      '<section class="qd-main">' +
+        '<div class="q-body-wrap">' +
+          '<div class="qd-scroll q-scroll" tabindex="0">' +
+            '<div class="qd-main-meta">Question ' + (state.step + 1) + ' of ' + QUESTIONS.length + (q.required ? ' · Required' : '') + '</div>' +
+            questionTitle(q, 'h3', 'qd-question') +
+            '<p class="qd-desc">' + escapeHtml(q.description) + '</p>' +
+            renderQuestionInputs(q, state, 'd') +
+            '<p class="q-error" role="alert" hidden></p>' +
+          '</div><div class="q-scroll-hint" hidden>More below ↓</div>' +
+        '</div>' +
+        '<footer class="qd-foot">' +
+          '<div class="qd-mobile-links"><button type="button" class="q-btn quiet" data-action="decline">Decline</button><button type="button" class="q-btn quiet" data-action="cancel">Cancel</button></div>' +
+          '<div class="qd-nav">' +
+            '<button type="button" class="q-btn secondary" data-action="back"' + (state.step === 0 ? ' disabled' : '') + '>Back</button>' +
+            '<button type="submit" class="q-btn primary" data-primary' + (canAdvance(state) ? '' : ' disabled') + '>' + (last ? 'Submit answers' : 'Next') + ICON.arrow + '</button>' +
+          '</div>' +
+        '</footer>' +
+      '</section>' +
+    '</div></form>';
+  }
+
+  const RENDERERS = { a: renderA, b: renderB, c: renderC, d: renderD };
+
+  function updateScrollHint(root) {
+    const wrap = root.querySelector('.q-body-wrap');
+    if (!wrap) return;
+    const scroller = wrap.querySelector('.q-scroll');
+    const hint = wrap.querySelector('.q-scroll-hint');
+    if (!scroller || !hint) return;
+    const more = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 6;
+    hint.hidden = !more;
+  }
+
+  function afterRender(variant, opts = {}, prev = {}) {
+    const root = hosts[variant];
+    root.querySelectorAll('.q-scroll').forEach((scroller) => {
+      scroller.addEventListener('scroll', () => updateScrollHint(root), { passive: true });
+      if (opts.preserveScroll && prev.step === root.dataset.step) scroller.scrollTop = prev.scroll || 0;
+    });
+    requestAnimationFrame(() => updateScrollHint(root));
+    if (opts.focus === 'question') {
+      const el = root.querySelector('.q-focus');
+      if (el) el.focus({ preventScroll: true });
+    } else if (opts.focus === 'result') {
+      const el = root.querySelector('.q-result .q-focus');
+      if (el) el.focus({ preventScroll: true });
+    } else if (opts.focus === 'menu') {
+      const item = root.querySelector('.q-menu-item');
+      if (item) item.focus({ preventScroll: true });
+    }
+  }
+
+  function renderVariant(variant, opts = {}) {
+    const root = hosts[variant];
+    if (!root) return;
+    const state = states[variant];
+    const prevScroller = root.querySelector('.q-scroll');
+    const prev = { step: root.dataset.step || '', scroll: prevScroller ? prevScroller.scrollTop : 0 };
+    const html = RENDERERS[variant](state);
+    root.innerHTML = variant === 'b' ? '<div class="qb-root">' + html + '</div>'
+      : variant === 'c' ? '<div class="qc-root">' + html + '</div>'
+      : variant === 'd' ? '<div class="qd-root">' + html + '</div>'
+      : html;
+    root.dataset.step = state.result ? 'result' : String(state.step);
+    afterRender(variant, opts, prev);
+  }
+
+  function syncControls(variant) {
+    const root = hosts[variant];
+    const state = states[variant];
+    if (!root || state.result) return;
+    const primary = root.querySelector('[data-primary]');
+    if (primary) primary.disabled = !canAdvance(state);
+    root.querySelectorAll('.q-opt').forEach((label) => {
+      const input = label.querySelector('input');
+      label.classList.toggle('selected', Boolean(input && input.checked));
+    });
+    root.querySelectorAll('.q-other').forEach((label) => {
+      const input = label.querySelector('.q-other-input');
+      label.classList.toggle('has-value', Boolean(input && input.value.trim()));
+    });
+    root.querySelectorAll('.q-error').forEach((el) => {
+      el.hidden = true;
+      el.textContent = '';
+    });
+    root.querySelectorAll('.qd-step').forEach((btn) => {
+      const index = Number(btn.dataset.step);
+      const q = QUESTIONS[index];
+      const answered = questionAnswered(q, state.answers);
+      btn.classList.toggle('done', answered);
+      const mark = btn.querySelector('.qd-step-mark');
+      if (mark) mark.innerHTML = answered ? ICON.check : '';
+    });
+    const count = root.querySelector('[data-answered-count]');
+    if (count) count.textContent = String(answeredCount(state));
+  }
+
+  function showError(variant, message) {
+    const root = hosts[variant];
+    const el = root.querySelector('.q-error');
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+    el.scrollIntoView({ block: 'nearest' });
+  }
+
+  function goNext(variant) {
+    const state = states[variant];
+    if (state.result) return;
+    const q = QUESTIONS[state.step];
+    if (q.required && !questionAnswered(q, state.answers)) {
+      showError(variant, validationMessage(q));
+      return;
+    }
+    state.maxVisited = Math.min(QUESTIONS.length - 1, Math.max(state.maxVisited, state.step + 1));
+    if (state.step === QUESTIONS.length - 1) {
+      state.result = 'submitted';
+      state.menuOpen = false;
+      renderVariant(variant, { focus: 'result' });
+    } else {
+      state.step += 1;
+      state.menuOpen = false;
+      renderVariant(variant, { focus: 'question' });
+    }
+  }
+
+  function handleAction(variant, action, btn) {
+    const state = states[variant];
+    if (state.result) {
+      if (action === 'reset') {
+        states[variant] = freshState();
+        renderVariant(variant, { focus: 'question' });
+      }
+      return;
+    }
+    if (action === 'back') {
+      if (state.step > 0) {
+        state.step -= 1;
+        state.menuOpen = false;
+        renderVariant(variant, { focus: 'question' });
+      }
+    } else if (action === 'go-step') {
+      const index = Number(btn.dataset.step);
+      if (Number.isInteger(index) && index <= state.maxVisited && index !== state.step) {
+        state.step = index;
+        state.menuOpen = false;
+        renderVariant(variant, { focus: 'question' });
+      }
+    } else if (action === 'decline') {
+      state.result = 'declined';
+      state.menuOpen = false;
+      renderVariant(variant, { focus: 'result' });
+    } else if (action === 'cancel') {
+      state.result = 'cancelled';
+      state.menuOpen = false;
+      renderVariant(variant, { focus: 'result' });
+    } else if (action === 'toggle-menu') {
+      state.menuOpen = !state.menuOpen;
+      renderVariant(variant, { preserveScroll: true, focus: state.menuOpen ? 'menu' : null });
+    } else if (action === 'close-menu') {
+      state.menuOpen = false;
+      renderVariant(variant, { preserveScroll: true });
+    } else if (action === 'reset') {
+      states[variant] = freshState();
+      renderVariant(variant, { focus: 'question' });
+    }
+  }
+
+  function handleChoiceChange(variant, input) {
+    const state = states[variant];
+    const key = input.dataset.field;
+    const kind = input.dataset.kind;
+    if (kind === 'single') {
+      state.answers[key] = input.value;
+    } else {
+      const inputs = [...hosts[variant].querySelectorAll('input[data-kind="multi"]')].filter((el) => el.dataset.field === key && el.checked);
+      state.answers[key] = inputs.map((el) => el.value);
+    }
+    syncControls(variant);
+  }
+
+  function handleKeydown(variant, event) {
+    const state = states[variant];
+    const root = hosts[variant];
+    if (event.key === 'Escape') {
+      if (state.menuOpen) {
+        state.menuOpen = false;
+        renderVariant(variant, { preserveScroll: true });
+        event.preventDefault();
+        return;
+      }
+      if (!state.result && variant === 'c') {
+        event.preventDefault();
+        handleAction(variant, 'cancel');
+      }
+      return;
+    }
+    if (variant !== 'c' || state.result) return;
+    const target = event.target;
+    const typing = target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && target.type === 'text'));
+    if (typing) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const inputs = [...root.querySelectorAll('.qc-root input[data-field]')];
+      if (!inputs.length) return;
+      event.preventDefault();
+      const current = inputs.indexOf(target);
+      const nextIndex = current === -1
+        ? (event.key === 'ArrowDown' ? 0 : inputs.length - 1)
+        : (current + (event.key === 'ArrowDown' ? 1 : -1) + inputs.length) % inputs.length;
+      inputs[nextIndex].focus();
+      return;
+    }
+    if (/^[1-9]$/.test(event.key)) {
+      const input = root.querySelectorAll('.qc-root .q-opt input')[Number(event.key) - 1];
+      if (input) {
+        event.preventDefault();
+        input.click();
+        input.focus();
+      }
+      return;
+    }
+    if (event.key === 'Enter' && target && target.tagName !== 'BUTTON') {
+      event.preventDefault();
+      goNext(variant);
+    }
+  }
+
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.setTheme === theme ? 'true' : 'false');
+    });
+  }
+  function setWidth(width) {
+    document.body.dataset.width = width;
+    document.querySelectorAll('[data-set-width]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.setWidth === width ? 'true' : 'false');
+    });
+    setTimeout(() => Object.keys(hosts).forEach((variant) => updateScrollHint(hosts[variant])), 260);
+  }
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => btn.addEventListener('click', () => setTheme(btn.dataset.setTheme)));
+  document.querySelectorAll('[data-set-width]').forEach((btn) => btn.addEventListener('click', () => setWidth(btn.dataset.setWidth)));
+  window.addEventListener('resize', () => Object.keys(hosts).forEach((variant) => updateScrollHint(hosts[variant])));
+
+  function mount() {
+    for (const variant of ['a', 'b', 'c', 'd']) {
+      const root = document.getElementById('preview-' + variant);
+      hosts[variant] = root;
+      root.addEventListener('submit', (event) => {
+        event.preventDefault();
+        goNext(variant);
+      });
+      root.addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-action]');
+        if (!btn || !root.contains(btn) || btn.disabled) return;
+        handleAction(variant, btn.dataset.action, btn);
+      });
+      root.addEventListener('change', (event) => {
+        const input = event.target;
+        if (input && input.matches && input.matches('input[data-field]')) handleChoiceChange(variant, input);
+      });
+      root.addEventListener('input', (event) => {
+        const input = event.target;
+        if (!input || !input.matches) return;
+        if (input.matches('[data-other-key]')) {
+          states[variant].answers[input.dataset.otherKey] = input.value;
+          syncControls(variant);
+        } else if (input.matches('[data-text-key]')) {
+          states[variant].answers[input.dataset.textKey] = input.value;
+          syncControls(variant);
+        }
+      });
+      root.addEventListener('keydown', (event) => handleKeydown(variant, event));
+      renderVariant(variant);
+    }
+  }
+
+  mount();
+})();
+</script>
+</body>
+</html>

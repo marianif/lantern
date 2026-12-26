@@ -50,7 +50,12 @@ The system belongs to the user's brief: choose palette, typography, spacing scal
 }
 ```
 
-Rules: `name` and `value` (or `stack`/`size` in typography) are required per item; the plugin ignores incomplete items. Keep names short kebab-case or plain words. `typography.scale[].family` refers to a `typography.families[].name`. Every section is optional but a useful system includes at least colors and typography.
+Rules:
+
+- **Strings preferred for values; finite numbers are coerced.** Write `value` (colors, spacing, radii, shadows, motion) and typography `size` as strings with units where needed: `"16px"`, `"#5b95ff"`, `"clamp(48px, 6vw, 84px)"`. A finite number is coerced to a string (`16` → `"16"`), and typography `weight`, `lineHeight` and `tracking` accept finite numbers likewise; explicit strings (`"700"`, `"1.6"`) read clearer. Items missing a usable name or value are ignored and counted in the catalog as ignored entries.
+- **Required fields.** Each item needs a non-empty trimmed `name` plus `value` (or `stack`/`size` for families and scale); incomplete or non-object items are dropped silently. Every section is optional, but a useful system includes at least colors and typography.
+- **Caps** (longer text is trimmed, not rejected): system `name` 60 (default `Design system`), `description` 280; color `name` 48, `role` 72, `value` 80; family `name` 40, `stack` 180; scale `name` 40, `size` 60, `weight`/`lineHeight`/`tracking` 20, `family` 40; spacing, radii, shadows and motion `name` 48, `value` 160.
+- **References.** `typography.scale[].family` must equal a `typography.families[].name` exactly. Unknown keys are ignored; invalid JSON (or a non-object root) fails the whole file with an error card.
 
 ## tokens.css mapping
 
@@ -64,12 +69,14 @@ Write `:root` custom properties that mirror the JSON names so artifacts can use 
 - shadows → `--shadow-<name>`
 - motion → `--motion-<name>`
 
-Keep `tokens.json` and `tokens.css` in sync on every change. Put fonts and helper classes in `tokens.css` only if artifacts need them; never require a build step.
+**Naming:** token names become custom property names, so write them lowercase kebab-case with no spaces or uppercase (`bg-subtle` → `--color-bg-subtle`, `pill` → `--radius-pill`, `fast` → `--motion-fast`). Avoid characters outside `[a-z0-9-]`: they can produce invalid or awkward variables.
+
+**Keep `tokens.css` mirroring `tokens.json` on every change:** every token in the JSON has its matching custom property in `:root` with the same value, and renamed or removed tokens are renamed or removed in both. The plugin's catalog renders `tokens.json` only, while artifacts and component variants style themselves from `tokens.css`, so drift makes the catalog disagree with the rendered UI. Put fonts and helper classes in `tokens.css` only if artifacts need them; never require a build step.
 
 ## Workflow
 
 1. When the system is missing or empty, create it from the user's brief and the existing artifacts: read `project.json` and a few artifact HTML files first when they exist to match the established direction, otherwise propose one and write it.
 2. Write `design-system/tokens.json` first, then `design-system/tokens.css`. No build command is needed: the plugin polls and the Reload button re-reads both files.
 3. When refining, keep token names stable unless the user asks to rename them; update both files together and mention changed values.
-4. Artifacts consume the system by linking `../../design-system/tokens.css` (relative to `artifacts/<id>/index.html`) and using its custom properties. You may also update an artifact's files when asked; bump its `rev` in `project.json` if you change inline values.
+4. Artifacts consume the system by linking `../../design-system/tokens.css` (relative to `artifacts/<id>/index.html`; deeper entry files need one more `../` per folder) and using its custom properties. `tokens.css` changes reach mounted frames that link it on their next reload/refresh, not instantly. You may also update an artifact's files when asked; bump its `rev` in `project.json` if you change inline values.
 5. Confirm what you wrote and the direction you chose. Do not create revision files, do not edit `components/` unless the user asks, and do not claim changes you did not save.

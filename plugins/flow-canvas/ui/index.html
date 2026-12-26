@@ -21,7 +21,7 @@
   <div id="app" class="app" data-state="loading" data-view="canvas">
     <header class="bar">
       <span class="brand"><span class="mark"></span><b>Flow canvas</b></span>
-      <span class="count" id="count" title="0 artifacts"><b id="count-num">0</b><span class="count-word" id="count-word"> artifacts</span></span>
+      <span class="count" id="count" title="0 artifacts" aria-live="polite" aria-atomic="true"><b id="count-num">0</b><span class="count-word" id="count-word"> artifacts</span></span>
       <span class="vdiv" aria-hidden="true"></span>
       <div class="seg mode" id="mode-seg" role="group" aria-label="Fidelity">
         <button type="button" data-mode="design" class="on" aria-pressed="true" aria-label="Design" data-tip="Design"><svg class="ic" aria-hidden="true"><use href="#i-design"/></svg><span class="seg-text">Design</span></button>
@@ -49,7 +49,7 @@
     </header>
     <main class="stage">
       <section id="canvas-view" class="canvas-view">
-        <div id="world" class="world" aria-label="Artifact canvas">
+        <div id="world" class="world" role="region" aria-label="Artifact canvas">
           <svg id="wires" class="wires" aria-hidden="true"></svg>
           <div id="frames"></div>
         </div>
@@ -88,7 +88,7 @@
             </select>
           </label>
           <label id="ins-text-wrap" class="ins-field" hidden>Text
-            <textarea id="ins-text" rows="3" spellcheck="false"></textarea>
+            <textarea id="ins-text" rows="3" maxlength="400" spellcheck="false"></textarea>
           </label>
           <div id="ins-align-wrap" class="ins-section" hidden>
             <div class="ins-section-label">Align</div>
@@ -100,7 +100,7 @@
               <button type="button" data-align="vmiddle" title="Align vertical middles">V center</button>
               <button type="button" data-align="bottom" title="Align bottom">Bottom</button>
             </div>
-            <div class="ins-section-label" id="ins-distribute-label">Distribute</div>
+            <div class="ins-section-label">Distribute</div>
             <div class="ins-btn-row ins-distribute-row" id="ins-distribute-row">
               <button type="button" data-distribute="h" title="Distribute horizontally">Horizontally</button>
               <button type="button" data-distribute="v" title="Distribute vertically">Vertically</button>
@@ -134,7 +134,6 @@
           <span class="zoom-sep">|</span>
           <button type="button" id="zoom-fit">Fit</button>
         </div>
-        <div id="toast" class="toast" hidden role="status"></div>
       </section>
       <section id="system-view" class="studio-view system-view" hidden></section>
       <section id="components-view" class="studio-view components-view" hidden></section>
@@ -152,6 +151,7 @@
       <section id="onboarding" class="onboarding" hidden></section>
       <section id="loading" class="loading"><span class="spinner"></span> Starting Flow canvas…</section>
     </main>
+    <div id="toast" class="toast" hidden role="status"></div>
     <section id="preview-layer" class="preview" role="dialog" aria-modal="true" aria-labelledby="preview-title" hidden>
       <div class="preview-head">
         <div class="preview-title-wrap">
@@ -172,7 +172,7 @@
         <div class="preview-art" id="preview-art">
           <div class="preview-device" aria-hidden="true"></div>
           <span class="preview-island" aria-hidden="true"></span>
-          <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Artifact preview"></iframe>
+          <iframe id="preview-frame" class="preview-frame" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Artifact preview"></iframe>
         </div>
       </div>
     </section>

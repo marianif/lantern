@@ -660,8 +660,13 @@ const DEV_WORKSPACE_MAX_DEPTH = 8;
 const DEV_WORKSPACE_READ_MAX_BYTES = 1024 * 1024;
 const DEV_WORKSPACE_WRITE_MAX_BYTES = 1024 * 1024;
 const DEV_PLUGIN_ASSET_PREFIX = '/__lantern-plugin-assets/';
-const DEV_WORKSPACE_ASSETS = new Map<string, { root: string; web: boolean }>();
+const DEV_ASSET_MAX_TOKENS = 64;
+type DevAssetRoot = { root: string; web: boolean; hosts: string[] | null };
+const DEV_WORKSPACE_ASSETS = new Map<string, DevAssetRoot>();
+/** Scope key (plugin id + repo root + web + network declaration) -> asset token. */
 const DEV_PLUGIN_ASSET_TOKENS = new Map<string, string>();
+/** Insertion order of registered tokens (oldest first) for deterministic FIFO eviction. */
+const DEV_ASSET_TOKEN_ORDER: string[] = [];
 const DEV_ASSET_MAX_BYTES = 4 * 1024 * 1024;
 
 function validateDevPluginId(id: string): string {
@@ -701,9 +706,26 @@ function devCanonicalRepo(repoPath: string): string {
   return real;
 }
 
+async function devEnsureLanternGitignore(lantern: string): Promise<void> {
+  const target = path.join(lantern, '.gitignore');
+  try {
+    const handle = await fs.open(target, 'wx');
+    try {
+      await handle.writeFile('*\n', 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+}
+
 async function devLanternDir(repoPath: string): Promise<string> {
   const repo = devCanonicalRepo(repoPath);
-  return devEnsureChildDir(repo, '.lantern', 'The .lantern folder');
+  const lantern = await devEnsureChildDir(repo, '.lantern', 'The .lantern folder');
+  await devEnsureLanternGitignore(lantern);
+  return lantern;
 }
 
 async function devWorkspaceRoot(pluginId: string, repoPath: string): Promise<string> {
@@ -719,11 +741,56 @@ async function devStoragePath(pluginId: string, repoPath: string): Promise<strin
   return filePath;
 }
 
-async function writeDevAtomic(filePath: string, content: string): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = filePath + '.tmp-' + process.pid;
-  await fs.writeFile(tmp, content, 'utf8');
-  await fs.rename(tmp, filePath);
+async function devRejectSymlinkTarget(filePath: string, label: string): Promise<void> {
+  try {
+    const meta = await fs.lstat(filePath);
+    if (meta.isSymbolicLink()) throw new Error(label + ' cannot be a symbolic link.');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+async function writeDevAtomic(filePath: string, content: string, label = 'Path'): Promise<void> {
+  const dir = path.dirname(filePath);
+  await fs.mkdir(dir, { recursive: true });
+  await devRejectSymlinkTarget(filePath, label);
+  let tmp = '';
+  let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+  const baseName = path.basename(filePath);
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const candidate = path.join(dir, '.' + baseName + '.tmp-' + process.pid + '-' + crypto.randomBytes(8).toString('hex'));
+    try {
+      handle = await fs.open(candidate, 'wx');
+      tmp = candidate;
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  if (!handle) throw new Error('Could not create a temporary file for ' + label + '.');
+  try {
+    await handle.writeFile(content, 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    const tmpMeta = await fs.lstat(tmp);
+    if (tmpMeta.isSymbolicLink() || !tmpMeta.isFile()) throw new Error('Could not verify the temporary file for ' + label + '.');
+    await devRejectSymlinkTarget(filePath, label);
+    await fs.rename(tmp, filePath);
+    tmp = '';
+  } catch (error) {
+    if (handle) { try { await handle.close(); } catch { /* ignore */ } }
+    if (tmp) { try { await fs.unlink(tmp); } catch { /* ignore */ } }
+    throw error;
+  }
+}
+
+let devStorageQueue: Promise<void> = Promise.resolve();
+
+function withDevStorageLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = devStorageQueue.then(task, task);
+  devStorageQueue = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 async function readDevStorageMap(pluginId: string, repoPath: string): Promise<Record<string, unknown>> {
@@ -760,22 +827,26 @@ async function devPluginStorageGet(pluginId: string, repoPath: string, key: stri
 }
 
 async function devPluginStorageSet(pluginId: string, repoPath: string, key: string, value: unknown): Promise<null> {
-  const map = await readDevStorageMap(pluginId, repoPath);
   const k = validateDevStorageKey(String(key ?? ''));
   const encoded = JSON.stringify(value === undefined ? null : value);
   if (Buffer.byteLength(encoded, 'utf8') > DEV_STORAGE_VALUE_MAX_BYTES) throw new Error('A stored value is larger than 256 KB.');
-  map[k] = JSON.parse(encoded);
-  await writeDevStorageMap(pluginId, repoPath, map);
+  await withDevStorageLock(async () => {
+    const map = await readDevStorageMap(pluginId, repoPath);
+    map[k] = JSON.parse(encoded);
+    await writeDevStorageMap(pluginId, repoPath, map);
+  });
   return null;
 }
 
 async function devPluginStorageDelete(pluginId: string, repoPath: string, key: string): Promise<null> {
-  const map = await readDevStorageMap(pluginId, repoPath);
   const k = validateDevStorageKey(String(key ?? ''));
-  if (Object.prototype.hasOwnProperty.call(map, k)) {
-    delete map[k];
-    await writeDevStorageMap(pluginId, repoPath, map);
-  }
+  await withDevStorageLock(async () => {
+    const map = await readDevStorageMap(pluginId, repoPath);
+    if (Object.prototype.hasOwnProperty.call(map, k)) {
+      delete map[k];
+      await writeDevStorageMap(pluginId, repoPath, map);
+    }
+  });
   return null;
 }
 
@@ -784,8 +855,10 @@ async function devPluginStorageList(pluginId: string, repoPath: string): Promise
 }
 
 async function devPluginStorageClear(pluginId: string, repoPath: string): Promise<null> {
-  const filePath = await devStoragePath(pluginId, repoPath);
-  try { await fs.unlink(filePath); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  await withDevStorageLock(async () => {
+    const filePath = await devStoragePath(pluginId, repoPath);
+    try { await fs.unlink(filePath); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  });
   return null;
 }
 
@@ -819,7 +892,7 @@ async function devWorkspaceFiles(pluginId: string, repoPath: string, rawSubpath:
   try { start = realpathSync(startCandidate); } catch { throw new Error('Folder not found: ' + (rel || '.')); }
   if (start !== root && !start.startsWith(root + path.sep)) throw new Error('Folder is outside the workspace folder.');
   if (!statSync(start).isDirectory()) throw new Error('Not a folder.');
-  const files: Array<{ path: string; size: number }> = [];
+  const files: Array<{ path: string; size: number; mtime: number }> = [];
   let truncated = false;
   const walk = async (dir: string, currentRel: string, depth: number): Promise<void> => {
     if (files.length >= DEV_WORKSPACE_MAX_FILES) { truncated = true; return; }
@@ -835,7 +908,10 @@ async function devWorkspaceFiles(pluginId: string, repoPath: string, rawSubpath:
       const childPath = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(childPath, childRel, depth + 1);
       else if (entry.isFile()) {
-        try { files.push({ path: childRel, size: statSync(childPath).size }); } catch { /* skip */ }
+        try {
+          const st = statSync(childPath);
+          files.push({ path: childRel, size: st.size, mtime: Math.max(0, Math.floor(Number.isFinite(st.mtimeMs) ? st.mtimeMs : 0)) });
+        } catch { /* skip */ }
       }
     }
   };
@@ -876,19 +952,53 @@ async function devWorkspaceWriteText(pluginId: string, repoPath: string, rawPath
     if (meta.isSymbolicLink()) throw new Error('Path leaves the workspace folder.');
     if (!meta.isFile()) throw new Error('Not a file.');
   }
-  const tmp = path.join(current, '.' + parts[parts.length - 1] + '.tmp-' + process.pid);
-  await fs.writeFile(tmp, text, 'utf8');
-  await fs.rename(tmp, target);
+  await writeDevAtomic(target, text, 'Path');
   return null;
 }
 
-async function devWorkspaceAssetBase(pluginId: string, repoPath: string, web = false): Promise<string | null> {
+function devNormalizeNetwork(web: boolean, network: unknown): string[] | null {
+  if (!web) return null;
+  if (!Array.isArray(network)) return ['*'];
+  const hosts: string[] = [];
+  for (const item of network) {
+    if (typeof item !== 'string') continue;
+    const host = item.trim().toLowerCase();
+    if (host === '*') return ['*'];
+    if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host)) continue;
+    if (!hosts.includes(host)) hosts.push(host);
+  }
+  return hosts.length ? hosts : null;
+}
+
+function devNetworkScopeKey(web: boolean, hosts: string[] | null): string {
+  if (!web) return 'static';
+  if (hosts && hosts.some((host) => host === '*')) return '*';
+  return hosts ? hosts.join(',') : '';
+}
+
+async function devWorkspaceAssetBase(pluginId: string, repoPath: string, web = false, network?: unknown): Promise<string | null> {
   const root = await devWorkspaceRoot(pluginId, repoPath);
-  const token = crypto.createHash('sha256').update('asset\0' + pluginId + '\0' + root + (web ? '\0web' : '\0static')).digest('hex').slice(0, 32);
-  const previous = DEV_PLUGIN_ASSET_TOKENS.get(pluginId);
-  if (previous && previous !== token) DEV_WORKSPACE_ASSETS.delete(previous);
-  DEV_PLUGIN_ASSET_TOKENS.set(pluginId, token);
-  DEV_WORKSPACE_ASSETS.set(token, { root, web });
+  const hosts = devNormalizeNetwork(web, network);
+  const networkKey = devNetworkScopeKey(web, hosts);
+  const token = crypto.createHash('sha256').update('asset\0' + pluginId + '\0' + root + (web ? '\0web' + networkKey : '\0static')).digest('hex').slice(0, 32);
+  const scope = pluginId + '\0' + root + '\0' + (web ? 'web' : 'static') + '\0' + networkKey;
+  if (DEV_PLUGIN_ASSET_TOKENS.get(scope) !== token) {
+    DEV_PLUGIN_ASSET_TOKENS.set(scope, token);
+    if (!DEV_ASSET_TOKEN_ORDER.includes(token)) DEV_ASSET_TOKEN_ORDER.push(token);
+  }
+  while (DEV_WORKSPACE_ASSETS.size >= DEV_ASSET_MAX_TOKENS && !DEV_WORKSPACE_ASSETS.has(token)) {
+    let oldest = DEV_ASSET_TOKEN_ORDER.shift();
+    if (oldest === undefined) {
+      const fallback = DEV_WORKSPACE_ASSETS.keys().next().value as string | undefined;
+      if (fallback === undefined) break;
+      oldest = fallback;
+    }
+    DEV_WORKSPACE_ASSETS.delete(oldest);
+    for (const [scopeKey, value] of Array.from(DEV_PLUGIN_ASSET_TOKENS.entries())) {
+      if (value === oldest) DEV_PLUGIN_ASSET_TOKENS.delete(scopeKey);
+    }
+  }
+  DEV_WORKSPACE_ASSETS.set(token, { root, web, hosts });
   return DEV_PLUGIN_ASSET_PREFIX + token + '/';
 }
 
@@ -983,10 +1093,17 @@ const servePluginAssetsDev: Connect.NextHandleFunction = (req, res, next) => {
     };
     if (contentType.startsWith('text/html')) {
       const scope = 'http://' + (req.headers.host || '127.0.0.1:5216') + DEV_PLUGIN_ASSET_PREFIX + token + '/';
+      let declared = "'none'";
+      if (entry.hosts && entry.hosts.length) {
+        declared = entry.hosts.some((host) => host === '*')
+          ? 'https:'
+          : entry.hosts.map((host) => 'https://' + host).join(' ');
+      }
+      const external = declared === "'none'" ? '' : ' ' + declared;
       headers['Content-Security-Policy'] = entry.web
-        ? "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src " + scope + " 'unsafe-inline' 'unsafe-eval' https:; style-src " + scope +
-          " 'unsafe-inline' https:; img-src " + scope + " data: blob: https:; font-src " + scope + " data: https:; media-src " + scope +
-          " data: blob: https:; connect-src " + scope + " https:; frame-src https:; object-src 'none'; base-uri 'none'; form-action " + scope + " https:"
+        ? "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src " + scope + " 'unsafe-inline' 'unsafe-eval'" + external + "; style-src " + scope +
+          " 'unsafe-inline'" + external + "; img-src " + scope + " data: blob:" + external + "; font-src " + scope + " data:" + external + "; media-src " + scope +
+          " data: blob:" + external + "; connect-src " + scope + external + "; frame-src " + declared + "; object-src 'none'; base-uri 'none'; form-action " + declared
         : "sandbox; default-src 'none'; style-src " + scope + " 'unsafe-inline'; img-src " + scope + " data: blob:; font-src " + scope +
           " data:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
     }
@@ -1021,7 +1138,7 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
     case 'plugin_workspace_write_text':
       return devWorkspaceWriteText(pluginId,  String(body.repoPath ?? ''), String(body.path ?? ''), String(body.text ?? ''));
     case 'plugin_workspace_asset_base':
-      return devWorkspaceAssetBase(pluginId,  String(body.repoPath ?? ''), body.web === true);
+      return devWorkspaceAssetBase(pluginId,  String(body.repoPath ?? ''), body.web === true, body.network);
     case 'plugin_workspace_agent_root':
       return devWorkspaceAgentRoot(pluginId,  String(body.repoPath ?? ''), body.folder == null ? null : String(body.folder));
     case 'plugin_data_clear':
@@ -1472,6 +1589,30 @@ function devProviderLabel(provider: DevProviderId): string {
   return DEV_PROVIDER_SPECS[provider].name + ' ACP';
 }
 
+interface DevSubagentInfo {
+  parent: string;
+  depth: number;
+  title: string | null;
+  description: string | null;
+  state: string;
+  stopReason: string | null;
+  cancelable: boolean;
+}
+
+interface DevPendingElicitation {
+  jsonrpcId: unknown;
+  sessionId: string;
+  subagentId: string | null;
+  schema: Record<string, unknown>;
+}
+
+interface DevOpencodeChild {
+  id: string;
+  parentId: string;
+  depth: number;
+  title: string | null;
+}
+
 interface DevAcpRuntime {
   provider: DevProviderId;
   repoPath: string;
@@ -1487,6 +1628,9 @@ interface DevAcpRuntime {
   sessionGrants: Map<string, string[]>;
   sessionModes: Map<string, string>;
   sessionOptions: Map<string, DevAgentConfigOption[]>;
+  subagents: Map<string, DevSubagentInfo>;
+  elicitations: Map<string, DevPendingElicitation>;
+  nextElicitation: number;
 }
 
 interface DevAcpOneShot {
@@ -1586,10 +1730,10 @@ const ACP_INTERACTIVE_PERMISSIONS = JSON.stringify({
   permissions: [
     { action: 'edit', resource: '*', effect: 'ask' },
     { action: 'external_directory', resource: '*', effect: 'ask' },
-    { action: 'shell', resource: '*', effect: 'deny' },
-    { action: 'webfetch', resource: '*', effect: 'deny' },
-    { action: 'websearch', resource: '*', effect: 'deny' },
-    { action: 'subagent', resource: '*', effect: 'deny' },
+    { action: 'shell', resource: '*', effect: 'ask' },
+    { action: 'webfetch', resource: '*', effect: 'ask' },
+    { action: 'websearch', resource: '*', effect: 'ask' },
+    { action: 'subagent', resource: '*', effect: 'ask' },
   ],
 });
 
@@ -1622,6 +1766,14 @@ function acpInitializeParams(): Record<string, unknown> {
   };
 }
 
+function acpInteractiveInitializeParams(): Record<string, unknown> {
+  const params = acpInitializeParams();
+  const capabilities = { ...(params.clientCapabilities as Record<string, unknown>) };
+  capabilities.elicitation = { form: {} };
+  capabilities.subagents = {};
+  return { ...params, clientCapabilities: capabilities };
+}
+
 function acpConfigOptions(value: unknown): DevAgentConfigOption[] {
   const raw = value && typeof value === 'object' ? (value as { configOptions?: unknown }).configOptions : null;
   return Array.isArray(raw) ? (raw as DevAgentConfigOption[]) : [];
@@ -1637,27 +1789,46 @@ function acpModeSupportsPlan(options: DevAgentConfigOption[]): boolean {
   return Boolean(mode && Array.isArray(mode.options) && mode.options.some((item) => item.value === 'plan'));
 }
 
-function permissionPathWithin(candidate: string, root: string): boolean {
-  if (!path.isAbsolute(candidate)) return false;
+const MAX_ELICITATION_MESSAGE_CHARS = 4000;
+const MAX_ELICITATION_SCHEMA_BYTES = 64 * 1024;
+const MAX_ELICITATION_FIELDS = 40;
+const MAX_ELICITATION_OPTIONS = 40;
+const MAX_ELICITATION_CONTENT_BYTES = 32 * 1024;
+const MAX_SUBAGENT_DEPTH = 8;
+
+function resolvePermissionTargetDev(candidate: string): string | null {
   let probe = path.resolve(candidate);
   const suffix: string[] = [];
   while (true) {
     try {
       let real = realpathSync(probe);
-      for (const part of suffix.reverse()) real = path.join(real, part);
-      return real !== root && real.startsWith(root + path.sep);
+      for (const part of [...suffix].reverse()) real = path.join(real, part);
+      return real;
     } catch {
       try {
-        if (lstatSync(probe)) return false;
+        if (lstatSync(probe)) return null;
       } catch {
         // Missing entry: climb to the parent and remember this path component.
       }
       const parent = path.dirname(probe);
-      if (parent === probe) return false;
+      if (parent === probe) return null;
       suffix.push(path.basename(probe));
       probe = parent;
     }
   }
+}
+
+function pathWithinRootDev(candidate: string, root: string): boolean {
+  if (candidate === root) return false;
+  const relative = path.relative(root, candidate);
+  return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+function pathInGitMetadataDev(resolved: string, repoPath: string): boolean {
+  if (!repoPath) return false;
+  const relative = path.relative(repoPath, resolved);
+  if (!relative || relative.startsWith('..')) return false;
+  return relative.split(path.sep).includes('.git');
 }
 
 function permissionEditAllowed(tool: Record<string, unknown>, grants: string[], repoPath: string): boolean {
@@ -1681,20 +1852,108 @@ function permissionEditAllowed(tool: Record<string, unknown>, grants: string[], 
   }
   if (!rawPaths.length) return false;
   const targets = rawPaths.map((value) => (path.isAbsolute(value) ? value : path.resolve(repoPath || process.cwd(), value)));
-  return targets.every((target) => grants.some((root) => permissionPathWithin(target, root)));
+  return targets.every((target) => {
+    const resolved = resolvePermissionTargetDev(target);
+    if (!resolved) return false;
+    if (pathInGitMetadataDev(resolved, repoPath)) return false;
+    return grants.some((root) => pathWithinRootDev(resolved, root));
+  });
+}
+
+function toolTitleLowerDev(tool: Record<string, unknown>): string {
+  return typeof tool.title === 'string' ? tool.title.trim().toLowerCase() : '';
+}
+
+function toolRawInputDev(tool: Record<string, unknown>): Record<string, unknown> | null {
+  const raw = tool.rawInput ?? tool.raw_input;
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+}
+
+function toolIsWebRequestDev(tool: Record<string, unknown>, kind: string): boolean {
+  const lowered = kind.trim().toLowerCase();
+  if (['fetch', 'web', 'webfetch', 'web_search', 'websearch', 'browse'].includes(lowered)) return true;
+  const title = toolTitleLowerDev(tool);
+  if (['web search', 'websearch', 'web_search', 'web-search', 'web fetch', 'webfetch', 'fetch url', 'search the web', 'internet search'].some((needle) => title.includes(needle))) return true;
+  const raw = toolRawInputDev(tool);
+  if (raw) {
+    if (typeof raw.url === 'string') {
+      const url = raw.url.trim().toLowerCase();
+      if (url.startsWith('http://') || url.startsWith('https://')) return true;
+    }
+    if (lowered === 'search' && raw.query !== undefined) {
+      const fileLike = ['pattern', 'path', 'glob', 'include', 'filePath', 'file'].some((key) => raw[key] !== undefined);
+      if (!fileLike) return true;
+    }
+  }
+  return false;
+}
+
+function toolIsSubagentSpawnDev(tool: Record<string, unknown>, kind: string): boolean {
+  const lowered = kind.trim().toLowerCase();
+  if (['subagent', 'task', 'agent', 'delegate'].includes(lowered)) return true;
+  const title = toolTitleLowerDev(tool);
+  const titleLike = title === 'task' || title.startsWith('task:') || title.includes('subagent') || title.includes('sub-agent') || title.includes('spawn_agent') || title.includes('spawn agent') || title.includes('agent task') || title.includes('delegate');
+  const raw = toolRawInputDev(tool);
+  if (raw && ['subagent_type', 'subagentType', 'agent_type', 'agentType'].some((key) => raw[key] !== undefined)) return true;
+  const promptLike = Boolean(raw && (raw.prompt !== undefined || raw.description !== undefined));
+  if (titleLike && promptLike) return true;
+  return lowered === 'other'
+    && (title === 'task' || title.startsWith('task:') || title.includes('subagent') || title.includes('sub-agent') || title.includes('agent task') || title.includes('spawn_agent') || title.includes('spawn agent') || title.includes('delegate'));
 }
 
 function acpPermissionDecision(
   params: Record<string, unknown>,
   grants: string[] = [],
   repoPath: string = '',
-  buildMode: boolean = true,
+  buildMode: boolean = false,
+  allowSubagents: boolean = false,
 ): { outcome: Record<string, unknown>; allowed: boolean; reason: string } {
   const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
   const kind = typeof tool.kind === 'string' ? tool.kind : 'other';
-  const readOnlyKind = ['read', 'search', 'think'].includes(kind);
-  const grantedEdit = buildMode && kind === 'edit' && permissionEditAllowed(tool, grants, repoPath);
-  const allowed = readOnlyKind || grantedEdit;
+  const loweredKind = kind.trim().toLowerCase();
+  const readOnlyKind = ['read', 'search', 'think'].includes(loweredKind);
+  const webRequest = toolIsWebRequestDev(tool, kind);
+  const shellRequest = ['execute', 'shell', 'terminal'].includes(loweredKind);
+  const subagentRequest = toolIsSubagentSpawnDev(tool, kind);
+  const hasScope = grants.length > 0;
+  const repoWide = buildMode && Boolean(repoPath) && grants.includes(repoPath);
+  const grantedEdit = buildMode && loweredKind === 'edit' && permissionEditAllowed(tool, grants, repoPath);
+  let allowed = false;
+  let reason = '';
+  if (webRequest) {
+    if (buildMode && hasScope) {
+      allowed = true;
+      reason = `allowed web request in Build mode: ${kind}`;
+    } else {
+      reason = `read-only phase: web request rejected: ${kind}`;
+    }
+  } else if (readOnlyKind) {
+    allowed = true;
+    reason = `allowed read-only tool kind: ${kind}`;
+  } else if (loweredKind === 'edit') {
+    if (grantedEdit) {
+      allowed = true;
+      reason = repoWide ? `allowed edit inside the repository: ${kind}` : `allowed edit inside the granted plugin workspace: ${kind}`;
+    } else {
+      reason = buildMode ? `edit outside the authorized write scope: ${kind}` : `read-only phase: ${kind} request rejected`;
+    }
+  } else if (shellRequest) {
+    if (buildMode && repoWide) {
+      allowed = true;
+      reason = `allowed shell command in repository Build mode: ${kind}`;
+    } else {
+      reason = buildMode ? `plugin-scoped Build keeps shell disabled: ${kind}` : `read-only phase: ${kind} request rejected`;
+    }
+  } else if (subagentRequest) {
+    if (allowSubagents) {
+      allowed = true;
+      reason = `allowed subagent delegation with inherited permissions: ${kind}`;
+    } else {
+      reason = `read-only helper session: ${kind} request rejected`;
+    }
+  } else {
+    reason = buildMode ? `permission request rejected: ${kind}` : `read-only phase: ${kind} request rejected`;
+  }
   const options = Array.isArray(params.options) ? (params.options as Array<Record<string, unknown>>) : [];
   const pick = allowed
     ? options.find((opt) => opt.kind === 'allow_once') ?? options.find((opt) => opt.kind === 'allow_always')
@@ -1703,21 +1962,279 @@ function acpPermissionDecision(
   return {
     outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' },
     allowed,
-    reason: grantedEdit
-      ? `allowed edit inside the granted plugin workspace: ${kind}`
-      : readOnlyKind
-        ? `allowed read-only tool kind: ${kind}`
-        : `read-only phase: ${kind} request rejected`,
+    reason,
   };
 }
 
-function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<string, unknown>): Record<string, unknown> | null {
+function subagentStateForDev(raw: unknown, stopReason: unknown = null): string {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const reason = typeof stopReason === 'string' ? stopReason.trim().toLowerCase() : '';
+  if (['requires_action', 'requiresaction', 'waiting'].includes(value)) return 'requires_action';
+  if (['running', 'in_progress', 'inprogress', 'started'].includes(value)) return 'running';
+  if (['failed', 'error'].includes(value)) return 'failed';
+  if (['cancelled', 'canceled'].includes(value)) return 'cancelled';
+  if (['done', 'completed', 'complete', 'succeeded', 'end_turn'].includes(value)) return 'done';
+  if (value === 'idle') {
+    if (reason === 'cancelled' || reason === 'canceled') return 'cancelled';
+    if (reason === 'error' || reason === 'failed') return 'failed';
+    return 'done';
+  }
+  return 'idle';
+}
+
+function rootSessionForDev(runtime: DevAcpRuntime, sessionId: string): string {
+  let current = sessionId;
+  for (let index = 0; index < 64; index += 1) {
+    const info = runtime.subagents.get(current);
+    if (!info || !info.parent || info.parent === current) break;
+    current = info.parent;
+  }
+  return current;
+}
+
+function opencodeChildMetaDev(value: unknown): DevOpencodeChild | null {
+  if (!value || typeof value !== 'object') return null;
+  const metaWrap = (value as Record<string, unknown>)._meta;
+  if (!metaWrap || typeof metaWrap !== 'object') return null;
+  const meta = (metaWrap as Record<string, unknown>)['opencode/child-session'];
+  if (!meta || typeof meta !== 'object') return null;
+  const record = meta as Record<string, unknown>;
+  const id = typeof record.id === 'string' ? record.id.trim() : '';
+  const parentId = typeof record.parentID === 'string' ? record.parentID.trim() : '';
+  if (!id || !parentId) return null;
+  const rawDepth = typeof record.depth === 'number' && Number.isFinite(record.depth) ? Math.round(record.depth) : 1;
+  const depth = Math.max(1, Math.min(MAX_SUBAGENT_DEPTH, rawDepth));
+  const title = typeof record.title === 'string' && record.title.trim() ? record.title.trim() : null;
+  return { id, parentId, depth, title };
+}
+
+function emitSubagentSnapshotDev(runtime: DevAcpRuntime, rootSession: string, childId: string, info: DevSubagentInfo) {
+  runtime.events.push({
+    repoPath: runtime.repoPath,
+    sessionId: rootSession,
+    type: 'subagent_update',
+    subagentId: childId,
+    parentSubagentId: info.parent === rootSession ? null : info.parent,
+    depth: info.depth,
+    title: info.title,
+    description: info.description,
+    state: info.state,
+    stopReason: info.stopReason,
+    cancelable: info.cancelable,
+  });
+}
+
+function registerOpencodeChildDev(runtime: DevAcpRuntime, outerSessionId: string, child: DevOpencodeChild, allowEmit: boolean): { root: string; info: DevSubagentInfo } {
+  let changed = false;
+  let info = runtime.subagents.get(child.id);
+  const targetState = allowEmit ? 'running' : 'idle';
+  if (info) {
+    if (child.title && info.title !== child.title) {
+      info.title = child.title;
+      changed = true;
+    }
+    if (info.state !== targetState) {
+      info = { ...info, state: targetState, stopReason: null };
+      runtime.subagents.set(child.id, info);
+      changed = true;
+    }
+  } else {
+    const parentInfo = runtime.subagents.get(child.parentId);
+    const depth = Math.max(1, Math.min(MAX_SUBAGENT_DEPTH, parentInfo ? parentInfo.depth + 1 : child.depth));
+    info = { parent: child.parentId, depth, title: child.title, description: null, state: targetState, stopReason: null, cancelable: false };
+    runtime.subagents.set(child.id, info);
+    changed = true;
+  }
+  const outerIsChild = runtime.subagents.has(outerSessionId);
+  const root = outerIsChild ? rootSessionForDev(runtime, outerSessionId) : outerSessionId;
+  if (changed && allowEmit) emitSubagentSnapshotDev(runtime, root, child.id, info);
+  return { root, info };
+}
+
+function handleStandardSubagentUpdateDev(runtime: DevAcpRuntime, outerSessionId: string, update: Record<string, unknown>) {
+  const childId = typeof update.sessionId === 'string' ? update.sessionId.trim() : '';
+  if (!childId || childId === outerSessionId) return;
+  let rawState: unknown = null;
+  let stopReason: string | null = null;
+  if (update.state && typeof update.state === 'object') {
+    const state = update.state as Record<string, unknown>;
+    rawState = state.state ?? null;
+    stopReason = typeof state.stopReason === 'string' ? state.stopReason : null;
+  } else if (typeof update.state === 'string') {
+    rawState = update.state;
+  }
+  const title = typeof update.title === 'string' && update.title.trim() ? update.title.trim() : null;
+  const description = typeof update.description === 'string' && update.description.trim() ? update.description.trim() : null;
+  const capabilities = update.capabilities && typeof update.capabilities === 'object' ? (update.capabilities as Record<string, unknown>) : null;
+  const cancelable = capabilities ? Boolean(capabilities.cancel && typeof capabilities.cancel === 'object') : null;
+  const root = rootSessionForDev(runtime, outerSessionId);
+  const parentInfo = runtime.subagents.get(outerSessionId);
+  const existing = runtime.subagents.get(childId);
+  let info: DevSubagentInfo;
+  if (existing) {
+    info = {
+      ...existing,
+      title: title ?? existing.title,
+      description: description ?? existing.description,
+      state: rawState !== null ? subagentStateForDev(rawState, stopReason) : existing.state,
+      stopReason: rawState !== null ? stopReason : existing.stopReason,
+      cancelable: cancelable !== null ? cancelable : existing.cancelable,
+    };
+  } else {
+    info = {
+      parent: outerSessionId,
+      depth: parentInfo ? Math.min(MAX_SUBAGENT_DEPTH, parentInfo.depth + 1) : 1,
+      title,
+      description,
+      state: rawState !== null ? subagentStateForDev(rawState, stopReason) : 'running',
+      stopReason,
+      cancelable: cancelable === true,
+    };
+  }
+  runtime.subagents.set(childId, info);
+  if (runtime.suppressSession !== root) emitSubagentSnapshotDev(runtime, root, childId, info);
+}
+
+function resolveUpdateContextDev(runtime: DevAcpRuntime, outerSessionId: string, update: Record<string, unknown>): { root: string; subagentId: string | null } {
+  const outerIsChild = runtime.subagents.has(outerSessionId);
+  const baseRoot = outerIsChild ? rootSessionForDev(runtime, outerSessionId) : outerSessionId;
+  const child = opencodeChildMetaDev(update);
+  if (child) {
+    const allowEmit = runtime.suppressSession !== baseRoot;
+    const { root } = registerOpencodeChildDev(runtime, baseRoot, child, allowEmit);
+    return { root, subagentId: child.id };
+  }
+  if (outerIsChild) return { root: baseRoot, subagentId: outerSessionId };
+  return { root: outerSessionId, subagentId: null };
+}
+
+function contentBlocksTextDev(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.map((block) => (block && typeof block === 'object' && typeof (block as Record<string, unknown>).text === 'string' ? String((block as Record<string, unknown>).text) : '')).join('');
+  }
+  if (value && typeof value === 'object' && typeof (value as Record<string, unknown>).text === 'string') return String((value as Record<string, unknown>).text);
+  return '';
+}
+
+function handleSubagentMessageDev(runtime: DevAcpRuntime, rootSession: string, subagentId: string, outerSessionId: string, update: Record<string, unknown>) {
   const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+  const messageId = typeof update.messageId === 'string' ? update.messageId : '';
+  if (!messageId) return;
+  const text = contentBlocksTextDev(update.content);
+  if (!text) return;
+  const append = kind === 'session_message_chunk';
+  const direction = kind === 'session_message' && update.senderSessionId === outerSessionId ? 'out' : 'in';
+  runtime.events.push({
+    repoPath: runtime.repoPath,
+    sessionId: rootSession,
+    type: 'subagent_message',
+    subagentId,
+    messageId,
+    direction,
+    text,
+    append,
+  });
+}
+
+const MAX_TOOL_COMMAND_CHARS_DEV = 200;
+
+function commandTextFromValueDev(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    const parts = value.filter((item): item is string => typeof item === 'string');
+    return parts.length ? parts.join(' ') : null;
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of ['command', 'cmd', 'script', 'shell']) {
+      const text = commandTextFromValueDev(record[key]);
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
+function toolCommandSummaryDev(update: Record<string, unknown>, kind: string | undefined): string | null {
+  const raw = update.rawInput ?? update.raw_input;
+  if (raw === undefined || raw === null) return null;
+  const lowered = (kind ?? '').trim().toLowerCase();
+  const commandLike = ['execute', 'shell', 'terminal', 'bash'].includes(lowered);
+  let command: string | null = null;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    command = commandTextFromValueDev(raw);
+  } else if (typeof raw === 'string' && commandLike) {
+    command = raw;
+  } else if (Array.isArray(raw) && commandLike) {
+    command = commandTextFromValueDev(raw);
+  }
+  if (!command) return null;
+  const normalized = command.split(/\s+/).filter(Boolean).join(' ');
+  if (!normalized) return null;
+  const chars = Array.from(normalized);
+  return chars.length <= MAX_TOOL_COMMAND_CHARS_DEV ? normalized : chars.slice(0, MAX_TOOL_COMMAND_CHARS_DEV - 1).join('') + '…';
+}
+
+function outputTextFromValueDev(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(outputTextFromValueDev).filter(Boolean).join('\n');
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return ['output', 'stdout', 'stderr', 'text', 'content']
+      .flatMap((key) => {
+        const text = outputTextFromValueDev(record[key]);
+        return text ? [text] : [];
+      })
+      .join('\n');
+  }
+  return '';
+}
+
+function countTextLinesDev(text: string): number {
+  if (!text) return 0;
+  const lines = text.split(/\r?\n/);
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  return lines.length;
+}
+
+function toolOutputLineCountDev(update: Record<string, unknown>): number | null {
+  const raw = update.rawOutput ?? update.raw_output;
+  if (raw !== undefined && raw !== null) return countTextLinesDev(outputTextFromValueDev(raw));
+  const content = update.content;
+  const parts: string[] = [];
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue;
+      const entry = block as Record<string, unknown>;
+      if (entry.type === 'content' && entry.content !== undefined) {
+        const text = contentBlocksTextDev(entry.content);
+        if (text) parts.push(text);
+      } else if (entry.type === 'text' && typeof entry.text === 'string' && entry.text) {
+        parts.push(entry.text);
+      }
+    }
+  } else if (content && typeof content === 'object') {
+    const text = (content as Record<string, unknown>).text;
+    if (typeof text === 'string' && text) parts.push(text);
+  }
+  return parts.length ? countTextLinesDev(parts.join('\n')) : null;
+}
+
+function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<string, unknown>, subagentId: string | null = null): Record<string, unknown> | null {
+  const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+  const subagentField = subagentId ? { subagentId } : {};
   if (kind === 'agent_message_chunk') {
     const content = (update.content && typeof update.content === 'object' ? update.content : {}) as Record<string, unknown>;
     const text = typeof content.text === 'string' ? content.text : '';
     if (!text) return null;
-    return { repoPath, sessionId, type: 'message_chunk', messageId: typeof update.messageId === 'string' ? update.messageId : null, text };
+    return { repoPath, sessionId, type: 'message_chunk', messageId: typeof update.messageId === 'string' ? update.messageId : null, text, ...subagentField };
+  }
+  if (kind === 'agent_thought_chunk') {
+    const content = (update.content && typeof update.content === 'object' ? update.content : {}) as Record<string, unknown>;
+    const text = typeof content.text === 'string' ? content.text : '';
+    if (!text) return null;
+    return { repoPath, sessionId, type: 'thought_chunk', messageId: typeof update.messageId === 'string' ? update.messageId : null, text, ...subagentField };
   }
   if (kind === 'tool_call' || kind === 'tool_call_update') {
     const toolCallId = typeof update.toolCallId === 'string' ? update.toolCallId : '';
@@ -1730,13 +2247,20 @@ function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<
       type: kind === 'tool_call' ? 'tool_call' : 'tool_call_update',
       toolCallId,
       status: typeof update.status === 'string' ? update.status : kind === 'tool_call' ? 'pending' : 'in_progress',
+      ...subagentField,
     };
+    const toolKind = typeof update.kind === 'string' ? update.kind : undefined;
     if (typeof update.title === 'string') payload.title = update.title;
-    if (typeof update.kind === 'string') payload.kind = update.kind;
+    if (toolKind) payload.kind = toolKind;
     if (first && typeof first.path === 'string') payload.path = first.path;
+    const command = toolCommandSummaryDev(update, toolKind);
+    if (command) payload.command = command;
+    const outputLines = toolOutputLineCountDev(update);
+    if (outputLines !== null) payload.outputLines = outputLines;
     return payload;
   }
   if (kind === 'available_commands_update') {
+    if (subagentId) return null;
     const rawCommands = Array.isArray(update.availableCommands) ? update.availableCommands : [];
     const commands = rawCommands
       .filter((item) => item && typeof item === 'object')
@@ -1751,12 +2275,196 @@ function acpNormalizeUpdate(sessionId: string, repoPath: string, update: Record<
     return { repoPath, sessionId, type: 'commands_update', commands };
   }
   if (kind === 'compaction_update') {
+    if (subagentId) return null;
     const status = typeof update.status === 'string' ? update.status : 'completed';
     if (status === 'completed' || status === 'complete' || status === 'succeeded' || status === 'finished') {
       return { repoPath, sessionId, type: 'compacted' };
     }
   }
   return null;
+}
+
+function elicitationOptionValuesDev(schema: unknown): unknown[] | null {
+  if (!schema || typeof schema !== 'object') return null;
+  const record = schema as Record<string, unknown>;
+  const union = Array.isArray(record.oneOf) ? record.oneOf : Array.isArray(record.anyOf) ? record.anyOf : null;
+  if (union) {
+    return union.map((member) => {
+      if (!member || typeof member !== 'object') return undefined;
+      const entry = member as Record<string, unknown>;
+      if (entry.const !== undefined) return entry.const;
+      if (Array.isArray(entry.enum) && entry.enum.length === 1) return entry.enum[0];
+      return undefined;
+    });
+  }
+  return Array.isArray(record.enum) ? record.enum : null;
+}
+
+function elicitationValueMatchesDev(value: unknown, schema: unknown): boolean {
+  if (!schema || typeof schema !== 'object') return true;
+  const record = schema as Record<string, unknown>;
+  const options = elicitationOptionValuesDev(schema);
+  if (options && !options.some((option) => option === value)) return false;
+  const type = typeof record.type === 'string' ? record.type : '';
+  if (type === 'string') return typeof value === 'string';
+  if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (type === 'integer') return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value);
+  if (type === 'boolean') return typeof value === 'boolean';
+  if (type === 'array') {
+    if (!Array.isArray(value)) return false;
+    return value.every((item) => elicitationValueMatchesDev(item, record.items));
+  }
+  return true;
+}
+
+function validateElicitationSchemaDev(schema: unknown): string | null {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 'requestedSchema must be an object.';
+  const record = schema as Record<string, unknown>;
+  if (record.type !== 'object') return 'requestedSchema must be a flat object schema.';
+  if (!record.properties || typeof record.properties !== 'object' || Array.isArray(record.properties)) return 'requestedSchema needs a properties object.';
+  const properties = record.properties as Record<string, unknown>;
+  if (Object.keys(properties).length > MAX_ELICITATION_FIELDS) return 'The question has too many fields.';
+  for (const [key, field] of Object.entries(properties)) {
+    if (!field || typeof field !== 'object') return `Invalid schema for field ${key}.`;
+    const options = elicitationOptionValuesDev(field);
+    if (options && options.length > MAX_ELICITATION_OPTIONS) return `Too many options for field ${key}.`;
+    const items = (field as Record<string, unknown>).items;
+    const itemOptions = items ? elicitationOptionValuesDev(items) : null;
+    if (itemOptions && itemOptions.length > MAX_ELICITATION_OPTIONS) return `Too many options for field ${key}.`;
+  }
+  if (Buffer.byteLength(JSON.stringify(schema), 'utf8') > MAX_ELICITATION_SCHEMA_BYTES) return 'The question schema is too large.';
+  return null;
+}
+
+function validateElicitationContentDev(schema: Record<string, unknown>, content: unknown): string | null {
+  if (!content || typeof content !== 'object' || Array.isArray(content)) return 'Elicitation content must be an object.';
+  if (Buffer.byteLength(JSON.stringify(content), 'utf8') > MAX_ELICITATION_CONTENT_BYTES) return 'Elicitation answer is too large.';
+  const object = content as Record<string, unknown>;
+  const properties = schema.properties && typeof schema.properties === 'object' ? (schema.properties as Record<string, unknown>) : {};
+  if (Array.isArray(schema.required)) {
+    for (const key of schema.required) {
+      if (typeof key === 'string' && (object[key] === undefined || object[key] === null)) return `Missing required answer: ${key}`;
+    }
+  }
+  for (const [key, value] of Object.entries(object)) {
+    if (!(key in properties)) return `Unknown answer field: ${key}`;
+    if (value === null) return `Answer field ${key} cannot be null.`;
+    if (!elicitationValueMatchesDev(value, properties[key])) return `Answer field ${key} has an invalid value.`;
+  }
+  return null;
+}
+
+function emitElicitationResolvedDev(
+  runtime: DevAcpRuntime,
+  requestId: string,
+  sessionId: string,
+  subagentId: string | null,
+  action: string,
+  content: unknown = undefined,
+  reason: string | null = null,
+) {
+  const payload: Record<string, unknown> = { repoPath: runtime.repoPath, sessionId, type: 'elicitation_resolved', requestId, action };
+  if (subagentId) payload.subagentId = subagentId;
+  if (content !== undefined && content !== null) payload.content = content;
+  if (reason) payload.reason = reason;
+  runtime.events.push(payload);
+}
+
+function cancelPendingElicitationsDev(runtime: DevAcpRuntime, sessionRoot: string | null, reason: string, respond: boolean = true) {
+  const removed: Array<[string, DevPendingElicitation]> = [];
+  for (const [requestId, pending] of [...runtime.elicitations]) {
+    if (sessionRoot !== null && pending.sessionId !== sessionRoot) continue;
+    runtime.elicitations.delete(requestId);
+    removed.push([requestId, pending]);
+  }
+  for (const [requestId, pending] of removed) {
+    if (respond) acpWrite(runtime.child, { jsonrpc: '2.0', id: pending.jsonrpcId, result: { action: 'cancel' } });
+    emitElicitationResolvedDev(runtime, requestId, pending.sessionId, pending.subagentId, 'cancel', undefined, reason);
+  }
+}
+
+function respondElicitationErrorDev(runtime: DevAcpRuntime, id: unknown, code: number, message: string) {
+  acpWrite(runtime.child, { jsonrpc: '2.0', id, error: { code, message } });
+}
+
+function permissionContextDev(runtime: DevAcpRuntime, params: Record<string, unknown>): { root: string; subagentId: string | null } {
+  const rawSession = typeof params.sessionId === 'string' ? params.sessionId : '';
+  const tool = params.toolCall && typeof params.toolCall === 'object' ? (params.toolCall as Record<string, unknown>) : null;
+  let child = tool ? opencodeChildMetaDev(tool) : null;
+  if (child) {
+    const { root } = registerOpencodeChildDev(runtime, rawSession, child, true);
+    return { root, subagentId: child.id };
+  }
+  child = opencodeChildMetaDev(params);
+  if (child) {
+    const { root } = registerOpencodeChildDev(runtime, rawSession, child, true);
+    return { root, subagentId: child.id };
+  }
+  if (runtime.subagents.has(rawSession)) return { root: rootSessionForDev(runtime, rawSession), subagentId: rawSession };
+  const toolCallId = tool && typeof tool.toolCallId === 'string' ? tool.toolCallId : '';
+  if (toolCallId) {
+    for (const key of runtime.subagents.keys()) {
+      if (toolCallId.startsWith(key + ':')) return { root: rawSession, subagentId: key };
+    }
+  }
+  return { root: rawSession, subagentId: null };
+}
+
+function handleElicitationCreateDev(runtime: DevAcpRuntime, id: unknown, params: Record<string, unknown>) {
+  if (params.mode !== 'form') {
+    respondElicitationErrorDev(runtime, id, -32602, 'Only form elicitation is supported by Lantern.');
+    return;
+  }
+  const rawSession = typeof params.sessionId === 'string' ? params.sessionId.trim() : '';
+  if (!rawSession) {
+    respondElicitationErrorDev(runtime, id, -32602, 'A session-scoped form elicitation is required.');
+    return;
+  }
+  const rawMessage = typeof params.message === 'string' ? params.message.trim() : '';
+  if (!rawMessage) {
+    respondElicitationErrorDev(runtime, id, -32602, 'An elicitation message is required.');
+    return;
+  }
+  const schema = params.requestedSchema;
+  const schemaError = validateElicitationSchemaDev(schema);
+  if (schemaError) {
+    respondElicitationErrorDev(runtime, id, -32602, schemaError);
+    return;
+  }
+  const message = rawMessage.slice(0, MAX_ELICITATION_MESSAGE_CHARS);
+  const toolCallId = typeof params.toolCallId === 'string' ? params.toolCallId : null;
+  let root = rawSession;
+  let subagentId: string | null = null;
+  const child = opencodeChildMetaDev(params);
+  if (child) {
+    const registered = registerOpencodeChildDev(runtime, rawSession, child, true);
+    root = registered.root;
+    subagentId = child.id;
+  } else if (runtime.subagents.has(rawSession)) {
+    root = rootSessionForDev(runtime, rawSession);
+    subagentId = rawSession;
+  }
+  if (!subagentId && toolCallId) {
+    for (const key of runtime.subagents.keys()) {
+      if (toolCallId.startsWith(key + ':')) {
+        subagentId = key;
+        break;
+      }
+    }
+  }
+  const requestId = `elicit-${runtime.nextElicitation++}`;
+  runtime.elicitations.set(requestId, { jsonrpcId: id, sessionId: root, subagentId, schema: schema as Record<string, unknown> });
+  const payload: Record<string, unknown> = {
+    repoPath: runtime.repoPath,
+    sessionId: root,
+    type: 'elicitation',
+    requestId,
+    message,
+    schema,
+  };
+  if (subagentId) payload.subagentId = subagentId;
+  if (toolCallId) payload.toolCallId = toolCallId;
+  runtime.events.push(payload);
 }
 
 function acpParseResult(response: unknown): unknown {
@@ -1784,28 +2492,55 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
   if (method) {
     const id = message.id;
     if (method === 'session/request_permission') {
-      const permissionSessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
-      const buildMode = runtime.sessionModes.get(permissionSessionId) === 'build';
-      const decision = acpPermissionDecision(params, runtime.sessionGrants.get(permissionSessionId) ?? [], runtime.repoPath, buildMode);
+      const { root, subagentId } = permissionContextDev(runtime, params);
+      const buildMode = runtime.sessionModes.get(root) === 'build';
+      const decision = acpPermissionDecision(params, runtime.sessionGrants.get(root) ?? [], runtime.repoPath, buildMode, true);
       if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
       const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
-      runtime.events.push({
+      const payload: Record<string, unknown> = {
         repoPath: runtime.repoPath,
-        sessionId: typeof params.sessionId === 'string' ? params.sessionId : '',
+        sessionId: root,
         type: 'permission',
         toolCallId: typeof tool.toolCallId === 'string' ? tool.toolCallId : null,
         title: typeof tool.title === 'string' ? tool.title : 'Tool permission',
         kind: typeof tool.kind === 'string' ? tool.kind : 'other',
         allowed: decision.allowed,
         reason: decision.reason,
-      });
+      };
+      if (subagentId) payload.subagentId = subagentId;
+      runtime.events.push(payload);
+    } else if (method === 'elicitation/create') {
+      if (id !== undefined) handleElicitationCreateDev(runtime, id, params);
+    } else if (method === '$/cancel_request') {
+      const requestId = params.requestId;
+      for (const [key, pending] of [...runtime.elicitations]) {
+        if (pending.jsonrpcId === requestId) {
+          runtime.elicitations.delete(key);
+          emitElicitationResolvedDev(runtime, key, pending.sessionId, pending.subagentId, 'cancel', undefined, 'The agent cancelled the question.');
+          break;
+        }
+      }
     } else if (method === 'session/update') {
-      const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+      const outerSessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
       const update = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
-      const keepCatalog = update.sessionUpdate === 'available_commands_update';
-      if (runtime.suppressSession === sessionId && !keepCatalog) return;
-      const event = acpNormalizeUpdate(sessionId, runtime.repoPath, update);
-      if (event) runtime.events.push(event);
+      const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+      if (kind === 'subagent_update') {
+        handleStandardSubagentUpdateDev(runtime, outerSessionId, update);
+      } else {
+        const { root, subagentId } = resolveUpdateContextDev(runtime, outerSessionId, update);
+        const suppressed = runtime.suppressSession === root;
+        if (kind === 'session_message' || kind === 'session_message_chunk') {
+          if (subagentId && !suppressed) handleSubagentMessageDev(runtime, root, subagentId, outerSessionId, update);
+        } else if (kind === 'available_commands_update') {
+          if (!subagentId && !suppressed) {
+            const event = acpNormalizeUpdate(root, runtime.repoPath, update, null);
+            if (event) runtime.events.push(event);
+          }
+        } else if (!suppressed) {
+          const event = acpNormalizeUpdate(root, runtime.repoPath, update, subagentId);
+          if (event) runtime.events.push(event);
+        }
+      }
     } else if (id !== undefined) {
       acpWrite(runtime.child, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not supported by Lantern ACP client.' } });
     }
@@ -1832,6 +2567,7 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
       stopReason: typeof result.stopReason === 'string' ? result.stopReason : null,
       error: error?.message ?? null,
     });
+    cancelPendingElicitationsDev(runtime, promptSession, 'The turn ended before the question was answered.', true);
   }
 }
 
@@ -1860,6 +2596,9 @@ function acpAcquireRuntime(repoPath: string, bin: string, provider: DevProviderI
       sessionGrants: new Map(),
       sessionModes: new Map(),
       sessionOptions: new Map(),
+      subagents: new Map(),
+      elicitations: new Map(),
+      nextElicitation: 1,
     };
     devAcpRuntime.set(repoPath, runtime);
     let stdoutBuffer = '';
@@ -1892,12 +2631,16 @@ function acpAcquireRuntime(repoPath: string, bin: string, provider: DevProviderI
         pending.reject(new Error(label + ' closed the connection.' + tail));
       }
       runtime.pending.clear();
+      for (const [requestId, pending] of runtime.elicitations) {
+        runtime.events.push({ repoPath: runtime.repoPath, sessionId: pending.sessionId, type: 'elicitation_resolved', requestId, action: 'cancel', reason: 'The agent connection closed.' });
+      }
+      runtime.elicitations.clear();
       for (const sessionId of runtime.prompts.values()) {
         runtime.events.push({ repoPath: runtime.repoPath, sessionId, type: 'turn_finished', stopReason: null, error: label + ' closed the connection.' + tail });
       }
       runtime.prompts.clear();
     });
-    acpRequest(runtime, 'initialize', acpInitializeParams(), 15_000)
+    acpRequest(runtime, 'initialize', acpInteractiveInitializeParams(), 15_000)
       .then(() => resolve(runtime))
       .catch((error) => {
         runtime.alive = false;
@@ -2172,7 +2915,7 @@ async function agentSetConfigDev(rawRepo: string, rawSessionId: string, configId
   const { runtime, provider } = await agentRuntimeForDev(rawRepo, rawProvider);
   if (configId === 'mode') {
     const granted = runtime.sessionGrants.get(rawSessionId)?.length ?? 0;
-    if (value === 'build' && granted === 0) throw new Error('Build mode requires a granted plugin workspace.');
+    if (value === 'build' && granted === 0) throw new Error('Build mode requires an authorized write scope.');
     if (value !== 'plan' && value !== 'build') throw new Error('Unknown session mode: ' + value);
     const rawOptions = runtime.sessionOptions.get(rawSessionId) ?? [];
     if (provider === 'opencode') {
@@ -2224,6 +2967,7 @@ async function agentSetSessionGrantsDev(rawRepo: string, rawSessionId: string, r
 async function agentPromptDev(rawRepo: string, sessionId: string, text: string, rawProvider: unknown = 'opencode'): Promise<null> {
   if (!text.trim()) throw new Error('Ask ' + DEV_PROVIDER_SPECS[devProviderId(rawProvider)].name + ' something first.');
   const { runtime, repoPath } = await agentRuntimeForDev(rawRepo, rawProvider);
+  cancelPendingElicitationsDev(runtime, sessionId, 'A new turn started before the question was answered.', true);
   const id = runtime.nextId++;
   runtime.prompts.set(id, sessionId);
   runtime.events.push({ repoPath, sessionId, type: 'turn_started' });
@@ -2238,7 +2982,44 @@ async function agentCancelDev(rawRepo: string, sessionId: string, rawProvider: u
   const provider = devProviderId(rawProvider);
   const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
   const runtime = devAcpRuntime.get(repoPath);
-  if (runtime && runtime.alive && runtime.provider === provider) acpWrite(runtime.child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
+  if (runtime && runtime.alive && runtime.provider === provider) {
+    const root = rootSessionForDev(runtime, sessionId);
+    acpWrite(runtime.child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
+    cancelPendingElicitationsDev(runtime, root, 'The turn was cancelled.', true);
+  }
+  return null;
+}
+
+async function agentAnswerElicitationDev(
+  rawRepo: string,
+  rawSessionId: string,
+  rawRequestId: string,
+  rawAction: string,
+  rawContent: unknown,
+  rawProvider: unknown = 'opencode',
+): Promise<null> {
+  const provider = devProviderId(rawProvider);
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const runtime = devAcpRuntime.get(repoPath);
+  if (!runtime || !runtime.alive || runtime.provider !== provider) throw new Error('The agent session is not running.');
+  const action = String(rawAction ?? '').trim().toLowerCase();
+  if (!['accept', 'decline', 'cancel'].includes(action)) throw new Error('Unknown elicitation action.');
+  const requestId = String(rawRequestId ?? '').trim();
+  if (!requestId) throw new Error('An elicitation request id is required.');
+  const pending = runtime.elicitations.get(requestId);
+  if (!pending) throw new Error('That question is no longer pending.');
+  const sessionId = String(rawSessionId ?? '').trim();
+  if (sessionId && pending.sessionId !== sessionId) throw new Error('That question does not belong to this session.');
+  let content: Record<string, unknown> | null = null;
+  if (action === 'accept') {
+    content = rawContent && typeof rawContent === 'object' && !Array.isArray(rawContent) ? (rawContent as Record<string, unknown>) : {};
+    const validation = validateElicitationContentDev(pending.schema, content);
+    if (validation) throw new Error(validation);
+  }
+  const resultPayload = action === 'accept' ? { action: 'accept', content } : { action };
+  runtime.elicitations.delete(requestId);
+  acpWrite(runtime.child, { jsonrpc: '2.0', id: pending.jsonrpcId, result: resultPayload });
+  emitElicitationResolvedDev(runtime, requestId, pending.sessionId, pending.subagentId, action, action === 'accept' ? content : undefined, null);
   return null;
 }
 
@@ -2250,6 +3031,7 @@ async function agentDeleteSessionDev(rawRepo: string, rawSessionId: string, rawP
   if (!repoPath) return null;
   const runtime = devAcpRuntime.get(repoPath);
   if (!runtime || !runtime.alive || runtime.provider !== provider) return null;
+  cancelPendingElicitationsDev(runtime, rootSessionForDev(runtime, sessionId), 'The session was deleted.', true);
   try {
     await acpRequest(runtime, 'session/delete', { sessionId }, 10_000);
   } catch {
@@ -4335,6 +5117,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentPromptDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.text ?? ''), body.provider ?? 'opencode');
         case 'agent_cancel':
           return agentCancelDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), body.provider ?? 'opencode');
+        case 'agent_answer_elicitation':
+          return agentAnswerElicitationDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.requestId ?? ''), String(body.action ?? ''), body.content ?? null, body.provider ?? 'opencode');
         case 'agent_close':
           return agentCloseDev(body.repoPath == null ? null : String(body.repoPath), body.provider ?? null);
         case 'agent_delete_session':

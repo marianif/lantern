@@ -151,11 +151,11 @@ import {
   installLocalPlugin,
   installedDefinition,
   installedRecord,
+  installedRecordsForRepo,
   isBuiltinId,
   parseLocalPluginManifest,
   pluginEnabledInRepo,
   pluginStatus,
-  recordAvailableInRepo,
   reloadLocalPlugin as reloadLocalPluginState,
   togglePluginEnabled,
   uninstallPlugin,
@@ -468,8 +468,11 @@ export default function App() {
   const [pluginWorkspaceTick, setPluginWorkspaceTick] = useState(0);
   const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
   const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
-  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); }, [activePluginId]);
-  useEffect(() => { if (view !== 'plugin') { setPluginPanel(null); setPluginPanelEvent(null); } }, [view]);
+  const activeRepoPath = snapshot?.repoPath ?? null;
+  // Switching plugin or repository drops every per-surface value so a reopened plugin starts clean.
+  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); }, [activePluginId, activeRepoPath]);
+  // Leaving the plugin view resets the selected skill too; a reopened surface must select its own via agent.useSkill.
+  useEffect(() => { if (view !== 'plugin') { setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); } }, [view]);
   const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
   const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
@@ -1927,7 +1930,6 @@ export default function App() {
   const setPluginsState = (next: PluginsState) => {
     setAppState((prev) => ({ ...prev, plugins: next }));
   };
-  const activeRepoPath = snapshot?.repoPath ?? null;
   const activeRepoName = snapshot?.repoName ?? '';
   const enabledPluginEntries = enabledInstalledPlugins(pluginsState, activeRepoPath);
   const activePluginEntry = activePluginId
@@ -2016,8 +2018,7 @@ export default function App() {
         return definition?.name ?? null;
       })()
     : null;
-  const pluginSettingsRows = pluginsState.installed
-    .filter((record) => recordAvailableInRepo(record, activeRepoPath))
+  const pluginSettingsRows = installedRecordsForRepo(pluginsState, activeRepoPath)
     .flatMap((record) => {
       const definition = installedDefinition(record);
       if (!definition) return [];
@@ -3449,6 +3450,7 @@ export default function App() {
                 pluginSkill={agentMode ? null : activePluginSkill}
                 pluginSkillName={agentMode ? null : pluginSkillName && activePluginEntry && pluginSkillName.pluginId === activePluginEntry.definition.id ? pluginSkillName.name : null}
                 threadWorkspacePath={agentMode ? null : view === 'plugin' && activePluginEntry ? activePluginWorkspacePath : null}
+                pluginWorkspaceScoped={!agentMode && view === 'plugin' && Boolean(activePluginEntry?.definition.capabilities?.workspace.write)}
                 syncWorkspace={agentMode}
                 onWorkspaceSync={setAgentWorkspace}
                 workspaceApiRef={agentWorkspaceApiRef}

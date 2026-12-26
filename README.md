@@ -49,26 +49,28 @@ A plugin is a folder with a validated `plugin.json`. It never touches the workbe
 | **Extension host** | `entry` | JavaScript in a separate host process (QuickJS) | Memory/time limits, read-only tracked repository files, no network, no filesystem |
 | **Sandboxed UI** | `ui` | Your own HTML/CSS/JS bundle in an isolated `iframe` | Token-scoped origin, strict CSP, no direct network (a declared network permission allows web-enabled workspace artifact frames), assets served only via the plugin and workspace asset protocols |
 
-**Capabilities are opt-in, declared and revocable:** quotaed local storage (`storage`), a single user-granted workspace folder (`workspace.read` / `workspace.write`, optionally with `workspace.agentFolder` to scope the plugin's Agent chat to one subfolder), read-only asset previews (web-enabled for workspace HTML frames when the plugin declares `permissions.network`, including `"*"` for any host), agent context (`agent`), plugin skills (`skills`, `SKILL.md`) and scoped edits. Folder grants live in the host — a plugin never receives the absolute path, only a sandboxed workspace API.
+**Capabilities are opt-in, declared and host-enforced:** quotaed local storage (`storage`) kept in `<repo>/.lantern/plugin-data/<plugin-id>.json`, a repository-scoped workspace folder (`workspace.read` / `workspace.write` at `<repo>/.lantern/<plugin-id>/`, optionally narrowed for the plugin's Agent chat with `workspace.agentFolder`), read-only asset previews (web-enabled for workspace HTML frames only for the hosts declared in `permissions.network` — `"*"` for any https host, an explicit host list for just those hosts, and the strict `script-src 'none'; connect-src 'none'` policy otherwise), agent context (`agent`), plugin skills (`skills`, `SKILL.md`) and scoped edits. The host resolves every path and enforces each call inside the open repository — a plugin never receives the absolute path, only a sandboxed workspace API — and `<repo>/.lantern/.gitignore` (`*`) keeps that data out of git.
 
 ### Every plugin shares the native Agent dock
 
 - **Context** — a UI plugin attaches its selected artifact or element to the composer as a context chip; the prompt carries it only for that turn.
 - **Skill** — `SKILL.md` instructions are validated, size-capped and injected **only** into that plugin's own Agent chat. Repository chats never receive them.
 - **Scope** — each plugin has its own persisted conversation history, provider, model and effort; the `/` Commands &amp; skills palette comes from the real ACP catalog.
-- **Permission** — Plan is the default. Build unlocks only with a read/write workspace grant, and only edits resolving inside that canonical folder (or the plugin's declared `agentFolder` subfolder) are allowed. Shell, web and subagent stay off; repository files stay read-only.
+- **Permission** — Plan is the read-only default. Build is always selectable: in repository chats (and plugin chats without a writable workspace) it edits inside the open repository, runs shell commands and uses web; in a plugin chat whose plugin declares `workspace.write` it stays scoped to `<repo>/.lantern/<plugin-id>/` (or its declared `agentFolder`) plus web, with shell off. Subagent children inherit the parent mode and scope; `.git` metadata, symlink escapes and out-of-scope targets are refused.
 
 ![Flow canvas as a local plugin, with its own scoped Agent chat, skill bar and a context chip for the selected artifact](media/screenshots/flow-canvas.png)
+
+<sub>Screenshot captured before plugin 0.2.7: Flow canvas studio views now live in the native Surface sidebar.</sub>
 
 ## What's inside
 
 - **System map &amp; reading (first-party plugin)** — a validated agent reading anchored to real files opens the repository as human areas. Stale readings drop their prose; derived areas keep the app usable; Trail freshness is always honest. Includes the context compass, chapter-first area card, Coverage dashboard, Syllabus and guided code tours.
 - **Flow &amp; proof** — deterministic call paths from the Trail graph with Map, Sequence, Data flow and Narrative lenses; Stop opens the real file in read-only Monaco with the exact span highlighted and says when an anchor needs revalidation.
 - **Git, history &amp; blast radius** — working-tree changes grouped into units of understanding with real unified diffs, a local commit tree, ADR decision records, resolved callers/callees and what-if break scenarios. No invented rationale.
-- **Agent dock** — interactive ACP sessions with OpenCode (`opencode acp`), Codex and Claude; streaming transcript, tool-call rows, Plan/Build mode, grouped model picker, effort picker, `/` commands, per-scope history and explicit permission outcomes.
+- **Agent dock** — interactive ACP sessions with OpenCode (`opencode acp`), Codex and Claude; streaming transcript, folded activity traces for reasoning and tool calls, Plan/Build mode (Plan read-only; Build with repository or plugin-workspace scope and shell/web policy), nested subagent session cards, interactive ACP form questions pinned above the composer, grouped model picker, effort picker, `/` commands, per-scope history and explicit permission outcomes.
 - **Agent workspace mode** — the top-bar `Workbench | Agent` toggle turns the same live Agent panel into a thread-first workspace: a light thread rail (pins, custom order, inline rename, search, delete with Undo) and a per-thread `Context` toggle that opens the real Flow canvas, System map or Files surface beside the thread. Repository-chat scope for now.
 - **Plugins &amp; Marketplace** — one registry with separate install, enable and uninstall actions; built-in surfaces are plugins; local plugins install from a folder; the bundled Spec visualizer reads `specs/` and ADRs. The online marketplace is marked coming soon.
-- **Flow canvas (local plugin)** — an infinite artifact board backed by `flow-canvas/project.json` in a granted workspace, with immutable revision snapshots: free-form **HTML artifact frames** authored by the Agent under `artifacts/<id>/` and rendered in sandboxed iframes (external fonts/CDNs allowed), structured wireframes, wireframe-first `+ Artifact`, an “Ask Agent to design →” context CTA, multi-selection and marquee, group drag and nudge, inline-confirmed delete, duplicate with remapped internal links, align/distribute, resize handles and frame presets, rename, z-order, links and Send to Agent. Agent writes are confined to the granted folder's `flow-canvas/` subfolder, and revisions snapshot the HTML/CSS/JS text files under `artifacts/`.
+- **Flow canvas 0.2.7 (local plugin)** — an infinite artifact board stored inside the open repository: project at `.lantern/flow-canvas/project.json`, artifacts under `artifacts/<id>/`, design-system tokens under `design-system/`, component variants under `components/` and immutable revision snapshots under `revisions/` + `revision-files/`; plugin prefs live in `.lantern/plugin-data/flow-canvas.json`. Four studio views in the native sidebar (**Canvas**, **Design system**, **Components**, **Revisions**): free-form **HTML artifact frames** authored by the Agent and rendered in sandboxed iframes (external fonts/CDNs allowed through `permissions.network: ["*"]`), structured wireframes, wireframe-first `+ Artifact`, an “Ask Agent to design →” CTA that keeps the wireframe and asks for a new HTML artifact, multi-selection and marquee, group drag and nudge, inline-confirmed delete, duplicate with remapped internal links, align/distribute, resize handles and frame presets, rename, z-order, links, Send to Agent, a modal full preview, `tokens.css` propagation to mounted frames, conflict-guarded saves and restore (`Conflict — Reload`) and a partial-aware revision list. Agent writes are confined to `.lantern/flow-canvas/`; every content change is revisioned.
 - **Trail is automatic** — if the Trail CLI is missing, Lantern installs `@trailhq/trail-code@0.32.0` with npm into its app-data `tools/` folder; a missing code map is built on open. Nothing is written to your source tree except `.trail/` metadata.
 
 <p align="center">
@@ -106,7 +108,7 @@ npm run tauri:dev      # native desktop app in development
 npm run tauri:release  # release .app bundle
 ```
 
-No accounts, no keys stored in Lantern. Lantern itself only uses the network for on-demand, pinned npm installs of the Trail CLI and Codex/Claude ACP adapters into its app-data `tools/` folder; a plugin whose manifest declares network permission (Flow canvas declares `["*"]`) can render workspace HTML artifact frames that load external https fonts/CDNs inside a sandboxed iframe. Repository source stays read-only unless you grant a writable workspace to a plugin chat, and plugin Agent writes stay inside its scoped folder.
+No accounts, no keys stored in Lantern. Lantern itself only uses the network for on-demand, pinned npm installs of the Trail CLI and Codex/Claude ACP adapters into its app-data `tools/` folder; a plugin whose manifest declares network permission (Flow canvas declares `["*"]`) can render workspace HTML artifact frames that load external https fonts/CDNs inside a sandboxed iframe — an explicit host list allows only those hosts. Agent chats start in Plan (read-only). Build is always selectable: repository chats can edit files inside the open repository, run shell commands and use web; plugin chats whose plugin declares `workspace.write` edit only inside `<repo>/.lantern/<plugin-id>/` (or its `agentFolder`) plus web, with shell off. Subagent children inherit the parent mode/scope, and ACP form questions appear as interactive cards. The app's own bridge still stores no accounts or keys.
 
 Working on the landing page? It is plain static HTML/CSS/JS in [`site/`](site/) and its hero film is a HyperFrames project in [`media/launch-film/`](media/launch-film/):
 
@@ -122,7 +124,7 @@ python3 -m http.server 5333
 - System reading &amp; System map, Coverage dashboard, Syllabus and guided code tours
 - Flow with four lenses, Stop/Proof in read-only Monaco, LSP diagnostics and a local PTY terminal
 - Git changes with diff proof, commit tree, ADR records, blast radius &amp; leaf check
-- Agent dock over ACP: OpenCode, Codex and Claude; Plan/Build, model and effort controls
+- Agent dock over ACP: OpenCode, Codex and Claude; Plan/Build with repository or plugin scope, nested subagent sessions, interactive form questions, model and effort controls
 - Plugin registry, local plugins (blocks, extension host, sandboxed UI), plugin skills, scoped histories and scoped edits
 - Flow canvas local plugin with the full authoring loop
 - Automatic Trail provisioning and code-map build
@@ -168,11 +170,22 @@ The pre-V2 VS Code extension code was removed for the first public release; its 
 ```bash
 cd app
 npx tsc --noEmit                 # TypeScript, clean
-npm test                         # Vitest model suite (183 tests, 22 files)
-cd src-tauri && cargo test --lib # Rust bridge, ACP, LSP, PTY, plugin host (67 passed, 3 ignored)
+npm test                         # Vitest model suite (239 tests, 28 files)
+cd src-tauri && cargo test --lib # Rust bridge, ACP, LSP, PTY, plugin host/workspace (78 passed, 3 ignored)
 ```
 
-UI smoke scripts (Playwright against the Vite dev bridge with a fake ACP provider) live outside the repo in the working scratch area; automated tests never call a real model. Trail is a hard dependency and is provisioned automatically at runtime.
+Browser smokes (from `app/`): `npm run smoke:flow` passes **18/18 checks** (Flow canvas 0.2.7 in the real Workbench layout at 1440×900) and `npm run smoke:agent` passes **11/11 checks** (Plan/Build scopes, subagent child cards, the one-question-at-a-time ACP Step dock with scrollable body, progress segments and Back/Next, and folded activity traces with collapsed thinking/tool groups, failed badge, live header and nested subagent folding using `scripts/smoke/fake-opencode-acp.py`). Both need Node 20+, `git` and Playwright + Chromium — not a committed devDependency; `smoke:agent` also needs Python 3 for its fake ACP fixture. Install with `npm install -D playwright@1.66.1 && npx playwright install chromium` or globally; each runs Vite on an ephemeral port in a throwaway temp repo and cleans up unless `--keep`; `--headed` shows Chromium. Automated tests use the fake provider and never call a real model. Older Playwright dev smoke scripts were run from a scratch area outside the repo and are **not committed**; their counts in old specs are historical. Trail is a hard dependency and is provisioned automatically at runtime.
+
+## Plugin licensing and releases
+
+First-party plugins live in `plugins/<id>/` inside this MIT repository. Each public plugin also ships its own `LICENSE` file next to `plugin.json` and declares an optional SPDX `"license"` field (shown as **License** in the plugin Details); Flow canvas is `MIT`. Package a plugin for a GitHub Release with:
+
+```bash
+node scripts/package-plugin.mjs flow-canvas
+# -> dist/plugins/flow-canvas-0.2.7.zip + .sha256
+```
+
+The script refuses a plugin that declares no license or has no matching `LICENSE` file and writes a zip containing the plugin folder (manifest, LICENSE, UI and skills) plus a `.sha256` checksum. Third-party local plugins choose their own license; the online marketplace is still marked coming soon.
 
 ## Credits &amp; license
 

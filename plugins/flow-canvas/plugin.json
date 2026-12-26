@@ -1,8 +1,9 @@
 {
   "id": "flow-canvas",
   "name": "Flow canvas",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "author": "Lantern",
+  "license": "MIT",
   "category": "Visual",
   "icon": "flow",
   "tagline": "Arrange real HTML screens on an infinite canvas, from wireframe to design.",
@@ -42,7 +43,7 @@
     {
       "icon": "book",
       "title": "Agent context and revisions",
-      "text": "Send a selected artifact or element to the scoped Agent chat; every change is revisioned."
+      "text": "Send a selected artifact or element to the scoped Agent chat; every content change is revisioned."
     }
   ]
 }

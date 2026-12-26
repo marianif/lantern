@@ -9,7 +9,7 @@ You are helping inside the **Components** view of the Flow canvas plugin. Your w
 Files you own in this view:
 
 - `components/index.json` — the component registry the plugin reads: each component has `id`, `name`, `description`, `chosen` (variant id) and `variants[]`.
-- `components/<component>/<variant>.html` — one complete, standalone HTML document per variant, rendered in a sandboxed iframe.
+- `components/<component-id>/<variant-id>.html` — one complete, standalone HTML document per variant, rendered in a sandboxed iframe; the folder equals the component id and the file name equals the variant id.
 - Optional shared `components/components.css` or per-component assets you link from the variant HTML.
 
 Never create files outside .lantern/flow-canvas/, never touch repository files, and never write under `.lantern/flow-canvas/revisions/` — the plugin records snapshots itself.
@@ -34,7 +34,13 @@ Never create files outside .lantern/flow-canvas/, never touch repository files, 
 }
 ```
 
-Rules: component and variant ids are unique kebab-case slugs; `file` is `components/<component>/<variant>.html`; every variant file must exist. `chosen` is the canonical variant the canvas should reuse — the user picks it with **Use this variant** in the plugin; when adding variants keep `chosen` and every existing variant unchanged unless the user asks otherwise. The plugin ignores malformed entries and shows missing variant files.
+Rules:
+
+- **Ids:** component and variant ids are lowercase kebab-case, `^[a-z0-9][a-z0-9-]{0,47}$` (max 48 chars), and unique (variant ids unique within their component).
+- **File paths:** each variant `file` MUST be `components/<component-id>/<variant-id>.html` — the directory equals the component `id`, the file name equals the variant `id` (component `button`, variant `solid` → `components/button/solid.html`). Paths are relative, ≤ 220 chars, no `..`.
+- **Validity:** every variant file must exist. Malformed components or variants (bad or duplicate id, bad path, non-object) are skipped silently, and a component with no valid variants is dropped. Missing variant files show a placeholder in the lab.
+- **Caps:** component `name` trims to 80 chars (defaults to `id`), `description` to 240; variant `label` to 60 (defaults to the variant `id`).
+- **`chosen`** must name an existing variant `id` of that component; an unknown or missing value falls back to the first valid variant. `chosen` is the canonical variant the canvas reuses — the user picks it with **Use this variant** in the plugin; when adding variants keep `chosen` and every existing variant unchanged unless the user asks otherwise.
 
 ## Variant documents
 
@@ -44,6 +50,14 @@ Each variant is a complete HTML document (doctype, head, body) that shows one co
 - Link shared component CSS as `../components.css` if you create it.
 - External fonts and CDNs are allowed (the workspace asset CSP is web-enabled). Motion should be CSS/JS inside the document and respect `prefers-reduced-motion`.
 - A variant should read as that variant at a glance (for example solid vs outline button, horizontal vs stacked card). Vary structure, tone, density or treatment meaningfully — not just a color.
+
+## Preview box and runtime
+
+Each variant renders in the lab in a card roughly 320 px wide × 190 px tall (card min 300 px wide, preview 190 px tall), inside a `sandbox="allow-scripts"` iframe with an opaque origin. Write for that box:
+
+- Set `body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; }` (or equivalent flex centring) so the component sits centred. Use a neutral body background that suits the tokens and does not compete with the component; no page chrome (site headers, footers, hero type).
+- Keep the component readable and unclipped at ~320×190, while complete pages still work: it should lay out normally and not break if the same document is opened in a larger frame.
+- Runtime limits match artifact previews: inline/relative JS and external https fonts, styles, images, media and CDNs work. Cookies, `localStorage`, `sessionStorage` and same-origin `fetch` are unavailable in the opaque origin — keep interactive state in memory. Forms, popups (`window.open`) and top navigation (`target="_top"`, redirects) are blocked; use buttons and in-page state.
 
 ## Workflow
 

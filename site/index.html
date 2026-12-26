@@ -194,10 +194,10 @@
             <figcaption class="shot-caption">The real app · Flow canvas open as a local plugin</figcaption>
           </figure>
           <ol class="proof-list">
-            <li><span class="pin pin-inline" aria-hidden="true">1</span><div><strong>A local plugin folder.</strong><span class="mono">plugin.json</span> declares a sandboxed <span class="mono">ui</span> entry, workspace read/write, agent context and one <span class="mono">SKILL.md</span>.</div></li>
+            <li><span class="pin pin-inline" aria-hidden="true">1</span><div><strong>A local plugin folder.</strong><span class="mono">plugin.json</span> declares a sandboxed <span class="mono">ui</span> entry, workspace read/write, agent context and its own <span class="mono">SKILL.md</span> skills.</div></li>
             <li><span class="pin pin-inline" aria-hidden="true">2</span><div><strong>Its own full-bleed interface.</strong> HTML/CSS/JS in an isolated iframe on a token-scoped origin. Strict CSP, no network, assets served only from the plugin folder.</div></li>
-            <li><span class="pin pin-inline" aria-hidden="true">3</span><div><strong>Data in your granted folder.</strong> <span class="mono">flow-canvas/project.json</span> plus immutable revision snapshots — nothing stored in Lantern’s core.</div></li>
-            <li><span class="pin pin-inline" aria-hidden="true">4</span><div><strong>Its own Agent chat.</strong> The dock switches scope, injects the plugin skill, carries the selection as context, and unlocks Build only inside the granted folder.</div></li>
+            <li><span class="pin pin-inline" aria-hidden="true">3</span><div><strong>Data stays in your repository.</strong> <span class="mono">.lantern/flow-canvas/project.json</span> plus immutable revision snapshots — nothing stored in Lantern’s core.</div></li>
+            <li><span class="pin pin-inline" aria-hidden="true">4</span><div><strong>Its own Agent chat.</strong> The dock switches scope, injects the plugin skill, carries the selection as context, and in Build edits only inside <span class="mono">.lantern/flow-canvas/</span> plus web.</div></li>
           </ol>
         </div>
 
@@ -222,13 +222,13 @@
         <div class="feature-row">
           <div class="feature-copy">
             <p class="eyebrow"><span class="dot"></span> The agent travels with the plugin</p>
-            <h2 id="agent-title">Its own chat, skill, context — and nothing more than you granted.</h2>
-            <p class="prose">Switch surface and the Agent dock switches with you: a scoped conversation, the plugin’s instructions, the selection you sent, the mode you can use. Repository files stay read-only unless you explicitly hand a writable folder to a plugin.</p>
+            <h2 id="agent-title">Its own chat, skill, context — and nothing more than you declared.</h2>
+            <p class="prose">Switch surface and the Agent dock switches with you: a scoped conversation, the plugin’s instructions, the selection you sent, the mode you can use. Plan is read-only. Build is always selectable: repository chats edit inside the open repository, run shell commands and use web; a plugin that declares a writable workspace stays inside its own <span class="mono">.lantern/&lt;plugin-id&gt;/</span> folder plus web, with shell off. Subagent children inherit the scope, agent questions open as a step card — one question at a time, with a scrollable body, progress segments and Back/Next — and reasoning plus tool steps fold into a collapsible activity trace that stays a quiet live header while the agent works.</p>
             <dl class="feature-list">
               <div><dt class="mono">context</dt><dd><strong>Send a selection to the composer.</strong> A plugin attaches an artifact or element as a context chip; the prompt carries it only for that turn.</dd></div>
               <div><dt class="mono">skill</dt><dd><strong>SKILL.md only in this chat.</strong> Plugin instructions are validated, size-capped and injected only into its own chat. Repository chats never see them.</dd></div>
               <div><dt class="mono">scope</dt><dd><strong>Separate history per plugin.</strong> Threads, provider, model and effort persist per scope; <span class="mono">/</span> commands come from the real ACP catalog.</dd></div>
-              <div><dt class="mono">permission</dt><dd><strong>Build edits only where granted.</strong> Plan is the default. Build unlocks with a read/write grant and allows edits only inside that canonical folder. Shell, web and subagent stay off.</dd></div>
+              <div><dt class="mono">permission</dt><dd><strong>Plan read-only, Build scoped.</strong> Build is always selectable: repository chats edit inside the open repository, run shell and use web; plugins that declare <span class="mono">workspace.write</span> stay inside <span class="mono">.lantern/&lt;plugin-id&gt;/</span> plus web, with shell off. Subagents inherit the mode and scope; <span class="mono">.git</span> and escapes stay refused.</dd></div>
             </dl>
           </div>
           <figure class="shot-frame feature-shot">
@@ -327,9 +327,9 @@
               <pre><code><span class="c-p">{</span>
   <span class="c-k">"id"</span>: <span class="c-s">"flow-canvas"</span>,
   <span class="c-k">"name"</span>: <span class="c-s">"Flow canvas"</span>,
-  <span class="c-k">"version"</span>: <span class="c-s">"0.1.0"</span>,
+  <span class="c-k">"version"</span>: <span class="c-s">"0.2.7"</span>,
   <span class="c-k">"ui"</span>: <span class="c-s">"ui/index.html"</span>,
-  <span class="c-k">"skills"</span>: [<span class="c-s">"skills/flow-canvas/SKILL.md"</span>],
+  <span class="c-k">"skills"</span>: [<span class="c-s">"skills/flow-canvas/SKILL.md"</span>, <span class="c-s">"skills/design-system/SKILL.md"</span>, <span class="c-s">"skills/components/SKILL.md"</span>],
   <span class="c-k">"capabilities"</span>: <span class="c-p">{</span>
     <span class="c-k">"storage"</span>: <span class="c-k">true</span>,
     <span class="c-k">"workspace"</span>: <span class="c-p">{</span> <span class="c-k">"read"</span>: <span class="c-k">true</span>, <span class="c-k">"write"</span>: <span class="c-k">true</span> <span class="c-p">}</span>,
@@ -361,11 +361,11 @@
             <span class="cap-label mono">capabilities · opt in, declared, revocable</span>
             <span class="cap-chip mono">storage</span>
             <span class="cap-chip mono">workspace read</span>
-            <span class="cap-chip mono">workspace read/write grant</span>
+            <span class="cap-chip mono">workspace read/write</span>
             <span class="cap-chip mono">asset previews</span>
             <span class="cap-chip mono">agent context</span>
             <span class="cap-chip mono">skills · SKILL.md</span>
-            <span class="cap-chip mono">scoped edits · Build + grant</span>
+            <span class="cap-chip mono">scoped edits · Build + workspace</span>
           </div>
         </div>
       </div>
@@ -378,14 +378,14 @@
         <div class="split">
           <h2 id="trust-title">Private by construction.</h2>
           <div class="prose">
-            <p>Plugin-first only works if you can trust what runs. Lantern keeps the repository read-only by default, never stores accounts or keys, and puts every permission in a manifest you can read before installing.</p>
+            <p>Plugin-first only works if you can trust what runs. Lantern starts every Agent chat in read-only Plan, never stores accounts or keys, and puts every plugin permission in a manifest you can read before installing.</p>
           </div>
         </div>
         <div class="cards cards-4">
           <article class="card"><span class="card-kicker mono">01 · local</span><h3>Local first</h3><p>No accounts, no cloud sync, no provider keys in Lantern. Only on-demand pinned npm installs for Trail and ACP adapters reach the network.</p></article>
           <article class="card"><span class="card-kicker mono">02 · sandbox</span><h3>No network for UI plugins</h3><p>Sandboxed UI runs on a token-scoped origin with strict CSP; extension-host code runs in a separate process. Host APIs refuse undeclared calls.</p></article>
-          <article class="card"><span class="card-kicker mono">03 · grant</span><h3>Grants live in the host</h3><p>A plugin never receives the absolute path of your folder — only a revocable, host-managed workspace API scoped to the folder you chose.</p></article>
-          <article class="card"><span class="card-kicker mono">04 · edit</span><h3>Read-only until granted</h3><p>Repository files stay read-only. Build edits unlock only with a writable grant and only inside that canonical folder; shell, web and subagent stay off.</p></article>
+          <article class="card"><span class="card-kicker mono">03 · workspace</span><h3>Workspaces live in the repo</h3><p>A plugin never receives the absolute path of your repository — only a host-managed workspace API scoped to <span class="mono">.lantern/&lt;plugin-id&gt;/</span> inside the open repository.</p></article>
+          <article class="card"><span class="card-kicker mono">04 · edit</span><h3>Plan read-only, Build explicit</h3><p>Every chat starts in Plan. Switching to Build asks the host policy for each edit, shell command or web request: repository chats stay inside the open repository, plugin-scoped chats stay inside their workspace (shell off), <span class="mono">.git</span> and escapes are refused, and subagents inherit the scope.</p></article>
         </div>
       </div>
     </section>
@@ -472,7 +472,7 @@ npm run tauri:dev      # native app in development</code></pre>
             </ul>
           </div>
         </div>
-        <p class="fineprint quick-note">No accounts. No keys stored in Lantern. Repository source stays read-only unless you grant a writable workspace to a plugin chat. <a href="https://github.com/marianif/lantern/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a> · <a href="https://github.com/marianif/lantern" target="_blank" rel="noopener">source on GitHub</a>.</p>
+        <p class="fineprint quick-note">No accounts. No keys stored in Lantern. Agent chats start in read-only Plan; explicit Build edits inside the open repository, or only inside a plugin’s own <span class="mono">.lantern/&lt;plugin-id&gt;/</span> workspace when a plugin chooses that scope. <a href="https://github.com/marianif/lantern/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a> · <a href="https://github.com/marianif/lantern" target="_blank" rel="noopener">source on GitHub</a>.</p>
       </div>
     </section>
   </main>
