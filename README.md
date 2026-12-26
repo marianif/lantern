@@ -20,7 +20,7 @@
 
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2f80e8?style=flat-square">
-  <img alt="Version: v0.1.0" src="https://img.shields.io/badge/version-v0.1.0-2f80e8?style=flat-square">
+  <img alt="Version: v0.1.1" src="https://img.shields.io/badge/version-v0.1.0-2f80e8?style=flat-square">
   <img alt="Platform: macOS" src="https://img.shields.io/badge/platform-macOS-6b7280?style=flat-square">
   <img alt="Stack: Tauri 2.13, Rust, React 19, Monaco" src="https://img.shields.io/badge/Tauri_2.13-Rust_·_React_·_Monaco-6b7280?style=flat-square">
 </p>
@@ -29,7 +29,7 @@
 
 Keep the System map. Turn off Git. Add the release board your team invented. Lantern is a **local, plugin-first desktop workbench** where every surface is a plugin — swap them, build your own, and keep one native agent beside all of them. The System map, Files, Git and Coverage &amp; syllabus ship as first-party plugins in the same registry as anything you add. Flow canvas is a local plugin built on the same public contract — with its own interface, data format, skill and permissions, and zero app-code special cases. All of them share one native Agent dock running OpenCode, Codex or Claude over ACP.
 
-> **Status: v0.1.0 public alpha.** The core workbench, plugin runtime and agent dock are real and tested. The online plugin marketplace is marked *coming soon* — local plugins install from a folder today.
+> **Status: v0.1.1 public alpha.** The core workbench, plugin runtime and agent dock are real and tested. The online plugin marketplace is marked *coming soon* — local plugins install from a folder today.
 
 ## Why plugin-first
 
@@ -94,7 +94,7 @@ Recorded from the real app on a sample repository with a fake ACP provider: open
 
 ### Download (macOS)
 
-Grab [Lantern-0.1.0-macos.zip](https://github.com/marianif/lantern/releases/download/v0.1.0/Lantern-0.1.0-macos.zip) from the [v0.1.0 release](https://github.com/marianif/lantern/releases), unzip it and move `Lantern.app` to `/Applications`. The build is **unsigned** — the first time, right-click the app → **Open** (Gatekeeper will warn because there is no Apple Developer signature yet).
+Grab [Lantern-0.1.1-macos.zip](https://github.com/marianif/lantern/releases/download/v0.1.1/Lantern-0.1.1-macos.zip) from the [v0.1.1 release](https://github.com/marianif/lantern/releases), unzip it and move `Lantern.app` to `/Applications`. The build is **unsigned** — the first time, right-click the app → **Open** (Gatekeeper will warn because there is no Apple Developer signature yet).
 
 ### Build from source
 
@@ -117,7 +117,7 @@ cd site
 python3 -m http.server 5333
 ```
 
-## Status — v0.1.0 public alpha
+## Status — v0.1.1 public alpha
 
 **Working today**
 
@@ -132,7 +132,7 @@ python3 -m http.server 5333
 **Not yet — and we say so**
 
 - **Online plugin marketplace** — marked coming soon in the app; local plugins install from a folder today and the bundled catalogue ships the Spec visualizer.
-- **Signed &amp; notarized macOS build** — v0.1.0 ships unsigned.
+- **Signed &amp; notarized macOS build** — v0.1.1 ships unsigned.
 - **Agentic editing previews** — select an object, agent proposes a plan, the map previews impact, you approve. Planned as a later evolution.
 - **Linux and Windows builds** — the workbench is macOS-first; no releases for other platforms yet.
 
