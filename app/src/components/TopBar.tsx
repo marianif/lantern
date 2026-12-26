@@ -357,27 +357,6 @@ export function TopBar({
 
       <div className="v-divider" />
 
-      <div className="shell-mode" role="group" aria-label="Workspace mode">
-        <button
-          type="button"
-          className={shellMode === 'workbench' ? 'on' : ''}
-          aria-pressed={shellMode === 'workbench'}
-          onClick={() => onShellModeChange('workbench')}
-          title="Workbench mode"
-        >
-          <Icon name="panelLeft" size={13} /> Workbench
-        </button>
-        <button
-          type="button"
-          className={shellMode === 'agent' ? 'on' : ''}
-          aria-pressed={shellMode === 'agent'}
-          onClick={() => onShellModeChange('agent')}
-          title="Agent mode"
-        >
-          <Icon name="sparkle" size={13} /> Agent
-        </button>
-      </div>
-
       <div className={`sync-pill status-${refreshing ? 'syncing' : status}`} title={statusTitle}>
         <span className={`dot ${codeMapDotClass(status, refreshing)}`} />
         <span>Code map · {statusText}</span>
@@ -388,6 +367,26 @@ export function TopBar({
       </nav>
 
       <div className="top-actions">
+        <div className="shell-mode" role="group" aria-label="Workspace mode">
+          <button
+            type="button"
+            className={shellMode === 'workbench' ? 'on' : ''}
+            aria-pressed={shellMode === 'workbench'}
+            onClick={() => onShellModeChange('workbench')}
+            title="Workbench mode"
+          >
+            <Icon name="panelLeft" size={13} /> Workbench
+          </button>
+          <button
+            type="button"
+            className={shellMode === 'agent' ? 'on' : ''}
+            aria-pressed={shellMode === 'agent'}
+            onClick={() => onShellModeChange('agent')}
+            title="Agent mode"
+          >
+            <Icon name="sparkle" size={13} /> Agent
+          </button>
+        </div>
         {readingSlot}
         <button type="button" className="search-trigger" onClick={onPalette} aria-label="Open command palette" title="Command palette">
           <Icon name="search" size={14} />
