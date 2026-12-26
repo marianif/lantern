@@ -185,7 +185,7 @@ node scripts/package-plugin.mjs flow-canvas
 # -> dist/plugins/flow-canvas-0.2.7.zip + .sha256
 ```
 
-The script refuses a plugin that declares no license or has no matching `LICENSE` file and writes a zip containing the plugin folder (manifest, LICENSE, UI and skills) plus a `.sha256` checksum. Third-party local plugins choose their own license; the online marketplace is still marked coming soon.
+The script refuses a plugin that declares no license or has no matching `LICENSE` file and writes a zip containing the plugin folder (manifest, LICENSE, UI and skills) plus a `.sha256` checksum. The [v0.1.1 release](https://github.com/marianif/lantern/releases/tag/v0.1.1) ships `flow-canvas-0.2.7.zip` and its `.sha256`: unzip it and add the `flow-canvas/` folder from Plugins › Local plugins › Add local plugin. Third-party local plugins choose their own license; the online marketplace is still marked coming soon.
 
 ## Credits &amp; license
 
