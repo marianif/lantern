@@ -1,6 +1,6 @@
 # 0089 — Auto queue in Build docs
 
-- **Status:** draft
+- **Status:** approved
 - **Milestone:** Auto queue — document the unattended workflow in the build truth
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (stack, repo layout, verification gates)
