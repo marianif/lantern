@@ -500,8 +500,12 @@ function globalConfigReady() {
 function buildQueue(states, wip) {
   const resume = [];
   for (const [file, wipInfo] of wip) {
+    const trainSpec = states.get(file);
+    // A WIP branch survives a blocked run for inspection; the train status is
+    // the source of truth. Only an approved/doing spec may resume its branch.
+    if (!trainSpec || !["approved", "doing"].includes(trainSpec.status)) continue;
     const id = file.slice(0, 4);
-    resume.push({ id, file, mode: "resume", branch: wipInfo.branch, baseText: wipInfo.text, meta: wipInfo.meta });
+    resume.push({ id, file, mode: "resume", branch: wipInfo.branch, baseText: wipInfo.text, meta: trainSpec });
   }
   const fresh = [];
   for (const spec of states.values()) {
