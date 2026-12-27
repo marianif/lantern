@@ -3373,6 +3373,7 @@ export default function App() {
                   onWorkspaceChanged={refreshPluginWorkspace}
                   onPanel={setPluginPanel}
                   panelEvent={pluginPanelEvent}
+                  theme={resolvedTheme}
                 />
               </main>
             )}

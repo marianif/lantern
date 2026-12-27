@@ -1,0 +1,145 @@
+{
+  "words": [
+    { "id": "service-account", "term": "Service account", "context": "Vendor call · CI auth", "target": 2 },
+    { "id": "iam-role", "term": "IAM role", "context": "Cloud console · permissions", "target": 2 },
+    { "id": "ingress", "term": "Ingress", "context": "Kubernetes networking", "target": 2 },
+    { "id": "ci-runner", "term": "CI runner", "context": "Pipelines", "target": 2 },
+    { "id": "image-layer", "term": "Image layer", "context": "Docker builds", "target": 2 }
+  ],
+  "probe": {
+    "wordId": "iam-role",
+    "question": "You marked **IAM role** as **Explain**. Quick check before you take it into a call: which sentence is closest to what an IAM role is?",
+    "options": [
+      { "id": "human-login", "text": "A login a person uses to access the cloud console.", "reason": "That describes a user login. An IAM role is not a password-bearing account." },
+      { "id": "assumed-permissions", "text": "A set of permissions that a person, a service or a workload assumes." },
+      { "id": "shared-script-account", "text": "A saved password shared by a team's scripts.", "reason": "That is a risky shared credential, not a role." }
+    ],
+    "correct": "assumed-permissions",
+    "explanation": "An IAM role is a set of permissions that a person, a service or a workload **assumes** — no password is involved. In the vendor call, the role is assumed by the vendor's service account. Keeping \"identity for a workload\" separate from \"login for a human\" is the distinction to take into the meeting."
+  },
+  "reviewCard": {
+    "id": "service-account-owner",
+    "front": "What is a service account, and who owns it?",
+    "back": "An identity for a workload or service — not a human login. Its owner is whoever provisions and rotates it: in the vendor call, the vendor's platform team."
+  },
+  "tables": [
+    { "id": "defect", "title": "The “your defect” call", "role": "Vendor call", "current": true },
+    { "id": "womm", "title": "Works on my machine", "role": "Another team's dev" },
+    { "id": "whitelist", "title": "Just whitelist *", "role": "Security review" },
+    { "id": "p1", "title": "It's a P1, drop everything", "role": "Priorities" }
+  ],
+  "bridgeLesson": {
+    "id": "service-account",
+    "title": "Service accounts, conversation-ready",
+    "objective": "Explain what a service account is, who owns it, and hold your side with facts when a vendor calls it your defect.",
+    "minutes": 8,
+    "why": {
+      "summary": "A vendor says “that's your defect” and the word **service account** lands on the table. Eight minutes to know what it is, who owns it, and the one question to ask before you accept the blame.",
+      "useCases": [
+        "A vendor blames your API for failures you cannot reproduce",
+        "A security reviewer asks who the CI pipeline runs as",
+        "You need the right question about an identity you do not own"
+      ],
+      "whenNot": [
+        "You are about to design production IAM for a cloud account — this is a conversation card, not an IAM course",
+        "Your team already owns and documents every workload identity — bring a real problem instead"
+      ]
+    },
+    "pitfalls": [
+      { "title": "The trap", "detail": "A service account is not a shared human login. It is an identity for a workload — and who owns it is a fact you can ask for." }
+    ],
+    "concepts": ["service-account", "iam-role"],
+    "blocks": [
+      {
+        "type": "theory",
+        "id": "model",
+        "label": "Mental model",
+        "title": "A name for the machine",
+        "body": "A **service account** is an identity for a non-human workload: a pod, a pipeline, a scheduled job, an integration. It is how the workload proves who it is when it calls another system.\n\nTwo things make it different from what people assume. It is not a shared login, and it does not belong to whoever calls the API — it belongs to whoever **provisions and rotates** it. When a call fails with 401 or 403, “whose identity is this?” is a fact question, not an opinion.",
+        "example": {
+          "title": "A pod runs as a service account",
+          "file": "pod.yaml",
+          "language": "yaml",
+          "code": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: sync-worker\nspec:\n  serviceAccountName: sync-worker",
+          "explanation": "The pod does not log in as a person. It runs as the identity named in serviceAccountName, with the permissions granted to that identity."
+        },
+        "visual": "sa"
+      },
+      {
+        "type": "lab",
+        "id": "pushback-defect",
+        "kind": "pushback",
+        "label": "At the table",
+        "title": "The call: “it's your defect”",
+        "prompt": "A vendor says your API returned 403s three times last night — and calls it a defect on your side. The facts are in **Evidence**. Answer with something you can verify.",
+        "explanation": "Ask: which identity is calling, and who rotates its credentials?",
+        "scenario": { "chip": "Vendor call · 4 min", "title": "The “your defect” call", "role": "You: full-stack engineer on the integration" },
+        "evidence": [
+          { "id": "log", "label": "Access log", "source": "api-gateway · 02:00–05:00", "text": "3 × 403 on POST /integrations/push — 02:14, 03:14, 04:14. Client: lume-vendor-bot." },
+          { "id": "owner", "label": "Ownership note", "source": "integration contract · §4.2", "text": "lume-vendor-bot is provisioned and rotated every 60 minutes by the vendor's platform team. Not one of ours." },
+          { "id": "deploy", "label": "Deployment list", "source": "our services · current", "text": "Our service runs as lume-api. No service account named lume-vendor-bot exists in our account." }
+        ],
+        "turns": [
+          {
+            "vendor": "Your API sent back 403 three times last night. That looks like a defect on your side.",
+            "options": [
+              { "id": "concede", "text": "You're right — we'll look into our auth code.", "kind": "weak", "note": "You conceded a defect before seeing a fact." },
+              { "id": "defend", "text": "It's not us — our code works.", "kind": "weak", "note": "Probably true — but a claim without a fact is just the other opinion." },
+              { "id": "ask", "text": "Which client ID got the 403, and at what time? Here's our log.", "kind": "strong", "note": "You asked for the fact and anchored yours. Good." },
+              { "id": "hunch", "text": "Did your token expire again?", "kind": "ok", "note": "Right hunch, one step early — no client ID, no time." }
+            ]
+          },
+          {
+            "vendor": "It's your service account. You configured it.",
+            "options": [
+              { "id": "deny", "text": "That's not ours. Not our problem.", "kind": "weak", "note": "True and useless: no fact, no way for them to see it." },
+              { "id": "maybe", "text": "Maybe. Send us your request logs?", "kind": "ok", "note": "Polite — but it leaves ownership of the identity open." },
+              { "id": "cite", "text": "Ours runs as lume-api; the caller is lume-vendor-bot. Your team rotates it — confirm the last rotation?", "kind": "strong", "note": "You named the owner, cited where you know it from, and gave them one thing to check." },
+              { "id": "all", "text": "We have several accounts; it could be ours.", "kind": "weak", "note": "You conceded an identity your own deployment list rules out." }
+            ]
+          },
+          {
+            "vendor": "Even if it's ours, we can't change how it rotates. What do you want us to do?",
+            "options": [
+              { "id": "fix", "text": "Just fix your rotation, then.", "kind": "weak", "note": "A demand with no test. Nothing changes." },
+              { "id": "escalate", "text": "We'll escalate to your manager.", "kind": "ok", "note": "Sometimes necessary — but before the cheap test?" },
+              { "id": "test", "text": "Keep the rotation. Confirm its last time and watch one 90-minute window with us: if the 403s line up, your client refreshes the token; if not, I own the investigation.", "kind": "strong", "note": "A time-boxed test that can prove one of you wrong. That ends calls." },
+              { "id": "wait", "text": "We'll retry on our side and see.", "kind": "weak", "note": "You took the retry work and kept the defect." }
+            ]
+          }
+        ],
+        "debrief": {
+          "didWell": [
+            "Asked for the client ID and time before accepting the defect",
+            "Separated the workload identity from your application",
+            "Proposed a one-window test instead of escalating"
+          ],
+          "saySooner": "“Which identity is calling, and who rotates it?” — ask in the first two minutes.",
+          "groundTruth": "The 403s match the hourly rotation of lume-vendor-bot, the vendor's service account. Their client is fixed by refreshing the token; the identity was never yours.",
+          "keepFacts": [
+            "Service account = identity for a workload, not a human login",
+            "Owner = whoever provisions and rotates it",
+            "403 + hourly rotation = test the token refresh, not your code"
+          ]
+        },
+        "live": {
+          "label": "Play it live with the sparring partner",
+          "opening": "**Vendor · platform engineer:** “Let's run that call again. Your API sent back three 403s last night — that looks like a defect on your side. Go.” Stay in character: use the facts from Evidence. Reply in the chat; say “debrief” when you want the truth."
+        }
+      }
+    ],
+    "reviewCards": [
+      { "id": "service-account-owner", "front": "What is a service account, and who owns it?", "back": "An identity for a workload or service — not a human login. Its owner is whoever provisions and rotates it: in the vendor call, the vendor's platform team." }
+    ],
+    "done": {
+      "title": "You have the sentence now",
+      "body": "You can say what a service account is, ask who owns it, and keep a vendor call on facts instead of opinions.",
+      "takeaways": [
+        "A service account is an identity for a workload, not a person",
+        "Its owner is whoever provisions and rotates it",
+        "Ask: which client ID, what time, what does the log show?",
+        "Agree on one test before the call ends"
+      ]
+    }
+  }
+}

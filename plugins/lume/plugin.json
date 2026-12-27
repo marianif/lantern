@@ -1,0 +1,26 @@
+{
+  "id": "lume",
+  "name": "Lume",
+  "version": "0.1.0",
+  "author": "Lantern",
+  "license": "MIT",
+  "category": "Study",
+  "icon": "book",
+  "tagline": "Short paths that mix the why with hands-on practice.",
+  "description": "Learn a practice in 2–3 hour paths: curated DevOps and Rust tracks, a calibration that maps what you can explain, and At the table scenarios to rehearse the tough conversation. Built on the public plugin contract; no network access.",
+  "permissions": { "repository": false, "storage": true, "network": [] },
+  "capabilities": { "storage": true, "workspace": { "read": true, "write": true }, "agent": true },
+  "ui": "ui/index.html",
+  "skills": [
+    "skills/tutor/SKILL.md",
+    "skills/examiner/SKILL.md",
+    "skills/track-author/SKILL.md",
+    "skills/interviewer/SKILL.md",
+    "skills/sparring/SKILL.md"
+  ],
+  "adds": [
+    { "icon": "book", "title": "Curated paths", "text": "DevOps for developers and Rust for TypeScript developers: short theory, real practice, checks that run locally." },
+    { "icon": "check", "title": "Calibration & At the table", "text": "Declare your profile, calibrate what you can explain, and rehearse a vendor call with Evidence and a debrief." },
+    { "icon": "code", "title": "Practice without execution", "text": "Deterministic labs and static checks stay offline; guided labs put real files in this repository's Lume workspace for your own terminal." }
+  ]
+}

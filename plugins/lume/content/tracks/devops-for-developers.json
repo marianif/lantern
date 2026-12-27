@@ -1,0 +1,1215 @@
+{
+  "schemaVersion": 1,
+  "id": "devops-for-developers",
+  "title": "DevOps for developers",
+  "summary": "Ship and run software without guessing: containers, pipelines, deploys, and knowing when Kubernetes is overkill.",
+  "domain": "devops",
+  "locale": "en",
+  "level": "practitioner",
+  "minutes": 123,
+  "source": "curated",
+  "outcomes": [
+    "Read and write a Dockerfile that builds fast and runs small",
+    "Bring a local stack up with Compose and explain what each service needs",
+    "Design a CI pipeline that fails fast, and a deploy you can roll back"
+  ],
+  "why": {
+    "summary": "Most full-stack developers meet infrastructure at the worst moment: a deploy breaks at 6 pm. This path gives you the mental models first, then puts you at the workbench with real Dockerfiles, Compose files and pipeline configs.",
+    "useCases": [
+      "You own a deploy or a CI pipeline",
+      "You are asked to containerise a service",
+      "A container works on your laptop but not in CI"
+    ],
+    "whenNot": [
+      "You only need a static site on a managed host",
+      "Your team already runs a platform you never touch — learn their tool first, not a generic path"
+    ]
+  },
+  "lessons": [
+    {
+      "id": "from-code-to-a-running-container",
+      "title": "From code to a running container",
+      "objective": "Explain what an image, a container and a virtual machine each are, and trace what happens when a built image becomes a running container.",
+      "minutes": 18,
+      "why": {
+        "summary": "Before you write a Dockerfile, you need one clear picture of what you are building: an image is a read-only template, a container is a running instance of it, and a virtual machine is a heavier way to isolate a whole computer. Confusing the three causes most “works on my laptop” surprises.",
+        "useCases": [
+          "You are asked to containerise a service and need to explain what that changes",
+          "A container behaves differently from the same process run directly on your laptop",
+          "You are comparing a virtual machine deployment with a container deployment"
+        ],
+        "whenNot": [
+          "You only run code on your own machine and never ship it to a shared environment",
+          "A platform already builds and runs your app for you and you only need to read its logs"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "A container is not a tiny virtual machine",
+          "detail": "Containers share the host kernel and isolate processes, filesystem and network. They start in about a second and cannot run a different kernel or operating system from the host."
+        },
+        {
+          "title": "An image is not a container",
+          "detail": "An image is a read-only template. Running it creates a container with its own thin writable layer; removing the container never changes the image."
+        }
+      ],
+      "concepts": [
+        "container-image",
+        "container",
+        "virtual-machine"
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "t-images-and-containers",
+          "label": "Mental model",
+          "title": "An image is a template; a container is a running instance",
+          "body": "An **image** is a read-only package: a stack of filesystem layers plus the defaults needed to start a process, such as the command, the working directory, the user and the environment. A **container** is a running instance started from an image, with a thin writable layer on top for anything it writes at runtime.\n\nAn image is built once and stored locally or in a registry. Every container started from it begins identical, which is why a service behaves the same on your laptop, in CI and in production: everything underneath your code is part of the image.\n\nRemoving a container throws away its writable layer. The image stays untouched, so the next container from it starts clean.",
+          "example": {
+            "title": "Build once, run twice",
+            "file": "terminal",
+            "language": "bash",
+            "code": "docker build -t shop/api:1.4 .\ndocker run -d --name api-1 -p 3000:3000 shop/api:1.4\ndocker run -d --name api-2 -p 3001:3000 shop/api:1.4",
+            "explanation": "Two containers, api-1 and api-2, start from the same image. Each gets its own writable layer and its own mapped host port; the image is never modified."
+          }
+        },
+        {
+          "type": "lab",
+          "kind": "predict",
+          "id": "predict-writable-layer",
+          "label": "Predict",
+          "title": "What survives when a container is removed?",
+          "prompt": "A container writes an uploaded file to `/app/uploads/logo.png` and is then removed with `docker rm -f`. You start a new container from the same image. What is in `/app/uploads`?",
+          "code": {
+            "file": "terminal",
+            "language": "bash",
+            "code": "docker run --name api-1 shop/api:1.4\n# the app writes /app/uploads/logo.png inside the container\ndocker rm -f api-1\ndocker run --name api-2 shop/api:1.4"
+          },
+          "options": [
+            {
+              "id": "wiped",
+              "text": "Nothing: the file lived in api-1's writable layer and was removed with the container",
+              "reason": "Right. Files written at runtime live in the container's writable layer. Removing the container removes them; the image is unchanged."
+            },
+            {
+              "id": "kept-in-image",
+              "text": "The file is still there: it was saved into the image when the container wrote it",
+              "reason": "No. A running container never writes back into its image. Only docker build creates image layers."
+            },
+            {
+              "id": "committed",
+              "text": "It is there because Docker commits the writable layer to the image when the container is removed",
+              "reason": "Docker does not commit on removal. Without a volume or bind mount, anything written at runtime is disposable."
+            },
+            {
+              "id": "on-host",
+              "text": "It is in your current folder on the host, because containers share your files",
+              "reason": "Not by default. A container's filesystem is private unless you mount a volume or bind mount into it."
+            }
+          ],
+          "correct": "wiped",
+          "explanation": "Files that must outlive a container need a volume or a bind mount; the Compose lesson is where you declare one."
+        },
+        {
+          "type": "theory",
+          "id": "t-containers-vs-vms",
+          "title": "Containers and virtual machines solve different problems",
+          "body": "A **virtual machine** runs a full guest operating system on emulated hardware with its own kernel, managed by a hypervisor. It takes minutes to boot and its image is gigabytes, but it isolates at the hardware boundary and can run a different OS from the host.\n\nA **container** is an ordinary process on the host, isolated with Linux kernel features: namespaces decide what it can see, and cgroups limit what it can use. Because it shares the host kernel, it starts in about a second and costs megabytes, and Linux containers need a Linux kernel. On macOS and Windows, Docker Desktop runs a single Linux VM under the hood and puts your containers inside it.\n\nRule of thumb: use containers to package and run one service the same way everywhere; use a virtual machine when you need a different OS or kernel, a whole machine to emulate, or a stronger hardware boundary.",
+          "example": {
+            "title": "One kernel, many containers",
+            "file": "terminal",
+            "language": "bash",
+            "code": "docker run --rm alpine uname -r",
+            "explanation": "The container has its own Alpine filesystem but reports the kernel it is running on: the host kernel, or on Docker Desktop the Linux VM's kernel. There is no second kernel inside the container."
+          }
+        },
+        {
+          "type": "lab",
+          "kind": "scenario",
+          "id": "scenario-choose-runtime",
+          "label": "Scenario",
+          "title": "Containers, virtual machines or neither?",
+          "prompt": "A team of six ships one Node API and a Postgres database. Today everything is installed by hand on a single Linux server, and setups differ between laptops. Which runtime choice fits best?",
+          "options": [
+            {
+              "id": "containers-one-host",
+              "text": "Run the API and the database as containers from pinned images on that server, described in a Compose file",
+              "reason": "Right. Two containers ship as small reproducible images, start in seconds and behave the same on laptops, CI and the server. One host does not need an orchestrator."
+            },
+            {
+              "id": "vm-per-service",
+              "text": "Give the API and the database one full virtual machine each, to match production isolation",
+              "reason": "Overkill here: two guest operating systems to patch and boot, for isolation a six-person team with two services does not need."
+            },
+            {
+              "id": "install-by-hand",
+              "text": "Keep installing Node and Postgres by hand, but write a longer setup guide",
+              "reason": "That is the problem you started with. A guide still drifts; containers package the runtime itself, not just the steps."
+            },
+            {
+              "id": "kubernetes-now",
+              "text": "Adopt Kubernetes now so the team is ready when traffic grows",
+              "reason": "You would take on a cluster and its operations before any need for it exists. One server with Compose covers this; lesson 6 covers when the move starts to pay off."
+            }
+          ],
+          "correct": "containers-one-host",
+          "explanation": "Containers package one service each and run the same anywhere a container engine exists. Virtual machines earn their cost when you need a different OS or kernel or a hard hardware boundary; an orchestrator waits until one machine is not enough."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "l1-image-vs-container",
+          "front": "What is the difference between an image and a container?",
+          "back": "An image is a read-only template made of filesystem layers plus start defaults. A container is a running instance of an image with its own thin writable layer."
+        },
+        {
+          "id": "l1-container-vs-vm",
+          "front": "Why does a container start in about a second while a virtual machine takes minutes?",
+          "back": "A container is a process isolated by kernel features that shares the host kernel; a VM boots its own full operating system and kernel on virtual hardware."
+        }
+      ],
+      "done": {
+        "title": "You can tell images, containers and virtual machines apart",
+        "body": "You know what an image is, what a container adds on top of it, and when a virtual machine is the better tool.",
+        "takeaways": [
+          "An image is a read-only template; a container is a running instance with its own writable layer",
+          "Files written inside a container disappear with it unless a volume keeps them",
+          "Containers share the host kernel; virtual machines carry their own kernel and operating system",
+          "Containers package one service each; virtual machines isolate whole machines"
+        ]
+      }
+    },
+    {
+      "id": "read-and-write-a-dockerfile",
+      "title": "Read and write a Dockerfile",
+      "objective": "Read a Dockerfile line by line, explain where its cache breaks, and write a small production-ready multi-stage build.",
+      "minutes": 22,
+      "why": {
+        "summary": "The Dockerfile is where a service stops being “code on my laptop” and becomes an artifact you can ship the same way everywhere. Reading one fluently is the difference between guessing at a build and fixing it in minutes.",
+        "useCases": [
+          "A build takes ten minutes because one line busts the cache",
+          "The image is 1.2 GB and nobody knows why",
+          "Something works in dev and breaks inside the container"
+        ],
+        "whenNot": [
+          "Your host builds directly from source on every deploy",
+          "You are running a one-off local script — a container adds ceremony with no payoff"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "The classic trap",
+          "detail": "COPY . . before installing dependencies rebuilds node_modules on every source edit."
+        }
+      ],
+      "concepts": [
+        "dockerfile",
+        "image-layer",
+        "multi-stage-build"
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "model",
+          "label": "Mental model",
+          "title": "An image is a recipe; a container is a dish",
+          "body": "A **Dockerfile** is a build plan. Each instruction creates a **layer**: an immutable slice of a filesystem. `docker build` stacks those layers into an **image**; `docker run` starts a **container** from that image, with a thin writable layer on top.\n\nDocker caches every layer. If the inputs to a layer did not change, the next build reuses it and moves on. Change one file that a `COPY` sees, and that layer and **every layer after it** are rebuilt.",
+          "example": {
+            "title": "A small build plan, read top to bottom",
+            "file": "Dockerfile",
+            "language": "dockerfile",
+            "code": "FROM node:22-alpine\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN npm ci --omit=dev\nCOPY . .\nRUN npm run build\nCMD [\"node\", \"dist/server.js\"]",
+            "explanation": "The manifest copy and npm ci sit before the source copy on purpose: editing src/server.js breaks the cache at COPY . ., not at npm ci."
+          },
+          "visual": "layers"
+        },
+        {
+          "type": "lab",
+          "kind": "predict",
+          "id": "predict-cache",
+          "label": "Predict",
+          "title": "What gets rebuilt?",
+          "prompt": "You edit `src/server.js` and run `docker build` again. Which layer is the **first** one whose cache is busted — so it and everything after it is rebuilt?",
+          "code": {
+            "file": "Dockerfile",
+            "language": "dockerfile",
+            "code": "FROM node:22-alpine\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN npm ci --omit=dev\nCOPY . .\nRUN npm run build\nCMD [\"node\", \"dist/server.js\"]"
+          },
+          "options": [
+            {
+              "id": "from",
+              "text": "`FROM node:22-alpine` — the base image changes",
+              "reason": "No. Nothing about the base image changed, so Docker reuses it."
+            },
+            {
+              "id": "manifest",
+              "text": "`COPY package.json package-lock.json ./`",
+              "reason": "Close: that layer depends on the manifest files, and you did not touch them. It stays cached."
+            },
+            {
+              "id": "source",
+              "text": "`COPY . .` — the source copy",
+              "reason": "Right. src/server.js is inside the build context, so COPY . . is the first changed layer; RUN npm run build and everything after it rebuilds too."
+            },
+            {
+              "id": "cmd",
+              "text": "`CMD [\"node\", \"dist/server.js\"]`",
+              "reason": "CMD is metadata in the final image. It is created after the source copy and never causes a rebuild by itself."
+            }
+          ],
+          "correct": "source",
+          "explanation": "Docker walks the Dockerfile top to bottom and stops reusing cache at the first changed layer. Everything from `COPY . .` down rebuilds; `npm ci` stays cached because the manifest did not change."
+        },
+        {
+          "type": "lab",
+          "kind": "fill",
+          "id": "fill-multistage",
+          "label": "Fill in",
+          "title": "Finish the multi-stage build",
+          "prompt": "The runtime image should start from a small Node image, carry only the built output, and document its port. Fill the three gaps.",
+          "filename": "Dockerfile",
+          "language": "dockerfile",
+          "template": "FROM node:22-alpine AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM {{runtime}} AS runtime\nWORKDIR /app\nCOPY --from={{stage}} /app/dist ./dist\nCOPY package*.json ./\nRUN npm ci --omit=dev\n{{expose}} 3000\nUSER node\nCMD [\"node\", \"dist/server.js\"]",
+          "blanks": [
+            {
+              "id": "runtime",
+              "answers": [
+                "node:22-alpine"
+              ],
+              "size": 16,
+              "placeholder": "image"
+            },
+            {
+              "id": "stage",
+              "answers": [
+                "build"
+              ],
+              "size": 7,
+              "placeholder": "stage"
+            },
+            {
+              "id": "expose",
+              "answers": [
+                "EXPOSE"
+              ],
+              "size": 9,
+              "placeholder": "instruction"
+            }
+          ],
+          "explanation": "`FROM node:22-alpine AS runtime` starts a clean, small stage; `COPY --from=build` pulls the compiled output from the stage you named; `EXPOSE 3000` documents the port (it does not publish it — `docker run -p 3000:3000` does)."
+        },
+        {
+          "type": "lab",
+          "kind": "order",
+          "id": "order-cache",
+          "label": "Order",
+          "title": "Put the lines in a cache-friendly order",
+          "prompt": "Click a line to move it from the pile into your Dockerfile; click it there to send it back. A good order uses the lockfile, installs dependencies before seeing the source, then builds.",
+          "lines": [
+            {
+              "id": "from",
+              "text": "FROM node:22-alpine"
+            },
+            {
+              "id": "workdir",
+              "text": "WORKDIR /app"
+            },
+            {
+              "id": "copy-manifest",
+              "text": "COPY package.json package-lock.json ./"
+            },
+            {
+              "id": "npm-ci",
+              "text": "RUN npm ci"
+            },
+            {
+              "id": "copy-all",
+              "text": "COPY . ."
+            },
+            {
+              "id": "build",
+              "text": "RUN npm run build"
+            },
+            {
+              "id": "cmd",
+              "text": "CMD [\"node\", \"dist/server.js\"]"
+            }
+          ],
+          "correct": [
+            "from",
+            "workdir",
+            "copy-manifest",
+            "npm-ci",
+            "copy-all",
+            "build",
+            "cmd"
+          ],
+          "initial": [
+            "copy-all",
+            "from",
+            "npm-ci",
+            "build",
+            "workdir",
+            "cmd",
+            "copy-manifest"
+          ],
+          "explanation": "The manifest copy and `npm ci` come first so dependency layers survive source edits. `COPY . .` is the first layer that sees source code; the build follows it, and `CMD` closes the image."
+        },
+        {
+          "type": "lab",
+          "kind": "build",
+          "id": "build-dockerfile",
+          "label": "Write",
+          "title": "Make this Dockerfile production-ready",
+          "prompt": "The starter works, but it ships everything, rebuilds slowly and runs as root. Rewrite it: a multi-stage build, a small runtime image, dependencies installed from the lockfile before the source is copied, a non-root user, port 3000 exposed, and the built output started with `node dist/server.js`.",
+          "filename": "Dockerfile",
+          "language": "dockerfile",
+          "starter": "FROM node:22\n\nWORKDIR /app\nCOPY . .\nRUN npm install\nRUN npm run build\n\nEXPOSE 3000\nCMD [\"npm\", \"start\"]\n",
+          "solution": "FROM node:22-alpine AS build\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM node:22-alpine AS runtime\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN npm ci --omit=dev\nCOPY --from=build /app/dist ./dist\nUSER node\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]\n",
+          "checks": [
+            {
+              "id": "multistage",
+              "label": "Uses a second build stage",
+              "kind": "all",
+              "checks": [
+                {
+                  "id": "stage-alias",
+                  "label": "Names a stage with AS",
+                  "kind": "regex",
+                  "pattern": "FROM\\s+\\S+\\s+AS\\s+[A-Za-z0-9_-]+",
+                  "flags": "i"
+                },
+                {
+                  "id": "two-from",
+                  "label": "Has at least two FROM lines",
+                  "kind": "count",
+                  "pattern": "^\\s*FROM\\b",
+                  "flags": "im",
+                  "min": 2
+                }
+              ]
+            },
+            {
+              "id": "small-runtime",
+              "label": "Runtime starts from a small image (alpine or slim)",
+              "kind": "lastMatch",
+              "pattern": "^\\s*FROM\\s+\\S+",
+              "flags": "im",
+              "accept": "(?:alpine|slim)"
+            },
+            {
+              "id": "deps-first",
+              "label": "Copies package files and installs before copying the source",
+              "kind": "order",
+              "patterns": [
+                {
+                  "pattern": "^\\s*COPY\\s+[^\\n]*package[^\\n]*",
+                  "flags": "im"
+                },
+                {
+                  "pattern": "^\\s*RUN\\s+npm\\s+ci\\b",
+                  "flags": "im"
+                },
+                {
+                  "pattern": "^\\s*COPY\\s+\\.\\s+",
+                  "flags": "m"
+                }
+              ]
+            },
+            {
+              "id": "non-root",
+              "label": "Runs the app as a non-root user",
+              "kind": "regex",
+              "pattern": "^\\s*USER\\s+(?!root\\b)\\S+",
+              "flags": "im"
+            },
+            {
+              "id": "port",
+              "label": "Exposes port 3000",
+              "kind": "regex",
+              "pattern": "^\\s*EXPOSE\\s+3000\\b",
+              "flags": "im"
+            },
+            {
+              "id": "built-output",
+              "label": "Starts the built output with node dist/server.js",
+              "kind": "regex",
+              "pattern": "(?:CMD\\s+\\[\\s*\"node\"\\s*,\\s*\"dist/server\\.js\"\\s*\\]|\\bCMD\\s+node\\s+dist/server\\.js)",
+              "flags": "im"
+            }
+          ],
+          "explanation": "Two stages split two jobs: the build stage needs dev dependencies and the whole source; the runtime stage needs the compiled output and production dependencies only. Copying the manifests first keeps `npm ci` cached while you edit source files."
+        },
+        {
+          "type": "lab",
+          "kind": "guided",
+          "id": "guided-local",
+          "label": "Try locally",
+          "title": "Build and run it on your machine",
+          "prompt": "If Docker is installed, run the workflow end to end. Lume prepares a small demo in `.lantern/lume/labs/devops-for-developers/read-and-write-a-dockerfile/`: a trimmed runtime image with no dependencies to install, a manifest, and a prebuilt server it starts.",
+          "required": false,
+          "files": [
+            {
+              "path": "Dockerfile",
+              "note": "a trimmed runtime image for this demo",
+              "content": "FROM node:22-alpine\nWORKDIR /app\nCOPY package.json ./\nCOPY dist ./dist\nUSER node\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]"
+            },
+            {
+              "path": "package.json",
+              "note": "start script: node dist/server.js",
+              "content": "{\n  \"name\": \"lume-demo\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"description\": \"Lume guided lab demo: prints a greeting over HTTP\",\n  \"main\": \"dist/server.js\",\n  \"scripts\": {\n    \"start\": \"node dist/server.js\"\n  }\n}"
+            },
+            {
+              "path": "dist/server.js",
+              "note": "prints “hello from a container”",
+              "content": "const http = require('node:http');\n\nconst port = Number(process.env.PORT) || 3000;\n\nconst server = http.createServer((req, res) => {\n  res.writeHead(200, { 'Content-Type': 'text/plain' });\n  res.end('hello from a container\\n');\n});\n\nserver.listen(port, () => {\n  console.log('listening on port ' + port);\n});"
+            }
+          ],
+          "steps": [
+            {
+              "text": "Open the lab folder",
+              "cmd": "cd .lantern/lume/labs/devops-for-developers/read-and-write-a-dockerfile"
+            },
+            {
+              "text": "Build the image",
+              "cmd": "docker build -t lume/demo ."
+            },
+            {
+              "text": "Run it in the foreground",
+              "cmd": "docker run --rm -p 3000:3000 lume/demo"
+            },
+            {
+              "text": "From a second terminal, call it",
+              "cmd": "curl http://localhost:3000"
+            }
+          ],
+          "expected": "hello from a container",
+          "checkLabels": [
+            "The build finished without errors",
+            "curl printed “hello from a container”"
+          ],
+          "explanation": "Optional: skip it if Docker is not installed. If something fails, paste the build output into the examiner chat — the files are already in your workspace."
+        },
+        {
+          "type": "lab",
+          "kind": "explain",
+          "id": "explain-cache",
+          "label": "Explain",
+          "title": "Why copy package.json before the source?",
+          "prompt": "In your own words: why does copying `package.json` and `package-lock.json` before `COPY . .` make rebuilds faster? A colleague who has never read a Dockerfile should follow your answer.",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "Docker caches each layer and reuses it when its inputs did not change",
+            "Editing source code only invalidates layers from COPY . . onward",
+            "Dependencies stay cached because the manifest files were copied and installed first"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "A strong answer connects layer caching to changed inputs: manifests change far less often than source files, so the install layer stays cached until a dependency changes."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "l2-cache-rebuild",
+          "front": "You change src/app.js after COPY . . in a Dockerfile. Which layers rebuild?",
+          "back": "COPY . . and every layer after it. FROM, WORKDIR, the manifest copy and npm ci stay cached."
+        },
+        {
+          "id": "l2-expose-vs-publish",
+          "front": "In a Dockerfile, does EXPOSE 3000 make your app reachable from your laptop?",
+          "back": "No. EXPOSE only documents the port the image listens on. Publishing with docker run -p 3000:3000 (or ports: in Compose) makes it reachable."
+        }
+      ],
+      "done": {
+        "title": "You can read a Dockerfile now",
+        "body": "You can explain what each line does, where the cache breaks, and how a multi-stage build keeps the runtime image small.",
+        "takeaways": [
+          "Layers are cached until the first changed input, then everything after it rebuilds",
+          "Copy manifests before source so dependency installs stay cached",
+          "Multi-stage builds separate build tools from what ships",
+          "EXPOSE documents a port; -p publishes it"
+        ]
+      }
+    },
+    {
+      "id": "compose-your-local-stack",
+      "title": "Compose your local stack",
+      "objective": "Explain how a Compose file wires several services together, and read or write one with ports, environment and a named volume for a local stack.",
+      "minutes": 22,
+      "why": {
+        "summary": "Most apps are not one container: there is an API, a database, maybe a cache. Docker Compose describes that set in one YAML file and starts it with one command, so every developer and CI job gets the same stack instead of a wiki page of manual steps.",
+        "useCases": [
+          "A new teammate needs the API, Postgres and Redis running on day one",
+          "Your local setup means five terminal tabs and a list of copy-pasted commands",
+          "You want integration tests that run against a disposable, real database"
+        ],
+        "whenNot": [
+          "You need orchestration across several machines in production — Compose runs on one host",
+          "Your existing platform config already starts the stack in one command"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Published ports are not internal ports",
+          "detail": "`ports: \"5432:5432\"` publishes a container port on the host. Other services reach the database at `db:5432` without it, so leaving `ports` off the database keeps it off your network."
+        },
+        {
+          "title": "A database container without a volume is disposable",
+          "detail": "Containers are meant to be replaced. If Postgres keeps its data only in the container's writable layer, `docker compose down` or a new image takes the data with it; mount a named volume instead."
+        }
+      ],
+      "concepts": [
+        "docker-compose",
+        "service-discovery",
+        "volumes"
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "t-compose-services",
+          "label": "Mental model",
+          "title": "One file, several services",
+          "body": "A **Compose file** (`compose.yaml`) declares **services**. Each service is built from a Dockerfile or started from an image, and Compose creates a private network for the project. On that network every service is reachable by its service name, so the API connects to `db:5432` and never to `localhost`.\n\nOnly ports you list under `ports` are published to your machine. Configuration goes in `environment` or an `env_file`. Data that must outlive a container goes in a named **volume**, declared in the top-level `volumes` block and mounted into the service.\n\n`docker compose up` builds and starts everything. `docker compose down` stops the services and removes the containers and the network, but keeps named volumes unless you add `--volumes`.",
+          "example": {
+            "title": "An API and its database",
+            "file": "compose.yaml",
+            "language": "yaml",
+            "code": "services:\n  api:\n    build: .\n    ports:\n      - \"3000:3000\"\n    environment:\n      DATABASE_URL: postgres://app:secret@db:5432/shop\n    depends_on:\n      db:\n        condition: service_healthy\n  db:\n    image: postgres:16-alpine\n    environment:\n      POSTGRES_USER: app\n      POSTGRES_PASSWORD: secret\n      POSTGRES_DB: shop\n    volumes:\n      - db-data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U app -d shop\"]\n      interval: 5s\n      timeout: 3s\n      retries: 10\n\nvolumes:\n  db-data:",
+            "explanation": "The API reaches the database at db:5432, the service name on the shared network. Only the API's port is published to the host, and the database files live in the db-data volume so they survive docker compose down."
+          }
+        },
+        {
+          "type": "lab",
+          "kind": "predict",
+          "id": "predict-compose-dns",
+          "label": "Predict",
+          "title": "Which address reaches the database?",
+          "prompt": "The API and database defined in this Compose file are running. Which `DATABASE_URL` lets the `api` service reach Postgres?",
+          "code": {
+            "file": "compose.yaml",
+            "language": "yaml",
+            "code": "services:\n  api:\n    build: .\n    ports:\n      - \"3000:3000\"\n  db:\n    image: postgres:16-alpine\n    environment:\n      POSTGRES_USER: app\n      POSTGRES_PASSWORD: secret\n      POSTGRES_DB: shop\n    volumes:\n      - db-data:/var/lib/postgresql/data\n\nvolumes:\n  db-data:"
+          },
+          "options": [
+            {
+              "id": "localhost-url",
+              "text": "`postgres://app:secret@localhost:5432/shop`",
+              "reason": "No. Inside the api container, localhost is the api container itself. The database runs in a different container."
+            },
+            {
+              "id": "db-url",
+              "text": "`postgres://app:secret@db:5432/shop`",
+              "reason": "Right. Compose registers every service under its name on the project network, so the api container resolves db."
+            },
+            {
+              "id": "host-url",
+              "text": "`postgres://app:secret@host.docker.internal:5432/shop`",
+              "reason": "host.docker.internal reaches the machine running Docker, not another container. Postgres does not publish a port on the host in this file."
+            },
+            {
+              "id": "postgres-url",
+              "text": "`postgres://app:secret@postgres:5432/shop`",
+              "reason": "postgres is the image name, not a service name. The service is called db, so that hostname does not resolve on the project network."
+            }
+          ],
+          "correct": "db-url",
+          "explanation": "Service names are the DNS names inside a Compose project's network. From your laptop you would use `localhost:5432` only if the database published a port, and this file deliberately does not publish one."
+        },
+        {
+          "type": "lab",
+          "kind": "fill",
+          "id": "fill-compose-stack",
+          "label": "Fill in",
+          "title": "Wire the API to its database and cache",
+          "prompt": "The API is moving from a local Postgres and Redis to Compose services named `db` and `cache`. Fill the three gaps so the API reaches both by service name and Postgres keeps its data in a named volume called `db-data`.",
+          "filename": "compose.yaml",
+          "language": "yaml",
+          "template": "services:\n  api:\n    build: .\n    ports:\n      - \"3000:3000\"\n    environment:\n      DATABASE_URL: postgres://app:secret@{{db-host}}:5432/shop\n      REDIS_URL: redis://{{cache-host}}:6379\n    depends_on:\n      - db\n      - cache\n  db:\n    image: postgres:16-alpine\n    environment:\n      POSTGRES_USER: app\n      POSTGRES_PASSWORD: secret\n      POSTGRES_DB: shop\n    volumes:\n      - {{volume-name}}:/var/lib/postgresql/data\n  cache:\n    image: redis:7-alpine\n\nvolumes:\n  {{volume-name}}: {}",
+          "blanks": [
+            {
+              "id": "db-host",
+              "answers": [
+                "db"
+              ],
+              "size": 6,
+              "placeholder": "host"
+            },
+            {
+              "id": "cache-host",
+              "answers": [
+                "cache"
+              ],
+              "size": 8,
+              "placeholder": "host"
+            },
+            {
+              "id": "volume-name",
+              "answers": [
+                "db-data"
+              ],
+              "size": 10,
+              "placeholder": "volume"
+            }
+          ],
+          "explanation": "`db` and `cache` are the service names, and on the Compose network they are the hostnames the API connects to. The volume name has to match in both places: the top-level `volumes` block declares `db-data`, and the service mounts that same name at Postgres's data directory."
+        },
+        {
+          "type": "lab",
+          "kind": "diagnose",
+          "id": "diagnose-compose-refused",
+          "label": "Diagnose",
+          "title": "The API cannot reach the database",
+          "prompt": "`docker compose up` starts both services, and `db` stays up. The `api` container exits after logging `Error: connect ECONNREFUSED 127.0.0.1:5432` on every start. What is the most likely cause?",
+          "code": {
+            "file": "compose.yaml",
+            "language": "yaml",
+            "code": "services:\n  api:\n    build: .\n    environment:\n      DATABASE_URL: postgres://app:secret@localhost:5432/shop\n    depends_on:\n      - db\n  db:\n    image: postgres:16-alpine\n    environment:\n      POSTGRES_USER: app\n      POSTGRES_PASSWORD: secret\n      POSTGRES_DB: shop"
+          },
+          "options": [
+            {
+              "id": "localhost-url",
+              "text": "`DATABASE_URL` points at `localhost`, which inside the `api` container is the container itself",
+              "reason": "Right. Each container has its own network view. `localhost` is the API container; the database is reachable by its service name at `db:5432`."
+            },
+            {
+              "id": "db-not-published",
+              "text": "The database does not publish port 5432 to the host",
+              "reason": "Publishing matters for clients on your machine, not for containers on the same Compose network. The API can reach db:5432 even with no ports on db."
+            },
+            {
+              "id": "wrong-password",
+              "text": "The password does not match `POSTGRES_PASSWORD`",
+              "reason": "Wrong credentials produce an authentication error from Postgres, not ECONNREFUSED from 127.0.0.1."
+            },
+            {
+              "id": "no-healthcheck",
+              "text": "`db` has no healthcheck, so `depends_on` did not wait for it",
+              "reason": "`depends_on` only controls start order, and the log already says db stays up. The refused connection went to 127.0.0.1, inside the API container."
+            }
+          ],
+          "correct": "localhost-url",
+          "explanation": "`ECONNREFUSED` to `127.0.0.1` inside a container almost always means the app is dialling itself. Replace `localhost` with the service name `db` and the API resolves the database on the Compose network."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "l3-compose-service-name",
+          "front": "Inside a Compose network, what hostname does the `api` service use to reach the `db` service?",
+          "back": "`db`, the service name. Compose resolves service names on the project network; `localhost` would mean the api container itself."
+        },
+        {
+          "id": "l3-compose-volume",
+          "front": "You run `docker compose down` (without `--volumes`) and start the stack again. What happened to the Postgres data?",
+          "back": "It stayed in the named volume. `down` removes containers and the network; only `docker compose down --volumes` deletes named volumes."
+        }
+      ],
+      "done": {
+        "title": "You can wire a local stack with Compose",
+        "body": "You can read a Compose file, explain how services find each other, keep database data in a named volume and spot the classic localhost mistake.",
+        "takeaways": [
+          "Compose runs several containers on one private network and resolves them by service name",
+          "`ports` publishes a port to the host; other services in the network do not need it",
+          "Named volumes keep data across `docker compose down`",
+          "`localhost` inside a container is that container, not your laptop or another service"
+        ]
+      }
+    },
+    {
+      "id": "pipelines-that-fail-fast",
+      "title": "Pipelines that fail fast",
+      "objective": "Order the stages of a CI pipeline so cheap checks fail first, and explain how lockfile installs, caches and one promoted artifact keep feedback fast and trustworthy.",
+      "minutes": 21,
+      "why": {
+        "summary": "A CI pipeline is the first place your code meets a machine that did not write it. A pipeline that fails fast gives a developer a useful answer in two minutes instead of ten, and a pipeline that builds one artifact predicts what will actually ship. This lesson is about ordering and trust, not a specific vendor.",
+        "useCases": [
+          "Your pipeline takes twelve minutes even for a typo in a README",
+          "You are adding tests, lint or a build step to an existing workflow",
+          "CI is green but a deploy still fails because it rebuilt something different"
+        ],
+        "whenNot": [
+          "A throwaway prototype with one developer — a mandatory gate can wait until someone else depends on the code",
+          "You are firefighting a broken production deploy — fix forward or roll back first (next lesson), then tune the pipeline"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Running the slow job first",
+          "detail": "If end-to-end tests take ten minutes and lint takes ten seconds, lint first gives most broken pushes an answer in seconds and keeps the expensive runners free."
+        },
+        {
+          "title": "A cache that hides a broken lockfile",
+          "detail": "Cache the package manager's download folder keyed by the lockfile hash, and still run `npm ci` every time. Restoring an old `node_modules` without reinstalling lets CI pass on dependencies you did not commit."
+        }
+      ],
+      "concepts": [
+        "ci-pipeline",
+        "ci-runner",
+        "fail-fast"
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "t-pipeline-stages",
+          "label": "Mental model",
+          "title": "A pipeline is a sequence of gates",
+          "body": "A **CI pipeline** runs a list of stages on every push or pull request: install dependencies, lint and type-check, run tests, build the artifact, and often build a container image. Each stage either passes or stops the run.\n\n**Failing fast** means ordering stages so the cheapest and most likely to fail checks run first. A typo caught by the type checker in thirty seconds never reaches the five-minute test suite, and the developer gets an answer while they still care about it.\n\nAn **artifact** is what one stage hands to the next: a compiled bundle, a test report, or a container image tagged with the commit SHA. Building it once and promoting that same artifact to staging and production is what makes a deploy reproducible. If every environment rebuilds from source, a different dependency or base image can slip in.",
+          "example": {
+            "title": "A pull-request check on GitHub Actions",
+            "file": ".github/workflows/ci.yml",
+            "language": "yaml",
+            "code": "name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n          cache: npm\n      - run: npm ci\n      - run: npm run lint\n      - run: npm test\n      - run: npm run build",
+            "explanation": "Each run checks out the commit, restores the npm download cache keyed by the lockfile, installs the exact locked dependencies with npm ci, then runs lint, tests and build in that order. A failed step stops the job, so a lint error never spends time on tests."
+          }
+        },
+        {
+          "type": "lab",
+          "kind": "order",
+          "id": "order-pipeline",
+          "label": "Order",
+          "title": "Order the stages of a pull-request pipeline",
+          "prompt": "Order these stages the way a fail-fast pipeline runs them: get the code and exact dependencies in place, run the two static checks (lint first, then types), run the tests, build the production bundle, and finally build the container image.",
+          "lines": [
+            {
+              "id": "checkout",
+              "text": "Check out the commit: actions/checkout@v4"
+            },
+            {
+              "id": "install",
+              "text": "Install exact dependencies: npm ci"
+            },
+            {
+              "id": "lint",
+              "text": "Lint the code: npm run lint"
+            },
+            {
+              "id": "typecheck",
+              "text": "Type-check the project: npm run typecheck"
+            },
+            {
+              "id": "unit",
+              "text": "Run unit tests: npm test"
+            },
+            {
+              "id": "bundle",
+              "text": "Build the production bundle: npm run build"
+            },
+            {
+              "id": "image",
+              "text": "Build and tag the container image with the commit SHA: docker build -t shop/api:$GITHUB_SHA ."
+            }
+          ],
+          "correct": [
+            "checkout",
+            "install",
+            "lint",
+            "typecheck",
+            "unit",
+            "bundle",
+            "image"
+          ],
+          "initial": [
+            "unit",
+            "checkout",
+            "bundle",
+            "lint",
+            "install",
+            "image",
+            "typecheck"
+          ],
+          "explanation": "Checkout and install come first because nothing runs without them. Lint and type-check reject most mistakes before tests start, tests prove behaviour, and the bundle and image are built only once the code is known good. The image is built last because it is the slowest and is tagged with the commit for the deploy stage."
+        },
+        {
+          "type": "lab",
+          "kind": "diagnose",
+          "id": "diagnose-case-sensitive-import",
+          "label": "Diagnose",
+          "title": "Green on the laptop, red in CI",
+          "prompt": "A pull request passes `npm test` on a developer's Mac, but the Linux CI runner fails with this log. The file on disk is `src/utils/date.ts`. What is the most likely cause?",
+          "code": {
+            "file": "ci.log",
+            "language": "text",
+            "code": "Run npm test\n> shop-api@1.4.0 test\n> vitest run\n\n FAIL  src/routes/orders.test.ts\nError: Cannot find module './utils/Date' imported from src/routes/orders.ts"
+          },
+          "options": [
+            {
+              "id": "case-sensitivity",
+              "text": "The import says `Date` but the file is `date.ts`; the Linux runner's filesystem is case-sensitive",
+              "reason": "Right. Most Macs resolve Date to date.ts; the Linux runner does not, so the same commit fails only in CI."
+            },
+            {
+              "id": "node-version",
+              "text": "The CI runner uses a different Node.js version",
+              "reason": "A Node version mismatch shows up as syntax or API errors, not as a module not found under a different letter case."
+            },
+            {
+              "id": "stale-cache",
+              "text": "The CI cache restored an old node_modules folder",
+              "reason": "That would skip an installed dependency, not a file inside the repository's own source tree."
+            },
+            {
+              "id": "timeout",
+              "text": "The test run timed out before compiling that file",
+              "reason": "A timeout reports that the run was aborted; it does not name a single unresolved import."
+            }
+          ],
+          "correct": "case-sensitivity",
+          "explanation": "A green laptop and a red Linux runner often differ on what macOS and Windows hide: letter case, line endings, environment variables and platform-specific binaries. Make the import match the file name exactly, and consider running the same Linux container locally to catch this before CI does."
+        },
+        {
+          "type": "lab",
+          "kind": "explain",
+          "id": "explain-one-artifact",
+          "label": "Explain",
+          "title": "Why build the image once?",
+          "prompt": "A colleague proposes rebuilding the container image from source separately for staging and production, pointing at the same branch. In your own words, explain what can go wrong and what you would do instead.",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "Rebuilding fetches dependencies and base images again, so the two environments can end up with different contents",
+            "One commit should produce one immutable artifact, tagged with the commit SHA",
+            "Each environment promotes that same artifact and differs only in configuration and secrets"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "Building once and promoting the same tagged image makes staging a real rehearsal for production. Environment differences belong in configuration, not in a fresh build."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "l4-fail-fast-order",
+          "front": "Why run lint and type-check before the test suite in CI?",
+          "back": "They are cheap and catch the most common mistakes in seconds, so a broken push gets fast feedback without paying for the slowest stage."
+        },
+        {
+          "id": "l4-one-artifact",
+          "front": "Why should staging and production run the same built image instead of each rebuilding from source?",
+          "back": "One commit produces one immutable artifact, so staging rehearses exactly what production runs; only configuration and secrets differ."
+        }
+      ],
+      "done": {
+        "title": "You can design a pipeline that respects your time",
+        "body": "You can order stages so mistakes surface in seconds, explain why one artifact should reach every environment, and spot the classic laptop-versus-runner failures.",
+        "takeaways": [
+          "Order stages from cheapest and most likely to fail to slowest",
+          "Install with `npm ci` from the lockfile so CI uses the exact dependencies you committed",
+          "Build the artifact once, tag it with the commit SHA, and promote that same artifact",
+          "Laptops hide case-sensitivity and environment differences that Linux runners expose"
+        ]
+      }
+    },
+    {
+      "id": "deploy-observe-roll-back",
+      "title": "Deploy, observe, roll back",
+      "objective": "Gate traffic with readiness, confirm a new release through health signals and logs, and roll back to the previous known-good version when it misbehaves.",
+      "minutes": 24,
+      "why": {
+        "summary": "Shipping is not the end of a deploy. A production-ready deploy has a health check that says when the new version can serve, signals that show whether it actually works, and a rollback path you have already thought through. This lesson gives you that loop.",
+        "useCases": [
+          "You are about to replace a running service with a new version",
+          "Users report errors after a release and you must decide whether to roll back",
+          "You want a deploy pipeline that stops before sending traffic to an unhealthy instance"
+        ],
+        "whenNot": [
+          "You are publishing a static site to a CDN — a new build is live almost instantly and rollback is republishing the previous one",
+          "Your platform handles canary releases and rollbacks for you — learn its health-check and rollback controls instead of building your own"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "A liveness check that depends on the database",
+          "detail": "If `/healthz` pings the database, a brief database slowdown makes the platform restart healthy app instances. Keep liveness local to the process and check dependencies in readiness."
+        },
+        {
+          "title": "Rolling back code without a schema plan",
+          "detail": "A migration that dropped or renamed a column makes the previous version fail to start. Use expand-and-contract migrations: add the new shape first, deploy code that works with both, and remove the old shape in a later release."
+        }
+      ],
+      "concepts": [
+        "health-checks",
+        "rollback",
+        "observability"
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "t-health-and-rollback",
+          "label": "Mental model",
+          "title": "Two health questions and a rollback switch",
+          "body": "A deploy replaces running processes with new ones. Two different questions need two different checks. A **liveness** check asks “is this process still working?” and a failing one gets the process restarted. A **readiness** check asks “can this instance take traffic now?” and a failing one only removes the instance from the load balancer. A new instance that runs migrations or warms a cache is alive but not ready until it says so.\n\nOnce traffic flows, watch three signals: the error rate on real requests, latency, and structured logs with a request id. A deploy is not finished when the command exits; it is finished when the new version serves traffic without a spike in errors.\n\nA **rollback** returns traffic and code to the previous known-good version, ideally by redeploying the previous image tag. It is fast only if the old image is still available, the database schema works with both versions, and you have rolled back at least once before you need it.",
+          "example": {
+            "title": "Two endpoints, two questions",
+            "file": "health.ts",
+            "language": "javascript",
+            "code": "app.get('/healthz', (req, res) => {\n  res.status(200).json({ status: 'ok' });\n});\n\napp.get('/readyz', async (req, res) => {\n  try {\n    await db.query('SELECT 1');\n    res.status(200).json({ status: 'ready' });\n  } catch (err) {\n    res.status(503).json({ status: 'not ready', reason: 'database' });\n  }\n});",
+            "explanation": "`/healthz` answers whether the process is alive and stays cheap, so it does not fail just because a dependency is slow. `/readyz` also checks the database: while it returns 503, the load balancer sends no traffic to this instance."
+          }
+        },
+        {
+          "type": "lab",
+          "kind": "predict",
+          "id": "predict-deploy-traffic",
+          "label": "Predict",
+          "title": "What do users see during the migration?",
+          "prompt": "A new version starts while the old one is still serving. Migrations take 20 seconds; during them the new instance answers `/readyz` with 503 and `/healthz` with 200. The platform sends traffic to a new instance only once it is ready, and stops old instances only afterwards. What do users see during those 20 seconds?",
+          "code": {
+            "file": "deploy.log",
+            "language": "text",
+            "code": "10:00:01  starting new instance api-7f9c (v1.5.0)\n10:00:02  GET /healthz  200  {\"status\":\"ok\"}\n10:00:05  running migration 0042_add_discounts\n10:00:09  GET /readyz   503  {\"status\":\"not ready\"}\n   ...\n10:00:24  migration 0042_add_discounts finished\n10:00:25  GET /readyz   200  {\"status\":\"ready\"}\n10:00:26  traffic shifted to api-7f9c; old instance stopped"
+          },
+          "options": [
+            {
+              "id": "old-keeps-serving",
+              "text": "Nothing changes: old instances keep serving while the new one receives no traffic until it is ready",
+              "reason": "Right. Readiness keeps the new instance out of the load balancer, and the old instances are not stopped until their replacements are ready."
+            },
+            {
+              "id": "brief-outage",
+              "text": "Errors for 20 seconds, because no instance is ready during the migration",
+              "reason": "That happens only if the platform stops old instances too early or sends traffic before readiness. That is exactly what a readiness check prevents."
+            },
+            {
+              "id": "restart-loop",
+              "text": "The platform keeps restarting the new instance because `/readyz` returns 503",
+              "reason": "A 503 from readiness removes the instance from the load balancer; only a failing liveness check triggers a restart."
+            },
+            {
+              "id": "half-errors",
+              "text": "About half of requests fail, because traffic is split evenly between old and new instances",
+              "reason": "The new instance is not in the rotation until it reports ready, so no request is routed to it."
+            }
+          ],
+          "correct": "old-keeps-serving",
+          "explanation": "Readiness gates traffic; liveness gates restarts. Keeping old instances up until new ones are ready turns a migration pause into a few quiet seconds instead of an outage."
+        },
+        {
+          "type": "lab",
+          "kind": "diagnose",
+          "id": "diagnose-post-deploy-500",
+          "label": "Diagnose",
+          "title": "Ready, serving, and failing on one input",
+          "prompt": "Ten minutes after a deploy, the new instance is ready and receives traffic, but every order that includes a discount code returns HTTP 500. The previous version handled the same requests. The logs show this trace. What is the most likely explanation, and the right next move?",
+          "code": {
+            "file": "app.log",
+            "language": "text",
+            "code": "POST /orders 500  req=8f2c1a\nTypeError: Cannot read properties of undefined (reading 'percent')\n    at applyDiscount (dist/pricing.js:42:18)\n    at createOrder (dist/orders.js:88:30)"
+          },
+          "options": [
+            {
+              "id": "regression-rollback",
+              "text": "A regression in the new release: roll back to the previous image tag first, then fix and redeploy",
+              "reason": "Right. The trace points at the new release's own code on an input the old version handled. Rolling back restores service from a known-good artifact while you fix forward."
+            },
+            {
+              "id": "restart-instance",
+              "text": "A stuck instance: restart it and watch whether the error stops",
+              "reason": "A restart reruns the same code path, so the same request would crash at the same line again."
+            },
+            {
+              "id": "bad-migration",
+              "text": "An unfinished migration: the database has not added the `percent` column yet",
+              "reason": "This is a JavaScript TypeError from reading a property of undefined inside applyDiscount, not a database or query error."
+            },
+            {
+              "id": "readiness-bug",
+              "text": "A broken readiness check: it returned 200 even though the app crashes",
+              "reason": "Readiness only shows that an instance can take traffic. It cannot exercise every input, so a passing check and a bug on one input are consistent."
+            }
+          ],
+          "correct": "regression-rollback",
+          "explanation": "When a new release raises errors the previous version did not have, roll back to the last known-good image first. Readiness tells you an instance is up; real traffic tells you it is right."
+        },
+        {
+          "type": "lab",
+          "kind": "order",
+          "id": "order-rollback",
+          "label": "Order",
+          "title": "Roll back, then fix forward",
+          "prompt": "A release starts returning 500s on one endpoint. Order the steps of a safe rollback and fix, from the first action to the last.",
+          "lines": [
+            {
+              "id": "confirm",
+              "text": "Confirm the error rate rose right after the new tag started serving traffic"
+            },
+            {
+              "id": "redeploy",
+              "text": "Redeploy the previous image tag to every instance"
+            },
+            {
+              "id": "verify",
+              "text": "Watch readiness, error rate and latency until they match the pre-deploy baseline"
+            },
+            {
+              "id": "fix",
+              "text": "Reproduce the bug from the logs and fix it on a branch"
+            },
+            {
+              "id": "forward",
+              "text": "Deploy the fix as a new tag and watch the same signals again"
+            }
+          ],
+          "correct": [
+            "confirm",
+            "redeploy",
+            "verify",
+            "fix",
+            "forward"
+          ],
+          "initial": [
+            "redeploy",
+            "fix",
+            "confirm",
+            "forward",
+            "verify"
+          ],
+          "explanation": "Confirm the new version is the cause, restore the previous known-good tag, and check the signals recover before you debug. Then fix on a branch and deploy forward as a new tag while watching the same signals. With expand-and-contract migrations, the database schema keeps working for both versions."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "l5-liveness-readiness",
+          "front": "What is the difference between a liveness check and a readiness check?",
+          "back": "A failing liveness check restarts the process. A failing readiness check only removes the instance from the load balancer until it can serve again."
+        },
+        {
+          "id": "l5-rollback-first",
+          "front": "A new release raises the error rate on one endpoint. What should you do first?",
+          "back": "Roll back to the previous known-good image tag, confirm the error rate recovers, then reproduce the bug and fix forward."
+        }
+      ],
+      "done": {
+        "title": "You can deploy without holding your breath",
+        "body": "You can gate traffic with readiness, confirm a release through signals and logs, and roll back to a known-good tag before you start debugging.",
+        "takeaways": [
+          "Liveness restarts a stuck process; readiness decides whether an instance receives traffic",
+          "Keep old instances serving until the new ones report ready",
+          "A deploy is finished when error rate and latency stay normal, not when the command exits",
+          "On a regression, roll back to the previous image tag first and fix forward afterwards"
+        ]
+      }
+    },
+    {
+      "id": "when-you-do-not-need-kubernetes",
+      "title": "When you do not need Kubernetes",
+      "objective": "Recognise the needs that justify an orchestrator, name what a single host or a managed container service already covers, and choose the simplest runtime that fits.",
+      "minutes": 16,
+      "why": {
+        "summary": "Kubernetes is a powerful system for running containers across many machines. Reaching for it for one or three services turns every deploy into a platform project. This lesson helps you spot when a simpler runtime is the right answer and when moving to an orchestrator actually pays off.",
+        "useCases": [
+          "Someone proposes Kubernetes for a new product with one API and one worker",
+          "You want to state clearly what Compose or a managed container service already gives you",
+          "You are judging whether your team has the scale and the on-call capacity for an orchestrator"
+        ],
+        "whenNot": [
+          "You already run on Kubernetes and need to debug a pod — this lesson helps you decide, not operate a cluster",
+          "You run dozens of services on several machines with a dedicated platform team — then an orchestrator is likely the right tool"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Kubernetes is not a deployment button",
+          "detail": "An orchestrator runs what you declare, but you still need images, probes, resource limits, ingress, TLS, storage, secrets and someone on call for the cluster itself. Those costs do not shrink with team size."
+        },
+        {
+          "title": "Choosing the tool before the problem",
+          "detail": "Teams that adopt an orchestrator without a concrete need often end up running it badly or abandoning it. Name the specific problem — multi-node failover, per-service scaling — before you pick the tool."
+        }
+      ],
+      "concepts": [
+        "kubernetes",
+        "orchestration",
+        "managed-containers"
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "t-what-orchestrators-add",
+          "label": "Mental model",
+          "title": "What an orchestrator adds, and what you already have",
+          "body": "**Kubernetes** places containers on a pool of machines and keeps them running. It restarts failed pods, spreads replicas across nodes, sends traffic only to healthy ones, rolls out new versions, and provides service discovery, configuration and secrets. Those abilities start to matter when one machine is no longer enough, or when many teams cannot coordinate deployments by hand.\n\nA single host is not helpless. **Docker Compose** runs your services on one machine, a restart policy starts a crashed container again, and a health check reports whether an instance should receive traffic. A **managed container service** such as Cloud Run, Fly Machines or AWS Fargate goes further: it runs containers on the provider's infrastructure and gives you HTTPS, logs and scaling without a cluster for you to operate.\n\nThe difference is who carries the operational weight: with an orchestrator you gain cluster-wide scheduling and failover, and you take on the cluster itself.",
+          "example": {
+            "title": "A single host that restarts a crashed service",
+            "file": "compose.yaml",
+            "language": "yaml",
+            "code": "services:\n  api:\n    image: registry.example.com/shop/api:1.4.2\n    restart: unless-stopped\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-qO-\", \"http://localhost:3000/healthz\"]\n      interval: 30s",
+            "explanation": "On one host, a restart policy brings a crashed container back, and the health check reports whether it is ready. What this setup cannot do is move the service to another machine when the host itself fails."
+          }
+        },
+        {
+          "type": "lab",
+          "kind": "scenario",
+          "id": "scenario-when-k8s-pays-off",
+          "label": "Scenario",
+          "title": "When does Kubernetes earn its keep?",
+          "prompt": "Four teams describe their situation. In which one is adopting Kubernetes the clearest call?",
+          "options": [
+            {
+              "id": "one-api",
+              "text": "A two-person team runs one API and Postgres on a single server",
+              "reason": "No. One host with Compose or a managed container service covers this with far less to operate."
+            },
+            {
+              "id": "many-services",
+              "text": "Twelve services must fail over across nodes and scale independently under uneven load, with a platform team to run them",
+              "reason": "Right. Multi-node failover, independent per-service scaling and a team that owns the platform are the needs an orchestrator is built for."
+            },
+            {
+              "id": "resume",
+              "text": "A team expects traffic to grow someday and wants Kubernetes on its résumé",
+              "reason": "A future maybe is not a concrete need. Adopt an orchestrator when a specific problem makes it pay off, not to hedge against one."
+            },
+            {
+              "id": "ci-capacity",
+              "text": "A team's CI jobs wait too long for a single build runner",
+              "reason": "That is a CI capacity problem: more runners or a hosted CI service solve it without a cluster."
+            }
+          ],
+          "correct": "many-services",
+          "explanation": "The reason to run an orchestrator is a concrete operational need: many services, several machines, failover or independent scaling. If you cannot state that need in one sentence, a single host or a managed service is usually enough."
+        },
+        {
+          "type": "theory",
+          "id": "t-cluster-price-tag",
+          "label": "Before you move",
+          "title": "The price tag of a cluster",
+          "body": "Adopting Kubernetes is not only a migration; it is a new platform to operate. Someone owns cluster upgrades, ingress and TLS, certificate renewal, secret distribution, storage, resource limits, dashboards and alerts, and who may deploy what. A managed Kubernetes service removes some control-plane work, but your team still owns everything that runs on it.\n\nBefore moving, ask concrete questions:\n\n- Do we run across several machines today, with a failover need one host cannot meet?\n- Does any service need to scale independently of the others, on different hardware?\n- Do we have, or can we hire, someone who owns the platform day to day?\n- What is the simplest runtime that solves the problem in front of us now?\n\nTwo honest yes answers make a strong case. Mostly no, or a list of vague future scenarios, usually means staying simpler and setting a clear signal to revisit."
+        },
+        {
+          "type": "lab",
+          "kind": "explain",
+          "id": "explain-case-for-waiting",
+          "label": "Explain",
+          "title": "Make the case for waiting",
+          "prompt": "Your CTO wants to move a three-service app from a single Linux server running Compose to Kubernetes next quarter. In your own words, write the case for waiting: what would need to be true before the move is worth it?",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "A concrete trigger: several machines with failover, per-service scaling under load, or many teams shipping daily",
+            "What the simpler setup already covers, such as Compose on one host or a managed container service with HTTPS and scaling",
+            "What Kubernetes would add, and its cost: cluster ownership, manifests, upgrades and on-call surface",
+            "A measurable signal that would justify revisiting the move later"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "A strong case for waiting does not just say that Kubernetes is complicated. It names the operational need that is missing today, what the simpler setup already delivers, and the signal that would justify the move."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "l6-when-not-k8s",
+          "front": "Name one clear sign that a team does not need Kubernetes yet.",
+          "back": "A single service (or a few) on one machine, no independent scaling or self-healing requirement — Compose or one managed service is enough."
+        },
+        {
+          "id": "l6-what-k8s-adds",
+          "front": "What does an orchestrator like Kubernetes add beyond Compose on a single host?",
+          "back": "Scheduling across many machines with failover, independent scaling of each service, rolling updates and service discovery across the cluster, plus a cluster to operate."
+        }
+      ],
+      "done": {
+        "title": "You can tell when Kubernetes is overkill",
+        "body": "You can name what an orchestrator adds beyond a single host, what Compose and managed container services already cover, and the questions that justify the move.",
+        "takeaways": [
+          "Kubernetes adds multi-node scheduling, failover, independent scaling and rollouts, at the cost of a platform to run",
+          "On one host, Compose with restart policies and health checks or a managed container service covers many services",
+          "Adopt an orchestrator when a concrete need exists: multi-node failover, per-service scaling, a platform owner",
+          "If you cannot name the need in one sentence, stay simpler and set a signal to revisit"
+        ]
+      }
+    }
+  ]
+}

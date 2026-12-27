@@ -13,6 +13,7 @@ import {
 } from '../api/bridge';
 import { errorMessage } from '../model/state';
 import { PLUGIN_UI_HOST_SOURCE, normalizeSurfacePanel, normalizeSurfaceTitle, parsePluginUiMessage, type PluginUiPanel } from '../model/pluginUi';
+import { collectThemePayload, type PluginThemeName } from '../model/pluginTheme';
 import type { InstalledPlugin, PluginCapabilities, PluginDefinition } from '../model/plugins';
 import { makeAgentAttachment, type AgentAttachment } from '../model/agent';
 import { Icon } from './Icon';
@@ -31,6 +32,8 @@ interface RichPluginSurfaceProps {
   onWorkspaceChanged?: () => void;
   onPanel?: (panel: PluginUiPanel | null) => void;
   panelEvent?: { id: string; seq: number } | null;
+  /** Active workbench theme; its resolved design tokens are pushed to the plugin iframe. */
+  theme: PluginThemeName;
 }
 
 /**
@@ -38,7 +41,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, repoPath, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, repoPath, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent, theme }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -51,6 +54,8 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
   const onAgentSkillRef = useRef(onAgentSkill);
   const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
   const onPanelRef = useRef(onPanel);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const specRef = useRef({ definition, pluginDir: record?.path ?? '', repoPath });
   specRef.current = { definition, pluginDir: record?.path ?? '', repoPath };
   const pluginDir = record?.path ?? '';
@@ -309,10 +314,49 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
     );
   }, [panelEvent, phase]);
 
+  // Push the active theme's resolved tokens whenever the iframe is ready and on every theme change.
+  // The parent App writes data-theme in its own effect, and child effects run before parent effects,
+  // so read computed tokens in a deferred frame instead of synchronously with the theme change.
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    let cancelled = false;
+    let frame = 0;
+    let retries = 0;
+    const send = () => {
+      if (cancelled) return;
+      const expected = themeRef.current;
+      const applied = document.documentElement.dataset.theme;
+      // Never post tokens from the previous theme: wait briefly if the DOM has not caught up yet.
+      if (applied && applied !== expected && retries < 4) {
+        retries += 1;
+        frame = window.requestAnimationFrame(send);
+        return;
+      }
+      // Name the payload after the theme the DOM actually applied so name and tokens always agree.
+      const name: PluginThemeName = applied === 'dark' || applied === 'light' ? applied : expected;
+      const win = iframeRef.current?.contentWindow;
+      win?.postMessage(
+        { source: PLUGIN_UI_HOST_SOURCE, type: 'event', name: 'theme', theme: collectThemePayload(name) },
+        '*',
+      );
+    };
+    frame = window.requestAnimationFrame(send);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [theme, phase]);
+
   const sendInit = () => {
     const frame = iframeRef.current;
     frame?.contentWindow?.postMessage(
-      { source: PLUGIN_UI_HOST_SOURCE, type: 'init', pluginId: definition.id, ui },
+      {
+        source: PLUGIN_UI_HOST_SOURCE,
+        type: 'init',
+        pluginId: definition.id,
+        ui,
+        theme: collectThemePayload(themeRef.current),
+      },
       '*',
     );
   };

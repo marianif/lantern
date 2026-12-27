@@ -1,0 +1,799 @@
+{
+  "schemaVersion": 1,
+  "id": "rust-for-typescript-developers",
+  "title": "Rust for TypeScript developers",
+  "summary": "Skip the syntax tour. Learn the four ideas that make Rust feel different, starting from the TypeScript you already write.",
+  "domain": "language",
+  "locale": "en",
+  "level": "practitioner",
+  "minutes": 120,
+  "source": "curated",
+  "outcomes": [
+    "Explain ownership and borrowing with a mental model you can defend",
+    "Translate TypeScript unions and narrowing into Rust enums and Result",
+    "Know when Rust is the right tool — and when it is not"
+  ],
+  "why": {
+    "summary": "If you already write TypeScript, the syntax of Rust is not the hard part. The hard part is a compiler that tracks who owns every value. This path starts from what you know and builds that model with small, checkable steps.",
+    "useCases": [
+      "You are reading or reviewing Rust code in a repo",
+      "You want compile-time guarantees without a garbage collector",
+      "You are deciding whether Rust fits a service or CLI"
+    ],
+    "whenNot": [
+      "You only need a quick script — TypeScript or Python will get there faster",
+      "Your team has no Rust experience and no reason to take on the learning cost yet"
+    ]
+  },
+  "lessons": [
+    {
+      "id": "ownership-is-a-contract",
+      "title": "Ownership is a contract",
+      "objective": "Explain what ownership means in Rust and why a moved value stops being usable.",
+      "minutes": 24,
+      "concepts": [
+        "ownership"
+      ],
+      "why": {
+        "summary": "Every Rust program you read is shaped by one rule: each value has a single owner. Once you can spot a move, borrow-checker errors stop reading like a compiler rant and start reading like a proof.",
+        "useCases": [
+          "A value you passed to a function is no longer usable afterward",
+          "You want to understand why the compiler asks you to clone or borrow",
+          "You are comparing Rust’s cost model with a garbage-collected runtime"
+        ],
+        "whenNot": [
+          "You are only skimming Rust examples for a design decision — borrowed concepts are enough",
+          "You have not written much TypeScript: the comparison will click later"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "The classic trap",
+          "detail": "`let b = a;` does not copy a `String`; it moves ownership, so `a` stops being usable. Only `Copy` types (integers, floats, booleans, chars and a few others) copy implicitly."
+        },
+        {
+          "title": "clone is not an undo button",
+          "detail": "`a.clone()` keeps both values usable, but it copies the heap data. Reach for it when you truly need two owners, not just to quiet the compiler."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "model",
+          "label": "Mental model",
+          "title": "Every value has exactly one owner",
+          "body": "In TypeScript the garbage collector keeps an object alive as long as anything points at it. In Rust every value has **one owner** — a variable. When the owner goes out of scope the value is freed; when ownership moves, the old variable is no longer usable.\n\nThis is checked at compile time. There is no runtime GC pause and no dangling reference.",
+          "example": {
+            "title": "A move, then a use that does not compile",
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn main() {\n    let greeting = String::from(\"hello\");\n    let moved = greeting;          // ownership moves to `moved`\n    println!(\"{}\", moved);         // fine\n    // println!(\"{}\", greeting);   // error: value borrowed after move\n}",
+            "explanation": "`let moved = greeting;` transfers ownership of the heap string. It does not copy it, so `greeting` cannot be used afterward."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "predict-move",
+          "kind": "predict",
+          "label": "Predict",
+          "title": "Will this compile?",
+          "prompt": "You compile this program with `cargo build`. What happens?",
+          "code": {
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn main() {\n    let a = String::from(\"lume\");\n    let b = a;\n    println!(\"{}\", a);\n    println!(\"{}\", b);\n}"
+          },
+          "options": [
+            {
+              "id": "compiles",
+              "text": "It compiles and prints lume twice",
+              "reason": "No. Assigning a `String` does not copy the heap data; it moves ownership to `b`."
+            },
+            {
+              "id": "compile-error",
+              "text": "It fails to compile: value borrowed after move",
+              "reason": "Right. After `let b = a;`, `a` no longer owns the value, so using `a` is rejected before any code runs."
+            },
+            {
+              "id": "runtime",
+              "text": "It compiles, then panics at runtime",
+              "reason": "Rust rejects this at compile time; there is no runtime check to panic."
+            }
+          ],
+          "correct": "compile-error",
+          "explanation": "Plain assignment of an owning value like `String` is a **move**. For a cheap bitwise copy you need a type that implements `Copy` (integers, booleans and similar), or an explicit `a.clone()`."
+        },
+        {
+          "type": "lab",
+          "id": "explain-ownership",
+          "kind": "explain",
+          "label": "Explain",
+          "title": "Why is the moved value unusable?",
+          "prompt": "In your own words: a colleague coming from TypeScript asks why `let b = a;` stops `a` — a `String` — from being used afterwards. What would you tell them?",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "Assignment of an owning value moves ownership instead of copying",
+            "Only one owner at a time; using the old variable would mean two owners",
+            "Types with Copy (like integers) copy instead, and clone() is explicit"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "Good start. The key contrast to say out loud: TypeScript tracks references per object and collects them later; Rust tracks one owner per value and checks it at compile time. Saying that a moved value stops being valid for the old variable — not merely that you “should not use it” — makes the rule precise."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "rust-ownership-move",
+          "front": "What happens to `a` after `let b = a;` when `a` is a `String`?",
+          "back": "Ownership moves to `b` and `a` becomes unusable: the compiler rejects any later use of `a` as a borrow of a moved value. Nothing on the heap was copied."
+        },
+        {
+          "id": "rust-ownership-copy",
+          "front": "When does `let b = a;` copy instead of move in Rust?",
+          "back": "When the type implements `Copy` — integers, floats, booleans, chars, shared references (`&T`), and tuples or arrays built only from `Copy` types. `String` owns a heap buffer and is not `Copy`, so it moves; `a.clone()` copies it explicitly."
+        }
+      ],
+      "done": {
+        "title": "Ownership is a contract with the compiler",
+        "body": "You can now explain why a moved value is unusable and when a type copies instead.",
+        "takeaways": [
+          "Each value has one owner; moving transfers ownership",
+          "Copies happen for Copy types or with an explicit clone()",
+          "The compiler enforces the rule before your program runs"
+        ]
+      }
+    },
+    {
+      "id": "borrowing-and-the-borrow-checker",
+      "title": "Move, borrow, and the borrow checker",
+      "objective": "Pass values without giving them away: borrow with `&` or `&mut`, and read the borrow checker’s errors as rules about aliasing and lifetimes.",
+      "minutes": 27,
+      "concepts": [
+        "borrowing",
+        "borrow-checker"
+      ],
+      "why": {
+        "summary": "Borrowing is how Rust lets you use a value without taking ownership of it. The borrow checker enforces one rule at compile time — many shared readers or one exclusive writer, never both at once — and its errors point at the exact place where ownership, mutation or lifetime expectations collide.",
+        "useCases": [
+          "A function needs to read or change a value without consuming it",
+          "You hit `cannot borrow as mutable` or `does not live long enough` and want to fix the design, not just the line",
+          "You are choosing between borrowing, cloning or transferring ownership"
+        ],
+        "whenNot": [
+          "You only need to pass a value once and never touch it again — moving it is simpler",
+          "You are sketching a throwaway prototype — borrow the value only when ownership starts to matter"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "One writer or many readers",
+          "detail": "A value can have any number of shared borrows (`&T`) or exactly one mutable borrow (`&mut T`), never both at the same time. A borrow ends at its last use, not at the end of the block."
+        },
+        {
+          "title": "A borrow is not a copy",
+          "detail": "Passing `&value` lends the value; passing `value` moves it. To mutate through a reference the binding must be declared `mut` and the reference must be `&mut`."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "borrow-rules",
+          "label": "Mental model",
+          "title": "Borrow instead of moving",
+          "body": "In TypeScript, passing an object hands over a reference, and nobody tracks who still holds it or who may mutate it. Rust keeps references but makes the compiler track them: a function can take `&T` to read a value or `&mut T` to change it without taking ownership, and the owner stays usable after the call.\n\nThe borrow checker enforces two rules for every borrow. A value can have **any number of shared borrows** (`&T`) or **exactly one mutable borrow** (`&mut T`) — never both at once. Shared borrows promise nobody mutates while they are alive; a mutable borrow promises nobody else is reading.\n\nA borrow lasts until its **last use**, not until the end of the enclosing block. That is non-lexical lifetimes (NLL): `let r = &x;` stops counting as a borrow after the last line that mentions `r`.\n\nFor parameters, prefer the wider borrow: `&str` instead of `&String`, and `&[u32]` instead of `&Vec<u32>`. Both accept more callers at no extra cost.",
+          "example": {
+            "title": "Read through a shared borrow, mutate through a unique one",
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn total(items: &[u32]) -> u32 {\n    items.iter().sum()\n}\n\nfn push_one(items: &mut Vec<u32>) {\n    items.push(1);\n}\n\nfn main() {\n    let mut nums = vec![2, 3];\n    let sum = total(&nums);           // shared borrow ends after this call\n    push_one(&mut nums);              // unique borrow, allowed now\n    println!(\"{sum} {}\", nums.len()); // 5 3\n}",
+            "explanation": "`total` only reads and `push_one` mutates, so both take references instead of ownership. If `total` asked for `Vec<u32>` by value, `nums` would move into it and the later `push_one` would not compile."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "predict-nll",
+          "kind": "predict",
+          "label": "Predict",
+          "title": "Does the shared borrow end in time?",
+          "prompt": "This program reads through `r`, then mutates `s`. Will `cargo build` accept it, or does the borrow checker reject the later mutation?",
+          "code": {
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn main() {\n    let mut s = String::from(\"hello\");\n    let r = &s;\n    println!(\"{}\", r);\n    s.push_str(\" world\");\n    println!(\"{}\", s);\n}"
+          },
+          "options": [
+            {
+              "id": "compiles",
+              "text": "It compiles and prints hello, then hello world",
+              "reason": "Right. `r` is used for the last time in the first `println!`, so its shared borrow ends there and the later `&mut s` inside `push_str` is allowed."
+            },
+            {
+              "id": "borrow-error",
+              "text": "It fails: cannot borrow `s` as mutable because it is also borrowed as immutable",
+              "reason": "That was true before non-lexical lifetimes. Under NLL the shared borrow ends at the last use of `r`, which is the first `println!`, so the later mutation is fine."
+            },
+            {
+              "id": "runtime-error",
+              "text": "It compiles, but panics at runtime when `r` is read",
+              "reason": "There is no runtime borrow tracking for ordinary references; the compiler either proves the borrows are safe or rejects the program."
+            }
+          ],
+          "correct": "compiles",
+          "explanation": "NLL ties a borrow to its last use. Move `println!(\"{}\", r);` after `s.push_str(\" world\");` and the same program stops compiling: now `r` is still needed while `s` is mutably borrowed."
+        },
+        {
+          "type": "lab",
+          "id": "diagnose-return-ref",
+          "kind": "diagnose",
+          "label": "Diagnose",
+          "title": "Why can’t this function return a reference?",
+          "prompt": "A teammate wants a helper that builds a greeting and returns a reference to it. `cargo build` rejects the code. Pick the cause that matches the error and the fix it implies.",
+          "code": {
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn greeting<'a>() -> &'a str {\n    let text = String::from(\"hello from rust\");\n    &text\n}\n\nfn main() {\n    let g = greeting();\n    println!(\"{}\", g);\n}"
+          },
+          "options": [
+            {
+              "id": "dangling-local",
+              "text": "`text` is dropped when `greeting` returns, so `&text` would dangle; return `String` by value instead",
+              "reason": "Right. The error is that `text` does not live long enough: the function returns a reference to data it owns and is about to free. Returning `String` moves ownership to the caller and compiles."
+            },
+            {
+              "id": "needs-mut",
+              "text": "`text` must be declared `mut` before you can take a reference to it",
+              "reason": "No. `mut` only permits mutation through a unique borrow; the failure is about how long `text` lives, not whether it can be changed."
+            },
+            {
+              "id": "lifetime-param",
+              "text": "The lifetime `'a` is declared wrong; a different lifetime annotation would make it compile",
+              "reason": "No. Lifetime annotations describe how long existing values are borrowed; they cannot extend the life of a local `String` that is dropped at the end of the call."
+            },
+            {
+              "id": "string-not-copy",
+              "text": "`String` should implement `Copy`, so the compiler ought to copy the buffer automatically",
+              "reason": "No. `String` owns a heap buffer and is not `Copy`; an implicit copy would double-free. Cloning is explicit, and returning the `String` avoids the copy altogether."
+            }
+          ],
+          "correct": "dangling-local",
+          "explanation": "A reference may never outlive its value. A function that creates its own `String` cannot lend it to the caller: return the `String` (`fn greeting() -> String`), or return a `&'static str` if the text is really a literal (`fn greeting() -> &'static str { \"hello from rust\" }`)."
+        },
+        {
+          "type": "lab",
+          "id": "fill-borrow-signatures",
+          "kind": "fill",
+          "label": "Fill in",
+          "title": "Choose the right borrow for each helper",
+          "prompt": "Three helpers read, mutate and measure. Fill each gap with the idiomatic parameter type that gives the helper the access it needs — borrowing rather than taking ownership, with no more permission than necessary.",
+          "filename": "main.rs",
+          "language": "rust",
+          "template": "fn shout(text: {{shout}}) {\n    println!(\"{}\", text.to_uppercase());\n}\n\nfn append_bang(text: {{append}}) {\n    text.push('!');\n}\n\nfn word_count(words: {{count}}) -> usize {\n    words.len()\n}\n\nfn main() {\n    let mut title = String::from(\"rust\");\n    shout(&title);\n    append_bang(&mut title);\n    let count = word_count(&[\"a\", \"b\"]);\n    println!(\"{title} {count}\");\n}",
+          "blanks": [
+            {
+              "id": "shout",
+              "answers": [
+                "&str"
+              ],
+              "size": 8,
+              "placeholder": "type"
+            },
+            {
+              "id": "append",
+              "answers": [
+                "&mut String"
+              ],
+              "size": 12,
+              "placeholder": "type"
+            },
+            {
+              "id": "count",
+              "answers": [
+                "&[&str]"
+              ],
+              "size": 10,
+              "placeholder": "type"
+            }
+          ],
+          "explanation": "`shout` only reads, so the shared borrow `&str` is enough; `&String` coerces to it, which is why `&title` works. `append_bang` mutates its argument, so it needs the unique borrow `&mut String`, and the caller’s `title` must be `mut`. `word_count` only measures, so it borrows a slice of string slices — the widest read-only form for a sequence."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "rust-borrow-rules",
+          "front": "State the borrow checker’s rule for shared and mutable references.",
+          "back": "At any moment a value can have either any number of shared borrows (`&T`) or exactly one mutable borrow (`&mut T`) — never both. Shared borrows promise nobody mutates while they are live; a mutable borrow demands exclusive access."
+        },
+        {
+          "id": "rust-nll",
+          "front": "What does non-lexical lifetimes (NLL) change about a borrow?",
+          "back": "A borrow ends at its last use rather than at the end of the enclosing block. In `let r = &s; println!(\"{r}\"); s.push_str(\"!\");` the shared borrow ends at the `println!`, so the later mutation compiles."
+        }
+      ],
+      "done": {
+        "title": "You can borrow without giving values away",
+        "body": "You can choose between moving, sharing and mutably borrowing, and you can read borrow-checker errors as aliasing or lifetime conflicts instead of guessing where to add a clone.",
+        "takeaways": [
+          "Borrow with &T to read and &mut T to mutate; the owner keeps ownership",
+          "Many shared borrows or one mutable borrow, never both at once",
+          "A borrow ends at its last use (NLL), not at the end of the scope",
+          "Never return a reference to a value created inside the function"
+        ]
+      }
+    },
+    {
+      "id": "enums-and-result-instead-of-unions",
+      "title": "Enums and Result instead of unions",
+      "objective": "Model alternatives with Rust enums, match them exhaustively, and use Option and Result instead of null and exceptions.",
+      "minutes": 25,
+      "concepts": [
+        "enums-result",
+        "error-handling"
+      ],
+      "why": {
+        "summary": "TypeScript narrows a union with runtime checks and trusts you to handle every case; Rust enums carry the data with each variant and make `match` exhaustive at compile time. `Option` and `Result` apply the same idea to absence and failure, so forgetting a case becomes a compile error instead of a production surprise.",
+        "useCases": [
+          "You are replacing `T | null`, optional fields and thrown exceptions with types the compiler checks",
+          "You are porting a discriminated union and its `switch` to Rust",
+          "A function can fail and the caller must decide what to do about it"
+        ],
+        "whenNot": [
+          "The set of cases must stay open for other crates to extend — a trait or a string-keyed map fits better than a closed enum",
+          "The failure is a bug that should never happen — `panic!` or `expect` states that more honestly than a `Result`"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Exhaustive is the point",
+          "detail": "Adding or removing an enum variant breaks every `match` that does not cover it. The compiler is listing the places that must change; a wildcard `_ =>` arm silences that help and hides future variants."
+        },
+        {
+          "title": "unwrap is not error handling",
+          "detail": "`unwrap()` and `expect()` panic on `None` or `Err`. Use them when the failure would be a bug; for failures callers can act on, return a `Result` or match and decide."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "enums-match",
+          "label": "Mental model",
+          "title": "An enum is a discriminated union you cannot fake",
+          "body": "A TypeScript discriminated union is a bag of object shapes with a `kind` field; narrowing is a `switch` that the compiler checks only as far as your types allow. A Rust **enum** is that idea built into the type: each variant can carry its own data, and a value is always exactly one of the variants.\n\n`match` destructures a variant and must cover **every** possibility. Add a variant later and the compiler points at every `match` that needs a new arm — no forgotten branch reaches production. TypeScript’s `enum` keyword is not the analogue here; the discriminated union is.",
+          "example": {
+            "title": "One type, two shapes, no default branch",
+            "file": "main.rs",
+            "language": "rust",
+            "code": "enum Shape {\n    Circle { radius: f64 },\n    Rect { width: f64, height: f64 },\n}\n\nfn area(shape: &Shape) -> f64 {\n    match shape {\n        Shape::Circle { radius } => std::f64::consts::PI * radius * radius,\n        Shape::Rect { width, height } => width * height,\n    }\n}\n\nfn main() {\n    let c = Shape::Circle { radius: 1.0 };\n    let r = Shape::Rect { width: 2.0, height: 3.0 };\n    println!(\"{:.2} {:.2}\", area(&c), area(&r));\n}",
+            "explanation": "Both variants live in one type, so `area` cannot receive a shape it does not know. Add a `Triangle` variant and `cargo build` fails at this `match` until the new arm exists: exhaustiveness turns a future change into a compile-time to-do list."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "predict-match-exhaustive",
+          "kind": "predict",
+          "label": "Predict",
+          "title": "What does the compiler say?",
+          "prompt": "The program below only constructs `Status::Archived`, but `label` matches just two of the three variants. What happens when you run `cargo build`?",
+          "code": {
+            "file": "main.rs",
+            "language": "rust",
+            "code": "enum Status {\n    Draft,\n    Published,\n    Archived,\n}\n\nfn label(status: &Status) -> &'static str {\n    match status {\n        Status::Draft => \"draft\",\n        Status::Published => \"published\",\n    }\n}\n\nfn main() {\n    println!(\"{}\", label(&Status::Archived));\n}"
+          },
+          "options": [
+            {
+              "id": "compiles",
+              "text": "It compiles and prints draft",
+              "reason": "No. There is no catch-all arm, and `Archived` is not covered. Rust never falls back to the first matching arm."
+            },
+            {
+              "id": "non-exhaustive",
+              "text": "It fails to compile: non-exhaustive patterns, `Archived` not covered",
+              "reason": "Right. `match` must cover every variant. The error names the missing pattern even though `main` only ever constructs `Archived`."
+            },
+            {
+              "id": "panics",
+              "text": "It compiles, then panics at runtime on `Status::Archived`",
+              "reason": "No. A value of an enum type is always one of its variants, so the compiler requires every arm before the program can run."
+            }
+          ],
+          "correct": "non-exhaustive",
+          "explanation": "`match` on an enum is checked for exhaustiveness. The precise fix is to add `Status::Archived => \"archived\"`. A wildcard `_ => ...` would compile too, but it would swallow the next variant someone adds."
+        },
+        {
+          "type": "theory",
+          "id": "option-result",
+          "label": "Mental model",
+          "title": "Absence and failure as return values",
+          "body": "`Option<T>` is either `Some(T)` or `None` — TypeScript’s `T | null | undefined`, except the compiler will not let you touch the `T` without handling the `None` first. There is no truthiness shortcut: you match, use `if let` or `let ... else`, or call combinators such as `map` and `unwrap_or`. And `?` on an `Option` returns early from the function when it sees `None`.\n\n`Result<T, E>` is either `Ok(T)` or `Err(E)`. Where TypeScript expects a function to `throw` and hopes the caller catches, a Rust function that can fail says so in its return type. The caller must handle the `Err` or propagate it with `?`, and an ignored `Result` triggers a compiler warning. Panics are for bugs and broken invariants — input you can anticipate belongs in a `Result`.",
+          "example": {
+            "title": "A fallible parser and a caller that handles both layers",
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn parse_port(raw: &str) -> Result<u16, String> {\n    raw.parse::<u16>()\n        .map_err(|e| format!(\"invalid port {raw:?}: {e}\"))\n}\n\nfn port_or_default(raw: Option<&str>) -> u16 {\n    let Some(text) = raw else { return 8080 };\n    parse_port(text).unwrap_or(8080)\n}\n\nfn main() {\n    println!(\"{}\", port_or_default(Some(\"3000\"))); // 3000\n    println!(\"{}\", port_or_default(Some(\"nope\")));  // 8080\n    println!(\"{}\", port_or_default(None));          // 8080\n}",
+            "explanation": "`parse_port` puts failure in its return type, so callers cannot ignore it by accident. `port_or_default` handles both layers: `let Some(...) else` deals with absence from an `Option`, and `unwrap_or` turns a `Result` into a fallback. A real service would usually keep the `Result` and let `?` carry the error to one place that logs it."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "fill-result-chain",
+          "kind": "fill",
+          "label": "Fill in",
+          "title": "Finish the Result-returning helper",
+          "prompt": "This helper reads `PORT` from the environment and should report a typed error instead of panicking. Fill the three gaps: the return type, the operator that propagates a failure early, and the success variant matched in `main`.",
+          "filename": "main.rs",
+          "language": "rust",
+          "template": "use std::env;\n\nfn port_from_env() -> {{ret}}<u16, String> {\n    let raw = env::var(\"PORT\")\n        .map_err(|e| format!(\"PORT missing: {e}\")){{try}};\n    raw.parse::<u16>()\n        .map_err(|e| format!(\"PORT bad: {e}\"))\n}\n\nfn main() {\n    match port_from_env() {\n        {{ok}}(port) => println!(\"listening on {port}\"),\n        Err(message) => eprintln!(\"config error: {message}\"),\n    }\n}",
+          "blanks": [
+            {
+              "id": "ret",
+              "answers": [
+                "Result"
+              ],
+              "size": 8,
+              "placeholder": "type"
+            },
+            {
+              "id": "try",
+              "answers": [
+                "?"
+              ],
+              "size": 4,
+              "placeholder": "operator"
+            },
+            {
+              "id": "ok",
+              "answers": [
+                "Ok"
+              ],
+              "size": 4,
+              "placeholder": "variant"
+            }
+          ],
+          "explanation": "`env::var` and `parse` both return `Result`. `map_err` converts each error into a `String` with context, and `?` returns early with `Err` when a call fails — otherwise it unwraps the `Ok` value into `raw`. With `Ok` in `main`, both outcomes are handled explicitly: no `unwrap`, no panic."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "rust-enum-vs-union",
+          "front": "How does a Rust enum compare with a TypeScript discriminated union?",
+          "back": "Same role — alternatives that carry data — but a Rust enum is one closed type: every value is exactly one variant and `match` is checked for exhaustiveness at compile time. A TypeScript union can be widened or bypassed with a cast, and narrowing relies on hand-written checks."
+        },
+        {
+          "id": "rust-option-result",
+          "front": "What do `Option<T>` and `Result<T, E>` replace from TypeScript?",
+          "back": "`Option` (`Some` / `None`) replaces `T | null | undefined` for absence. `Result` (`Ok` / `Err`) replaces exceptions for expected failure. Both are values you must handle or propagate with `?`; `unwrap` and panics are for bugs."
+        }
+      ],
+      "done": {
+        "title": "You can put alternatives and failure in the type",
+        "body": "You can translate discriminated unions into enums, read an exhaustive `match`, and let `Option` and `Result` carry absence and errors in function signatures.",
+        "takeaways": [
+          "Enums hold one of a fixed set of variants, each with its own data",
+          "match must be exhaustive; a new variant breaks every match that misses it",
+          "Option models absence and Result models failure — as values, not exceptions",
+          "? propagates None or Err early; unwrap panics and belongs to bugs"
+        ]
+      }
+    },
+    {
+      "id": "traits-and-iterators",
+      "title": "Traits and iterators",
+      "objective": "Share behavior across types with traits and generics, and replace temporary arrays with lazy iterator chains.",
+      "minutes": 23,
+      "concepts": [
+        "traits-iterators",
+        "generics"
+      ],
+      "why": {
+        "summary": "Traits are Rust’s answer to interfaces and shared behavior, and generics let one function work with any type that implements them — checked at compile time with no runtime type juggling. Iterators are the everyday payoff: chains like `map`, `filter` and `sum` read like TypeScript array methods but compile into one tight loop.",
+        "useCases": [
+          "Two unrelated types should satisfy the same function or sit behind one interface",
+          "You are reading a signature full of `T: Trait` bounds, `impl Trait` or `dyn Trait`",
+          "You are porting an array pipeline of `map`, `filter` and `reduce`"
+        ],
+        "whenNot": [
+          "One type, one behavior — a plain function is clearer than a trait with a single implementor",
+          "The loop has tangled early exits and side effects — a plain `for` loop is clearer, and iterators are not a style test"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "collect needs a target",
+          "detail": "`iter.collect()` builds whatever container the context asks for. Give it a type — `let v: Vec<_> = iter.collect();` or `iter.collect::<Vec<_>>()` — or the compiler cannot infer what to build."
+        },
+        {
+          "title": "Iterators are lazy",
+          "detail": "Adapters such as `map` and `filter` do nothing until a consumer like `collect`, `sum`, `count` or a `for` loop drives them. A chain with no consumer does no work and triggers an unused warning."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "traits-generics",
+          "label": "Mental model",
+          "title": "Traits describe behavior; generics reuse it",
+          "body": "A **trait** is a named set of methods a type can implement — like an interface, except satisfaction is explicit: a type fits only when an `impl Trait for Type` block exists, or a blanket implementation supplies it. Matching method names alone are not enough, as they would be in TypeScript’s structural typing.\n\nA generic function with a bound, `<T: Trait>`, works for every type that implements the trait. Rust compiles a specialized copy for each concrete type (**monomorphization**), so the call has no dispatch overhead. When the concrete type is only known at runtime, put it behind a pointer as `Box<dyn Trait>` and pay a small vtable lookup instead.",
+          "example": {
+            "title": "One printer for any type that implements Describable",
+            "file": "main.rs",
+            "language": "rust",
+            "code": "trait Describable {\n    fn describe(&self) -> String;\n}\n\nstruct Book {\n    title: String,\n    pages: u32,\n}\n\nimpl Describable for Book {\n    fn describe(&self) -> String {\n        format!(\"{} ({} pages)\", self.title, self.pages)\n    }\n}\n\nfn print_all<T: Describable>(items: &[T]) {\n    for item in items {\n        println!(\"{}\", item.describe());\n    }\n}\n\nfn main() {\n    let shelf = vec![\n        Book { title: String::from(\"Dune\"), pages: 412 },\n        Book { title: String::from(\"Rust in Action\"), pages: 456 },\n    ];\n    print_all(&shelf);\n}",
+            "explanation": "`print_all` accepts any `T` that implements `Describable`, and the compiler emits a version specialized for `Book`, so `item.describe()` is a direct call. `Book` satisfies the bound only because the `impl` block exists — its fields and method names alone would not be enough."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "fill-trait-impl",
+          "kind": "fill",
+          "label": "Fill in",
+          "title": "Make Invoice satisfy the bound",
+          "prompt": "This function accepts anything that implements `Printable`. Fill the three gaps so `Invoice` implements the trait and can be passed to `show`.",
+          "filename": "main.rs",
+          "language": "rust",
+          "template": "trait Printable {\n    fn line(&self) -> String;\n}\n\nstruct Invoice {\n    id: u32,\n    cents: u32,\n}\n\n{{impl-kw}} Printable {{for-kw}} Invoice {\n    fn line(&self) -> String {\n        format!(\"#{}: {}.{:02}\", self.id, self.cents / 100, self.cents % 100)\n    }\n}\n\nfn show<T: {{bound}}>(item: &T) {\n    println!(\"{}\", item.line());\n}\n\nfn main() {\n    let invoice = Invoice { id: 7, cents: 1999 };\n    show(&invoice);\n}",
+          "blanks": [
+            {
+              "id": "impl-kw",
+              "answers": [
+                "impl"
+              ],
+              "size": 6,
+              "placeholder": "keyword"
+            },
+            {
+              "id": "for-kw",
+              "answers": [
+                "for"
+              ],
+              "size": 5,
+              "placeholder": "keyword"
+            },
+            {
+              "id": "bound",
+              "answers": [
+                "Printable"
+              ],
+              "size": 10,
+              "placeholder": "trait"
+            }
+          ],
+          "explanation": "`impl Printable for Invoice` is the explicit opt-in that satisfies the bound `T: Printable` on `show`. A matching `line` method alone would not be enough, as it would be for a TypeScript interface: without the `impl` block, `show(&invoice)` is rejected. The method then formats cents as dollars with integer division, so no floating-point rounding is involved."
+        },
+        {
+          "type": "theory",
+          "id": "iterators-lazy",
+          "label": "Mental model",
+          "title": "Iterator chains are one lazy loop",
+          "body": "In TypeScript, `array.map(f).filter(g)` allocates an intermediate array at every step, and `reduce` folds the result. Rust splits the pipeline into **iterators**: the `Iterator` trait defines `next()`, adapters such as `map`, `filter`, `take`, `skip`, `enumerate`, `filter_map` and `zip` wrap an iterator, and consumers such as `collect`, `sum`, `count`, `fold`, `any`, `all` and `find` drive it.\n\nAdapters are **lazy**. Nothing runs until a consumer asks for items, and the whole chain compiles into one loop with no intermediate collections. The consumer decides the cost: `sum` and `count` fold on the fly, while `collect` allocates a container — and needs to know which one, from a type annotation like `let v: Vec<_> = ...` or the turbofish `collect::<Vec<_>>()`.",
+          "example": {
+            "title": "Two chains over the same prices, two different consumers",
+            "file": "main.rs",
+            "language": "rust",
+            "code": "fn main() {\n    let prices = [1200_u32, 450, 999, 2500, 80];\n\n    let total: u32 = prices\n        .iter()\n        .copied()\n        .filter(|price| *price >= 500)\n        .map(|price| price / 100)\n        .sum();\n\n    let expensive: Vec<u32> = prices\n        .iter()\n        .copied()\n        .filter(|price| *price >= 1000)\n        .collect();\n\n    println!(\"{total} {expensive:?}\"); // 46 [1200, 2500]\n}",
+            "explanation": "`prices.iter().copied()` walks the array by shared reference and yields `u32` values. The first chain folds them into one `u32` without allocating; the second collects into a `Vec<u32>` because the annotation tells `collect` what to build. No temporary array is created between steps."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "order-iterator-chain",
+          "kind": "order",
+          "label": "Order",
+          "title": "Assemble the iterator chain",
+          "prompt": "Put the lines in order so the program parses the input, keeps only the even numbers, doubles them and sums the result. Click a line to add it to the solution; click it there to send it back.",
+          "lines": [
+            {
+              "id": "input",
+              "text": "let input = [\"3\", \"8\", \"x\", \"1\", \"6\"];"
+            },
+            {
+              "id": "total",
+              "text": "let total: u32 = input"
+            },
+            {
+              "id": "iter",
+              "text": ".iter()"
+            },
+            {
+              "id": "parse",
+              "text": ".filter_map(|s| s.parse::<u32>().ok())"
+            },
+            {
+              "id": "even",
+              "text": ".filter(|n| *n % 2 == 0)"
+            },
+            {
+              "id": "double",
+              "text": ".map(|n| n * 2)"
+            },
+            {
+              "id": "sum",
+              "text": ".sum();"
+            }
+          ],
+          "correct": [
+            "input",
+            "total",
+            "iter",
+            "parse",
+            "even",
+            "double",
+            "sum"
+          ],
+          "initial": [
+            "iter",
+            "total",
+            "even",
+            "input",
+            "sum",
+            "parse",
+            "double"
+          ],
+          "explanation": "`filter_map` both drops `\"x\"` (the failed parse becomes `None`) and unwraps the numbers that parsed. The chain stays lazy until `sum()` drives it: 8 and 6 are doubled to 16 and 12, so the total is 28. Read it from the data down to the consumer: source, iterate, parse, filter, transform, fold."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "rust-traits-vs-interfaces",
+          "front": "How do Rust traits differ from TypeScript interfaces?",
+          "back": "Satisfaction is explicit: a type meets a trait bound only through an `impl Trait for Type` block or a blanket impl, not by having matching members. Generic bounds are checked at compile time and monomorphized; `Box<dyn Trait>` opts into runtime dispatch when the concrete type is unknown."
+        },
+        {
+          "id": "rust-iterators-lazy",
+          "front": "Why does `iter.filter(...).map(...)` do no work until `collect()` or `sum()` is called?",
+          "back": "Iterator adapters are lazy: they only describe how to pull the next item. A consumer such as `collect`, `sum`, `count`, `fold` or a `for` loop drives `next()`, and the whole chain runs as one loop with no intermediate collections. `collect` needs a target type to know what to build."
+        }
+      ],
+      "done": {
+        "title": "You can share behavior and compose iterator chains",
+        "body": "You can read trait bounds and `impl` blocks, choose between generics and `dyn Trait`, and turn TypeScript array pipelines into lazy Rust iterators.",
+        "takeaways": [
+          "Traits are explicit opt-in behavior; generics are checked and monomorphized at compile time",
+          "Use `Box<dyn Trait>` when the concrete type is only known at runtime",
+          "Iterator adapters are lazy; a consumer like sum or collect runs the loop",
+          "collect needs a target type from an annotation or turbofish"
+        ]
+      }
+    },
+    {
+      "id": "when-rust-is-the-wrong-tool",
+      "title": "When Rust is the wrong tool",
+      "objective": "Judge when Rust’s guarantees are worth their costs, and when TypeScript, Python or a managed service will ship a better answer sooner.",
+      "minutes": 21,
+      "concepts": [
+        "when-not-to-use-rust"
+      ],
+      "why": {
+        "summary": "Rust earns its keep when memory safety, predictable performance or single-binary distribution outweigh slower iteration and a steeper learning curve. Knowing when that trade goes the other way — and saying so before a rewrite starts — is as valuable as reading the borrow checker.",
+        "useCases": [
+          "You are choosing a language for a new service, CLI or internal tool",
+          "Someone proposes a Rust rewrite and you need to weigh the costs honestly",
+          "You want to scope Rust to one hot path while the rest of the system stays in TypeScript or Python"
+        ],
+        "whenNot": [
+          "You are building software where memory safety or predictable latency is the product risk — then Rust is probably the right tool, not the wrong one",
+          "You want a rule of thumb that settles a bet-the-company decision — this lesson gives trade-offs, not a verdict from a distance"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Rewrite as a status symbol",
+          "detail": "A full rewrite in Rust delays every feature while the team climbs the learning curve. Port the measured hot path or one self-contained binary first; rewrite the rest only when the pain justifies the cost."
+        },
+        {
+          "title": "Costs are real, not excuses",
+          "detail": "Compile times, async Rust’s extra machinery and the borrow checker are genuine costs for a team new to the language. Ignore them and you plan a schedule you will miss; exaggerate them and you never collect the payoff."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "trade-offs",
+          "label": "Mental model",
+          "title": "Rust is a trade, not an upgrade",
+          "body": "Rust sells three things: memory safety without a garbage collector, predictable performance and a compiler that catches whole classes of bugs before tests do. It charges for them. Compile times are slower, the borrow checker taxes the first months, async Rust has more moving parts than `async`/`await` in TypeScript, and hiring is thinner. A team new to Rust ships its first feature later than it would have in TypeScript; the question is whether the guarantees pay that back before the market cares.\n\nReach for Rust when **failure is expensive or timing is the feature**:\n\n- Parsers, proxies, databases and other CPU- or memory-heavy infrastructure\n- CLIs you ship as one native binary with fast startup and no runtime to install\n- WebAssembly or native modules running untrusted code at near-native speed\n- Embedded devices, operating-system pieces and hot paths already squeezed out of a managed language\n\nStay with TypeScript, Python or another managed stack when you are **still discovering the problem**: CRUD dashboards, admin panels, internal tools, data exploration and MVPs where the next requirement is unknown and iteration speed decides whether the product exists at all.\n\nThe best answer is often neither all nor nothing. Keep the product in TypeScript and put a Rust CLI, a native module or one latency-critical service behind a stable boundary. You get the guarantee where it is measured, in a surface small enough to test and small enough for one engineer to own."
+        },
+        {
+          "type": "lab",
+          "id": "scenario-rewrite",
+          "kind": "scenario",
+          "label": "Scenario",
+          "title": "Rewrite, extract, or stay put?",
+          "prompt": "A five-person team runs a TypeScript order API. It handles a few hundred requests per second, and profiling shows the p99 latency is dominated by Postgres queries. The team has never shipped Rust. A developer proposes rewriting the whole service in Rust. What is the best next move?",
+          "options": [
+            {
+              "id": "profile-hot-path",
+              "text": "Keep the TypeScript service, trust the profile, and rewrite only a measured CPU-bound path if one appears",
+              "reason": "Right. The bottleneck is the database, not the language, and a full rewrite spreads the learning cost across the whole product. Extract Rust only for a hot path that measurement keeps pointing at."
+            },
+            {
+              "id": "full-rewrite",
+              "text": "Rewrite the whole API in Rust now — memory safety will bring the latency down",
+              "reason": "No. Memory safety prevents crashes and corruption; it does not shorten database round trips. A full rewrite also freezes features while a small team learns Rust."
+            },
+            {
+              "id": "never-rust",
+              "text": "Rule out Rust for good — TypeScript is fast enough for every service",
+              "reason": "No. The right answer is not dogma in either direction. If profiling later isolates a CPU-bound path that cannot meet its target in TypeScript, a small Rust component is a sensible investment."
+            },
+            {
+              "id": "rewrite-db",
+              "text": "Replace Postgres with a Rust in-memory store so the bottleneck disappears",
+              "reason": "No. That adds a database rewrite and new operational risk before the bottleneck is even confirmed. A profiler, not a language choice, decides where the next hour goes."
+            }
+          ],
+          "correct": "profile-hot-path",
+          "explanation": "Latency dominated by database queries is not a language problem. Keep TypeScript’s iteration speed where the requirements are still moving, and spend Rust’s learning budget only where a profile shows a CPU-bound hot path that needs the guarantees."
+        },
+        {
+          "type": "lab",
+          "id": "scenario-cli",
+          "kind": "scenario",
+          "label": "Scenario",
+          "title": "Which stack should ship the CLI?",
+          "prompt": "Your team publishes a linting CLI that developers install on macOS, Linux and Windows laptops. It must scan repositories with a million files offline, start in under 50 ms, and install without asking users to add a language runtime. Most of the team writes TypeScript and Python. Which choice fits the brief best?",
+          "options": [
+            {
+              "id": "rust-binary",
+              "text": "Write the CLI in Rust and ship one native binary per platform",
+              "reason": "Right. Fast startup, no runtime to install and predictable memory while scanning huge trees are exactly what Rust’s cost model pays for, and the work is mostly file walking and parsing."
+            },
+            {
+              "id": "ts-npm",
+              "text": "Keep it in TypeScript and ship it through npm with a Node.js runtime requirement",
+              "reason": "No. That works for many tools, but it misses the stated constraints: users must have Node installed, cold start is slower, and the install carries a runtime. Choose it only if those requirements are negotiable."
+            },
+            {
+              "id": "python-bundle",
+              "text": "Write it in Python and freeze it into a bundled executable",
+              "reason": "No. A bundled interpreter is large, startup is slower than the 50 ms target, and some Windows security tools flag the bundles. Workable, but not the cleanest fit for this brief."
+            },
+            {
+              "id": "shell",
+              "text": "Write it as a Bash script for macOS and Linux and drop Windows support",
+              "reason": "No. It contradicts the brief — Windows developers need the tool too — and shell is a poor fit for parsing a million files safely and quickly."
+            }
+          ],
+          "correct": "rust-binary",
+          "explanation": "This is where Rust’s costs are small next to its benefits: one file to install, no runtime, fast startup and no garbage collector while walking a huge tree. Not every CLI needs Rust, but when distribution and startup are hard requirements, it is the natural fit."
+        },
+        {
+          "type": "lab",
+          "id": "explain-fit",
+          "kind": "explain",
+          "label": "Explain",
+          "title": "Make the case for not using Rust",
+          "prompt": "A colleague wants to build a three-week internal admin dashboard in Rust because ‘it is faster and safer’. In your own words, make the honest counter-case: what would Rust cost the team here, and what would you choose instead and why?",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "Iteration speed matters more than runtime performance for a short-lived CRUD dashboard",
+            "A team new to Rust pays the borrow checker and compile-time learning cost on a problem that stresses neither performance nor memory safety",
+            "TypeScript has the mature UI and admin tooling, and the team already knows it",
+            "Rust still earns a place later if a measured hot path or safety-critical piece justifies extraction"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "A good answer separates the guarantee from the cost. The dashboard is read-heavy CRUD: latency is dominated by queries and rendering, and the main risk is building the wrong thing. TypeScript turns existing skills into a working product in days, while Rust’s safety guarantees protect against bug classes this tool barely risks. The strongest answers still leave a door open: if a specific CPU-bound piece later proves hot or unsafe, extract that piece in Rust."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "rust-fit-rewrite",
+          "front": "A TypeScript API is slow and someone proposes a full Rust rewrite. What should come first?",
+          "back": "Measure first. If the bottleneck is the database or network, changing languages will not fix it. Keep the product in TypeScript and extract a Rust component only for a measured CPU-bound hot path where the guarantees pay for the learning cost."
+        },
+        {
+          "id": "rust-fit-when",
+          "front": "Name two signs that Rust is the right tool for a job.",
+          "back": "A CLI that must ship as one native binary with fast startup and no runtime; CPU- or memory-heavy parsing on huge inputs; predictable low latency without GC pauses; WebAssembly or modules running untrusted code; embedded or memory-safety-critical systems. Rust fits when failure or timing is expensive enough to justify its costs."
+        }
+      ],
+      "done": {
+        "title": "You can tell when not to reach for Rust",
+        "body": "You can weigh Rust’s guarantees against its costs, propose a smaller boundary when a full rewrite is not justified, and explain the call to a colleague.",
+        "takeaways": [
+          "Rust trades iteration speed and a learning curve for safety and predictable performance",
+          "Reach for it when failure is expensive or timing and distribution are the feature",
+          "Keep CRUD, admin panels and discovery work in a managed stack until a profile says otherwise",
+          "Prefer a Rust CLI, module or single service behind a stable boundary over a big-bang rewrite"
+        ]
+      }
+    }
+  ]
+}

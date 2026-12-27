@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lume — imparare un mestiere · Lantern design study</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="lume.css">
+</head>
+<body class="review">
+<header class="review-top">
+  <a class="brand" href="index.html" title="Lantern — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19.2 12 12 20.8 4.8 12z" fill="currentColor"/><circle cx="12" cy="12" r="2.3" fill="var(--blue-fill)"/></svg></span><span class="brand-name">Lantern</span></a>
+  <span class="rt-label">Design study <span class="rt-tag">static HTML · not shipped</span></span>
+  <div class="rt-right">
+    <span class="rev-tag">Design only</span>
+    <button class="icon-btn" id="theme-toggle" type="button" aria-label="Cambia tema" title="Cambia tema">
+      <span class="icon-dark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+      <span class="icon-light"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></span>
+    </button>
+  </div>
+</header>
+
+<main class="review-wrap">
+  <section class="review-hero">
+    <div class="review-hero-main">
+      <div class="eyebrow"><span class="dot blue"></span> Design study · Lume plugin · 27 dicembre 2026</div>
+      <h1>Imparare un mestiere,<br><span class="dim">non solo un linguaggio.</span></h1>
+      <p>Lume è il plugin di Lantern che insegna una pratica nuova — <b>DevOps, un linguaggio, infra, dati</b> — con percorsi da 2–3 ore che alternano teoria e lavoro pratico. Qui ci sono <b>tre direzioni di design</b> costruite sullo stesso perimetro: token di Lantern ereditati dal host, scheletro Codecademy (percorso → lezione → passi, guida accanto al banco), voce <b>Mentor</b>, <b>zero gamification</b>. La direzione scelta è <b>A · Aula</b>: qui sotto trovi le tre proposte (B e C restano come confronto) e, su A, l'estensione <b>Calibration &amp; At the table</b> — profilo, probe, mappa dei gap, bridge card e simulazione della chiamata. Solo dopo si scrive il plugin.</p>
+    </div>
+    <div class="review-meta">
+      <div class="rm-row"><span class="k">Scelta</span><span>A · Aula · 27 dicembre 2026</span></div>
+      <div class="rm-row"><span class="k">Confronto</span><span>B · Manuale · C · Officina (archiviate)</span></div>
+      <div class="rm-row"><span class="k">Su A</span><span><a href="A-calibration.html" style="color:var(--blue)">Calibration &amp; At the table</a> · profilo, wizard, tavolo</span></div>
+      <div class="rm-row"><span class="k">Tema</span><span>Dark / Light · toggle in alto</span></div>
+      <div class="rm-row"><span class="k">Dati</span><span>Di esempio · in memoria · Reload per resettare</span></div>
+      <div class="rm-row"><span class="k">Spec</span><span><code>specs/0087</code> draft · <code>0088</code> pending</span></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="tre-direzioni">
+    <div class="review-sec-head">
+      <h2 id="tre-direzioni">Le tre direzioni — A è la scelta</h2>
+      <p>A è la direzione scelta il 27 dicembre. B e C restano navigabili come confronto: stesso contenuto, stessa shell, altra disposizione.</p>
+    </div>
+    <div class="rev-grid">
+      <a class="rev-card" href="A-aula.html">
+        <div class="rev-shot"><img src="previews/a.jpg" alt="Proposta A, Aula: lezione divisa tra colonna guida a sinistra e banco dell'esercizio a destra, con feedback verde" loading="eager"></div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">A</span><h2>Aula</h2><span class="rev-tag rec">SCELTA</span></div>
+          <p>La traduzione più diretta dello scheletro scelto: <b>guida a sinistra, banco a destra</b>, un passo alla volta. La colonna guida tiene il passo, il progresso e il pulsante <i>Check</i>; il banco cambia per tipo di laboratorio. <b>Su questa base è costruita l'estensione Calibration &amp; At the table.</b></p>
+          <div class="rev-points">
+            <div class="rev-point"><b>Guida</b><span>320–336 px: breadcrumb, segmenti, titolo, consegna, <i>Ask the tutor</i>, Back / Check / Continue in basso.</span></div>
+            <div class="rev-point"><b>Banco</b><span>Codice, opzioni, buchi, linee da ordinare, editor Dockerfile con requisiti, pad guidato, terminale finto dove serve.</span></div>
+            <div class="rev-point"><b>Quando</b><span>Se vuoi il feeling Codecademy senza ambiguità: ogni schermata ha un solo passo e un solo pulsante primario.</span></div>
+          </div>
+          <span class="rev-open">Apri A · Aula <span class="icon" aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="rev-card" href="B-manuale.html">
+        <div class="rev-shot"><img src="previews/b.jpg" alt="Proposta B, Manuale: pagina editoriale della lezione con titolo, obiettivo, perché conta e inizio del modello mentale" loading="eager"></div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">B</span><h2>Manuale</h2><span class="rev-tag">editoriale · inline</span></div>
+          <p>La lezione è un <b>testo ben composto</b> che si legge dall'alto in basso, e i laboratori sono <b>lastre pratiche che si aprono dentro la pagina</b>. Niente salti tra schermate: si legge “come un buon manuale”, poi ci si sporca le mani.</p>
+          <div class="rev-points">
+            <div class="rev-point"><b>Misura</b><span>Colonna di ~740 px centrata; gerarchia tipografica, filetti, numerazione dei passi al posto dei pannelli ovunque.</span></div>
+            <div class="rev-point"><b>Pratica</b><span>Ogni laboratorio è una scheda dentro il testo, con il suo <i>Check</i>, feedback e «Ask the tutor».</span></div>
+            <div class="rev-point"><b>Quando</b><span>Se vuoi che Lume sembri più un libro di testo vivo che un’aula: più “human-readable first”, più calma.</span></div>
+          </div>
+          <span class="rev-open">Apri B · Manuale <span class="icon" aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="rev-card" href="C-officina.html">
+        <div class="rev-shot"><img src="previews/c.jpg" alt="Proposta C, Officina: editor Dockerfile grande al centro, brief richiudibile a sinistra e pannello requisiti con esito in basso" loading="eager"></div>
+        <div class="rev-body">
+          <div class="rev-title-row"><span class="rev-mono">C</span><h2>Officina</h2><span class="rev-tag">banco protagonista</span></div>
+          <p>Il <b>banco di lavoro si prende lo schermo</b>: editor, board, requisiti. Il brief del passo sta in una colonna stretta che si <b>richiude in una spina</b>, e l’esito del controllo arriva in un cassetto in basso, come un output vero.</p>
+          <div class="rev-points">
+            <div class="rev-point"><b>Brief</b><span>300 px, richiudibile a 44 px: il codice respira e resta il contesto essenziale.</span></div>
+            <div class="rev-point"><b>Cassetto</b><span><i>Check result</i> / <i>Requirements</i> sempre in basso: passa/fail, rubrica dell’esaminatore, output atteso.</span></div>
+            <div class="rev-point"><b>Quando</b><span>Se vuoi che il baricentro sia “codice alla mano”: più officina per developer, meno aula.</span></div>
+          </div>
+          <span class="rev-open">Apri C · Officina <span class="icon" aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </div>
+  </section>
+
+
+  <section class="review-section" aria-labelledby="calibration">
+    <div class="review-sec-head">
+      <h2 id="calibration">Su A — Calibration &amp; At the table</h2>
+      <p>La direzione scelta, estesa: il percorso parte da chi sei, non dal primo capitolo.</p>
+    </div>
+    <a class="cal-feature" href="A-calibration.html">
+      <div class="cal-feature-media"><img src="previews/a-profile.jpg" alt="Profilo Lume in A: una pagina sola con identità, prossimo passo (8-min card) e due righe secondarie" loading="lazy"></div>
+      <div class="cal-feature-body">
+        <div class="rev-title-row"><span class="rev-mono">A+</span><h2>Calibration &amp; At the table</h2><span class="rev-tag rec">SU A</span></div>
+        <p><b>Dichiari il profilo</b> (ruolo, stack, un obiettivo), <b>tari cinque parole</b> che senti al lavoro e su una ti fai verificare dall'intervistatore nel dock. Il risultato è una <b>pagina Profile</b> con <b>un solo prossimo passo</b> — una bridge card da 8 minuti o la chiamata — e sotto quello che resta da verificare. Niente mappa a sette blocchi: una cosa per schermata.</p>
+        <div class="cal-feature-points">
+          <div><b>Profile</b><span>Una pagina, una CTA: <i>Start the 8-min card</i> (o <i>Skip to the call</i>). Sotto: IAM role da verificare dopo il probe, e la riga <i>Solid</i> con i tre concetti già solidi.</span></div>
+          <div><b>Calibration</b><span>Wizard a tutta pagina in 3 passi: dichiari, tari le parole (5 livelli da Never a Decide), fai il probe. Il dock entra solo qui, con <code>interviewer</code>.</span></div>
+          <div><b>At the table</b><span>Scena a tutta larghezza: trascrizione e repliche corte a sinistra, <b>Evidence</b> sempre a destra. <i>Send reply</i> sta sotto la scelta. Poi debrief compatto e <b>Play it live</b> (<code>sparring</code>).</span></div>
+          <div><b>Path</b><span>La bridge card <i>Service accounts, conversation-ready</i> va prima della Lesson 5 — e la Library segna il percorso come “Adjusted for you”.</span></div>
+        </div>
+        <span class="rev-open">Apri A-calibration.html <span class="icon" aria-hidden="true">→</span></span>
+      </div>
+    </a>
+    <p class="cal-feature-note"><b>Il caso del fornitore è uno scenario, non l'identità di Lume.</b> “The ‘your defect’ call” sta in una libreria di tavoli — <i>Works on my machine</i> (un altro dev), <i>Just whitelist *</i> (security review), <i>It’s a P1, drop everything</i> (priorità) — e profilo, probe, ponti e simulazioni funzionano per qualsiasi area e qualsiasi linguaggio. Calibration &amp; At the table è la slice successiva in coda (<code>specs/0088</code>, pending); qui è tutto design.</p>
+    <div class="rev-gallery cal-gallery">
+      <a href="A-calibration.html"><img src="previews/a-calibrate.jpg" alt="Calibration, passo 2: cinque parole ognuna con il selettore a cinque livelli" loading="lazy"><span><b>Calibration · Words you’ve heard</b> — cinque parole, cinque livelli da Never a Decide, il target scritto in chiaro</span></a>
+      <a href="A-calibration.html"><img src="previews/a-probe.jpg" alt="Probe della Calibration: la risposta dell'utente, l'esito Misconception e la replica dell'intervistatore nel dock" loading="lazy"><span><b>Probe · IAM role</b> — l'intervistatore risponde nel dock e il probe trova una misconoscenza</span></a>
+      <a href="A-calibration.html"><img src="previews/a-table.jpg" alt="At the table: trascrizione e quattro repliche brevi a sinistra, Evidence con tre fatti sempre visibile a destra" loading="lazy"><span><b>At the table · la scena</b> — trascrizione e repliche brevi a sinistra, Evidence sempre a destra</span></a>
+      <a href="A-calibration.html"><img src="previews/a-table-debrief.jpg" alt="Debrief di At the table: cosa hai fatto bene, cosa dire prima, ground truth, fatti da tenere e gli altri tavoli" loading="lazy"><span><b>At the table · Debrief</b> — cosa hai fatto bene, verità, fatti da tenere; sotto, gli altri tavoli</span></a>
+      <a href="A-calibration.html"><img src="previews/a-calibrary.jpg" alt="Library su A+ con la card Calibration e il percorso marcato Adjusted for you" loading="lazy"><span><b>Library su A+</b> — card Calibration in cima e percorso “Adjusted for you”</span></a>
+      <a href="A-calibration.html"><img src="previews/a-table-live.jpg" alt="Play it live: il dock passa alla skill sparring e il tavolo resta in due colonne con Evidence" loading="lazy"><span><b>Play it live</b> — il dock passa a <code>sparring</code>; il tavolo resta in due colonne</span></a>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="decisioni">
+    <div class="review-sec-head">
+      <h2 id="decisioni">Le decisioni già fissate</h2>
+      <p>Valgono in tutte e tre le proposte; vengono dall'intervista e dalla spec 0087.</p>
+    </div>
+    <div class="rev-decisions">
+      <div class="rev-dec">
+        <svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l8.5 4.5L12 12.5 3.5 8z"/><path d="M4.5 12.5L12 16.5l7.5-4M4.5 16.5L12 20.5l7.5-4"/></svg>
+        <b>Identità Lantern, token ereditati</b>
+        <span>Niente palette propria: lo studio usa gli stessi token di <code>app/src/styles.css</code>, dark e light. Nel plugin vero arriveranno dal host con un piccolo push tema (T1 della spec), così anche i futuri temi scelti dall’utente fluiranno dentro Lume.</span>
+      </div>
+      <div class="rev-dec">
+        <svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/></svg>
+        <b>Scheletro Codecademy</b>
+        <span>Percorso con syllabus → lezione a passi → teoria breve alternata a pratica → verifica immediata. Stessa struttura in tutte e tre; cambia solo il modo di disporla sullo schermo.</span>
+      </div>
+      <div class="rev-dec">
+        <svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg>
+        <b>Zero gamification</b>
+        <span>Niente streak, XP, badge, mascotte, classifiche o urgenza artificiale. Il ripasso è una scala 1/3/7/21 giorni e la dice tutta: “No streaks, no points. The schedule is the only score.”</span>
+      </div>
+      <div class="rev-dec">
+        <svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H12l-4.5 3.5V17H4.5A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z"/></svg>
+        <b>Voce Mentor, tono scelto dall’utente</b>
+        <span>Calda e incoraggiante di default: “una pista alla volta, non la soluzione”. Il tutor sta nel dock nativo dell’Agent; il plugin allega passo, tentativo e voce preferita. Il selettore di tono resta una preferenza, non una schermata.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="comuni">
+    <div class="review-sec-head">
+      <h2 id="comuni">Cosa è uguale in tutte e tre</h2>
+      <p>Stesso contenuto, stessi flussi: così il confronto è solo sulla forma.</p>
+    </div>
+    <ul class="rev-note-list">
+      <li><b>Library</b> con due percorsi curati (DevOps for developers, Rust for TypeScript developers), avanzamento e “Generate a path…”.</li>
+      <li><b>Percorso</b> con perché conta, quando NON serve, risultati attesi e syllabus con stato delle lezioni.</li>
+      <li><b>Lezione “Read and write a Dockerfile”</b> in 9 passi: Why · Mental model · Predict · Fill in · Order · Write · Try locally · Explain · Done.</li>
+      <li><b>Otto tipi di laboratorio</b> nel motore: scenario, predict, order, fill, diagnose, build, explain, guided. Qui se ne vedono sei; la lezione Rust mostra predict + explain.</li>
+      <li><b>Verifica deterministica</b> per le risposte chiuse; per il Dockerfile sei controlli statici locali (nessuna esecuzione); l’esito appare come feedback con spiegazione.</li>
+      <li><b>Esaminatore e tutor</b> nel dock <code>Lume chat</code>: cambia la skill (<code>tutor</code>, <code>examiner</code>, <code>track-author</code>) e il contesto allegato al composer.</li>
+      <li><b>Sidebar nativa</b> dal <code>surface.setPanel</code>: lezioni del percorso attivo + Library + Review con i dovuti.</li>
+      <li><b>Review</b> con due card di recupero: mostra risposta, “Got it” / “Missed it”, stato vuoto onesto (“sei a posto per oggi”).</li>
+      <li><b>Shell di Lantern</b>: topbar con <code>Workbench | Agent</code> a destra, toggle sidebar e dock funzionanti, tema dark/light, sticker “sample” sulle risposte finte.</li>
+      <li><b>Nessuna esecuzione</b>: il runner di codice e i container restano fuori (voce pending). Il laboratorio “Try locally” gira sul terminale vero dell’utente.</li>
+    </ul>
+  </section>
+
+  <section class="review-section" aria-labelledby="provare">
+    <div class="review-sec-head">
+      <h2 id="provare">Come provare</h2>
+      <p>Ogni proposta è un prototipo statico con stato in memoria: ricaricare resetta tutto, il tema resta.</p>
+    </div>
+    <div class="rev-steps">
+      <div class="rev-step"><span class="rev-stepn">1</span><div><b>Apri una proposta</b><span>Dalla card qui sopra. La pagina parte sulla lezione DevOps, passo <i>Predict</i> (in B dall'inizio dell'articolo).</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">2</span><div><b>Usa la pillola “Design study” in basso</b><span>È fuori dall’app e non fa parte del prodotto: Library, Path, Lesson, Review, step ◀ ▶ e Reset. In B gli stessi passi sono anche i numeri 1–9 in cima all’articolo.</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">3</span><div><b>Fai una lezione intera</b><span>Predict → Fill in → Order → Write (sbaglia, carica il worked example, riprova) → Try locally → Explain con l’esaminatore → Done. Oppure salta con i passi della pillola.</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">4</span><div><b>Prova i bordi</b><span>Chiudi sidebar e dock dalla topbar (lo stage si allarga), cambia tema, cambia lingua dei contenuti in Library, apri “Describe a path…” e invia il brief <code>track-author</code>. In C chiudi e riapri il brief con «.</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">5</span><div><b>Cambia percorso</b><span>Da Library apri “Rust for TypeScript developers”: percorso, lezione “Ownership is a contract”, predict “Will this compile?” e explain. Stesso motore, altro dominio.</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">6</span><div><b>Ripasso</b><span>Review: due card dovute (tre su A-calibration, con il fatto appena tenuto); “Show answer”, poi “Got it” o “Missed it”. Quando finiscono, lo stato vuoto dice che non c’è niente da macinare.</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">7</span><div><b>Su A, apri Calibration</b><span>In <code>A-calibration.html</code> parti da <b>Profile</b> (sidebar e dock chiusi per dare spazio; si riaprono dalla topbar). O dalla pillola: Library, Calibrate, Profile, At the table. <i>Calibrate</i> è un wizard a tutta pagina in 3 passi; il dock entra sul probe con <code>interviewer</code>. «See your map» torna al profilo.</span></div></div>
+      <div class="rev-step"><span class="rev-stepn">8</span><div><b>Mettiti al tavolo</b><span>Da Profile: «Start the 8-min card» apre la bridge card (Why → Mental model → At the table → Done); «Skip to the call» salta dritto alla chiamata. La chiamata è una scena a tutta pagina: trascrizione e repliche a sinistra, <b>Evidence</b> sempre a destra. Tre turni, note brevi, debrief con verità e fatti; «Play it live» apre <code>sparring</code> nel dock, «Back to profile» riporta alla pagina del profilo.</span></div></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="galleria">
+    <div class="review-sec-head">
+      <h2 id="galleria">Altre schermate</h2>
+      <p>Library, percorso e laboratori nelle tre varianti, a 1440×900.</p>
+    </div>
+    <div class="rev-gallery">
+      <a href="A-aula.html"><img src="previews/a-library.jpg" alt="Library nella proposta A" loading="lazy"><span><b>A · Library</b> — card dei percorsi + Generate a path a tutta larghezza</span></a>
+      <a href="A-aula.html"><img src="previews/a-path.jpg" alt="Pagina percorso nella proposta A" loading="lazy"><span><b>A · Percorso</b> — syllabus, esiti e avanzamento in due colonne</span></a>
+      <a href="B-manuale.html"><img src="previews/b-lab.jpg" alt="Laboratorio Predict inline nella proposta B" loading="lazy"><span><b>B · Laboratorio</b> — Predict dentro una lastra, con feedback verde</span></a>
+      <a href="B-manuale.html"><img src="previews/b-path.jpg" alt="Pagina percorso nella proposta B" loading="lazy"><span><b>B · Percorso</b> — frontespizio, perché/quando e indice</span></a>
+      <a href="C-officina.html"><img src="previews/c-library.jpg" alt="Library nella proposta C" loading="lazy"><span><b>C · Library</b> — lavori in elenco, con avanzamento e azione</span></a>
+      <a href="C-officina.html"><img src="previews/c-path.jpg" alt="Pagina percorso nella proposta C" loading="lazy"><span><b>C · Percorso</b> — “Current job”, piano e brief</span></a>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="confini">
+    <div class="review-sec-head">
+      <h2 id="confini">Confini dello studio</h2>
+      <p>Cosa è vero qui e cosa arriva solo dopo la scelta.</p>
+    </div>
+    <ul class="rev-note-list">
+      <li><b>Solo design.</b> Nessun file di <code>app/</code>, <code>plugins/</code>, docs o codice plugin è stato toccato. Gli unici file di progetto sono <code>specs/0087-lume-learning-plugin.md</code> (draft) e questa cartella.</li>
+      <li><b>Token copiati, non collegati.</b> Lo studio replica i token di Lantern in <code>lume.css</code>; il plugin vero non li copia: li riceve dal host con il payload tema di T1 (init + cambio tema).</li>
+      <li><b>Dati di esempio.</b> Percorsi, testi, risposte e messaggi del dock vivono in memoria in <code>lume-data.js</code> e <code>lume.js</code>; nessun file viene scritto, nessuna rete viene usata.</li>
+      <li><b>Risposte del tutor = sample.</b> Le bolle del dock sono etichettate <code>sample</code>; il pulsante «Check with the examiner» mostra una risposta finta ma il flusso (skill, contesto allegato, fuoco sul composer) è quello previsto.</li>
+      <li><b>UI inglese, review in italiano.</b> Come nel resto dei design study Lantern: il prodotto parla inglese, le note di revisione restano in italiano.</li>
+      <li><b>Pillola di studio.</b> La barra “Design study” sotto l’app non esiste nel prodotto: è solo per navigare i prototipi; scegliere una direzione non la include.</li>
+      <li><b>Calibration &amp; At the table = design su A.</b> Profilo, goal e livelli vengono dal form e restano in memoria (niente account). Su <code>A-calibration.html</code> sidebar e dock partono chiusi per mostrare la composizione ariosa: in Lantern sono i toggle dell’utente, non li controlla il plugin. Probe <code>IAM role</code>, <code>interviewer</code>, <code>sparring</code> e “Fix in 4 min” sono flussi simulati o marcati come non cablati; il caso del fornitore è uno scenario fra i tavoli della libreria.</li>
+    </ul>
+    <div class="review-note">
+      <svg class="icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.1"/></svg>
+      <span>Prossimo passo: la direzione è A, con l'estensione <code>A-calibration.html</code> già navigabile. Ora si scrive la spec <code>0088-lume-calibration-and-at-the-table.md</code> (pending) con gli hook di profilo e <code>concepts</code>, poi si parte da T1 della 0087: payload tema del host, scaffold del plugin, percorsi curati. Il caso service account resta uno scenario della libreria At the table, non il perimetro di Lume. Spec: <code>specs/0087-lume-learning-plugin.md</code>.</span>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var btn = document.getElementById('theme-toggle');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+    var next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('lantern-study-theme', next); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>
