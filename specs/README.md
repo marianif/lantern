@@ -262,6 +262,71 @@ The rows below record how the frozen legacy specs covered the pre-V2 documents. 
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.
 
+## Coverage map — later slices (Covers mapping)
+
+The rows below map the remaining verified slices to the truth documents they cover. Only existing docs are listed; the full contract for each slice stays in its spec.
+
+| Truth | Covered by |
+|---|---|
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/03-editor.md`, `docs/04-agent.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md` — Overview V3.1 simplification | 0029 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/03-editor.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md` — home cleanup, shell reading control, language icons | 0030 |
+| `specs/README.md` — VCS bridge payload `repoPath` hotfix | 0032 |
+| `specs/README.md`, `PRODUCT.md`, `README.md` — Git area in the shell | 0033 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/03-editor.md`, `docs/04-agent.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md` — Change entry v2 and agent-narrated units | 0034 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/03-editor.md`, `docs/04-agent.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md` — human-first back navigation and Agent dock | 0038 |
+| `docs/03-editor.md`, `docs/05-build.md` — window zoom | 0039 |
+| `docs/03-editor.md`, `docs/05-build.md`, `THIRD_PARTY_NOTICES.md` — Reicon icons | 0040 |
+| `docs/01-flow.md`, `docs/03-editor.md`, `docs/06-plugins.md`, `PRODUCT.md` — Plugins & Marketplace page | 0041 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md` — extension host process | 0042 |
+| `docs/07-ui.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md` — modern UI | 0043 |
+| `docs/01-flow.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md` — section navigation | 0044 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/04-agent.md`, `docs/05-build.md`, `specs/README.md` — resilient reading runs | 0045 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/04-agent.md`, `docs/05-build.md`, `specs/README.md` — agent cache and session reuse | 0046 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/04-agent.md`, `docs/05-build.md`, `specs/README.md` — runtime performance | 0047 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/05-build.md`, `specs/README.md` — review followups | 0048 |
+| `docs/04-agent.md`, `docs/05-build.md`, `specs/README.md` — async LSP and agent commands | 0049 |
+| `docs/02-model.md`, `docs/05-build.md`, `specs/README.md` — compact graph IPC | 0050 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/04-agent.md`, `docs/05-build.md`, `specs/README.md` — incremental reading refresh | 0051 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — sandboxed UI plugin surfaces | 0052 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — plugin capabilities | 0053 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — plugin agent context | 0054 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — plugin skills | 0055 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — scoped agent writes | 0056 |
+| `docs/06-plugins.md`, `docs/08-flow-canvas.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — Flow canvas plugin | 0057 |
+| `docs/04-agent.md`, `docs/06-plugins.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — agent history and commands | 0058 |
+| `docs/04-agent.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — agent composer controls | 0059 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/03-editor.md`, `docs/04-agent.md`, `docs/05-build.md`, `docs/07-ui.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — shell Trail bootstrap | 0060 |
+| `docs/08-flow-canvas.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — Flow canvas authoring | 0061 |
+| `docs/04-agent.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `THIRD_PARTY_NOTICES.md` — multi-provider ACP | 0062 |
+| `docs/04-agent.md`, `docs/05-build.md`, `site/`, `media/`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — public release | 0063 |
+| `docs/04-agent.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `docs/08-flow-canvas.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `AGENTS.md`, `specs/README.md` — Flow canvas HTML artifacts | 0064 |
+| `site/`, `site/README.md`, `README.md`, `specs/README.md` — site storytelling | 0065 |
+| `docs/08-flow-canvas.md`, `docs/05-build.md`, `specs/README.md` — Flow canvas toolbar and preview | 0066 |
+| `docs/08-flow-canvas.md`, `docs/05-build.md`, `specs/README.md` — Flow canvas preview fallback | 0067 |
+| `docs/06-plugins.md`, `docs/05-build.md` — surface skill injection | 0068 |
+| `docs/08-flow-canvas.md`, `docs/05-build.md` — Flow canvas device shell | 0069 |
+| `docs/08-flow-canvas.md`, `docs/05-build.md` — Flow canvas design system | 0070 |
+| `docs/08-flow-canvas.md`, `docs/05-build.md` — Flow canvas components lab | 0071 |
+| `media/launch-film/`, `site/`, `site/README.md`, `README.md`, `specs/README.md` — launch film | 0072 |
+| `docs/06-plugins.md`, `docs/08-flow-canvas.md`, `docs/05-build.md` — Flow canvas sidebar panel | 0073 |
+| `docs/04-agent.md`, `docs/07-ui.md`, `docs/05-build.md` — agent message rendering | 0074 |
+| `docs/06-plugins.md`, `docs/08-flow-canvas.md`, `docs/05-build.md` — repository plugin data | 0075 |
+| `docs/06-plugins.md`, `docs/05-build.md` — project plugin install | 0076 |
+| `docs/06-plugins.md`, `docs/05-build.md` — per-repo plugin enablement | 0077 |
+| `docs/01-flow.md`, `docs/04-agent.md`, `docs/07-ui.md`, `docs/05-build.md` — agent workspace | 0078 |
+| `docs/04-agent.md`, `docs/05-build.md`, `docs/06-plugins.md`, `docs/08-flow-canvas.md`, `README.md`, `PRODUCT.md`, `site/` — Flow canvas hardening | 0079 |
+| `docs/01-flow.md`, `docs/02-model.md`, `docs/04-agent.md`, `docs/05-build.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `PRODUCT.md`, `README.md`, `site/` — Agent Build always enabled | 0080 |
+| `docs/01-flow.md`, `docs/04-agent.md`, `docs/05-build.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `PRODUCT.md`, `README.md`, `site/` — agent subagents and questions | 0081 |
+| `docs/01-flow.md`, `docs/04-agent.md`, `docs/05-build.md`, `docs/07-ui.md`, `PRODUCT.md`, `README.md`, `site/` — agent activity trace | 0082 |
+| `docs/06-plugins.md`, `docs/05-build.md`, `README.md`, `specs/README.md` — plugin licensing and packaging | 0083 |
+| `docs/05-build.md`, `site/`, `README.md`, `specs/README.md` — patch release v0.1.1 | 0084 |
+| `docs/06-plugins.md`, `docs/08-flow-canvas.md`, `docs/05-build.md`, `PRODUCT.md`, `README.md`, `specs/README.md` — design system interview | 0085 |
+| `docs/01-flow.md`, `docs/07-ui.md` — top-bar mode toggle on the right | 0086 |
+| `docs/04-agent.md`, `docs/06-plugins.md`, `docs/07-ui.md`, `docs/05-build.md`, `README.md` — Lume learning plugin | 0087 |
+| `docs/06-plugins.md`, `design/lume/README.md`, `specs/0087-lume-learning-plugin.md` — Lume calibration and At the table | 0088 |
+| `docs/05-build.md` — Auto queue in build docs | 0089 |
+| `docs/01-flow.md`, `docs/03-editor.md`, `docs/07-ui.md` — Settings page | 0090 |
+
 ## Auto queue
 
 This repository opts in to Lean Spec Kit's **Auto queue** mode for approved specs with `Executor: agent`. Full rules live in the kit's `references/auto-queue.md`; these are the local consequences.

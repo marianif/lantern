@@ -1,0 +1,29 @@
+{
+  "frozenEdits": [
+    {
+      "spec": "0018-right-side-trigger.md",
+      "commit": "15e2970",
+      "reason": "Moved the companion trigger to the right-side title bar after verification; the native Open in Agents action overwrote the editor/title icon."
+    },
+    {
+      "spec": "0062-multi-provider-acp.md",
+      "commit": "d935004",
+      "reason": "Updated test counts and regression results after rebasing onto main with specs 0060 and 0061."
+    },
+    {
+      "spec": "0064-flow-canvas-html-artifacts.md",
+      "commit": "7c56ebb",
+      "reason": "Recorded HTML artifacts verification results (27/27 Playwright smoke) and finished UI polish."
+    },
+    {
+      "spec": "0065-site-storytelling.md",
+      "commit": "5f327fe",
+      "reason": "Corrected the spec heading number from 0064 to 0065."
+    },
+    {
+      "spec": "0072-launch-film.md",
+      "commit": "6015f5a",
+      "reason": "Recorded live-site verification after deploy (19/19 checks)."
+    }
+  ]
+}
