@@ -1,13 +1,13 @@
 # 0089 — Auto queue in Build docs
 
-- **Status:** doing
+- **Status:** verified
 - **Milestone:** Auto queue — document the unattended workflow in the build truth
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (stack, repo layout, verification gates)
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** independent verification runs on the branch; no open work remains in this spec
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52103470236)
 
 ## Goal
 
@@ -63,3 +63,4 @@ Append-only while `doing`.
 ## Runs
 
 - 2026-12-27 · agent · done · Added the `## Auto queue` section to `docs/05-build.md`; typecheck, `node scripts/auto-queue.mjs --dry-run` and the grep Verification block passed.
+- 2026-12-27 · agent · done · verification passed · branch feature/0089-auto-queue-in-build-docs · run https://github.com/marianif/lantern/actions/runs/52103470236
