@@ -49,7 +49,7 @@ changes. No product, schema, API or UI contract works.
 ## Verification
 
 ```bash
-cd app && npx tsc --noEmit
+(cd app && npx tsc --noEmit)
 node scripts/auto-queue.mjs --dry-run
 grep -qF "## Auto queue" docs/05-build.md && grep -qF ".github/workflows/auto-queue.yml" docs/05-build.md && grep -qF "scripts/auto-queue.mjs" docs/05-build.md && grep -qF "auto/YYYY-MM-DD" docs/05-build.md && grep -qF "unprivileged" docs/05-build.md
 ```

@@ -526,7 +526,7 @@ function buildQueue(states, wip) {
       log(`skip ${spec.file}: Verification has no bash/sh code block`);
       continue;
     }
-    fresh.push({ id, file: spec.file, mode: "new", branch: null, baseText: spec.text, meta: spec });
+    fresh.push({ id, file: spec.file, mode: "new", branch: null, kind: spec.kind, baseText: spec.text, meta: spec });
   }
   resume.sort((a, b) => a.id.localeCompare(b.id));
   fresh.sort((a, b) => a.id.localeCompare(b.id));
@@ -746,7 +746,8 @@ function partialOnBranch({ specFile, specText, base, reason, id, kind, branch })
 // --- Per-spec pipeline -------------------------------------------------------
 
 async function processSpec(item) {
-  const { id, file: specFile, kind } = item;
+  const { id, file: specFile } = item;
+  const kind = item.kind || item.meta?.kind || "feature";
   const workBranch = item.mode === "resume" ? item.branch : `${kind}/${specFile.replace(/\.md$/, "")}`;
 
   // 1. Prepare the base on the spec branch.
