@@ -727,7 +727,6 @@ function blockedOnTrain({ specFile, specText, reason, id, kind, branch }) {
   text = appendRun(text, { date: romeDate(), by: "agent", outcome: "blocked", details: reason });
   writeFinalState(specFile, text, "blocked");
   commitFinalState(`spec(${id}): blocked by auto queue`);
-  ctx.train = headSha();
   pushBranch(ctx.train);
   return outcomeEntry({ id, file: specFile, kind, branch }, "blocked", reason);
 }
@@ -931,7 +930,6 @@ async function processSpec(item) {
         // Should not happen: finalSha descends from train through base.
         botGit(["merge", "--no-edit", "-m", `spec(${id}): merge auto queue work`, finalSha]);
       }
-      ctx.train = headSha();
       pushBranch(ctx.train);
       return outcomeEntry({ id, file: specFile, kind, branch: workBranch }, "done", "verification passed");
     }
@@ -941,6 +939,7 @@ async function processSpec(item) {
     if (!tasksOk) reasonParts.push(`${candidateMeta.unchecked.length} unchecked task(s)`);
     if (run.timedOut) reasonParts.push("agent timed out");
     lastReason = reasonParts.join("; ") || "verification incomplete";
+    log(`${specFile}: attempt ${attempt} failed: ${lastReason}`);
 
     // Keep the candidate as the new base for a retry.
     currentBase = candidate;
