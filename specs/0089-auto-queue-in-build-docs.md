@@ -1,13 +1,13 @@
 # 0089 — Auto queue in Build docs
 
-- **Status:** approved
+- **Status:** doing
 - **Milestone:** Auto queue — document the unattended workflow in the build truth
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (stack, repo layout, verification gates)
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** person reviews this spec, then sets `Status: approved`; Auto queue runs it on the next dispatch or schedule
+- **Next step:** independent verification runs on the branch; no open work remains in this spec
 
 ## Goal
 
@@ -43,8 +43,8 @@ changes. No product, schema, API or UI contract works.
 
 ## Tasks
 
-- [ ] T1 Add the `## Auto queue` section to `docs/05-build.md` with the files, branches and trust boundary in scope.
-- [ ] T2 Run the Verification commands and confirm every check passes.
+- [x] T1 Add the `## Auto queue` section to `docs/05-build.md` with the files, branches and trust boundary in scope.
+- [x] T2 Run the Verification commands and confirm every check passes.
 
 ## Verification
 
@@ -57,3 +57,9 @@ grep -qF "## Auto queue" docs/05-build.md && grep -qF ".github/workflows/auto-qu
 ## Findings
 
 Append-only while `doing`.
+
+- `docs/05-build.md` owns the Auto queue section between `## Repo layout (implemented)` and `## V2 milestones`, linking to `AGENTS.md` and `specs/README.md` instead of duplicating rules.
+
+## Runs
+
+- 2026-12-27 · agent · done · Added the `## Auto queue` section to `docs/05-build.md`; typecheck, `node scripts/auto-queue.mjs --dry-run` and the grep Verification block passed.

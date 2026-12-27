@@ -93,6 +93,18 @@
 - `design/lantern-v2/README.md` — design reference note; live prototype source in the Open Design project `Lantern V2`.
 - Legacy `src/`, `webview/`, `tests/`, `spikes/` and the root VS Code extension tooling were removed in the v0.1.0 public release (spec `0063`); history lives in `specs/0001`–`0022`.
 
+## Auto queue
+
+Auto queue runs approved `Executor: agent` specs unattended; the operational rules live in `specs/README.md` (`## Auto queue`) and `AGENTS.md` (`Auto queue (opt-in)`).
+
+- **Workflow:** `.github/workflows/auto-queue.yml` triggers on a schedule at 22:00 UTC and `workflow_dispatch`, calling the trusted orchestrator `scripts/auto-queue.mjs` with the prompt `.github/auto-queue/PROMPT.md`.
+- **Agent config:** `.github/auto-queue/opencode.json` holds the root-owned OpenCode permissions.
+- **Queue:** approved `Executor: agent` specs listed in `specs/README.md`, lowest spec number first; a `doing` spec with a work-in-progress branch resumes first.
+- **Branches:** each spec works on `feature/NNNN-slug` or `fix/NNNN-slug` cut from the integration train `auto/YYYY-MM-DD`.
+- **Integration:** verified specs merge into the train; one morning PR proposes the train to `main`. Merge is human only, never automated.
+- **Trust boundary:** the agent and independent verification run as the unprivileged `auto` user without the push token.
+- **Ownership:** the config is root-owned; the guard and independent verification decide `verified`.
+
 ## V2 milestones
 
 - **V2.0 Foundation (verified, spec 0023):** Tauri + React/Vite shell, Monaco read-only Files, flat Notion tokens (dark default + light + system, reduced motion), Welcome/Syncing/Territory Overview from the real Trail graph, `In sync` / `Behind` / `Unavailable` states with local refresh, Settings modal, ⌘K palette with planned-destination toasts, local JSON state, read-only boundary.
