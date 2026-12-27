@@ -1,4 +1,4 @@
-# 0099 — Flow canvas 0.2.9: readable wireframe cards
+# 0100 — Flow canvas 0.2.9: readable wireframe cards
 
 - **Status:** verified
 - **Milestone:** Flow canvas 0.2.9 — readable wireframe cards
