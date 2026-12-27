@@ -664,6 +664,7 @@ async function main() {
       const wire = readProject().artifacts.find((item) => item.id === 'new-screen-2');
       assertEq(wire.elements.length, 5, 'wireframe elements in project.json');
       assertEq(wire.elements[1].text, 'What this screen is for', 'wireframe heading text');
+      await shot('wireframe-starter');
       // Back to Design view: the wireframe artifact shows the CTA page.
       await plugin().locator('#mode-seg button[data-mode="design"]').click();
       await waitFor(async () => (await appAttr('data-viewmode')) === 'design', 'design view mode');
@@ -715,7 +716,72 @@ async function main() {
       assertEq(after.artifacts.length, 2, 'artifact count after CTA');
       await shot('wireframe-cta-attached');
     });
-
+    await step('nested wireframe card renders readable text, panels, rows, kv rows and link; nested selection works', async () => {
+      await plugin().locator('#mode-seg button[data-mode="wireframe"]').click();
+      await waitFor(async () => (await appAttr('data-viewmode')) === 'wireframe', 'wireframe view for rich card');
+      const richCard = {
+        id: 'rich-card', title: 'Rich card', type: 'wireframe', x: 1760, y: 120, width: 620, height: 640,
+        elements: [
+          { id: 'rc-eyebrow', kind: 'eyebrow', text: 'Proposal A · Recommended' },
+          { id: 'rc-title', kind: 'heading', text: 'Context Dock' },
+          { id: 'rc-lead', kind: 'body', text: 'One capsule, one set of tabs: Agent, Layers, Activity.' },
+          { id: 'rc-mock', kind: 'panel', children: [
+            { id: 'rc-cols', kind: 'row', children: [
+              { id: 'rc-col-nav', kind: 'panel', tone: 'accent', children: [
+                { id: 'rc-nav-label', kind: 'eyebrow', text: 'Agent' },
+                { id: 'rc-nav-card', kind: 'card', text: 'Draft' },
+              ] },
+              { id: 'rc-col-main', kind: 'panel', children: [
+                { id: 'rc-main-label', kind: 'eyebrow', text: 'Layers' },
+                { id: 'rc-main-card', kind: 'card', text: 'Current zone' },
+                { id: 'rc-main-button', kind: 'button', text: 'Apply' },
+              ] },
+            ] },
+            { id: 'rc-dock', kind: 'kv', label: 'Dock', text: '372-404px right column on every section; the page keeps its own scroll.' },
+            { id: 'rc-header', kind: 'kv', label: 'Header', text: 'One capsule, one set of tabs: Agent, Layers, Activity.' },
+          ] },
+          { id: 'rc-meta-row', kind: 'row', children: [
+            { id: 'rc-meta-left', kind: 'caption', text: 'Dock' },
+            { id: 'rc-meta-right', kind: 'caption', text: 'Right', align: 'right' },
+          ] },
+          { id: 'rc-link', kind: 'link', text: 'Open Proposal A' },
+        ],
+      };
+      const baseProject = readProject();
+      const beforePoll = requestCount('/__lantern/plugin_workspace_read_text');
+      await waitFor(() => requestCount('/__lantern/plugin_workspace_read_text') > beforePoll, 'poll tick before rich card', 5000, 50);
+      const richProject = Object.assign({}, baseProject, { viewMode: 'wireframe', artifacts: [richCard] });
+      writeProject(richProject);
+      await plugin().locator('#reload-btn').click();
+      const rich = plugin().locator('.artboard[data-artifact-id="rich-card"]');
+      await waitFor(async () => (await rich.locator('.wire-page').count()) === 1, 'rich card rendered', 8000);
+      await plugin().locator('#zoom-fit').click();
+      await sleep(300);
+      assertEq(await rich.locator('.el').count(), 18, 'rich card nested element count');
+      assertEq((await rich.locator('.wf-heading').innerText()).trim(), 'Context Dock', 'readable heading text');
+      assert((await rich.locator('.wf-eyebrow').first().textContent()).includes('Proposal A · Recommended'), 'readable eyebrow');
+      assertEq(await rich.locator('.wf-panel.wf-accent').count(), 1, 'accent panel');
+      assertEq(await rich.locator('.wf-panel').count(), 3, 'nested panel count (mock + two columns)');
+      assertEq(await rich.locator('.wf-row').count(), 2, 'row count (mock columns + metadata row)');
+      assertEq(await rich.locator('.wf-kv').count(), 2, 'kv row count');
+      const kvText = await rich.locator('.wf-kv').first().textContent();
+      assert(kvText.includes('Dock') && kvText.includes('372-404px'), 'kv row text');
+      assertEq((await rich.locator('.wf-button').innerText()).trim(), 'Apply', 'button text');
+      assert((await rich.locator('.wf-link').textContent()).includes('Open Proposal A'), 'link text');
+      assertEq((await rich.locator('.wf-caption[data-align="right"]').count()), 1, 'right-aligned caption');
+      const pageBg = await rich.locator('.wire-page').evaluate((node) => getComputedStyle(node).backgroundColor);
+      assertEq(pageBg, 'rgb(11, 13, 17)', 'wireframe page is dark');
+      await rich.locator('[data-element-id="rc-main-button"]').click();
+      await waitFor(async () => (await rich.locator('.el.selected[data-element-id="rc-main-button"]').count()) === 1, 'nested element selection', 4000);
+      const title = (await plugin().locator('#ins-title').innerText()).trim();
+      assertEq(title, 'Button', 'nested element inspector title');
+      await shot('wireframe-rich-card');
+      // Restore the original project (Design view) so later steps keep their artifacts and counts.
+      writeProject(Object.assign({}, baseProject, { viewMode: 'design' }));
+      await plugin().locator('#reload-btn').click();
+      await waitFor(async () => (await plugin().locator('.artboard[data-artifact-id="rich-card"]').count()) === 0, 'rich card removed', 8000);
+      await waitFor(async () => (await appAttr('data-viewmode')) === 'design', 'design view after rich card');
+    });
     await step('empty Design system asks the Agent to interview first before writing tokens', async () => {
       await selectView('Design system', 'system');
       await waitFor(async () => (await plugin().locator('#system-view .studio-empty').count()) === 1, 'empty design system state', 6000);

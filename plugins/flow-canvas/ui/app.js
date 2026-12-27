@@ -63,8 +63,14 @@
   const ARTIFACTS_REL_DIR = 'artifacts/';
   const STUDIO_VIEWS = ['canvas', 'system', 'components', 'revisions'];
   const REVISION_SNAPSHOT_ROOTS = ['artifacts', 'design-system', 'components'];
-  const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption'];
-  const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption' };
+  const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption', 'panel', 'row', 'kv', 'link'];
+  const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption', panel: 'Panel', row: 'Row', kv: 'Key-value row', link: 'Link' };
+  const WIRE_CONTAINER_KINDS = ['panel', 'row'];
+  const WIRE_ALIGN_KINDS = ['eyebrow', 'heading', 'body', 'caption', 'button', 'link', 'kv'];
+  const WIRE_LABEL_MAX = 80;
+  const WIRE_DEPTH_MAX = 4;
+  const WIRE_CHILDREN_MAX = 12;
+  const WIRE_ELEMENTS_MAX = 120;
   const WIDTH_MIN = 160;
   const WIDTH_MAX = 1600;
   const HEIGHT_MIN = 140;
@@ -336,6 +342,29 @@
     return /^(artifacts|design-system|components)\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(relPath);
   }
 
+  function normalizeWireElement(raw, where, ids, depth, counter) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(where + ' is not an object.');
+    const id = String(raw.id || '').trim();
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || ids[id]) throw new Error(where + ' ids must be unique kebab-case slugs.');
+    if (counter.n >= WIRE_ELEMENTS_MAX) throw new Error(where + ' exceeds the ' + WIRE_ELEMENTS_MAX + '-element limit.');
+    ids[id] = true;
+    counter.n += 1;
+    const kind = KINDS.includes(raw.kind) ? raw.kind : 'body';
+    const element = { id, kind, text: typeof raw.text === 'string' ? raw.text.slice(0, ELEMENT_TEXT_MAX) : '' };
+    if (WIRE_ALIGN_KINDS.includes(kind) && (raw.align === 'left' || raw.align === 'right' || raw.align === 'center')) element.align = raw.align;
+    if ((kind === 'panel' || kind === 'card') && raw.tone === 'accent') element.tone = 'accent';
+    if (kind === 'kv' && typeof raw.label === 'string' && raw.label.trim()) element.label = raw.label.trim().slice(0, WIRE_LABEL_MAX);
+    if (WIRE_CONTAINER_KINDS.includes(kind)) {
+      element.children = [];
+      const rawChildren = Array.isArray(raw.children) ? raw.children : [];
+      if (depth + 1 < WIRE_DEPTH_MAX) {
+        for (let i = 0; i < rawChildren.length && i < WIRE_CHILDREN_MAX; i += 1) {
+          element.children.push(normalizeWireElement(rawChildren[i], where + '.children[' + i + ']', ids, depth + 1, counter));
+        }
+      }
+    }
+    return element;
+  }
   function normalizeProject(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Project JSON must be an object.');
     if (raw.version !== 2) throw new Error('Project version must be 2.');
@@ -377,14 +406,10 @@
         };
       }
       const elementIds = Object.create(null);
-      const elements = (Array.isArray(item.elements) ? item.elements : []).map((element, elementIndex) => {
-        if (!element || typeof element !== 'object') throw new Error(where + ': element ' + elementIndex + ' is not an object.');
-        const elementId = String(element.id || '').trim();
-        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(elementId) || elementIds[elementId]) throw new Error(where + ': element ' + elementIndex + ' ids must be unique kebab-case slugs.');
-        elementIds[elementId] = true;
-        const kind = KINDS.includes(element.kind) ? element.kind : 'body';
-        return { id: elementId, kind, text: typeof element.text === 'string' ? element.text.slice(0, ELEMENT_TEXT_MAX) : '' };
-      });
+      const elementCounter = { n: 0 };
+      const elements = (Array.isArray(item.elements) ? item.elements : []).map((element, elementIndex) =>
+        normalizeWireElement(element, where + ': element ' + elementIndex, elementIds, 0, elementCounter)
+      );
       return {
         id,
         title,
@@ -701,6 +726,37 @@
   function artifactById(id) {
     return state.project ? state.project.artifacts.find((item) => item.id === id) || null : null;
   }
+  function walkWireElements(elements, visit, depth) {
+    (elements || []).forEach((element) => {
+      visit(element, depth || 0);
+      if (element.children && element.children.length) walkWireElements(element.children, visit, (depth || 0) + 1);
+    });
+  }
+  function findWireElement(elements, id) {
+    let found = null;
+    walkWireElements(elements, (element) => { if (!found && element.id === id) found = element; });
+    return found;
+  }
+  function countWireElements(elements) {
+    let count = 0;
+    walkWireElements(elements, () => { count += 1; });
+    return count;
+  }
+  function wireElementsSignature(elements) {
+    return (elements || []).map((item) => [
+      item.id, item.kind, item.text || '', item.label || '', item.align || '', item.tone || '',
+      item.children && item.children.length ? '(' + wireElementsSignature(item.children) + ')' : '',
+    ].join('\u0001')).join('\u0002');
+  }
+  function wireElementLines(elements, depth) {
+    const pad = '  '.repeat((depth || 0) + 1);
+    return (elements || []).map((item) => {
+      const label = item.kind === 'kv' && item.label ? ' {' + item.label + '}' : '';
+      const line = pad + '- ' + item.id + ' [' + item.kind + ']' + label + ': ' + (item.text || '');
+      const child = item.children && item.children.length ? '\n' + wireElementLines(item.children, (depth || 0) + 1) : '';
+      return line + child;
+    }).join('\n');
+  }
   function sharedSourceIds(artifact, project) {
     if (!artifact || artifact.type !== 'html') return [];
     return (project || state.project).artifacts
@@ -722,7 +778,7 @@
     const artifact = artifactById(state.selectedArtifacts[0]);
     if (!artifact) return null;
     const elementAllowed = artifact.type === 'wireframe' && state.project.viewMode === 'wireframe' && state.selectedElementId;
-    const element = elementAllowed ? artifact.elements.find((item) => item.id === state.selectedElementId) || null : null;
+    const element = elementAllowed ? findWireElement(artifact.elements, state.selectedElementId) : null;
     return { artifact, element };
   }
   function selectedArtifactsList() {
@@ -752,7 +808,7 @@
     } else if (state.selectedElementId) {
       const artifact = artifactById(next[0]);
       const allowed = Boolean(artifact && artifact.type === 'wireframe' && state.project.viewMode === 'wireframe');
-      if (!allowed || !artifact.elements.some((item) => item.id === state.selectedElementId)) state.selectedElementId = null;
+      if (!allowed || !findWireElement(artifact.elements, state.selectedElementId)) state.selectedElementId = null;
     }
     if (state.previewArtifactId) {
       const previewed = artifactById(state.previewArtifactId);
@@ -761,38 +817,57 @@
     }
     state.deleteConfirm = false;
   }
-  function widthPercent(text, min, max) {
-    const length = String(text || '').length;
-    return clamp(46 + length * 2.2, min, max);
-  }
-
-  function wireElementHtml(element) {
+  function wireElementAttrs(element) {
     const classes = ['el', 'wf-' + element.kind];
-    let style = '';
-    if (element.kind === 'eyebrow') classes.push('wf-kicker');
-    else if (element.kind === 'heading') { classes.push('tall'); style = ' style="width:' + Math.round(widthPercent(element.text, 58, 94)) + '%"'; }
-    else if (element.kind === 'body') { classes.push('wf-body'); style = ' style="width:' + Math.round(widthPercent(element.text, 40, 88)) + '%"'; }
-    else if (element.kind === 'caption') { classes.push('wf-caption', 'wf-body'); style = ' style="width:' + Math.round(widthPercent(element.text, 40, 88)) + '%"'; }
-    else if (element.kind === 'button') classes.push('wf-button');
-    else if (element.kind === 'image') classes.push('wf-image');
-    else classes.push('wf-card');
-    const attrs = ' class="' + classes.join(' ') + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"' + style;
-    if (element.kind === 'card') return '<div' + attrs + '><i></i><i></i></div>';
-    return '<div' + attrs + '></div>';
+    if (element.tone === 'accent') classes.push('wf-accent');
+    let attrs = ' class="' + classes.join(' ') + '" data-element-id="' + esc(element.id) + '" data-kind="' + esc(element.kind) + '"';
+    if (element.align === 'right' || element.align === 'center') attrs += ' data-align="' + element.align + '"';
+    return attrs;
+  }
+  function wireTextSpan(element) {
+    return element.text ? esc(element.text) : '<span class="wf-placeholder" aria-hidden="true"></span>';
+  }
+  function wireElementHtml(element) {
+    const attrs = wireElementAttrs(element);
+    if (element.kind === 'image') return '<div' + attrs + ' aria-hidden="true"></div>';
+    if (element.kind === 'panel') {
+      const label = element.text ? '<div class="wf-panel-label">' + esc(element.text) + '</div>' : '';
+      const children = element.children && element.children.length
+        ? element.children.map(wireElementHtml).join('')
+        : '<i></i><i></i>';
+      return '<div' + attrs + '>' + label + children + '</div>';
+    }
+    if (element.kind === 'row') {
+      return '<div' + attrs + '>' + (element.children || []).map(wireElementHtml).join('') + '</div>';
+    }
+    if (element.kind === 'card') {
+      const label = element.text ? '<span class="wf-card-label">' + esc(element.text) + '</span>' : '';
+      return '<div' + attrs + '>' + label + '<i></i><i></i></div>';
+    }
+    if (element.kind === 'kv') {
+      const label = element.label ? '<span class="wf-kv-key">' + esc(element.label) + '</span>' : '<span class="wf-kv-key"></span>';
+      return '<div' + attrs + '>' + label + '<span class="wf-kv-value">' + wireTextSpan(element) + '</span></div>';
+    }
+    if (element.kind === 'button') {
+      const content = element.text ? esc(element.text) : '<span class="wf-placeholder wf-placeholder-light" aria-hidden="true"></span>';
+      return '<div' + attrs + '>' + content + '</div>';
+    }
+    return '<div' + attrs + '>' + wireTextSpan(element) + '</div>';
   }
   function wirePage(artifact) {
     const elements = artifact.elements.map((element) => wireElementHtml(element)).join('');
     return '<div class="wire-page">' + elements + '<div class="wire-note">Wireframe draft</div></div>';
   }
-  // HTML artifacts cannot be wireframed: show a grayscale stand-in, never the iframe.
+  // HTML artifacts cannot be wireframed: show a dark stand-in, never the iframe.
   function wireHtmlPage() {
     return '<div class="wire-page wire-html">' +
-      '<div class="wf-kicker"></div>' +
-      '<div class="wf-heading tall" style="width:72%"></div>' +
-      '<div class="wf-body" style="width:88%"></div>' +
-      '<div class="wf-body" style="width:64%"></div>' +
-      '<div class="wf-image"></div>' +
-      '<div class="wf-card"><i></i><i></i></div>' +
+      '<div class="wf-skel-row"><i class="wf-skel wf-skel-eyebrow"></i><i class="wf-skel wf-skel-meta"></i></div>' +
+      '<i class="wf-skel wf-skel-title"></i>' +
+      '<div class="wf-row">' +
+        '<div class="wf-panel wf-blank"><i></i><i></i><i></i></div>' +
+        '<div class="wf-panel wf-blank"><i></i><i></i><i></i></div>' +
+      '</div>' +
+      '<div class="wf-panel wf-blank"><i></i><i></i></div>' +
       '<div class="wire-note">HTML design · view in Design</div>' +
       '</div>';
   }
@@ -851,8 +926,7 @@
   }
   function wireframeSignature(artifact) {
     const elements = Array.isArray(artifact.elements) ? artifact.elements : [];
-    const body = elements.map((item) => item.id + '\u0001' + item.kind + '\u0001' + (item.text || '')).join('\u0002');
-    return elements.length + ':' + hashKey(body);
+    return countWireElements(elements) + ':' + hashKey(wireElementsSignature(elements));
   }
   // Frame key: as long as it matches, an artboard keeps its DOM node (and its
   // iframe, so selection/rename/save never reload the HTML). HTML frames reload
@@ -1064,7 +1138,7 @@
         el.insSend.textContent = 'Send to Agent';
         el.insHint.textContent = 'Edit the text, then Apply (⌘/Ctrl+Enter). Send this element as context to the chat.';
       } else {
-        const elementCount = artifact.elements.length;
+        const elementCount = countWireElements(artifact.elements);
         el.insEyebrow.textContent = 'Wireframe artifact';
         el.insTitle.textContent = artifact.title;
         el.insMeta.innerHTML =
@@ -1214,7 +1288,7 @@
     } else {
       const artifact = artifactById(next[0]);
       const elementAllowed = Boolean(artifact && artifact.type === 'wireframe' && state.project && state.project.viewMode === 'wireframe');
-      if (!elementAllowed || !nextElement || !artifact.elements.some((item) => item.id === nextElement)) nextElement = null;
+      if (!elementAllowed || !nextElement || !findWireElement(artifact.elements, nextElement)) nextElement = null;
     }
     state.selectedArtifacts = next;
     state.selectedElementId = nextElement;
@@ -2650,8 +2724,8 @@
       return;
     }
     const label = clipLabel(artifact.title + ' · Wireframe');
-    const elements = artifact.elements.length
-      ? artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n')
+    const elements = countWireElements(artifact.elements)
+      ? wireElementLines(artifact.elements, 0)
       : '  (no elements)';
     const newX = clamp(artifact.x + artifact.width + 64, COORD_MIN, COORD_MAX);
     const text = [
@@ -2826,7 +2900,7 @@
       } else {
         key = artifact.id + ':artifact';
         label = clipLabel(artifact.title + ' · Wireframe');
-        const elements = artifact.elements.map((item) => '  - ' + item.id + ' [' + item.kind + ']: ' + (item.text || '')).join('\n');
+        const elements = wireElementLines(artifact.elements, 0);
         text = [
           'Flow canvas project: ' + state.project.title,
           'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
@@ -2856,7 +2930,7 @@
           if (shared.length) sharedNotes.push(artifact.id + ' → ' + shared.join(', '));
           lines.push((index + 1) + '. "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + (shared.length ? ', shared with: ' + shared.join(', ') : '') + ', rev: ' + artifact.rev + ', ' + frame + ')');
         } else {
-          const n = artifact.elements.length;
+          const n = countWireElements(artifact.elements);
           lines.push((index + 1) + '. "' + artifact.title + '" (id: ' + artifact.id + ', type: wireframe, ' + frame + ', ' + n + (n === 1 ? ' element' : ' elements') + ')');
         }
       });
