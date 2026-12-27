@@ -1,0 +1,102 @@
+name: Auto queue
+
+# Runs approved Executor: agent specs unattended. See the Lean Spec Kit
+# references/auto-queue.md for the rules and the trust boundary.
+on:
+  schedule:
+    - cron: "0 22 * * *" # 23:00 Europe/Rome (CET); adjust to your timezone
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: auto-queue
+  cancel-in-progress: false
+
+jobs:
+  auto-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout without stored credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
+      # Replace with the repository's dependency install when verification needs it.
+      - name: Install dependencies
+        run: npm ci --prefix app
+
+      - name: Make Node tools available to the unprivileged user
+        run: |
+          set -euo pipefail
+          for tool in node npm npx; do
+            sudo ln -sf "$(command -v "$tool")" "/usr/local/bin/$tool"
+          done
+
+      - name: Install pinned OpenCode 2.4.3
+        run: |
+          set -euo pipefail
+          url="https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-x64.tar.gz"
+          sha="1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7"
+          curl -fsSL "$url" -o /tmp/opencode.tar.gz
+          echo "$sha  /tmp/opencode.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/opencode
+          tar -xzf /tmp/opencode.tar.gz -C /tmp/opencode
+          bin="$(find /tmp/opencode -type f -name opencode -print -quit)"
+          test -n "$bin"
+          sudo install -m 0755 "$bin" /usr/local/bin/opencode
+          /usr/local/bin/opencode --version
+
+      - name: Create unprivileged agent user and root-owned OpenCode config
+        run: |
+          set -euo pipefail
+          sudo useradd --create-home --shell /bin/bash auto
+          sudo mkdir -p /opt/auto-queue/config/opencode
+          sudo install -m 0644 .github/auto-queue/opencode.json /opt/auto-queue/config/opencode/opencode.json
+          sudo chown -R root:root /opt/auto-queue
+          sudo chmod -R a+rX /opt/auto-queue
+
+      - name: Run Auto queue
+        env:
+          AUTO_MODEL: opencode-go/deepseek-v4.1-flash
+          AUTO_AGENT_USER: auto
+          AUTO_CONFIG_HOME: /opt/auto-queue/config
+          AUTO_OPENCODE_BIN: /usr/local/bin/opencode
+          AUTO_PROMPT_FILE: .github/auto-queue/PROMPT.md
+          AUTO_MAX_ATTEMPTS: "2"
+          AUTO_BUDGET_MINUTES: "300"
+          AUTO_RESERVE_MINUTES: "15"
+          AUTO_BOT_NAME: lantern-auto
+          AUTO_BOT_EMAIL: lantern-auto@users.noreply.github.com
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo env \
+            "PATH=$PATH" \
+            "GITHUB_TOKEN=$GITHUB_TOKEN" \
+            "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
+            "GITHUB_RUN_ID=$GITHUB_RUN_ID" \
+            "GITHUB_SERVER_URL=$GITHUB_SERVER_URL" \
+            "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" \
+            "AUTO_MODEL=$AUTO_MODEL" \
+            "AUTO_AGENT_USER=$AUTO_AGENT_USER" \
+            "AUTO_CONFIG_HOME=$AUTO_CONFIG_HOME" \
+            "AUTO_OPENCODE_BIN=$AUTO_OPENCODE_BIN" \
+            "AUTO_PROMPT_FILE=$AUTO_PROMPT_FILE" \
+            "AUTO_MAX_ATTEMPTS=$AUTO_MAX_ATTEMPTS" \
+            "AUTO_BUDGET_MINUTES=$AUTO_BUDGET_MINUTES" \
+            "AUTO_RESERVE_MINUTES=$AUTO_RESERVE_MINUTES" \
+            "AUTO_BOT_NAME=$AUTO_BOT_NAME" \
+            "AUTO_BOT_EMAIL=$AUTO_BOT_EMAIL" \
+            "OPENCODE_API_KEY=$OPENCODE_API_KEY" \
+            node scripts/auto-queue.mjs

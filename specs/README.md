@@ -8,7 +8,7 @@
 
 1. **One spec per increment, written when the increment starts.** Future increments exist here only as `pending` rows in the index. No spec is written for a later milestone before the previous one closes.
 2. **Specs never restate truth.** They cite the owning document and section; if a fact belongs to a doc, the spec links to it.
-3. **Only the current spec is `approved` or `doing`.** One active spec at a time. Status lifecycle: `draft → approved → doing → verified` (or `dropped` with a reason).
+3. **Only the current spec is `approved` or `doing`.** One active spec at a time. Status lifecycle: `draft → approved → doing → verified` (or `dropped` with a reason). In an **Auto queue** repository (see `## Auto queue` below) only one spec is `doing`; several `approved` specs are allowed when `Executor: agent`, and `blocked` is added.
 4. **Findings are append-only during work.** What was learned, what the docs must say instead goes under `Findings` while the spec is `doing`.
 5. **Fold back before closing.** Any durable fact (behavior, schema, UI copy, flags, versions) is updated in the owning document in the same commit as the work; then the spec is set to `verified` and frozen. A verified spec is history and is not edited again.
 6. **Contract delta is explicit.** If nothing changes in the contracts, the spec says `None`. If something changes, the owning doc is updated at fold-back.
@@ -259,6 +259,19 @@ The rows below record how the frozen legacy specs covered the pre-V2 documents. 
 | `PRODUCT.md` provider/model/backend scope, cost metric | 0006, 0007 |
 
 A section of truth with no spec in this table is either not yet planned or a gap: add it to the right spec before closing that spec.
+
+## Auto queue
+
+This repository opts in to Lean Spec Kit's **Auto queue** mode for approved specs with `Executor: agent`. Full rules live in the kit's `references/auto-queue.md`; these are the local consequences.
+
+- **Queue:** `Executor: agent` + `approved`, lowest spec number first; a `doing` spec with a WIP branch resumes first. Only one spec is `doing`; several `approved` agent specs are allowed. A person sets `approved`, `Executor: agent` and `Kind: feature | fix`; automation never promotes a draft.
+- **Eligibility:** no open `[blocking]` question in `Open questions`, and `Verification` contains at least one fenced `bash` block (`bash`/`sh`/`shell`/`zsh`) with the exact commands, scoped to what the slice can affect. Out-of-scope baseline failures are logged and ignored; in-scope checks must pass. The workflow runs a baseline before the agent and re-runs the blocks independently after the work.
+- **Test changes:** never delete, skip, focus or weaken tests to pass. Correcting a test that is demonstrably wrong against truth docs and scope requires `Test changes: allowed` in the spec header; otherwise fix production code or stop `blocked`.
+- **Statuses:** the base lifecycle still applies; Auto queue adds `blocked` (parked for a human, outside the queue; edit the spec and set `approved` again). A `done` run becomes `verified` only after independent verification; `partial` keeps `doing` and resumes next run; attempts are capped, then `blocked`.
+- **Runs:** append one line per turn under `## Runs`: `- YYYY-MM-DD · agent · done|partial|blocked|failed · details`. `Next step` stays the one-line pointer; `Findings` stays append-only during work.
+- **Branches:** `feature/NNNN-slug` or `fix/NNNN-slug`, cut from the integration train `auto/YYYY-MM-DD`; verified specs merge into the train; one morning PR train → `main`; merge is human only, never automated.
+- **Guard:** the workflow refuses forbidden paths (`.github/**`, `AGENTS.md`, `scripts/auto-queue*`, `opencode.json*`, `.opencode/**`, `specs/TEMPLATE.md`, `.trail/**`), edits to `verified`/`dropped` specs, changes to `## Verification`, `Executor` or `Kind`, and test weakening without `Test changes: allowed`.
+- **Trust:** the agent runs as an unprivileged user without the push token; the repo cannot change the root-owned OpenCode config; web tools and secret reads are denied; triggers are only `schedule` and `workflow_dispatch`.
 
 ## Template
 
