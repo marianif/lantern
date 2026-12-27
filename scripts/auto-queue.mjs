@@ -420,7 +420,8 @@ function pushBranch(branch) {
 }
 
 function readSpecAt(ref, specFile) {
-  return git(["show", `${ref}:${specFile}`]).out;
+  const path = specFile.startsWith("specs/") ? specFile : `specs/${specFile}`;
+  return git(["show", `${ref}:${path}`]).out;
 }
 
 function listSpecFiles() {
