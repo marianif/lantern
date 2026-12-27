@@ -14,6 +14,7 @@ export function PluginAccessCard({ definition, repoPath }: { definition: PluginD
   const hasStorage = Boolean(capabilities?.storage);
   const hasWorkspace = Boolean(capabilities?.workspace.read);
   const hasAgent = Boolean(capabilities?.agent);
+  const hasGithub = Boolean(capabilities?.github);
   const [info, setInfo] = useState<PluginWorkspaceInfo | null>(null);
   const [keys, setKeys] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export function PluginAccessCard({ definition, repoPath }: { definition: PluginD
     }
   };
 
-  if (!hasStorage && !hasWorkspace && !hasAgent) return null;
+  if (!hasStorage && !hasWorkspace && !hasAgent && !hasGithub) return null;
   return (
     <div className="pg-side-card pg-access-card">
       <h3>Plugin access</h3>
@@ -94,6 +95,14 @@ export function PluginAccessCard({ definition, repoPath }: { definition: PluginD
             ) : (
               <span>Resolving the repository workspace…</span>
             )}
+          </div>
+        </div>
+      )}
+      {hasGithub && (
+        <div className="pg-access-row">
+          <div>
+            <b>GitHub Actions</b>
+            <span>Runs, schedules and logs for the open repository, plus dispatch, re-run and cancel through your gh CLI sign-in — confirmed in the plugin before anything changes on GitHub.</span>
           </div>
         </div>
       )}

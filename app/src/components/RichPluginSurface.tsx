@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  GitHubBridgeError,
+  pluginGitHubCancel,
+  pluginGitHubDispatch,
+  pluginGitHubLog,
+  pluginGitHubOpenRun,
+  pluginGitHubRerun,
+  pluginGitHubRun,
+  pluginGitHubRuns,
+  pluginGitHubStatus,
+  pluginGitHubWorkflows,
   pluginStorageDelete,
   pluginStorageGet,
   pluginStorageList,
@@ -128,7 +138,7 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
         setPhase((current) => (current === 'loading' ? 'ready' : current));
         return;
       }
-      const respond = (payload: { ok: boolean; result?: unknown; error?: string }) => {
+      const respond = (payload: { ok: boolean; result?: unknown; error?: string; code?: string; message?: string }) => {
         const source = event.source as Window;
         source.postMessage({ source: PLUGIN_UI_HOST_SOURCE, type: 'response', id: message.id, ...payload }, '*');
       };
@@ -152,12 +162,12 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
   const handlePluginRequest = async (
     method: string,
     params: Record<string, unknown>,
-    respond: (payload: { ok: boolean; result?: unknown; error?: string }) => void,
+    respond: (payload: { ok: boolean; result?: unknown; error?: string; code?: string; message?: string }) => void,
   ) => {
     const { definition: current } = specRef.current;
     const pluginId = current.id;
     const repoPath = specRef.current.repoPath ?? '';
-    const caps: PluginCapabilities = current.capabilities ?? { storage: false, workspace: { read: false, write: false }, agent: false };
+    const caps: PluginCapabilities = current.capabilities ?? { storage: false, workspace: { read: false, write: false }, github: false, agent: false };
     const requireStorage = () => {
       if (!caps.storage) throw new Error('This plugin did not declare storage access.');
     };
@@ -170,14 +180,35 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
     const requireAgent = () => {
       if (!caps.agent) throw new Error('This plugin did not declare agent context access.');
     };
+    const requireGithub = () => {
+      if (!caps.github) throw new Error('This plugin did not declare GitHub Actions access.');
+    };
     const stringParam = (key: string): string => {
       const value = params[key];
       if (typeof value !== 'string') throw new Error(key + ' must be a string.');
       return value;
     };
+    const optionalStringParam = (key: string): string | undefined => {
+      const value = params[key];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== 'string') throw new Error(key + ' must be a string.');
+      return value;
+    };
+    const optionalNumberParam = (key: string): number | undefined => {
+      const value = params[key];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(key + ' must be a number.');
+      return value;
+    };
+    const optionalBooleanParam = (key: string): boolean | undefined => {
+      const value = params[key];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== 'boolean') throw new Error(key + ' must be true or false.');
+      return value;
+    };
     const networkAllowed = current.permissions.network.length > 0;
-    const requireRepo = () => {
-      if (!repoPath) throw new Error('Open a repository to use this plugin workspace.');
+    const requireRepo = (message = 'Open a repository to use this plugin workspace.') => {
+      if (!repoPath) throw new Error(message);
       return repoPath;
     };
     const statusFor = async (extra: Record<string, unknown> = {}) => {
@@ -256,6 +287,68 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
           result = { baseUrl: baseUrl ?? null };
           break;
         }
+        case 'github.status': {
+          requireGithub();
+          result = await pluginGitHubStatus(requireRepo('Open a repository to use GitHub Actions.'));
+          break;
+        }
+        case 'github.workflows': {
+          requireGithub();
+          result = await pluginGitHubWorkflows(requireRepo('Open a repository to use GitHub Actions.'));
+          break;
+        }
+        case 'github.runs': {
+          requireGithub();
+          const workflow = optionalStringParam('workflow');
+          const limit = optionalNumberParam('limit');
+          if (limit !== undefined && !Number.isInteger(limit)) throw new Error('limit must be a whole number.');
+          result = await pluginGitHubRuns(requireRepo('Open a repository to use GitHub Actions.'), workflow, limit);
+          break;
+        }
+        case 'github.run': {
+          requireGithub();
+          result = await pluginGitHubRun(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'));
+          break;
+        }
+        case 'github.log': {
+          requireGithub();
+          const maxLines = optionalNumberParam('maxLines');
+          if (maxLines !== undefined && !Number.isInteger(maxLines)) throw new Error('maxLines must be a whole number.');
+          result = await pluginGitHubLog(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'), {
+            jobId: optionalStringParam('jobId'),
+            failedOnly: optionalBooleanParam('failedOnly'),
+            maxLines,
+          });
+          break;
+        }
+        case 'github.dispatch': {
+          requireGithub();
+          const rawInputs = params.inputs;
+          if (rawInputs !== undefined && rawInputs !== null && (typeof rawInputs !== 'object' || Array.isArray(rawInputs))) {
+            throw new Error('inputs must be an object of workflow_dispatch values.');
+          }
+          const inputs: Record<string, string> | undefined = rawInputs === undefined || rawInputs === null ? undefined : Object.fromEntries(Object.entries(rawInputs as Record<string, unknown>).map(([key, value]) => {
+            if (typeof value !== 'string') throw new Error('input ' + key + ' must be a string.');
+            return [key, value];
+          }));
+          result = await pluginGitHubDispatch(requireRepo('Open a repository to use GitHub Actions.'), stringParam('workflow'), stringParam('ref'), inputs);
+          break;
+        }
+        case 'github.rerun': {
+          requireGithub();
+          result = await pluginGitHubRerun(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'), optionalBooleanParam('failedOnly') ?? false);
+          break;
+        }
+        case 'github.cancel': {
+          requireGithub();
+          result = await pluginGitHubCancel(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'));
+          break;
+        }
+        case 'github.openRun': {
+          requireGithub();
+          result = await pluginGitHubOpenRun(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'));
+          break;
+        }
         case 'agent.attachContext': {
           requireAgent();
           const rawLabel = params.label;
@@ -302,6 +395,10 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
       }
       respond({ ok: true, result });
     } catch (reason) {
+      if (reason instanceof GitHubBridgeError) {
+        respond({ ok: false, code: reason.code, message: reason.message, error: reason.message });
+        return;
+      }
       respond({ ok: false, error: errorMessage(reason) });
     }
   };

@@ -170,6 +170,191 @@ export async function runLocalPluginSurface(input: {
   return call<LocalPluginSurfaceResponse>('run_local_plugin_surface', input);
 }
 
+
+// ---------- GitHub Actions capability (host-owned gh allowlist) ----------
+
+export const GITHUB_ERROR_CODES = [
+  'gh_missing',
+  'gh_unauthenticated',
+  'no_github_remote',
+  'not_a_workflow',
+  'dispatch_disabled',
+  'invalid_ref',
+  'invalid_input',
+  'invalid_id',
+  'run_not_completed',
+  'rate_limited',
+  'timeout',
+  'gh_failed',
+  'unsupported',
+] as const;
+export type GitHubErrorCode = (typeof GITHUB_ERROR_CODES)[number];
+
+/** A coded failure from a host github.* bridge method. */
+export class GitHubBridgeError extends Error {
+  code: GitHubErrorCode;
+  constructor(code: GitHubErrorCode, message: string) {
+    super(message);
+    this.name = 'GitHubBridgeError';
+    this.code = code;
+  }
+}
+
+export interface GitHubRepoInfo {
+  owner: string;
+  name: string;
+  defaultBranch: string;
+  url: string;
+}
+
+export interface GitHubStatus {
+  available: boolean;
+  authenticated: boolean;
+  account: string | null;
+  host: string | null;
+  repo: GitHubRepoInfo | null;
+  error: string | null;
+}
+
+export interface GitHubWorkflow {
+  id: string | null;
+  name: string;
+  path: string;
+  file: string;
+  state: string;
+  source: string | null;
+  sourceTruncated: boolean;
+}
+
+export interface GitHubRun {
+  id: string;
+  runNumber: number;
+  workflowName: string;
+  title: string;
+  event: string;
+  branch: string;
+  sha: string;
+  status: string;
+  conclusion: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  updatedAt: string | null;
+  url: string;
+  attempt: number;
+}
+
+export interface GitHubRunStep {
+  number: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface GitHubRunJob {
+  id: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  steps: GitHubRunStep[];
+}
+
+export interface GitHubRunDetail extends GitHubRun {
+  jobs: GitHubRunJob[];
+}
+
+export interface GitHubLog {
+  text: string;
+  lines: number;
+  truncated: boolean;
+}
+
+function bridgeErrorText(reason: unknown): string {
+  let text = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : String(reason ?? '');
+  text = text.trim();
+  if (text.startsWith('"') && text.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (typeof parsed === 'string') text = parsed.trim();
+    } catch {
+      /* keep the raw text */
+    }
+  }
+  return text;
+}
+
+function toGitHubBridgeError(reason: unknown): GitHubBridgeError {
+  if (reason instanceof GitHubBridgeError) return reason;
+  const text = bridgeErrorText(reason);
+  const match = text.match(/^([a-z_]+):\s*([\s\S]*)$/);
+  if (match && (GITHUB_ERROR_CODES as readonly string[]).includes(match[1])) {
+    return new GitHubBridgeError(match[1] as GitHubErrorCode, match[2].trim() || text);
+  }
+  return new GitHubBridgeError('gh_failed', text || 'GitHub request failed.');
+}
+
+async function githubCall<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await call<T>(command, args);
+  } catch (reason) {
+    throw toGitHubBridgeError(reason);
+  }
+}
+
+export async function pluginGitHubStatus(repoPath: string): Promise<GitHubStatus> {
+  return githubCall<GitHubStatus>('plugin_github_status', { repoPath });
+}
+
+export async function pluginGitHubWorkflows(repoPath: string): Promise<{ workflows: GitHubWorkflow[] }> {
+  return githubCall<{ workflows: GitHubWorkflow[] }>('plugin_github_workflows', { repoPath });
+}
+
+export async function pluginGitHubRuns(repoPath: string, workflow?: string, limit?: number): Promise<{ runs: GitHubRun[] }> {
+  return githubCall<{ runs: GitHubRun[] }>('plugin_github_runs', { repoPath, workflow: workflow ?? null, limit: limit ?? null });
+}
+
+export async function pluginGitHubRun(repoPath: string, id: string): Promise<{ run: GitHubRunDetail }> {
+  return githubCall<{ run: GitHubRunDetail }>('plugin_github_run', { repoPath, id });
+}
+
+export async function pluginGitHubLog(
+  repoPath: string,
+  id: string,
+  options: { jobId?: string; failedOnly?: boolean; maxLines?: number } = {},
+): Promise<GitHubLog> {
+  return githubCall<GitHubLog>('plugin_github_log', {
+    repoPath,
+    id,
+    jobId: options.jobId ?? null,
+    failedOnly: options.failedOnly ?? false,
+    maxLines: options.maxLines ?? null,
+  });
+}
+
+export async function pluginGitHubDispatch(
+  repoPath: string,
+  workflow: string,
+  ref: string,
+  inputs?: Record<string, string>,
+): Promise<{ dispatched: boolean }> {
+  return githubCall<{ dispatched: boolean }>('plugin_github_dispatch', { repoPath, workflow, refName: ref, inputs: inputs ?? null });
+}
+
+export async function pluginGitHubRerun(repoPath: string, id: string, failedOnly = false): Promise<{ rerun: boolean }> {
+  return githubCall<{ rerun: boolean }>('plugin_github_rerun', { repoPath, id, failedOnly });
+}
+
+export async function pluginGitHubCancel(repoPath: string, id: string): Promise<{ cancelled: boolean }> {
+  return githubCall<{ cancelled: boolean }>('plugin_github_cancel', { repoPath, id });
+}
+
+export async function pluginGitHubOpenRun(repoPath: string, id: string): Promise<{ opened: boolean }> {
+  return githubCall<{ opened: boolean }>('plugin_github_open_run', { repoPath, id });
+}
+
 export async function loadAppState(): Promise<AppState | null> {
   try {
     const state = await call<AppState>('get_app_state');

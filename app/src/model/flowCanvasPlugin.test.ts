@@ -68,7 +68,7 @@ const rawManifest = JSON.parse(manifestText) as {
   ui?: string;
   entry?: string;
   permissions: { repository: boolean; storage: boolean; network: string[] };
-  capabilities: { storage: boolean; workspace: { read: boolean; write: boolean }; agent: boolean };
+  capabilities: { storage: boolean; workspace: { read: boolean; write: boolean }; github: boolean; agent: boolean };
   skills: string[];
 };
 

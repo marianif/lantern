@@ -198,10 +198,10 @@ describe('code-bearing local plugins and host documents', () => {
     delete (withoutBlocks as Record<string, unknown>).blocks;
     const base = { ...withoutBlocks, ui: 'ui/index.html' };
     const defaults = parseLocalPluginManifest(JSON.stringify(base));
-    expect(defaults.plugin?.capabilities).toEqual({ storage: false, workspace: { read: false, write: false }, agent: false });
+    expect(defaults.plugin?.capabilities).toEqual({ storage: false, workspace: { read: false, write: false }, github: false, agent: false });
     const declared = parseLocalPluginManifest(JSON.stringify({ ...base, capabilities: { storage: true, workspace: { read: true, write: true }, agent: true } }));
     expect(declared.error).toBeUndefined();
-    expect(declared.plugin?.capabilities).toEqual({ storage: true, workspace: { read: true, write: true }, agent: true });
+    expect(declared.plugin?.capabilities).toEqual({ storage: true, workspace: { read: true, write: true }, github: false, agent: true });
     expect(declared.plugin && permissionSummary(declared.plugin)).toContain('Plugin data');
     expect(declared.plugin && permissionSummary(declared.plugin)).not.toContain('Local data');
     const modernStorage = parseLocalPluginManifest(JSON.stringify({

@@ -10,6 +10,7 @@ use tauri::Manager;
 
 mod acp;
 mod agent_provider;
+mod github;
 mod guide;
 mod lsp;
 pub mod plugin_host;
@@ -755,6 +756,15 @@ pub fn run() {
             plugin_data::plugin_workspace_asset_base,
             plugin_data::plugin_workspace_agent_root,
             plugin_data::plugin_data_clear,
+            github::plugin_github_status,
+            github::plugin_github_workflows,
+            github::plugin_github_runs,
+            github::plugin_github_run,
+            github::plugin_github_log,
+            github::plugin_github_dispatch,
+            github::plugin_github_rerun,
+            github::plugin_github_cancel,
+            github::plugin_github_open_run,
             get_app_state,
             set_app_state,
             detect_local_agents,

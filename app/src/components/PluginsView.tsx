@@ -109,6 +109,15 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
           </div>
         </div>
       )}
+      {definition.capabilities?.github && (
+        <div className="pg-perm">
+          <span className="pg-perm-ic"><Icon name="play" size={15} /></span>
+          <div>
+            <b>Uses GitHub Actions</b>
+            <span>Reads runs, schedules and log excerpts for the open repository, and can dispatch, re-run or cancel workflows through your GitHub CLI (gh) sign-in. Only with your confirmation; the host runs gh with a fixed allowlist.</span>
+          </div>
+        </div>
+      )}
       {definition.skills && definition.skills.length > 0 && (
         <div className="pg-perm">
           <span className="pg-perm-ic"><Icon name="book" size={15} /></span>
@@ -681,7 +690,7 @@ function PluginDetail({ definition, state, record, repoPath, repoName, onInstall
             <h2>Permissions</h2>
             <PermissionsList definition={definition} />
             <p className="pg-fine">
-              Plugins can’t edit repository files or run commands.
+              Plugins can’t edit repository files or run arbitrary commands.
               {local
                 ? localPluginKind(definition) === 'ui'
                   ? ' Local plugins with a UI run its interface in a sandboxed surface with no network access and are not reviewed by the marketplace.'
@@ -835,7 +844,7 @@ function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin:
                 <div><b>No network access</b><span>It runs entirely on this Mac.</span></div>
               </div>
             </div>
-            <p className="pg-fine">Built-in plugins are part of Lantern. They can’t edit repository files or run commands.</p>
+            <p className="pg-fine">Built-in plugins are part of Lantern. They can’t edit repository files or run arbitrary commands.</p>
           </section>
         </div>
         <aside className="pg-detail-aside">

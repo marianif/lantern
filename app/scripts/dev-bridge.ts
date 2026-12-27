@@ -1116,6 +1116,581 @@ const servePluginAssetsDev: Connect.NextHandleFunction = (req, res, next) => {
   });
 };
 
+
+// ---------- GitHub Actions capability (host-owned gh allowlist, dev mirror) ----------
+const GITHUB_READ_TIMEOUT_MS = 15000;
+const GITHUB_WRITE_TIMEOUT_MS = 30000;
+const GITHUB_MAX_STDOUT = 1024 * 1024;
+const GITHUB_MAX_STDERR = 64 * 1024;
+const GITHUB_MAX_LOG_BYTES = 64 * 1024;
+const GITHUB_MAX_LOG_LINES = 200;
+const GITHUB_MAX_WORKFLOWS = 64;
+const GITHUB_MAX_WORKFLOW_SOURCE = 32 * 1024;
+
+interface GhDevOut {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+interface GhRepoInfo {
+  owner: string;
+  name: string;
+  fullName: string;
+  defaultBranch: string;
+  url: string;
+}
+
+function githubCoded(code: string, message: string): string {
+  return code + ': ' + String(message).replace(/[\r\n]+/g, ' ').trim();
+}
+
+function githubErrorCode(error: string): string {
+  const index = String(error).indexOf(':');
+  return index > 0 ? String(error).slice(0, index).trim() : 'gh_failed';
+}
+
+function resolveGhDev(): string | null {
+  const override = process.env.LANTERN_GH_BIN?.trim();
+  if (override) {
+    try {
+      return statSync(override).isFile() ? override : null;
+    } catch {
+      return null;
+    }
+  }
+  const candidates: string[] = [
+    path.join(os.homedir(), '.local', 'bin', 'gh'),
+    '/opt/homebrew/bin/gh',
+    '/usr/local/bin/gh',
+  ];
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (dir) candidates.push(path.join(dir, 'gh'));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      /* keep looking */
+    }
+  }
+  return null;
+}
+
+function runGhDev(args: string[], cwd: string | null, timeoutMs: number): Promise<GhDevOut> {
+  return new Promise((resolve, reject) => {
+    const bin = resolveGhDev();
+    if (!bin) {
+      reject(new Error(githubCoded('gh_missing', 'GitHub CLI (gh) is not installed. Install it and sign in once, then try again.')));
+      return;
+    }
+    execFile(
+      bin,
+      args,
+      {
+        cwd: cwd ?? undefined,
+        timeout: timeoutMs,
+        maxBuffer: 8 * 1024 * 1024,
+        encoding: 'utf8',
+        env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' },
+      },
+      (error, stdout, stderr) => {
+        const outText = String(stdout ?? '').slice(0, GITHUB_MAX_STDOUT);
+        const errText = String(stderr ?? '').slice(0, GITHUB_MAX_STDERR);
+        if (!error) {
+          resolve({ ok: true, stdout: outText, stderr: errText });
+          return;
+        }
+        const err = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
+        if (err.killed || err.signal === 'SIGTERM' || /ETIMEDOUT/.test(String(err.code))) {
+          reject(new Error(githubCoded('timeout', 'gh did not answer in time.')));
+          return;
+        }
+        if (err.code === 'ENOENT') {
+          reject(new Error(githubCoded('gh_missing', 'GitHub CLI (gh) is not installed. Install it and sign in once, then try again.')));
+          return;
+        }
+        resolve({ ok: false, stdout: outText, stderr: errText });
+      },
+    );
+  });
+}
+
+function sanitizeGithubDetail(raw: string): string {
+  const first = String(raw ?? '').split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? '';
+  let text = first.replace(/\s+/g, ' ').replace(/gho_|ghp_|github_pat_/g, '***');
+  if (text.length > 300) text = text.slice(0, 300) + '…';
+  return text || 'GitHub CLI failed.';
+}
+
+function classifyGithubRepoFailure(out: GhDevOut): string {
+  const all = (out.stderr + '\n' + out.stdout).toLowerCase();
+  const detail = sanitizeGithubDetail(out.stderr || out.stdout);
+  if (all.includes('rate limit')) return githubCoded('rate_limited', detail);
+  if (all.includes('not logged in') || all.includes('authentication') || all.includes('gh auth login') || all.includes('not authenticated') || all.includes('bad credentials')) {
+    return githubCoded('gh_unauthenticated', detail);
+  }
+  if (all.includes('none of the git remotes') || all.includes('no git remotes') || all.includes('not a git repository') || all.includes('no remote') || all.includes('could not resolve to a repository')) {
+    return githubCoded('no_github_remote', 'This repository has no GitHub remote.');
+  }
+  return githubCoded('gh_failed', detail);
+}
+
+function classifyGithubFailure(out: GhDevOut, context: string): string {
+  const combined = (out.stderr + '\n' + out.stdout).toLowerCase();
+  const detail = sanitizeGithubDetail(out.stderr || out.stdout);
+  if (combined.includes('rate limit')) return githubCoded('rate_limited', detail);
+  if (combined.includes('not logged in') || combined.includes('authentication') || combined.includes('gh auth login') || combined.includes('bad credentials')) {
+    return githubCoded('gh_unauthenticated', detail);
+  }
+  if (combined.includes('still in progress') || combined.includes('not yet completed')) {
+    return githubCoded('run_not_completed', 'This run is still in progress.');
+  }
+  if (combined.includes('does not have a workflow_dispatch') || combined.includes('no workflow_dispatch')) {
+    return githubCoded('dispatch_disabled', 'This workflow does not declare workflow_dispatch.');
+  }
+  if (context === 'dispatch' && (combined.includes('could not find any workflow') || combined.includes('no workflows found'))) {
+    return githubCoded('not_a_workflow', 'That workflow was not found on GitHub.');
+  }
+  return githubCoded('gh_failed', detail);
+}
+
+function validateGithubRunId(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!/^\d{1,20}$/.test(text)) throw new Error(githubCoded('invalid_id', 'Run ids are numeric.'));
+  return text;
+}
+
+function validateGithubJobId(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!/^\d{1,20}$/.test(text)) throw new Error(githubCoded('invalid_id', 'Job ids are numeric.'));
+  return text;
+}
+
+function validateGithubRef(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text || text.length > 100 || text.startsWith('-') || text.includes('..') || !/^[A-Za-z0-9._/-]+$/.test(text)) {
+    throw new Error(githubCoded('invalid_ref', 'Enter a branch or tag name without spaces.'));
+  }
+  return text;
+}
+
+function validateGithubWorkflowFile(raw: unknown): string {
+  let text = String(raw ?? '').trim();
+  if (text.startsWith('.github/workflows/')) text = text.slice('.github/workflows/'.length);
+  if (!text || text.length > 120 || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(yml|yaml)$/.test(text)) {
+    throw new Error(githubCoded('not_a_workflow', "Pick a workflow from this repository's .github/workflows folder."));
+  }
+  return text;
+}
+
+function validateGithubWorkflowFilter(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text || text.length > 120 || text.startsWith('-') || text.includes('..') || !/^[A-Za-z0-9][A-Za-z0-9 ._/-]*$/.test(text)) {
+    throw new Error(githubCoded('invalid_input', 'The workflow filter is not valid.'));
+  }
+  return text;
+}
+
+function validateGithubInputs(raw: unknown): Array<[string, string]> {
+  if (raw === undefined || raw === null) return [];
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error(githubCoded('invalid_input', 'inputs must be an object of workflow_dispatch values.'));
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > 10) throw new Error(githubCoded('invalid_input', 'At most 10 workflow inputs.'));
+  const out: Array<[string, string]> = [];
+  for (const [key, value] of entries.sort(([a], [b]) => a.localeCompare(b))) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(key)) throw new Error(githubCoded('invalid_input', 'Invalid input name: ' + key + '.'));
+    if (typeof value !== 'string') throw new Error(githubCoded('invalid_input', "Input '" + key + "' must be a string."));
+    if (value.length > 1024 || value.includes('\0')) throw new Error(githubCoded('invalid_input', "Input '" + key + "' is too long or contains a NUL character."));
+    if (value.length > 0) out.push([key, value]);
+  }
+  return out;
+}
+
+function workflowDeclaresDispatchDev(source: string): boolean {
+  let inOnBlock = false;
+  for (const line of source.split(/\r?\n/)) {
+    const withoutComment = line.includes(' #') ? line.slice(0, line.indexOf(' #')) : line;
+    if (!withoutComment.trim()) continue;
+    const indent = withoutComment.length - withoutComment.trimStart().length;
+    const trimmed = withoutComment.trim();
+    if (indent === 0) {
+      inOnBlock = false;
+      if (trimmed.startsWith('on:')) {
+        const value = trimmed.slice(3).trim();
+        if (value) {
+          if (value.includes('workflow_dispatch')) return true;
+          continue;
+        }
+        inOnBlock = true;
+      }
+      continue;
+    }
+    if (!inOnBlock) continue;
+    const item = trimmed.replace(/^-\s*/, '').trim();
+    if (item === 'workflow_dispatch' || item.startsWith('workflow_dispatch:') || item.startsWith('workflow_dispatch ')) return true;
+  }
+  return false;
+}
+
+async function githubRepoRootDev(repoPath: string): Promise<string> {
+  const trimmed = String(repoPath ?? '').trim();
+  if (!trimmed) throw new Error(githubCoded('gh_failed', 'Open a repository first.'));
+  try {
+    const root = await fs.realpath(trimmed);
+    const meta = await fs.stat(root);
+    if (!meta.isDirectory()) throw new Error('not dir');
+    return root;
+  } catch {
+    throw new Error(githubCoded('gh_failed', 'The open repository folder is not available.'));
+  }
+}
+
+async function githubReadWorkflowSourceDev(root: string, relPath: string): Promise<{ source: string; truncated: boolean } | null> {
+  const trimmed = String(relPath ?? '').trim();
+  if (!trimmed.startsWith('.github/workflows/') || trimmed.includes('..') || trimmed.includes('\\') || trimmed.includes('\0')) return null;
+  try {
+    const canonical = await fs.realpath(path.join(root, trimmed));
+    const workflowsDir = await fs.realpath(path.join(root, '.github', 'workflows'));
+    if (!canonical.startsWith(workflowsDir + path.sep)) return null;
+    const meta = await fs.stat(canonical);
+    if (!meta.isFile()) return null;
+    const truncated = meta.size > GITHUB_MAX_WORKFLOW_SOURCE;
+    const handle = await fs.open(canonical, 'r');
+    try {
+      const buffer = Buffer.alloc(Math.min(meta.size, GITHUB_MAX_WORKFLOW_SOURCE));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return { source: buffer.subarray(0, bytesRead).toString('utf8'), truncated };
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function githubResolveRepoDev(root: string): Promise<GhRepoInfo> {
+  const out = await runGhDev(['repo', 'view', '--json', 'nameWithOwner,defaultBranchRef,url'], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubRepoFailure(out));
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(out.stdout) as Record<string, unknown>;
+  } catch {
+    throw new Error(githubCoded('gh_failed', 'gh returned an unexpected repository response.'));
+  }
+  const fullName = typeof parsed.nameWithOwner === 'string' ? parsed.nameWithOwner.trim() : '';
+  const slash = fullName.indexOf('/');
+  const owner = slash > 0 ? fullName.slice(0, slash) : '';
+  const name = slash > 0 ? fullName.slice(slash + 1) : '';
+  const validPart = (part: string) => part.length > 0 && part.length <= 100 && !part.includes('..') && /^[A-Za-z0-9._-]+$/.test(part);
+  if (!validPart(owner) || !validPart(name)) throw new Error(githubCoded('gh_failed', 'gh did not name the repository owner and name.'));
+  const defaultRef = parsed.defaultBranchRef && typeof parsed.defaultBranchRef === 'object' ? (parsed.defaultBranchRef as Record<string, unknown>).name : '';
+  const defaultBranch = typeof defaultRef === 'string' && defaultRef.trim() ? defaultRef.trim() : 'main';
+  const url = typeof parsed.url === 'string' ? parsed.url : '';
+  return { owner, name, fullName: owner + '/' + name, defaultBranch, url };
+}
+
+function githubRunFieldsDev(run: Record<string, unknown>): Record<string, unknown> {
+  const str = (key: string) => (typeof run[key] === 'string' ? (run[key] as string) : '');
+  const optional = (key: string) => {
+    const value = run[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  };
+  const time = (key: string) => {
+    const value = optional(key);
+    return value && !value.startsWith('0001-01-01') ? value : null;
+  };
+  return {
+    id: String(run.databaseId ?? ''),
+    runNumber: Number(run.number ?? 0),
+    workflowName: str('workflowName'),
+    title: str('displayTitle'),
+    event: str('event'),
+    branch: str('headBranch'),
+    sha: str('headSha'),
+    status: str('status'),
+    conclusion: optional('conclusion'),
+    createdAt: str('createdAt'),
+    startedAt: time('startedAt'),
+    updatedAt: time('updatedAt'),
+    url: str('url'),
+    attempt: Number(run.attempt ?? 0),
+  };
+}
+
+function githubJobsDev(run: Record<string, unknown>): unknown[] {
+  const jobs = Array.isArray(run.jobs) ? (run.jobs as Array<Record<string, unknown>>) : [];
+  return jobs.map((job) => ({
+    id: String(job.databaseId ?? ''),
+    name: String(job.name ?? ''),
+    status: String(job.status ?? ''),
+    conclusion: typeof job.conclusion === 'string' && job.conclusion ? job.conclusion : null,
+    startedAt: typeof job.startedAt === 'string' && job.startedAt && !job.startedAt.startsWith('0001-01-01') ? job.startedAt : null,
+    completedAt: typeof job.completedAt === 'string' && job.completedAt && !job.completedAt.startsWith('0001-01-01') ? job.completedAt : null,
+    steps: (Array.isArray(job.steps) ? (job.steps as Array<Record<string, unknown>>) : []).map((step) => ({
+      number: Number(step.number ?? 0),
+      name: String(step.name ?? ''),
+      status: String(step.status ?? ''),
+      conclusion: typeof step.conclusion === 'string' && step.conclusion ? step.conclusion : null,
+      startedAt: typeof step.startedAt === 'string' && step.startedAt && !step.startedAt.startsWith('0001-01-01') ? step.startedAt : null,
+      completedAt: typeof step.completedAt === 'string' && step.completedAt && !step.completedAt.startsWith('0001-01-01') ? step.completedAt : null,
+    })),
+  }));
+}
+
+function githubTailLinesDev(text: string, maxLines: number, maxBytes: number): { text: string; lines: number; truncated: boolean } {
+  const all = String(text ?? '').split('\n');
+  if (all.length && all[all.length - 1] === '') all.pop();
+  let truncated = false;
+  let start = 0;
+  if (all.length > maxLines) {
+    truncated = true;
+    start = all.length - maxLines;
+  }
+  let joined = all.slice(start).join('\n');
+  if (Buffer.byteLength(joined, 'utf8') > maxBytes) {
+    truncated = true;
+    let cut = joined.length - maxBytes;
+    if (cut < 0) cut = 0;
+    const firstNewline = joined.indexOf('\n', Math.max(0, cut));
+    joined = firstNewline >= 0 ? joined.slice(firstNewline + 1) : joined.slice(cut);
+  }
+  return { text: joined, lines: joined ? joined.split('\n').length : 0, truncated };
+}
+
+function githubParseAuthHostsDev(text: string): { host: string; account: string } | null {
+  try {
+    const parsed = JSON.parse(text) as { hosts?: Record<string, Array<Record<string, unknown>>> };
+    if (!parsed || typeof parsed !== 'object' || !parsed.hosts || typeof parsed.hosts !== 'object') return null;
+    let fallback: { host: string; account: string } | null = null;
+    for (const [hostKey, accounts] of Object.entries(parsed.hosts)) {
+      if (!Array.isArray(accounts)) continue;
+      for (const account of accounts) {
+        if (!account || account.state !== 'success') continue;
+        const login = typeof account.login === 'string' ? account.login.trim() : '';
+        if (!login) continue;
+        const host = typeof account.host === 'string' && account.host ? account.host : hostKey;
+        if (account.active === true) return { host, account: login };
+        if (!fallback) fallback = { host, account: login };
+      }
+    }
+    return fallback;
+  } catch {
+    return null;
+  }
+}
+
+function githubParseAuthTextDev(text: string): { host: string; account: string } | null {
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const marker = trimmed.indexOf('Logged in to ');
+    if (marker < 0) continue;
+    const after = trimmed.slice(marker + 'Logged in to '.length);
+    const host = after.split(/\s+/)[0] ?? '';
+    const accountAt = after.indexOf('account ');
+    if (!host || accountAt < 0) continue;
+    const login = (after.slice(accountAt + 'account '.length).split(/\s+/)[0] ?? '').replace(/[()]/g, '');
+    if (login) return { host, account: login };
+  }
+  return null;
+}
+
+async function githubStatusDev(repoPath: string): Promise<unknown> {
+  const unavailable = { available: false, authenticated: false, account: null, host: null, repo: null, error: 'gh_missing' };
+  if (!resolveGhDev()) return unavailable;
+  let auth: GhDevOut;
+  try {
+    auth = await runGhDev(['auth', 'status', '--json', 'hosts'], null, GITHUB_READ_TIMEOUT_MS);
+  } catch (error) {
+    const code = githubErrorCode(error instanceof Error ? error.message : String(error));
+    return { available: true, authenticated: false, account: null, host: null, repo: null, error: code === 'timeout' ? 'timeout' : 'gh_failed' };
+  }
+  const found = githubParseAuthHostsDev(auth.stdout) || githubParseAuthTextDev(auth.stdout) || githubParseAuthTextDev(auth.stderr);
+  if (!found) {
+    const combined = (auth.stderr + '\n' + auth.stdout).toLowerCase();
+    return { available: true, authenticated: false, account: null, host: null, repo: null, error: combined.includes('rate limit') ? 'rate_limited' : 'gh_unauthenticated' };
+  }
+  try {
+    const root = await githubRepoRootDev(repoPath);
+    const repo = await githubResolveRepoDev(root);
+    return {
+      available: true,
+      authenticated: true,
+      account: found.account,
+      host: found.host,
+      repo: { owner: repo.owner, name: repo.name, defaultBranch: repo.defaultBranch, url: repo.url },
+      error: null,
+    };
+  } catch (error) {
+    const code = githubErrorCode(error instanceof Error ? error.message : String(error));
+    if (code === 'gh_unauthenticated') {
+      return { available: true, authenticated: false, account: null, host: found.host, repo: null, error: 'gh_unauthenticated' };
+    }
+    return {
+      available: true,
+      authenticated: true,
+      account: found.account,
+      host: found.host,
+      repo: null,
+      error: code,
+    };
+  }
+}
+
+async function githubWorkflowsDev(repoPath: string): Promise<unknown> {
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const out = await runGhDev(['workflow', 'list', '-R', repo.fullName, '--limit', String(GITHUB_MAX_WORKFLOWS), '--json', 'id,name,path,state'], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'workflows'));
+  let listed: Array<Record<string, unknown>>;
+  try {
+    const parsed = JSON.parse(out.stdout);
+    listed = Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : [];
+  } catch {
+    throw new Error(githubCoded('gh_failed', 'gh returned an unexpected workflow list.'));
+  }
+  const workflows: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  for (const item of listed.slice(0, GITHUB_MAX_WORKFLOWS)) {
+    const workflowPath = typeof item.path === 'string' ? item.path : '';
+    if (!workflowPath) continue;
+    const file = workflowPath.split('/').pop() ?? '';
+    const source = await githubReadWorkflowSourceDev(root, workflowPath);
+    seen.add(workflowPath);
+    workflows.push({
+      id: item.id === undefined || item.id === null ? null : String(item.id),
+      name: typeof item.name === 'string' ? item.name : '',
+      path: workflowPath,
+      file,
+      state: typeof item.state === 'string' ? item.state : '',
+      source: source ? source.source : null,
+      sourceTruncated: source ? source.truncated : false,
+    });
+  }
+  try {
+    const names = (await fs.readdir(path.join(root, '.github', 'workflows'))).sort();
+    for (const name of names) {
+      if (workflows.length >= GITHUB_MAX_WORKFLOWS) break;
+      if (!/\.(yml|yaml)$/i.test(name)) continue;
+      const rel = '.github/workflows/' + name;
+      if (seen.has(rel)) continue;
+      const source = await githubReadWorkflowSourceDev(root, rel);
+      if (!source) continue;
+      let display = name.replace(/\.(yml|yaml)$/i, '');
+      for (const line of source.source.split(/\r?\n/)) {
+        const withoutComment = line.includes(' #') ? line.slice(0, line.indexOf(' #')) : line;
+        if (/^\s/.test(withoutComment)) continue;
+        const match = withoutComment.trim().match(/^name:\s*(.+)$/);
+        if (match) {
+          const value = match[1].trim().replace(/^["']|["']$/g, '').trim();
+          if (value && !value.startsWith('#')) {
+            display = value;
+            break;
+          }
+        }
+      }
+      workflows.push({ id: null, name: display, path: rel, file: name, state: 'local', source: source.source, sourceTruncated: source.truncated });
+    }
+  } catch {
+    /* no local workflow folder */
+  }
+  return { workflows };
+}
+
+async function githubRunsDev(repoPath: string, workflow: string | null, limit: number | null): Promise<unknown> {
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const filter = workflow && workflow.trim() ? validateGithubWorkflowFilter(workflow) : null;
+  const count = limit === null ? 30 : limit;
+  if (!Number.isInteger(count) || count < 1 || count > 50) throw new Error(githubCoded('invalid_input', 'limit must be between 1 and 50.'));
+  const args = ['run', 'list', '-R', repo.fullName, '--limit', String(count), '--json', 'databaseId,number,workflowName,displayTitle,event,headBranch,headSha,status,conclusion,createdAt,startedAt,updatedAt,url,attempt'];
+  if (filter) args.push('--workflow', filter);
+  const out = await runGhDev(args, root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'runs'));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(out.stdout);
+  } catch {
+    throw new Error(githubCoded('gh_failed', 'gh returned an unexpected run list.'));
+  }
+  const runs = Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>).map(githubRunFieldsDev) : [];
+  return { runs };
+}
+
+async function githubRunDev(repoPath: string, rawId: string): Promise<unknown> {
+  const id = validateGithubRunId(rawId);
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const out = await runGhDev(['run', 'view', id, '-R', repo.fullName, '--json', 'databaseId,number,workflowName,displayTitle,event,headBranch,headSha,status,conclusion,createdAt,startedAt,updatedAt,url,attempt,jobs'], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'run'));
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(out.stdout) as Record<string, unknown>;
+  } catch {
+    throw new Error(githubCoded('gh_failed', 'gh returned an unexpected run.'));
+  }
+  return { run: { ...githubRunFieldsDev(parsed), jobs: githubJobsDev(parsed) } };
+}
+
+async function githubLogDev(repoPath: string, rawId: string, jobId: string | null, failedOnly: boolean, maxLines: number | null): Promise<unknown> {
+  const id = validateGithubRunId(rawId);
+  const job = jobId && jobId.trim() ? validateGithubJobId(jobId) : null;
+  const lines = maxLines === null ? GITHUB_MAX_LOG_LINES : maxLines;
+  if (!Number.isInteger(lines) || lines < 1 || lines > 1000) throw new Error(githubCoded('invalid_input', 'maxLines must be between 1 and 1000.'));
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const args = ['run', 'view', id];
+  if (job) args.push('--job', job);
+  args.push(failedOnly ? '--log-failed' : '--log', '-R', repo.fullName);
+  const out = await runGhDev(args, root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'log'));
+  return githubTailLinesDev(out.stdout, lines, GITHUB_MAX_LOG_BYTES);
+}
+
+async function githubDispatchDev(repoPath: string, workflowRaw: string, refRaw: string, inputsRaw: unknown): Promise<unknown> {
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const file = validateGithubWorkflowFile(workflowRaw);
+  const gitRef = validateGithubRef(refRaw);
+  const inputs = validateGithubInputs(inputsRaw);
+  const rel = '.github/workflows/' + file;
+  const source = await githubReadWorkflowSourceDev(root, rel);
+  if (!source) throw new Error(githubCoded('not_a_workflow', 'No workflow file ' + file + ' in this repository.'));
+  if (!workflowDeclaresDispatchDev(source.source)) throw new Error(githubCoded('dispatch_disabled', file + ' does not declare workflow_dispatch.'));
+  const args = ['workflow', 'run', file, '--ref', gitRef];
+  for (const [key, value] of inputs) args.push('-f', key + '=' + value);
+  args.push('-R', repo.fullName);
+  const out = await runGhDev(args, root, GITHUB_WRITE_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'dispatch'));
+  return { dispatched: true };
+}
+
+async function githubRerunDev(repoPath: string, rawId: string, failedOnly: boolean): Promise<unknown> {
+  const id = validateGithubRunId(rawId);
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const args = ['run', 'rerun', id];
+  if (failedOnly) args.push('--failed');
+  args.push('-R', repo.fullName);
+  const out = await runGhDev(args, root, GITHUB_WRITE_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'rerun'));
+  return { rerun: true };
+}
+
+async function githubCancelDev(repoPath: string, rawId: string): Promise<unknown> {
+  const id = validateGithubRunId(rawId);
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const out = await runGhDev(['run', 'cancel', id, '-R', repo.fullName], root, GITHUB_WRITE_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'cancel'));
+  return { cancelled: true };
+}
+
+async function githubOpenRunDev(repoPath: string, rawId: string): Promise<unknown> {
+  validateGithubRunId(rawId);
+  await githubRepoRootDev(repoPath);
+  throw new Error(githubCoded('unsupported', 'Opening the browser is available in the Lantern desktop app.'));
+}
 async function pluginCommandDev(command: string, body: Record<string, unknown>): Promise<unknown> {
   const pluginId = String(body.pluginId ?? '');
   switch (command) {
@@ -1143,6 +1718,24 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
       return devWorkspaceAgentRoot(pluginId,  String(body.repoPath ?? ''), body.folder == null ? null : String(body.folder));
     case 'plugin_data_clear':
       return devPluginDataClear(pluginId,  String(body.repoPath ?? ''));
+    case 'plugin_github_status':
+      return githubStatusDev(String(body.repoPath ?? ''));
+    case 'plugin_github_workflows':
+      return githubWorkflowsDev(String(body.repoPath ?? ''));
+    case 'plugin_github_runs':
+      return githubRunsDev(String(body.repoPath ?? ''), body.workflow == null ? null : String(body.workflow), body.limit == null ? null : Number(body.limit));
+    case 'plugin_github_run':
+      return githubRunDev(String(body.repoPath ?? ''), String(body.id ?? ''));
+    case 'plugin_github_log':
+      return githubLogDev(String(body.repoPath ?? ''), String(body.id ?? ''), body.jobId == null ? null : String(body.jobId), body.failedOnly === true, body.maxLines == null ? null : Number(body.maxLines));
+    case 'plugin_github_dispatch':
+      return githubDispatchDev(String(body.repoPath ?? ''), String(body.workflow ?? ''), String(body.refName ?? ''), body.inputs ?? null);
+    case 'plugin_github_rerun':
+      return githubRerunDev(String(body.repoPath ?? ''), String(body.id ?? ''), body.failedOnly === true);
+    case 'plugin_github_cancel':
+      return githubCancelDev(String(body.repoPath ?? ''), String(body.id ?? ''));
+    case 'plugin_github_open_run':
+      return githubOpenRunDev(String(body.repoPath ?? ''), String(body.id ?? ''));
     default:
       throw new Error('Unknown plugin dev command: ' + command);
   }
@@ -5203,6 +5796,15 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'plugin_workspace_asset_base':
         case 'plugin_workspace_agent_root':
         case 'plugin_data_clear':
+        case 'plugin_github_status':
+        case 'plugin_github_workflows':
+        case 'plugin_github_runs':
+        case 'plugin_github_run':
+        case 'plugin_github_log':
+        case 'plugin_github_dispatch':
+        case 'plugin_github_rerun':
+        case 'plugin_github_cancel':
+        case 'plugin_github_open_run':
           return pluginCommandDev(command, body);
         default:
           throw new Error('Unknown dev bridge command: ' + command);

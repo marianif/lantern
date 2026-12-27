@@ -27,6 +27,8 @@ export interface PluginWorkspaceCapabilities {
 export interface PluginCapabilities {
   storage: boolean;
   workspace: PluginWorkspaceCapabilities;
+  /** Reads GitHub Actions runs and workflows, and can dispatch, re-run or cancel them through the host's gh CLI allowlist. */
+  github: boolean;
   /** Can attach selected context to the native Agent composer. */
   agent: boolean;
 }
@@ -346,7 +348,7 @@ export function localPluginKind(definition: PluginDefinition): 'ui' | 'entry' | 
   return 'blocks';
 }
 
-const NO_CAPABILITIES: PluginCapabilities = { storage: false, workspace: { read: false, write: false }, agent: false };
+const NO_CAPABILITIES: PluginCapabilities = { storage: false, workspace: { read: false, write: false }, github: false, agent: false };
 
 function validatePluginFolderPath(value: unknown, field: string): { folder?: string; error?: string } {
   if (typeof value !== 'string') return { error: field + ' must be a relative folder path.' };
@@ -368,6 +370,7 @@ function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilitie
   if (raw === undefined || raw === null) return { capabilities: { ...NO_CAPABILITIES, workspace: { ...NO_CAPABILITIES.workspace } } };
   if (!isRecord(raw)) return { error: 'capabilities must be a JSON object.' };
   if (raw.storage !== undefined && typeof raw.storage !== 'boolean') return { error: 'capabilities.storage must be true or false.' };
+  if (raw.github !== undefined && typeof raw.github !== 'boolean') return { error: 'capabilities.github must be true or false.' };
   if (raw.agent !== undefined && typeof raw.agent !== 'boolean') return { error: 'capabilities.agent must be true or false.' };
   if (raw.workspace !== undefined && raw.workspace !== null && !isRecord(raw.workspace)) return { error: 'capabilities.workspace must be a JSON object.' };
   const workspaceRaw = isRecord(raw.workspace) ? raw.workspace : {};
@@ -383,7 +386,7 @@ function normalizeCapabilities(raw: unknown): { capabilities?: PluginCapabilitie
     if (!read || !write) return { error: 'capabilities.workspace.agentFolder requires capabilities.workspace.read and capabilities.workspace.write.' };
     if (checked.folder) workspace.agentFolder = checked.folder;
   }
-  return { capabilities: { storage: raw.storage === true, workspace, agent: raw.agent === true } };
+  return { capabilities: { storage: raw.storage === true, workspace, github: raw.github === true, agent: raw.agent === true } };
 }
 
 const SKILL_PATH_MAX_CHARS = 120;
@@ -454,6 +457,9 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
   }
   const parsedCapabilities = normalizeCapabilities(raw.capabilities);
   if (parsedCapabilities.error || !parsedCapabilities.capabilities) return { error: parsedCapabilities.error ?? 'Invalid capabilities.' };
+  if (parsedCapabilities.capabilities.github && !ui) {
+    return { error: 'capabilities.github requires a ui entry: GitHub Actions access is available only to UI plugins.' };
+  }
   const skills: string[] = [];
   if (raw.skills !== undefined && raw.skills !== null) {
     if (!Array.isArray(raw.skills) || raw.skills.length < 1 || raw.skills.length > SKILL_FILES_MAX) {
@@ -854,6 +860,7 @@ export function permissionSummary(definition: PluginDefinition): string {
   const capabilities = definition.capabilities;
   if (capabilities?.storage) parts.push('Plugin data');
   if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Repo folder read/write' : 'Repo folder read');
+  if (capabilities?.github) parts.push('GitHub Actions');
   if (capabilities?.agent) parts.push('Agent context');
   if (definition.skills?.length) parts.push('Agent instructions');
   return parts.length ? parts.join(' · ') : 'No permissions requested';

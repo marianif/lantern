@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitActions — design study · Lantern</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="gitactions.css">
+</head>
+<body class="review">
+<header class="review-top">
+  <a class="brand" href="index.html" title="GitActions — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19.2 12 12 20.8 4.8 12z" fill="currentColor"/><circle cx="12" cy="12" r="2.3" fill="var(--blue-fill)"/></svg></span><span class="brand-name">Lantern</span></a>
+  <span class="rt-label">Design study <span class="rt-tag">static HTML · not shipped</span></span>
+  <div class="rt-right">
+    <a class="link-btn accent" href="gitactions.html" style="margin-right:8px">Apri il prototipo →</a>
+    <button class="icon-btn plain" id="theme-toggle" type="button" aria-label="Cambia tema" title="Cambia tema">
+      <span class="icon-dark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+      <span class="icon-light"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></span>
+    </button>
+  </div>
+</header>
+
+<main class="review-wrap">
+  <section class="review-hero">
+    <div class="review-hero-main">
+      <div class="eyebrow"><span class="dot blue"></span> Design study · GitActions plugin · 27 dicembre 2026</div>
+      <h1>Le azioni di GitHub,<br><span class="dim">dentro il flusso di Lantern.</span></h1>
+      <p><b>GitActions</b> porta nel repo aperto le GitHub Actions che già usi: la lista viva delle run con job, step e coda del log; gli schedule di ogni workflow con prossima e ultima esecuzione; e l’avvio manuale <code>workflow_dispatch</code> con conferma. Nessun token nuovo e nessuna shell: il plugin parla attraverso <code>gh</code>, già autenticato sulla macchina, con una capability ristretta dell’host. Qui sotto ci sono le schermate del prototipo e le scelte di design; lo spec è <code>specs/0099</code> in draft.</p>
+    </div>
+    <div class="review-meta">
+      <div class="rm-row"><span class="k">Nome</span><span>GitActions · plugin locale first-party</span></div>
+      <div class="rm-row"><span class="k">Scope</span><span>Solo il repository aperto</span></div>
+      <div class="rm-row"><span class="k">Prototipo</span><span><a href="gitactions.html">gitactions.html</a> · dati di esempio</span></div>
+      <div class="rm-row"><span class="k">Spec</span><span><code>specs/0099</code> draft</span></div>
+      <div class="rm-row"><span class="k">Tema</span><span>Dark / Light · toggle in alto</span></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="cosa-fa">
+    <div class="review-sec-head">
+      <h2 id="cosa-fa">Quattro cose, un solo posto</h2>
+      <p>Quello che oggi stai andando a cercare su github.com o a digitare a mano in <code>gh workflow run</code>.</p>
+    </div>
+    <div class="rev-flow">
+      <div class="rev-step"><span class="rv-n">01</span><b>Runs</b><span>Lista master-detail: stato, workflow, branch, evento (<i>Manual</i>, <i>Schedule</i>, <i>Push</i>), durata. Clic sulla run: job e step, log tail dello step selezionato, con le righe d’errore in evidenza.</span></div>
+      <div class="rev-step"><span class="rv-n">02</span><b>Azione</b><span><i>Re-run failed jobs</i>, <i>Re-run all jobs</i> o <i>Cancel run</i> con conferma; <i>Open on GitHub</i> passa dall’host. Solo per run concluse nel modo giusto: niente pulsanti che mentono.</span></div>
+      <div class="rev-step"><span class="rv-n">03</span><b>Schedules</b><span>Una card per workflow: cron, orario UTC e locale, prossima esecuzione, ultima run e le tre più recenti. <b>Run now…</b> per chi dichiara <code>workflow_dispatch</code>; gli altri spiegano perché non si possono lanciare a mano.</span></div>
+      <div class="rev-step"><span class="rv-n">04</span><b>Trigger</b><span>Modale con workflow, ref e input dichiarati, più l’anteprima esatta del comando <code>gh workflow run … -R marianif/lantern</code>. Conferma esplicita: poi la run queued compare in cima e passa a in progress.</span></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="schermate">
+    <div class="review-sec-head">
+      <h2 id="schermate">Le schermate</h2>
+      <p>Ogni anteprima apre il prototipo interattivo sullo stato corrispondente. Tema dark salvo dove indicato; il toggle resta in alto.</p>
+    </div>
+    <div class="rev-gallery">
+      <a href="gitactions.html">
+        <img src="previews/runs.jpg" alt="Runs: lista delle run a sinistra, dettaglio di una run Auto queue fallita con step e log tail a destra" loading="eager">
+        <span><b>Runs · run fallita.</b> Il dettaglio di #56: job <code>auto-queue</code>, step <code>Run Auto queue</code> in rosso, log tail con l’errore del verification gate.</span>
+      </a>
+      <a href="gitactions.html?run=52120448801">
+        <img src="previews/runs-running.jpg" alt="Dettaglio di una run in corso con Cancel run e step ancora running" loading="eager">
+        <span><b>Runs · in corso.</b> Una run <code>Auto queue</code> partita dallo schedule: step in esecuzione, <i>Cancel run</i>, e il log che dice onestamente che arriva a fine job.</span>
+      </a>
+      <a href="gitactions.html?view=schedules">
+        <img src="previews/schedules.jpg" alt="Schedules: card di Auto queue con cron, prossima esecuzione, ultima run e recenti; sotto Spec audit e Deploy site" loading="lazy">
+        <span><b>Schedules.</b> Auto queue: cron <code>0 22 * * *</code>, «Every day at 22:00 UTC · 23:00 CET», prossima run tra poche ore, ultime esecuzioni cliccabili. Spec audit dichiara che non si lancia a mano.</span>
+      </a>
+      <a href="gitactions.html?modal=dispatch&workflow=auto-queue">
+        <img src="previews/trigger.jpg" alt="Modale Run workflow per Auto queue con ref main e anteprima del comando gh workflow run" loading="lazy">
+        <span><b>Trigger · Auto queue.</b> Il comando che digiti a mano diventa un modale: workflow, ref (default <code>main</code>), input, anteprima <code>gh workflow run auto-queue.yml --ref main -R marianif/lantern</code>.</span>
+      </a>
+      <a href="gitactions.html?modal=dispatch&workflow=deploy-site">
+        <img src="previews/trigger-inputs.jpg" alt="Modale Run workflow per Deploy site con input environment e note e comando aggiornato" loading="lazy">
+        <span><b>Trigger · con input.</b> Un workflow che dichiara input mostra campi tipizzati (scelta, stringa, booleano) e l’anteprima si aggiorna con le coppie <code>-f</code>. <i>Deploy site</i> è un workflow d’esempio.</span>
+      </a>
+      <a href="gitactions.html?dock=1&attach=52103121041">
+        <img src="previews/agent.jpg" alt="Stessa run fallita con il dock Agent aperto: contesto allegato e risposta d'esempio che spiega il verification gate" loading="lazy">
+        <span><b>Explain with Agent.</b> Il click allega l’estratto del log come contesto (chip nel composer) e apre il dock con la skill <code>gitactions</code>. L’Agent spiega, non esegue: niente dispatch, re-run o cancel.</span>
+      </a>
+      <a href="gitactions.html?state=unauthenticated">
+        <img src="previews/setup.jpg" alt="Stato di setup: GitHub CLI non è autenticato, con i passi e il comando gh auth login" loading="lazy">
+        <span><b>Setup onesto.</b> Se <code>gh</code> non c’è, non è autenticato o il repo non ha un remote GitHub, lo stage mostra i passi esatti e un <i>Check again</i>. Nessun token da incollare.</span>
+      </a>
+      <a href="gitactions.html?view=schedules">
+        <img src="previews/light.jpg" alt="Schedules in tema chiaro" loading="lazy">
+        <span><b>Tema chiaro.</b> Stessi token di Lantern (ereditati via host theme payload), stessa gerarchia: card, hairline, stato con icona e colore; nessuna palette propria del plugin.</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="scelte">
+    <div class="review-sec-head">
+      <h2 id="scelte">Scelte di design</h2>
+      <p>Poche decisioni, tutte visibili nel prototipo.</p>
+    </div>
+    <div class="rev-note-grid">
+      <div class="rev-note">
+        <h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M3.5 9h17M9 9v11"/></svg> Dentro Lantern, non un’altra app</h3>
+        <p>Shell reale di Lantern: rail, sidebar nativa (<code>surface.setPanel</code>), crumb <i>Plugins › GitActions</i>, <code>Workbench | Agent</code> a destra. Il plugin disegna solo lo stage, come Lume e Flow canvas. La sidebar elenca Viste e Workflow con i conteggi; in basso lo stato della connessione <code>gh</code>.</p>
+      </div>
+      <div class="rev-note">
+        <h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg> Master-detail, con una soglia</h3>
+        <p>Lista a sinistra (372 px), dettaglio a destra. Quando lo stage scende sotto ~840 px — dock Agent aperto o finestra stretta — il dettaglio prende tutto lo stage e compare <i>← All runs</i>; con la lista si torna indietro. Nessun overflow orizzontale a 1024 px.</p>
+      </div>
+      <div class="rev-note">
+        <h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg> Il trigger è un atto esplicito</h3>
+        <p>Nessun workflow parte da un timer, da un cambio file o da un turno dell’Agent. <i>Run workflow…</i> apre un modale con workflow, ref, input e l’anteprima del comando; <i>Cancel run</i> chiede conferma; il doppio click è bloccato. Dopo la conferma la run entra queued e poi in progress, come su GitHub.</p>
+      </div>
+      <div class="rev-note">
+        <h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.8v.1"/></svg> Onestà operativa</h3>
+        <p>Ogni stato dice la verità: <code>gh</code> mancante o non autenticato, repo senza remote, workflow senza <code>workflow_dispatch</code> (Spec audit), log non disponibile mentre il job gira, cron non supportato. I tempi sono in UTC e nell’ora locale (<i>Every day at 22:00 UTC · 23:00 CET</i>); la riga di stato non finge un refresh che non c’è.</p>
+      </div>
+      <div class="rev-note">
+        <h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 3v5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9v-5z"/></svg> Il confine di sicurezza</h3>
+        <p>Il plugin resta un iframe sandboxato: non vede token, non lancia processi, non legge file del repo. Una nuova capability <code>github</code> fa eseguire all’host solo <code>gh</code> con argv fissi e un’allowlist (<code>run list/view</code>, <code>workflow list/run</code>, <code>run rerun/cancel</code>), <code>-R owner/name</code> ricavato dal repo aperto, nessuna shell. La conferma nell’interfaccia è una regola del plugin, non un permesso dell’host.</p>
+      </div>
+      <div class="rev-note">
+        <h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H12l-4.5 3.5V17H4.5A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z"/></svg> L’Agent spiega, non tocca</h3>
+        <p><i>Explain with Agent</i> allega un estratto limitato (metadati della run, step fallito, ultime ~120 righe di log entro 5.500 caratteri) e seleziona la skill del plugin. La risposta nomina lo step e l’errore, separa evidenza e ipotesi, propone il controllo successivo e dice chiaramente di non poter eseguire nulla. Il composer resta dell’utente.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="sicurezza">
+    <div class="rev-callout">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 3v5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9v-5z"/><path d="M9 12l2.2 2.2L15.5 9.8"/></svg>
+      <span><b>Perché non è un plugin qualsiasi.</b> Un plugin UI oggi non può eseguire comandi, e resta così. GitActions introduce una capability dichiarata nel manifest (<code>capabilities.github</code>) che l’utente vede in installazione: <i>GitHub Actions — legge run, schedule e log, e può avviare, rilanciare o annullare workflow con il tuo accesso <code>gh</code></i>. L’host rifiuta metodi non dichiarati, risolve il binario <code>gh</code> solo da percorsi noti e non installa nulla al posto tuo. Tutto il resto — <code>repository: false</code>, <code>storage: true</code>, <code>network: []</code> — è il contratto dei plugin locali già esistente.</span>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="simulato">
+    <div class="review-sec-head">
+      <h2 id="simulato">Cosa è simulato</h2>
+      <p>Il prototipo serve a decidere l’interfaccia e i flussi; lo spec fissa il contratto vero.</p>
+    </div>
+    <div class="rev-note-grid">
+      <div class="rev-note">
+        <h3>Dati e stati</h3>
+        <ul>
+          <li><b>10 run</b> e 3 workflow in memoria: Auto queue e Spec audit ricalcano i file reali del repo; <b>Deploy site</b> è un workflow d’esempio con input, utile a mostrare il modale.</li>
+          <li>Il selettore <b>Simula gh</b> nella pillola in basso cambia gli stati di connessione; <i>Check again</i> passa a connesso. <b>Reset</b> riporta tutto allo stato iniziale; reload azzera i dati, il tema resta.</li>
+          <li>La run in corso avanza solo nella simulazione: queued → in progress dopo ~2,5 s; annulla e re-run mutano la lista in memoria.</li>
+        </ul>
+      </div>
+      <div class="rev-note">
+        <h3>Confini</h3>
+        <ul>
+          <li>Nessuna chiamata a GitHub o a <code>gh</code>: nessun dispatch reale parte da qui. Le risposte dell’Agent sono <b>marcate sample</b> e non arrivano da un provider.</li>
+          <li><b>Open on GitHub</b> mostra solo il feedback che avrebbe nel plugin (l’iframe sandboxato non apre popup: nell’app lo fa l’host con <code>github.openRun</code>).</li>
+          <li>Niente persistenza locale delle preferenze di vista né polling reale: nel plugin saranno storage v1 del plugin e refresh 10 s / 5 s solo a finestra visibile e attiva.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="provare">
+    <div class="review-sec-head">
+      <h2 id="provare">Come provarla</h2>
+      <p>Statico: nessuna build, nessun font o script esterno.</p>
+    </div>
+    <div class="rev-try">
+      <ol>
+        <li><span class="n">1</span><span>Dal repo: <code>cd design/gitactions && python3 -m http.server 5413</code>, poi apri <code>http://127.0.0.1:5413/index.html</code> (questa pagina) o <code>gitactions.html</code> (il prototipo).</span></li>
+        <li><span class="n">2</span><span>Prova: run fallita → <i>Re-run failed jobs</i>; run in corso → <i>Cancel run</i> con conferma; <b>Schedules</b> → <i>Run now…</i> su Auto queue (o Deploy site per gli input); <i>Explain with Agent</i> su #56; poi cambio tema, sidebar e dock.</span></li>
+        <li><span class="n">3</span><span>La pillola in basso simula <code>gh</code> non connesso / mancante / senza remote; <b>Reset</b> riparte da capo.</span></li>
+      </ol>
+      <pre>http://127.0.0.1:5413/gitactions.html
+http://127.0.0.1:5413/gitactions.html?view=schedules
+http://127.0.0.1:5413/gitactions.html?modal=dispatch&amp;workflow=auto-queue
+http://127.0.0.1:5413/gitactions.html?dock=1&amp;attach=52103121041
+http://127.0.0.1:5413/gitactions.html?state=unauthenticated</pre>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var btn = document.getElementById('theme-toggle');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('lantern-study-theme', next); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>
