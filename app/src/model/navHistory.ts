@@ -1,4 +1,4 @@
-import type { WorkbenchView } from '../types';
+import type { SettingsSectionId, WorkbenchView } from '../types';
 import type { PluginTab } from './plugins';
 import type { BlastScenario } from './blast';
 import type { FlowLens } from './flow';
@@ -30,6 +30,7 @@ export interface NavLocation {
   pluginTab: PluginTab;
   pluginDetail: string | null;
   activePluginId: string | null;
+  settingsSection: SettingsSectionId;
   label: string;
 }
 
@@ -66,13 +67,15 @@ export function navKey(location: NavLocationFields | NavLocation): string {
       return ['plugins', location.pluginTab, location.pluginDetail ?? ''].join('|');
     case 'plugin':
       return ['plugin', location.activePluginId ?? ''].join('|');
+    case 'settings':
+      return 'settings';
     default:
       return location.view;
   }
 }
 
 /** A rail entry owns its own navigation history. */
-export type NavSection = 'system' | 'files' | 'git' | 'coverage' | 'plugins' | `plugin:${string}`;
+export type NavSection = 'system' | 'files' | 'git' | 'coverage' | 'plugins' | 'settings' | `plugin:${string}`;
 
 export type NavStacks = Record<string, NavLocation[]>;
 
@@ -102,6 +105,8 @@ export function navSection(location: Pick<NavLocationFields, 'view' | 'activePlu
       return 'plugins';
     case 'plugin':
       return ('plugin:' + (location.activePluginId ?? '')) as NavSection;
+    case 'settings':
+      return 'settings';
     default:
       return 'system';
   }

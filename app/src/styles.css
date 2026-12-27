@@ -10012,3 +10012,41 @@ html[data-theme='light'] .agent-rail-undo { box-shadow: 0 10px 24px rgba(20, 22,
 @media (max-width: 1100px) {
   .workspace.shell-agent .stage-wrap.files-context { grid-template-columns: 148px minmax(0, 1fr); }
 }
+
+/* ---------- settings: quick modal + dedicated page (spec 0090) ---------- */
+
+/* Quick settings: first-level preferences only */
+.settings-modal.quick-settings { width: 460px; max-width: 100%; }
+.quick-settings .st-body { display: block; padding: 14px 16px 12px; overflow-y: auto; }
+.quick-settings .st-group + .st-group { margin-top: 16px; }
+.quick-settings .st-row { padding: 10px 0; align-items: center; }
+.quick-settings .st-row:last-child { padding-bottom: 0; }
+.quick-settings .st-row-main { flex: 1 1 auto; }
+.quick-settings .st-quick-foot { gap: 10px; }
+.quick-settings .st-open-all { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.quick-settings .st-quick-hint { margin-right: auto; display: inline-flex; align-items: center; color: var(--text-4); }
+
+/* Settings page: category sidebar + one pane at a time */
+.set-side .pg-side-item.active .ic { color: var(--blue); }
+.set-side .pg-side-note .kbd { margin: 0 1px; }
+.set-wrap { max-width: 720px; }
+.set-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 14px 16px 16px;
+  box-shadow: var(--card-shadow);
+}
+.set-card + .set-card { margin-top: 12px; }
+.set-card > .st-label { margin-bottom: 8px; }
+.set-card .st-row { padding: 10px 0; align-items: center; border-bottom: 1px solid var(--line); }
+.set-card > .st-label + .st-row { padding-top: 0; }
+.set-card .st-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.set-card .st-row-main { flex: 1 1 auto; }
+.set-card .st-reading-note { margin-top: 10px; }
+.set-prose { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.set-prose b { color: var(--text); font-weight: 600; }
+.set-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.set-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+.set-tag { flex: none; font-size: 10.5px; color: var(--text-3); background: var(--surface-2); border-radius: 999px; padding: 3px 9px; }
+.set-foot { margin: 18px 2px 0; font-size: 11px; color: var(--text-4); }

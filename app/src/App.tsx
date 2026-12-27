@@ -42,6 +42,7 @@ import {
   type RepoFile,
   type RepoSnapshot,
   type ResolvedTheme,
+  type SettingsSectionId,
   type WorkbenchView,
 } from './types';
 import { baseName, codeMapStatusLabel, languageLabel, resolveTheme } from './model/format';
@@ -151,15 +152,12 @@ import {
   installLocalPlugin,
   installedDefinition,
   installedRecord,
-  installedRecordsForRepo,
   isBuiltinId,
   parseLocalPluginManifest,
-  pluginEnabledInRepo,
   pluginStatus,
   reloadLocalPlugin as reloadLocalPluginState,
   togglePluginEnabled,
   uninstallPlugin,
-  updateAvailableFor,
   updateInstalledPlugin,
   type BuiltinPluginId,
   type PluginCategory,
@@ -201,6 +199,7 @@ import { BlastRadiusView, BlastScenarioView, BlastSidebar } from './components/B
 import { FootBar } from './components/FootBar';
 import { BottomPanel, type BottomPanelKind } from './components/BottomPanel';
 import { SettingsModal } from './components/SettingsModal';
+import { SettingsSidebar, SettingsStage } from './components/SettingsView';
 import { Palette } from './components/Palette';
 import { OpenFolderDialog } from './components/OpenFolderDialog';
 import { Toast } from './components/common';
@@ -229,7 +228,7 @@ interface StopLoadState {
 const EMPTY_FILES: FilesSession = { tabs: [], activePath: null, file: null, loading: false, error: null };
 const EMPTY_STOP: StopLoadState = { key: '', file: null, loading: false, error: null };
 const SIDEBAR_STORAGE_KEY = 'lantern-sidebar-open-v1';
-const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'coverage', 'syllabus', 'chapter', 'tour', 'changes', 'change-diff', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario', 'plugins', 'plugin'];
+const CONTEXTUAL_SIDEBAR_VIEWS: WorkbenchView[] = ['files', 'flow', 'stop', 'coverage', 'syllabus', 'chapter', 'tour', 'changes', 'change-diff', 'history', 'history-decision', 'history-commit', 'blast-radius', 'blast-scenario', 'plugins', 'plugin', 'settings'];
 
 const EMPTY_NAV_FIELDS: NavLocationFields = {
   view: 'overview',
@@ -254,6 +253,7 @@ const EMPTY_NAV_FIELDS: NavLocationFields = {
   pluginTab: 'discover',
   pluginDetail: null,
   activePluginId: null,
+  settingsSection: 'appearance',
 };
 
 type PluginDialogState = { kind: 'install'; id: string } | { kind: 'uninstall'; id: string } | { kind: 'add-local' };
@@ -453,6 +453,7 @@ export default function App() {
   const [bottomPanel, setBottomPanel] = useState<BottomPanelKind | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('appearance');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [openFolderPromptOpen, setOpenFolderPromptOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -900,6 +901,8 @@ export default function App() {
         const record = loc.activePluginId ? installedRecord(appState.plugins, loc.activePluginId, snapshot?.repoPath ?? null) : null;
         return (record ? installedDefinition(record)?.name : null) ?? 'Plugin';
       }
+      case 'settings':
+        return 'Settings';
       default:
         return 'Back';
     }
@@ -927,6 +930,7 @@ export default function App() {
     pluginTab,
     pluginDetail,
     activePluginId,
+    settingsSection,
   };
   const locationKey = navKey(navLocationFields);
   const navLocation: NavLocation = { ...navLocationFields, label: navLocationLabel(navLocationFields) };
@@ -2018,26 +2022,6 @@ export default function App() {
         return definition?.name ?? null;
       })()
     : null;
-  const pluginSettingsRows = installedRecordsForRepo(pluginsState, activeRepoPath)
-    .flatMap((record) => {
-      const definition = installedDefinition(record);
-      if (!definition) return [];
-      const updatable = updateAvailableFor(pluginsState, definition, activeRepoPath);
-      const enabledInRepo = activeRepoPath === undefined ? record.enabled : pluginEnabledInRepo(record, activeRepoPath);
-      return [{
-        id: definition.id,
-        name: definition.name,
-        icon: definition.icon,
-        sub:
-          (record.source === 'local' ? 'Local folder' : 'Bundled with Lantern') +
-          ' · v' + record.version +
-          ' · ' + (record.scope === 'project' ? 'Project only' : 'Global') +
-          (enabledInRepo ? '' : ' · disabled'),
-        updateLabel: updatable ? 'Update ' + definition.version : null,
-        enabled: enabledInRepo,
-      }];
-    });
-
   const openPluginsPage = () => {
     closeOverlays();
     setPluginTab('discover');
@@ -2325,6 +2309,7 @@ export default function App() {
     setPluginTab(target.pluginTab);
     setPluginDetail(target.pluginDetail);
     setActivePluginId(target.activePluginId);
+    setSettingsSection(target.settingsSection);
     if (target.view === 'files') {
       const targetPath = target.activeFilePath;
       setFiles((prev) => {
@@ -2379,6 +2364,17 @@ export default function App() {
     const section = ('plugin:' + id) as NavSection;
     railJump(section, navFieldsFor('plugin', { activePluginId: id }), () => openPluginSurface(id));
   };
+  const selectSettingsSection = (section: SettingsSectionId) => {
+    setSettingsSection(section);
+  };
+  /** Quick settings hands off to the full Settings page (last visited section when none is named). */
+  const openSettingsPage = (section: SettingsSectionId = settingsSection) => {
+    setSettingsOpen(false);
+    railJump('settings', navFieldsFor('settings', { settingsSection: section }), () => {
+      setSettingsSection(section);
+      setView('settings');
+    });
+  };
 
   // Global shortcuts.
   useEffect(() => {
@@ -2415,6 +2411,12 @@ export default function App() {
           setSettingsOpen(false);
           setPaletteOpen((prev) => !prev);
         }
+        return;
+      }
+      if (mod && !event.altKey && !event.shiftKey && phase === 'workbench' && event.key === ',') {
+        event.preventDefault();
+        setPaletteOpen(false);
+        setSettingsOpen((prev) => !prev);
         return;
       }
       if (mod && !event.altKey && !event.shiftKey && phase === 'workbench') {
@@ -2511,6 +2513,9 @@ export default function App() {
           break;
         case 'open-settings':
           run = () => setSettingsOpen(true);
+          break;
+        case 'open-settings-page':
+          run = () => openSettingsPage();
           break;
         default:
           run = () => undefined;
@@ -2840,7 +2845,9 @@ export default function App() {
                   )}
                 </div>
               )}
-              {view === 'plugins' ? (
+              {view === 'settings' ? (
+                <SettingsSidebar section={settingsSection} onSection={selectSettingsSection} />
+              ) : view === 'plugins' ? (
                 <PluginsSidebar
                   tab={pluginTab}
                   state={appState.plugins}
@@ -3334,6 +3341,37 @@ export default function App() {
               </>
             )}
 
+            {view === 'settings' && (
+              <SettingsStage
+                section={settingsSection}
+                appState={appState}
+                snapshot={snapshot}
+                refreshing={refreshing}
+                onPatch={patchAppState}
+                onRefresh={() => void handleRefresh()}
+                localAgents={localAgents}
+                provider={activeAgentProvider}
+                providerName={activeAgentProviderName}
+                providerProbing={agentProbing}
+                agentReady={agentReady}
+                onProbe={() => void refreshAgentProvider()}
+                onDetectAgents={refreshLocalAgents}
+                readingRecord={activeReadingRecord}
+                readingStale={readingStale}
+                readingPhase={readingPhase}
+                readingError={readingError}
+                readingDigest={readingDigestState}
+                onGenerateReading={() => openReadingFlow('setup')}
+                onOpenPlugins={() => {
+                  railJump('plugins', navFieldsFor('plugins', { pluginTab: 'installed' }), () => {
+                    setPluginTab('installed');
+                    setPluginDetail(null);
+                    setView('plugins');
+                  });
+                }}
+              />
+            )}
+
             {view === 'plugins' && (
               <PluginsStage
                 state={appState.plugins}
@@ -3485,31 +3523,8 @@ export default function App() {
           {settingsOpen && (
             <SettingsModal
               appState={appState}
-              snapshot={snapshot}
-              refreshing={refreshing}
               onPatch={patchAppState}
-              onRefresh={() => void handleRefresh()}
-              localAgents={localAgents}
-              provider={activeAgentProvider}
-              providerName={activeAgentProviderName}
-              providerProbing={agentProbing}
-              agentReady={agentReady}
-              onProbe={() => void refreshAgentProvider()}
-              onDetectAgents={refreshLocalAgents}
-              readingRecord={activeReadingRecord}
-              readingStale={readingStale}
-              readingPhase={readingPhase}
-              readingError={readingError}
-              readingDigest={readingDigestState}
-              onGenerateReading={() => openReadingFlow('setup')}
-              pluginRows={pluginSettingsRows}
-              builtinsEnabled={appState.plugins.builtins}
-              onTogglePlugin={togglePlugin}
-              onAddLocalPlugin={() => setPluginDialog({ kind: 'add-local' })}
-              onOpenPlugins={() => {
-                setSettingsOpen(false);
-                openPluginsPage();
-              }}
+              onOpenAll={() => openSettingsPage()}
               onClose={() => setSettingsOpen(false)}
             />
           )}

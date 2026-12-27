@@ -10,7 +10,8 @@ export type PaletteActionId =
   | 'open-folder'
   | 'refresh-code-map'
   | 'toggle-theme'
-  | 'open-settings';
+  | 'open-settings'
+  | 'open-settings-page';
 
 export interface PaletteEntry {
   id: string;
@@ -44,5 +45,6 @@ export const PALETTE_ENTRIES: PaletteEntry[] = [
   { id: 'open-folder', group: 'Actions', label: 'Open folder…', description: 'Open a local repository on this Mac', keywords: ['open', 'folder', 'repository', 'repo', 'recent'], available: true, action: 'open-folder' },
   { id: 'refresh-code-map', group: 'Actions', label: 'Refresh code map', description: 'Run Trail build locally for the open repository', keywords: ['refresh', 'sync', 'trail', 'build', 'code map', 'behind'], available: true, action: 'refresh-code-map' },
   { id: 'toggle-theme', group: 'Actions', label: 'Toggle theme', description: 'Switch between dark and light', keywords: ['theme', 'dark', 'light', 'appearance'], available: true, action: 'toggle-theme' },
-  { id: 'settings', group: 'Actions', label: 'Settings', description: 'Appearance, reading, local guide, code map and local data', keywords: ['settings', 'preferences', 'appearance', 'theme', 'agent'], available: true, action: 'open-settings' },
+  { id: 'settings', group: 'Actions', label: 'Quick settings', description: 'Theme, motion and reading toggles', keywords: ['settings', 'preferences', 'quick', 'appearance', 'theme', 'motion'], available: true, action: 'open-settings' },
+  { id: 'settings-page', group: 'Actions', label: 'Open settings page', description: 'Appearance, reading, agent, code map, plugins and local data', keywords: ['settings', 'preferences', 'appearance', 'theme', 'agent', 'plugins', 'code map', 'data', 'about', 'page'], available: true, action: 'open-settings-page' },
 ];

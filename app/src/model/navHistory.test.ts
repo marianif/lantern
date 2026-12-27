@@ -25,6 +25,7 @@ function make(partial: Partial<NavLocation> = {}): NavLocation {
     pluginTab: 'discover',
     pluginDetail: null,
     activePluginId: null,
+    settingsSection: 'appearance',
     label: 'Overview',
     ...partial,
   };
@@ -37,6 +38,8 @@ describe('navigation history', () => {
     expect(navKey({ ...flow, selectedStepIndex: 4, flowLens: 'data', label: 'Other' })).toBe(navKey(flow));
     expect(navKey({ ...flow, activeFlowId: 'flow:b' })).not.toBe(navKey(flow));
     expect(navKey(make({ view: 'stop', activeFlowId: 'flow:a', selectedStepIndex: 2 }))).toBe('stop|flow:a');
+    expect(navKey(make({ view: 'settings', settingsSection: 'agent' }))).toBe('settings');
+    expect(navKey(make({ view: 'settings', settingsSection: 'data' }))).toBe(navKey(make({ view: 'settings' })));
     expect(navKey(make({ view: 'chapter', activeChapterId: 'chapter:orientation' }))).toBe('chapter|chapter:orientation');
     expect(navKey(make({ view: 'tour', activeChapterId: 'chapter:orientation', tourStep: 3 }))).toBe('tour|chapter:orientation');
     expect(navKey(make({ view: 'files', activeFilePath: 'src/App.tsx' }))).toBe('files|src/App.tsx');
@@ -86,6 +89,7 @@ describe('section-scoped navigation', () => {
     expect(navSection(make({ view: 'chapter', activeChapterId: 'chapter:1' }))).toBe('coverage');
     expect(navSection(make({ view: 'tour', activeChapterId: 'chapter:1' }))).toBe('coverage');
     expect(navSection(make({ view: 'plugins', pluginTab: 'installed' }))).toBe('plugins');
+    expect(navSection(make({ view: 'settings' }))).toBe('settings');
     expect(navSection(make({ view: 'plugin', activePluginId: 'spec-visualizer' }))).toBe('plugin:spec-visualizer');
     expect(navSection(make({ view: 'plugin', activePluginId: 'course-notes' }))).not.toBe(
       navSection(make({ view: 'plugin', activePluginId: 'spec-visualizer' })),

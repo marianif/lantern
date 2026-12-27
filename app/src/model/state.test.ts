@@ -85,6 +85,8 @@ describe('app state helpers', () => {
     expect(filterPaletteItems(PALETTE_ENTRIES, 'trail').map((item) => item.id)).toEqual(['refresh-code-map']);
     expect(filterPaletteItems(PALETTE_ENTRIES, 'go files').map((item) => item.id)).toEqual(['files']);
     expect(filterPaletteItems(PALETTE_ENTRIES, 'dark').map((item) => item.id)).toContain('toggle-theme');
+    expect(filterPaletteItems(PALETTE_ENTRIES, 'quick settings').map((item) => item.id)).toContain('settings');
+    expect(filterPaletteItems(PALETTE_ENTRIES, 'settings page').map((item) => item.id)).toContain('settings-page');
     expect(filterPaletteItems(PALETTE_ENTRIES, 'zzzz')).toEqual([]);
     expect(nextIndex(0, 3, -1)).toBe(2);
     expect(nextIndex(2, 3, 1)).toBe(0);

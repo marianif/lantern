@@ -45,7 +45,8 @@ export function Rail({
   const gitActive = GIT_VIEWS.includes(view);
   const coverageActive = COVERAGE_VIEWS.includes(view);
   const pluginsPageActive = view === 'plugins';
-  const systemActive = !filesActive && !gitActive && !coverageActive && !pluginsPageActive && view !== 'plugin';
+  const settingsActive = view === 'settings';
+  const systemActive = !filesActive && !gitActive && !coverageActive && !pluginsPageActive && !settingsActive && view !== 'plugin';
   const topBuiltins = builtinsEnabled.system || builtinsEnabled.files || builtinsEnabled.git || builtinsEnabled.coverage;
   return (
     <nav className="rail" aria-label="Primary">
@@ -132,7 +133,15 @@ export function Rail({
       >
         <Icon name="puzzle" size={18} />
       </button>
-      <button type="button" className="rail-btn" data-rail="settings" onClick={onSettings} aria-label="Settings" title="Settings">
+      <button
+        type="button"
+        className={`rail-btn ${settingsActive ? 'active' : ''}`}
+        data-rail="settings"
+        onClick={onSettings}
+        aria-label="Settings"
+        aria-current={settingsActive ? 'page' : undefined}
+        title="Settings"
+      >
         <Icon name="settings" size={18} />
       </button>
     </nav>

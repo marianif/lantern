@@ -136,6 +136,9 @@ export function TopBar({
     if (view === 'plugin') {
       return <span className="crumb current" title={pluginTitle ?? undefined}>{pluginTitle ?? 'Plugin'}</span>;
     }
+    if (view === 'settings') {
+      return <span className="crumb current">Settings</span>;
+    }
     if (view === 'plugins') {
       return pluginTitle ? (
         <>

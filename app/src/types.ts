@@ -84,7 +84,10 @@ export type WorkbenchView =
   | 'blast-radius'
   | 'blast-scenario'
   | 'plugins'
-  | 'plugin';
+  | 'plugin'
+  | 'settings';
+
+export type SettingsSectionId = 'appearance' | 'reading' | 'agent' | 'code-map' | 'plugins' | 'data';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
