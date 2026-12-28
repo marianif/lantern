@@ -4,7 +4,13 @@ import {
   pluginGitHubCancel,
   pluginGitHubDispatch,
   pluginGitHubLog,
+  pluginGitHubBranches,
+  pluginGitHubIssue,
+  pluginGitHubIssues,
+  pluginGitHubOpenPath,
   pluginGitHubOpenRun,
+  pluginGitHubPull,
+  pluginGitHubPulls,
   pluginGitHubRerun,
   pluginGitHubRun,
   pluginGitHubRuns,
@@ -181,7 +187,7 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
       if (!caps.agent) throw new Error('This plugin did not declare agent context access.');
     };
     const requireGithub = () => {
-      if (!caps.github) throw new Error('This plugin did not declare GitHub Actions access.');
+      if (!caps.github) throw new Error('This plugin did not declare GitHub access.');
     };
     const stringParam = (key: string): string => {
       const value = params[key];
@@ -289,12 +295,12 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
         }
         case 'github.status': {
           requireGithub();
-          result = await pluginGitHubStatus(requireRepo('Open a repository to use GitHub Actions.'));
+          result = await pluginGitHubStatus(requireRepo('Open a repository to use GitHub.'));
           break;
         }
         case 'github.workflows': {
           requireGithub();
-          result = await pluginGitHubWorkflows(requireRepo('Open a repository to use GitHub Actions.'));
+          result = await pluginGitHubWorkflows(requireRepo('Open a repository to use GitHub.'));
           break;
         }
         case 'github.runs': {
@@ -302,19 +308,19 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
           const workflow = optionalStringParam('workflow');
           const limit = optionalNumberParam('limit');
           if (limit !== undefined && !Number.isInteger(limit)) throw new Error('limit must be a whole number.');
-          result = await pluginGitHubRuns(requireRepo('Open a repository to use GitHub Actions.'), workflow, limit);
+          result = await pluginGitHubRuns(requireRepo('Open a repository to use GitHub.'), workflow, limit);
           break;
         }
         case 'github.run': {
           requireGithub();
-          result = await pluginGitHubRun(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'));
+          result = await pluginGitHubRun(requireRepo('Open a repository to use GitHub.'), stringParam('id'));
           break;
         }
         case 'github.log': {
           requireGithub();
           const maxLines = optionalNumberParam('maxLines');
           if (maxLines !== undefined && !Number.isInteger(maxLines)) throw new Error('maxLines must be a whole number.');
-          result = await pluginGitHubLog(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'), {
+          result = await pluginGitHubLog(requireRepo('Open a repository to use GitHub.'), stringParam('id'), {
             jobId: optionalStringParam('jobId'),
             failedOnly: optionalBooleanParam('failedOnly'),
             maxLines,
@@ -331,22 +337,65 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
             if (typeof value !== 'string') throw new Error('input ' + key + ' must be a string.');
             return [key, value];
           }));
-          result = await pluginGitHubDispatch(requireRepo('Open a repository to use GitHub Actions.'), stringParam('workflow'), stringParam('ref'), inputs);
+          result = await pluginGitHubDispatch(requireRepo('Open a repository to use GitHub.'), stringParam('workflow'), stringParam('ref'), inputs);
           break;
         }
         case 'github.rerun': {
           requireGithub();
-          result = await pluginGitHubRerun(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'), optionalBooleanParam('failedOnly') ?? false);
+          result = await pluginGitHubRerun(requireRepo('Open a repository to use GitHub.'), stringParam('id'), optionalBooleanParam('failedOnly') ?? false);
           break;
         }
         case 'github.cancel': {
           requireGithub();
-          result = await pluginGitHubCancel(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'));
+          result = await pluginGitHubCancel(requireRepo('Open a repository to use GitHub.'), stringParam('id'));
           break;
         }
         case 'github.openRun': {
           requireGithub();
-          result = await pluginGitHubOpenRun(requireRepo('Open a repository to use GitHub Actions.'), stringParam('id'));
+          result = await pluginGitHubOpenRun(requireRepo('Open a repository to use GitHub.'), stringParam('id'));
+          break;
+        }
+        case 'github.pulls': {
+          requireGithub();
+          const state = optionalStringParam('state');
+          const limit = optionalNumberParam('limit');
+          if (limit !== undefined && !Number.isInteger(limit)) throw new Error('limit must be a whole number.');
+          const raw = await pluginGitHubPulls(requireRepo('Open a repository to use GitHub.'), state, limit);
+          result = { pulls: raw.pulls.map((pull) => ({ ...pull, labels: pull.labels, checks: pull.checks })) };
+          break;
+        }
+        case 'github.pull': {
+          requireGithub();
+          const number = optionalNumberParam('number');
+          if (number === undefined || !Number.isInteger(number)) throw new Error('number must be a whole number.');
+          result = await pluginGitHubPull(requireRepo('Open a repository to use GitHub.'), number);
+          break;
+        }
+        case 'github.issues': {
+          requireGithub();
+          const state = optionalStringParam('state');
+          const limit = optionalNumberParam('limit');
+          if (limit !== undefined && !Number.isInteger(limit)) throw new Error('limit must be a whole number.');
+          result = await pluginGitHubIssues(requireRepo('Open a repository to use GitHub.'), state, limit);
+          break;
+        }
+        case 'github.issue': {
+          requireGithub();
+          const number = optionalNumberParam('number');
+          if (number === undefined || !Number.isInteger(number)) throw new Error('number must be a whole number.');
+          result = await pluginGitHubIssue(requireRepo('Open a repository to use GitHub.'), number);
+          break;
+        }
+        case 'github.branches': {
+          requireGithub();
+          const limit = optionalNumberParam('limit');
+          if (limit !== undefined && !Number.isInteger(limit)) throw new Error('limit must be a whole number.');
+          result = await pluginGitHubBranches(requireRepo('Open a repository to use GitHub.'), limit);
+          break;
+        }
+        case 'github.openPath': {
+          requireGithub();
+          result = await pluginGitHubOpenPath(requireRepo('Open a repository to use GitHub.'), stringParam('target'));
           break;
         }
         case 'agent.attachContext': {

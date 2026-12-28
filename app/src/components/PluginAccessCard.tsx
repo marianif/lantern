@@ -101,7 +101,7 @@ export function PluginAccessCard({ definition, repoPath }: { definition: PluginD
       {hasGithub && (
         <div className="pg-access-row">
           <div>
-            <b>GitHub Actions</b>
+            <b>GitHub</b>
             <span>Runs, schedules and logs for the open repository, plus dispatch, re-run and cancel through your gh CLI sign-in — confirmed in the plugin before anything changes on GitHub.</span>
           </div>
         </div>

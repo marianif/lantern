@@ -16,7 +16,7 @@
     "smoke:shell": "node scripts/shell-smoke.mjs",
     "smoke:flow": "node scripts/smoke/flow-canvas-smoke.cjs",
     "smoke:lume": "node scripts/smoke/lume-smoke.cjs",
-    "smoke:gitactions": "node scripts/smoke/gitactions-smoke.cjs",
+    "smoke:gitdesk": "node scripts/smoke/gitdesk-smoke.cjs",
     "smoke:agent": "node scripts/smoke/agent-build-smoke.cjs",
     "smoke:settings": "node scripts/smoke/settings-smoke.cjs",
     "tauri:release": "tauri build --bundles app"

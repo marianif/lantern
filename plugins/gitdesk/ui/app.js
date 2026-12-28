@@ -1,8 +1,8 @@
-/* GitActions plugin surface runtime. Vanilla browser JS; talks to Lantern only through the postMessage bridge. */
+/* GitDesk plugin surface runtime. Vanilla browser JS; talks to Lantern only through the postMessage bridge. */
 (function () {
   'use strict';
 
-  const L = window.GitActionsLib;
+  const L = window.GitDeskLib;
   if (!L) return;
   const hostWindow = window.parent && window.parent !== window ? window.parent : window;
   const REQUEST_TIMEOUT_MS = 45000;
@@ -112,6 +112,8 @@
     file: '<path d="M7 3.5h6l4 4V19A1.5 1.5 0 0 1 15.5 20.5h-8.5A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13 3.5V8h4"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
     book: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/>',
+    gitPull: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V11a5 5 0 0 0-5-5h-3"/><path d="M12 3.5L9.5 6 12 8.5"/>',
+    issue: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
   };
   const icon = (name, cls) => `<svg class="icon${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
   const esc = L.escapeHtml;
@@ -144,7 +146,7 @@
     lastLogKey: null,
     logScroll: null,
     listScroll: null,
-    view: 'runs',
+    view: 'overview',
     workflowFilter: 'all',
     statusFilter: 'all',
     updatedAt: 0,
@@ -163,6 +165,29 @@
     lastTitle: '',
     panelActions: {},
     prefsLoaded: false,
+    pulls: [],
+    pullsLoaded: false,
+    pullsLoading: false,
+    pullsError: null,
+    pullsState: 'open',
+    selectedPullNumber: null,
+    pullDetail: null,
+    pullDetailLoading: false,
+    pullDetailError: null,
+    issues: [],
+    issuesLoaded: false,
+    issuesLoading: false,
+    issuesError: null,
+    issuesState: 'open',
+    selectedIssueNumber: null,
+    issueDetail: null,
+    issueDetailLoading: false,
+    issueDetailError: null,
+    branches: [],
+    branchesLoaded: false,
+    branchesLoading: false,
+    branchesError: null,
+    lastDeskPoll: 0,
   };
   let windowFocused = true;
   window.addEventListener('blur', () => { windowFocused = false; });
@@ -188,8 +213,8 @@
       timeout: "GitHub didn't answer in time. Try again.",
       unsupported: 'Opening the browser is available in the Lantern desktop app.',
       gh_failed: "GitHub CLI couldn't complete that request. Try again.",
-      host_unsupported: "This running copy of Lantern doesn't include GitHub Actions yet. Update or rebuild the app, then reopen GitActions.",
-      capability_stale: 'Reload GitActions from its folder so the new GitHub Actions permission is saved, then click Check again.',
+      host_unsupported: "This running copy of Lantern doesn't include GitHub yet. Update or rebuild the app, then reopen GitDesk.",
+      capability_stale: 'Reload GitDesk from its folder so the new GitHub permission is saved, then click Check again.',
     };
     return map[code] || map.gh_failed;
   }
@@ -243,7 +268,7 @@
     } else {
       // Never report a host-side refusal as a missing gh: distinguish an old build from a stale permission snapshot.
       const hostUnsupported = /unknown plugin method/i.test(res.message || '') || res.code === 'unsupported';
-      const capabilityStale = /did not declare github actions/i.test(res.message || '');
+      const capabilityStale = /did not declare github access/i.test(res.message || '');
       state.status = { available: true, authenticated: false, account: null, host: null, repo: null, error: hostUnsupported ? 'host_unsupported' : capabilityStale ? 'capability_stale' : (res.code || 'gh_failed') };
       state.hostError = res.message || '';
     }
@@ -254,17 +279,17 @@
     missing: {
       icon: 'terminal',
       title: "GitHub CLI isn't installed",
-      lede: 'GitActions talks to GitHub through the GitHub CLI. Install it, sign in once, and the runs, schedules and manual triggers for this repository show up here.',
+      lede: 'GitDesk talks to GitHub through the GitHub CLI. Install it, sign in once, and the runs, schedules and manual triggers for this repository show up here.',
       steps: [
         { state: 'current', title: 'Install the GitHub CLI', text: 'Homebrew is the usual way on a Mac. Lantern looks for gh in the usual places and on PATH.', cmd: 'brew install gh' },
         { state: 'todo', title: 'Sign in to GitHub', text: 'One browser or device-code prompt in your terminal. No token is pasted into Lantern.', cmd: 'gh auth login' },
-        { state: 'todo', title: 'Come back and check', text: 'GitActions uses the gh session already on this Mac.' },
+        { state: 'todo', title: 'Come back and check', text: 'GitDesk uses the gh session already on this Mac.' },
       ],
     },
     unauthenticated: {
       icon: 'lock',
       title: "GitHub CLI isn't signed in",
-      lede: 'gh is installed, but it has no account yet. Sign in once in your terminal; GitActions uses that session and never sees your token.',
+      lede: 'gh is installed, but it has no account yet. Sign in once in your terminal; GitDesk uses that session and never sees your token.',
       steps: [
         { state: 'done', title: 'GitHub CLI installed' },
         { state: 'current', title: 'Sign in to GitHub', text: 'Follow the browser or device-code prompt in your terminal.', cmd: 'gh auth login' },
@@ -293,18 +318,18 @@
   const HOST_UNSUPPORTED_COPY = {
     icon: 'alert',
     title: 'This Lantern build is out of date',
-    lede: "GitActions needs the host's GitHub Actions capability, which the running copy of Lantern doesn't include yet. Update or rebuild the desktop app, then open GitActions again.",
+    lede: "GitDesk needs the host's GitHub capability, which the running copy of Lantern doesn't include yet. Update or rebuild the desktop app, then open GitDesk again.",
     steps: [
-      { state: 'current', title: 'Update the desktop app', text: 'The plugin folder is fine — the app hosting it is older than GitActions. Reopen GitActions after the update.' },
+      { state: 'current', title: 'Update the desktop app', text: 'The plugin folder is fine — the app hosting it is older than GitDesk. Reopen GitDesk after the update.' },
     ],
   };
 
   const CAPABILITY_STALE_COPY = {
     icon: 'alert',
-    title: 'Reload GitActions to grant GitHub Actions',
-    lede: 'GitActions was added before this app knew the GitHub Actions capability, so its saved permission snapshot is out of date. Reload the plugin from its folder (or remove it and add it again), then check again.',
+    title: 'Reload GitDesk to grant GitHub',
+    lede: 'GitDesk was added before this app knew the GitHub capability, so its saved permission snapshot is out of date. Reload the plugin from its folder (or remove it and add it again), then check again.',
     steps: [
-      { state: 'current', title: 'Open Plugins & Marketplace', text: 'Installed → GitActions → Reload manifest from folder (the reload icon next to the plugin). If you prefer, remove GitActions and add the folder again.' },
+      { state: 'current', title: 'Open Plugins & Marketplace', text: 'Installed → GitDesk → Reload manifest from folder (the reload icon next to the plugin). If you prefer, remove GitDesk and add the folder again.' },
       { state: 'todo', title: 'Come back and click Check again' },
     ],
   };
@@ -329,14 +354,14 @@
     return `<div class="ga-view"><div class="setup-wrap"><div class="setup-card">
       <div class="setup-ic">${icon(cfg.icon)}</div>
       <div>
-        <div class="ga-eyebrow">${icon('gitBranch')} GitHub Actions · ${esc(repoLabel())}</div>
+        <div class="ga-eyebrow">${icon('gitBranch')} GitHub · ${esc(repoLabel())}</div>
         <h1 class="setup-title">${esc(cfg.title)}</h1>
       </div>
       <p class="setup-lede">${esc(cfg.lede)}</p>
       <div class="setup-steps">${steps}</div>
       <div class="setup-actions">
         <button class="btn primary" type="button" data-action="recheck"${state.rechecking ? ' disabled' : ''}>${state.rechecking ? `${icon('refresh', 'spin')} Checking…` : 'Check again'}</button>
-        <span class="quiet-note">GitActions uses your existing gh sign-in and never sees your token.</span>
+        <span class="quiet-note">GitDesk uses your existing gh sign-in and never sees your token.</span>
       </div>
       <div class="setup-note">${icon('shield')}<span>Sandboxed interface. The host runs gh with a fixed allowlist: read runs and workflow files, and dispatch, re-run or cancel a workflow only when you confirm here.</span></div>
     </div></div></div>`;
@@ -552,6 +577,13 @@
     if (!force && (state.modal || document.visibilityState === 'hidden' || !windowFocused || state.busyAction)) return;
     const now = Date.now();
     if (!force && now < state.backoffUntil) return;
+    if (['overview', 'pulls', 'issues', 'branches'].includes(state.view)) {
+      if (!force && now - (state.lastDeskPoll || 0) < 10000) return;
+      state.lastDeskPoll = now;
+      state.pollBusy = true;
+      try { await loadDeskForView(!!force, true); if (!document.hidden) render(); } finally { state.pollBusy = false; }
+      return;
+    }
     const needList = force || now - (state.lastListPoll || 0) >= 10000;
     const needDetail = (force || now - (state.lastDetailPoll || 0) >= 5000) && state.selectedRunId && state.view === 'runs';
     if (!needList && !needDetail) return;
@@ -569,6 +601,17 @@
     state.refreshing = true;
     state.backoffUntil = 0;
     render();
+    if (['overview', 'pulls', 'issues', 'branches'].includes(state.view)) {
+      if (state.view === 'overview') {
+        if (!state.workflowsLoaded || state.workflowsError) await loadWorkflows();
+        await loadRuns({ silent: true });
+      }
+      await loadDeskForView(true, false);
+      state.refreshing = false;
+      state.updatedAt = Date.now();
+      render();
+      return;
+    }
     if (!state.workflowsLoaded || state.workflowsError) await loadWorkflows();
     await loadRuns({ silent: false });
     if (state.selectedRunId && state.view === 'runs') await loadSelectedDetail({});
@@ -588,6 +631,9 @@
       if (state.workflowsError) { state.rechecking = false; render(); toast(describeError({ code: state.workflowsError }), 'alert'); return; }
       await loadRuns({ silent: false });
       if (state.selectedRunId) await loadSelectedDetail({});
+      await loadWorkflows();
+      await loadRuns({ silent: true });
+      await loadDeskForView(true, true);
       toast('Connected as ' + (state.status.account || 'your account') + ' · gh');
     } else if (setupKind() === before) {
       toast(setupKind() === 'unavailable' ? describeError({ code: state.status && state.status.error }) : 'Still not ready. Follow the steps above, then check again.', 'alert');
@@ -598,25 +644,502 @@
     render();
   }
 
+  /* ---------- GitDesk repository data ---------- */
+  function checkSummary(checks) {
+    if (!checks || !checks.length) return { cls: 'plain', icon: 'clock', label: 'No checks' };
+    const running = checks.some((c) => c.status !== 'completed');
+    const failed = checks.some((c) => c.status === 'completed' && !['success', 'neutral', 'skipped'].includes(c.conclusion));
+    if (running) return { cls: 'run', icon: 'loader', label: 'Checks running' };
+    if (failed) return { cls: 'bad', icon: 'xCircle', label: 'Checks failed' };
+    return { cls: 'ok', icon: 'checkCircle', label: 'Checks passed' };
+  }
+  function prStateMeta(p) {
+    if (p.state === 'merged') return { cls: 'ok', icon: 'gitPull', label: 'Merged' };
+    if (p.state === 'closed') return { cls: 'bad', icon: 'gitPull', label: 'Closed' };
+    return { cls: 'run', icon: 'gitPull', label: p.isDraft ? 'Draft' : 'Open' };
+  }
+  function issueStateMeta(issue) {
+    return issue.state === 'closed' ? { cls: 'neutral', icon: 'checkCircle', label: 'Closed' } : { cls: 'run', icon: 'issue', label: 'Open' };
+  }
+  function pill(meta) {
+    const cls = meta.cls === 'neutral' ? '' : meta.cls;
+    return `<span class="gd-pill ${cls}">${icon(meta.icon)}${esc(meta.label)}</span>`;
+  }
+  function mergeablePill(p) {
+    if (p.state !== 'open') return '';
+    if (p.mergeable === 'conflicting') return '<span class="gd-pill bad">Merge conflict</span>';
+    if (p.mergeable === 'mergeable') return '<span class="gd-pill ok">Mergeable</span>';
+    if (p.isDraft) return '<span class="gd-pill plain">Draft</span>';
+    return '<span class="gd-pill plain">Mergeability pending</span>';
+  }
+  function reviewPill(p) {
+    if (p.reviewDecision === 'changes_requested') return '<span class="gd-pill amber">Changes requested</span>';
+    if (p.reviewDecision === 'approved') return '<span class="gd-pill ok">Approved</span>';
+    return '';
+  }
+  function emptyBox(title, text, ic) {
+    return `<div class="empty-state"><span class="empty-ic">${icon(ic || 'gitPull')}</span><div class="empty-title">${esc(title)}</div><div class="empty-text">${esc(text)}</div></div>`;
+  }
+  function loadingBox(label) {
+    return `<div class="empty-state"><span class="empty-ic">${icon('loader', 'spin')}</span><div class="empty-text">${esc(label)}</div></div>`;
+  }
+  function errorBox(label) {
+    return `<div class="empty-state"><span class="empty-ic">${icon('alert')}</span><div class="empty-title">GitHub didn't answer</div><div class="empty-text">${esc(label)}</div><div class="empty-actions"><button class="gd-btn" type="button" data-action="refresh">${icon('refresh')} Retry</button></div></div>`;
+  }
+  function activePull() {
+    return state.pulls.find((p) => p.number === state.selectedPullNumber) || state.pulls[0] || null;
+  }
+  function activeIssue() {
+    return state.issues.find((i) => i.number === state.selectedIssueNumber) || state.issues[0] || null;
+  }
+
+  async function loadPulls(opts) {
+    const silent = !!(opts && opts.silent);
+    if (state.pullsLoading) return;
+    if (state.pullsLoaded && !(opts && opts.force)) return;
+    state.pullsLoading = true;
+    state.pullsError = null;
+    const res = await gh('pulls', { state: state.pullsState, limit: 30 });
+    state.pullsLoading = false;
+    if (res.ok && res.data) {
+      state.pulls = Array.isArray(res.data.pulls) ? res.data.pulls : [];
+      state.pullsLoaded = true;
+      if (state.selectedPullNumber && !state.pulls.some((p) => p.number === state.selectedPullNumber)) {
+        state.selectedPullNumber = null;
+        state.pullDetail = null;
+      }
+    } else {
+      state.pullsError = (res && res.code) || 'gh_failed';
+      if (!silent) toast(describeError(res), 'alert');
+    }
+  }
+  async function loadPullDetail(number, opts) {
+    if (!number) return;
+    state.pullDetailLoading = true;
+    const res = await gh('pull', { number });
+    state.pullDetailLoading = false;
+    if (res.ok && res.data && res.data.pull) {
+      if (state.selectedPullNumber === number || !state.selectedPullNumber) state.pullDetail = res.data.pull;
+      state.pullDetailError = null;
+    } else {
+      state.pullDetail = null;
+      state.pullDetailError = (res && res.code) || 'gh_failed';
+      if (!(opts && opts.silent)) toast(describeError(res), 'alert');
+    }
+  }
+  async function loadIssues(opts) {
+    const silent = !!(opts && opts.silent);
+    if (state.issuesLoading) return;
+    if (state.issuesLoaded && !(opts && opts.force)) return;
+    state.issuesLoading = true;
+    state.issuesError = null;
+    const res = await gh('issues', { state: state.issuesState, limit: 30 });
+    state.issuesLoading = false;
+    if (res.ok && res.data) {
+      state.issues = Array.isArray(res.data.issues) ? res.data.issues : [];
+      state.issuesLoaded = true;
+      if (state.selectedIssueNumber && !state.issues.some((i) => i.number === state.selectedIssueNumber)) {
+        state.selectedIssueNumber = null;
+        state.issueDetail = null;
+      }
+    } else {
+      state.issuesError = (res && res.code) || 'gh_failed';
+      if (!silent) toast(describeError(res), 'alert');
+    }
+  }
+  async function loadIssueDetail(number, opts) {
+    if (!number) return;
+    state.issueDetailLoading = true;
+    const res = await gh('issue', { number });
+    state.issueDetailLoading = false;
+    if (res.ok && res.data && res.data.issue) {
+      if (state.selectedIssueNumber === number || !state.selectedIssueNumber) state.issueDetail = res.data.issue;
+      state.issueDetailError = null;
+    } else {
+      state.issueDetail = null;
+      state.issueDetailError = (res && res.code) || 'gh_failed';
+      if (!(opts && opts.silent)) toast(describeError(res), 'alert');
+    }
+  }
+  async function loadBranches(opts) {
+    const silent = !!(opts && opts.silent);
+    if (state.branchesLoading) return;
+    if (state.branchesLoaded && !(opts && opts.force)) return;
+    state.branchesLoading = true;
+    state.branchesError = null;
+    const res = await gh('branches', { limit: 30 });
+    state.branchesLoading = false;
+    if (res.ok && res.data) {
+      state.branches = Array.isArray(res.data.branches) ? res.data.branches : [];
+      state.branchesLoaded = true;
+    } else {
+      state.branchesError = (res && res.code) || 'gh_failed';
+      if (!silent) toast(describeError(res), 'alert');
+    }
+  }
+
+  async function loadDeskForView(force, silent) {
+    if (!isConnected()) return;
+    if (state.view === 'overview') {
+      if (state.pullsState !== 'open') { state.pullsState = 'open'; state.pullsLoaded = false; state.pulls = []; state.selectedPullNumber = null; state.pullDetail = null; }
+      if (state.issuesState !== 'open') { state.issuesState = 'open'; state.issuesLoaded = false; state.issues = []; state.selectedIssueNumber = null; state.issueDetail = null; }
+      if (!state.workflowsLoaded) await loadWorkflows();
+      if (!state.runsLoaded) await loadRuns({ silent: true });
+      await Promise.all([
+        loadPulls({ force, silent }),
+        loadIssues({ force, silent }),
+        loadBranches({ force, silent }),
+      ]);
+      state.updatedAt = Date.now();
+      return;
+    }
+    if (state.view === 'pulls') {
+      await loadPulls({ force, silent });
+      const p = activePull();
+      if (p) {
+        if (!state.pullDetail || state.pullDetail.number !== p.number || force) await loadPullDetail(p.number, { silent });
+      } else state.pullDetail = null;
+      state.updatedAt = Date.now();
+      return;
+    }
+    if (state.view === 'issues') {
+      await loadIssues({ force, silent });
+      const issue = activeIssue();
+      if (issue) {
+        if (!state.issueDetail || state.issueDetail.number !== issue.number || force) await loadIssueDetail(issue.number, { silent });
+      } else state.issueDetail = null;
+      state.updatedAt = Date.now();
+      return;
+    }
+    if (state.view === 'branches') {
+      await loadBranches({ force, silent });
+      state.updatedAt = Date.now();
+    }
+  }
+
+  function openView(view) {
+    state.view = view;
+    state.showListOnNarrow = false;
+    state.listScroll = null;
+    savePrefs();
+    render();
+    void (async () => {
+      await loadDeskForView(false, false);
+      if (state.view === view) render();
+    })();
+  }
+
+  /* ---------- GitDesk renderers ---------- */
+  function pullRowHtml(p) {
+    const st = prStateMeta(p);
+    const cs = checkSummary(p.checks);
+    const iconCls = st.cls === 'run' ? 'st-run' : st.cls === 'ok' ? 'st-ok' : 'st-neutral';
+    const selected = activePull();
+    return `<button class="run-row${selected && selected.number === p.number ? ' sel' : ''}" type="button" data-action="select-pr" data-pr="${p.number}">
+      <span class="run-ic ${iconCls}">${icon(st.icon)}</span>
+      <span class="run-main">
+        <span class="run-top"><span class="run-wf">#${p.number} · ${esc(p.author || 'unknown')}</span><span class="run-time" data-live="ago" data-at="${esc(p.updatedAt)}">${L.formatRelative(p.updatedAt, Date.now())}</span></span>
+        <span class="run-title">${esc(p.title)}</span>
+        <span class="run-meta">
+          ${p.autoQueue ? '<span class="ev-badge auto">Auto queue</span>' : ''}
+          ${p.isDraft ? '<span class="gd-label">Draft</span>' : ''}
+          <span class="run-branch">${esc(p.headRefName)}</span><span class="gd-muted">→ ${esc(p.baseRefName)}</span>
+          <span class="gd-pill ${cs.cls} gd-ml">${icon(cs.icon)}${cs.label}</span>
+        </span>
+      </span>
+    </button>`;
+  }
+  function pullDetailHtml(summary, detail) {
+    const p = detail || summary;
+    const checks = p.checks && p.checks.length
+      ? p.checks.map((c) => {
+          const ok = c.status === 'completed' && ['success', 'neutral', 'skipped'].includes(c.conclusion);
+          const running = c.status !== 'completed';
+          const cls = running ? 'st-run' : ok ? 'st-ok' : 'st-bad';
+          const ic = running ? 'loader' : ok ? 'checkCircle' : 'xCircle';
+          const label = running ? (c.status === 'queued' ? 'Queued' : 'Running') : ok ? 'Passed' : 'Failed';
+          return `<div class="gd-check"><span class="${cls}">${icon(ic)}</span><span class="name">${esc(c.name)}</span><span class="state">${label}</span></div>`;
+        }).join('')
+      : '<div class="gd-empty-mini">No checks reported for this head commit.</div>';
+    const when = p.state === 'merged'
+      ? `merged <span data-live="ago" data-at="${esc(p.updatedAt)}">${L.formatRelative(p.updatedAt, Date.now())}</span>`
+      : `updated <span data-live="ago" data-at="${esc(p.updatedAt)}">${L.formatRelative(p.updatedAt, Date.now())}</span>`;
+    const body = detail
+      ? `<div class="gd-prose"><p>${esc((detail.body || '').trim() || 'No description provided.')}</p></div>`
+      : `<div class="gd-empty-mini">${state.pullDetailLoading ? 'Loading description…' : state.pullDetailError ? describeError({ code: state.pullDetailError }) : 'Description unavailable.'}</div>`;
+    const stats = detail
+      ? `<div class="gd-statline"><span><b>${detail.changedFiles}</b> files</span><span class="add">+${detail.additions}</span><span class="del">−${detail.deletions}</span><span class="sep"></span><span>${detail.commitsCount} commit${detail.commitsCount === 1 ? '' : 's'}</span><span class="sep"></span><span>${detail.commentsCount} comment${detail.commentsCount === 1 ? '' : 's'}</span>${mergeablePill(p)}${reviewPill(p)}</div>`
+      : `<div class="gd-statline">${mergeablePill(p)}${reviewPill(p)}</div>`;
+    const labels = (p.labels || []).length ? `<div class="gd-detail-foot">${p.labels.map((label) => `<span class="gd-label">${esc(label)}</span>`).join('')}</div>` : '';
+    return `<article class="run-detail" aria-label="Pull request #${p.number}">
+      <div class="rd-inner">
+        <button class="detail-back" type="button" data-action="show-list">${icon('arrowLeft')} All pull requests</button>
+        <div class="rd-top">
+          ${pill(prStateMeta(p))}
+          ${p.autoQueue ? '<span class="ev-badge auto">Auto queue</span>' : ''}
+          ${p.isDraft ? '<span class="gd-pill plain">Draft</span>' : ''}
+          <div class="rd-actions">
+            <button class="gd-btn" type="button" data-action="open-pr" data-pr="${p.number}">${icon('external')} Open on GitHub</button>
+            <button class="gd-btn" type="button" data-action="explain-pr" data-pr="${p.number}">${icon('sparkle')} Explain with Agent</button>
+          </div>
+        </div>
+        <h1 class="rd-title">${esc(p.title)}</h1>
+        <div class="rd-meta">
+          <span>${icon('gitPull')} <span class="m">${esc(p.author || 'unknown')}</span></span>
+          <span>${icon('gitBranch')} <code>${esc(p.headRefName)}</code> → <code>${esc(p.baseRefName)}</code></span>
+          <span>${icon('clock')} ${when}</span>
+        </div>
+        ${stats}
+        <div class="rd-divider"></div>
+        <section>
+          <div class="sec-head"><span class="sec-title">${icon('checkCircle')} Checks</span><span class="sec-meta">${(p.checks || []).filter((c) => c.status === 'completed').length} of ${(p.checks || []).length} completed</span></div>
+          <div class="gd-checks">${checks}</div>
+        </section>
+        <section>
+          <div class="sec-head"><span class="sec-title">${icon('book')} Description</span></div>
+          ${body}
+        </section>
+        ${labels}
+        <div class="gd-readonly">${icon('lock')}<span><b>Read-only here.</b> Merging, approving and commenting stay on GitHub; GitDesk reads this repository through the sign-in on this Mac.</span></div>
+      </div>
+    </article>`;
+  }
+  function renderPulls() {
+    const sel = activePull();
+    const filters = [['open', 'Open'], ['closed', 'Closed'], ['all', 'All']]
+      .map(([value, label]) => `<button class="fchip${state.pullsState === value ? ' active' : ''}" type="button" data-action="set-pr-filter" data-filter="${value}">${label}</button>`).join('');
+    let listHtml;
+    if (state.pullsLoading && !state.pullsLoaded) listHtml = loadingBox('Loading pull requests…');
+    else if (state.pullsError && !state.pulls.length) listHtml = errorBox(describeError({ code: state.pullsError }));
+    else if (!state.pulls.length) listHtml = emptyBox('No pull requests here', 'Nothing matches this filter. Choose another state or open the repository on GitHub.');
+    else listHtml = state.pulls.map(pullRowHtml).join('');
+    return `<section class="ga-view" aria-label="Pull requests">
+      <header class="ga-head"><div class="ga-head-main"><div class="ga-eyebrow">${icon('gitPull')} GitHub · ${esc(repoLabel())}</div><h1 class="ga-title">Pull requests</h1><div class="ga-lede">Open, merged and closed pull requests for this repository. Auto queue trains carry a badge; merging stays a human decision on GitHub.</div></div><div class="ga-head-actions"><span class="ga-updated"><span class="live-dot"></span><span data-live="updated">Updated ${L.formatUpdated((Date.now() - state.updatedAt) / 1000)}</span></span><button class="gd-btn" type="button" data-action="refresh"${state.refreshing ? ' disabled' : ''}>${icon('refresh', state.refreshing ? 'spin' : '')} Refresh</button></div></header>
+      <div class="ga-filters"><span class="chip-row">${filters}</span><span class="ga-count">${state.pulls.length} pull request${state.pulls.length === 1 ? '' : 's'}</span></div>
+      <div class="ga-runs-wrap"><div class="runs-grid${sel ? ' has-detail' : ' no-detail'}${state.showListOnNarrow ? ' show-list' : ''}">
+        <div class="runs-list">${listHtml}</div>
+        ${sel ? pullDetailHtml(sel, state.pullDetail && state.pullDetail.number === sel.number ? state.pullDetail : null) : ''}
+      </div></div>
+    </section>`;
+  }
+
+  function issueRowHtml(issue) {
+    const st = issueStateMeta(issue);
+    const sel = activeIssue();
+    return `<button class="run-row${sel && sel.number === issue.number ? ' sel' : ''}" type="button" data-action="select-issue" data-issue="${issue.number}">
+      <span class="run-ic ${issue.state === 'closed' ? 'st-neutral' : 'st-run'}">${icon(st.icon)}</span>
+      <span class="run-main">
+        <span class="run-top"><span class="run-wf">#${issue.number} · ${esc(issue.author || 'unknown')}</span><span class="run-time" data-live="ago" data-at="${esc(issue.updatedAt)}">${L.formatRelative(issue.updatedAt, Date.now())}</span></span>
+        <span class="run-title">${esc(issue.title)}</span>
+        <span class="run-meta">
+          ${(issue.labels || []).map((label) => `<span class="gd-label">${esc(label)}</span>`).join('')}
+          <span class="gd-muted">${issue.commentsCount} comment${issue.commentsCount === 1 ? '' : 's'}</span>
+        </span>
+      </span>
+    </button>`;
+  }
+  function issueDetailHtml(summary, detail) {
+    const issue = detail || summary;
+    const when = `updated <span data-live="ago" data-at="${esc(issue.updatedAt)}">${L.formatRelative(issue.updatedAt, Date.now())}</span>`;
+    const body = detail
+      ? `<div class="gd-prose"><p>${esc((detail.body || '').trim() || 'No description provided.')}</p></div>`
+      : `<div class="gd-empty-mini">${state.issueDetailLoading ? 'Loading description…' : state.issueDetailError ? describeError({ code: state.issueDetailError }) : 'Description unavailable.'}</div>`;
+    return `<article class="run-detail" aria-label="Issue #${issue.number}">
+      <div class="rd-inner">
+        <button class="detail-back" type="button" data-action="show-list">${icon('arrowLeft')} All issues</button>
+        <div class="rd-top">
+          ${pill(issueStateMeta(issue))}
+          <div class="rd-actions">
+            <button class="gd-btn" type="button" data-action="open-issue" data-issue="${issue.number}">${icon('external')} Open on GitHub</button>
+            <button class="gd-btn" type="button" data-action="explain-issue" data-issue="${issue.number}">${icon('sparkle')} Explain with Agent</button>
+          </div>
+        </div>
+        <h1 class="rd-title">${esc(issue.title)}</h1>
+        <div class="rd-meta">
+          <span>${icon('issue')} <span class="m">#${issue.number}</span></span>
+          <span>${icon('gitBranch')} opened by <span class="m">${esc(issue.author || 'unknown')}</span></span>
+          <span>${icon('clock')} ${when}</span>
+          <span>${icon('book')} ${issue.commentsCount} comment${issue.commentsCount === 1 ? '' : 's'}</span>
+        </div>
+        ${(issue.labels || []).length ? `<div class="gd-detail-foot">${issue.labels.map((label) => `<span class="gd-label">${esc(label)}</span>`).join('')}</div>` : ''}
+        <div class="rd-divider"></div>
+        <section>
+          <div class="sec-head"><span class="sec-title">${icon('book')} Description</span></div>
+          ${body}
+        </section>
+        <div class="gd-readonly">${icon('lock')}<span><b>Read-only here.</b> Replying, labelling and closing stay on GitHub; GitDesk reads this repository through the sign-in on this Mac.</span></div>
+      </div>
+    </article>`;
+  }
+  function renderIssues() {
+    const sel = activeIssue();
+    const filters = [['open', 'Open'], ['closed', 'Closed'], ['all', 'All']]
+      .map(([value, label]) => `<button class="fchip${state.issuesState === value ? ' active' : ''}" type="button" data-action="set-issue-filter" data-filter="${value}">${label}</button>`).join('');
+    let listHtml;
+    if (state.issuesLoading && !state.issuesLoaded) listHtml = loadingBox('Loading issues…');
+    else if (state.issuesError && !state.issues.length) listHtml = errorBox(describeError({ code: state.issuesError }));
+    else if (!state.issues.length) listHtml = emptyBox('No issues here', 'Nothing matches this filter. Choose another state or open the repository on GitHub.', 'issue');
+    else listHtml = state.issues.map(issueRowHtml).join('');
+    return `<section class="ga-view" aria-label="Issues">
+      <header class="ga-head"><div class="ga-head-main"><div class="ga-eyebrow">${icon('issue')} GitHub · ${esc(repoLabel())}</div><h1 class="ga-title">Issues</h1><div class="ga-lede">Open and closed issues for this repository, with labels, comments and the description. Replying and labelling stay on GitHub.</div></div><div class="ga-head-actions"><span class="ga-updated"><span class="live-dot"></span><span data-live="updated">Updated ${L.formatUpdated((Date.now() - state.updatedAt) / 1000)}</span></span><button class="gd-btn" type="button" data-action="refresh"${state.refreshing ? ' disabled' : ''}>${icon('refresh', state.refreshing ? 'spin' : '')} Refresh</button></div></header>
+      <div class="ga-filters"><span class="chip-row">${filters}</span><span class="ga-count">${state.issues.length} issue${state.issues.length === 1 ? '' : 's'}</span></div>
+      <div class="ga-runs-wrap"><div class="runs-grid${sel ? ' has-detail' : ' no-detail'}${state.showListOnNarrow ? ' show-list' : ''}">
+        <div class="runs-list">${listHtml}</div>
+        ${sel ? issueDetailHtml(sel, state.issueDetail && state.issueDetail.number === sel.number ? state.issueDetail : null) : ''}
+      </div></div>
+    </section>`;
+  }
+
+  function renderBranches() {
+    let inner;
+    if (state.branchesLoading && !state.branchesLoaded) inner = loadingBox('Loading branches…');
+    else if (state.branchesError && !state.branches.length) inner = errorBox(describeError({ code: state.branchesError }));
+    else if (!state.branches.length) inner = emptyBox('No remote branches found', 'This repository has no branches readable on origin.');
+    else inner = state.branches.map((b) => `<div class="gd-branch">
+      <span class="ic">${icon(b.isDefault ? 'lock' : 'gitBranch')}</span>
+      <div>
+        <div class="gd-branch-name"><code>${esc(b.name)}</code>${b.isDefault ? '<span class="gd-label blue">default</span>' : ''}${b.protected ? '<span class="gd-label">protected</span>' : ''}${b.autoQueue ? '<span class="ev-badge auto">Auto queue</span>' : ''}</div>
+        <div class="gd-branch-commit"><span class="sha">${esc(b.sha)}</span><span>${esc(b.commit || 'No commit message')}</span></div>
+      </div>
+      <div class="gd-branch-side">
+        <span class="gd-branch-when" data-live="ago" data-at="${esc(b.updatedAt || '')}">${b.updatedAt ? L.formatRelative(b.updatedAt, Date.now()) : ''}</span>
+        <div class="gd-branch-actions">
+          <button class="gd-btn ghost" type="button" data-action="open-branch" data-branch="${esc(b.name)}">${icon('external')} Open</button>
+        </div>
+      </div>
+    </div>`).join('');
+    return `<section class="ga-view" aria-label="Branches">
+      <header class="ga-head"><div class="ga-head-main"><div class="ga-eyebrow">${icon('gitBranch')} origin · ${esc(repoLabel())}</div><h1 class="ga-title">Branches</h1><div class="ga-lede">Remote branches on origin. The <code>auto/YYYY-MM-DD</code> train is the Auto queue integration branch; the protected default branch stays read-only here.</div></div><div class="ga-head-actions"><span class="ga-updated"><span class="live-dot"></span><span data-live="updated">Updated ${L.formatUpdated((Date.now() - state.updatedAt) / 1000)}</span></span><button class="gd-btn" type="button" data-action="refresh"${state.refreshing ? ' disabled' : ''}>${icon('refresh', state.refreshing ? 'spin' : '')} Refresh</button></div></header>
+      <div class="gd-branches">
+        <div class="gd-branch-list"${state.branches.length && !state.branchesLoading ? '' : ' hidden'}>${inner}</div>
+        ${state.branches.length && !state.branchesLoading ? '' : inner}
+        <div class="sch-footer">${icon('info')}<span><b>Read-only.</b> Creating, deleting and pushing branches happens in your terminal or on GitHub; GitDesk shows what is on origin through <code>gh</code>.</span></div>
+      </div>
+    </section>`;
+  }
+
+  function renderOverview() {
+    const openPulls = state.pulls.filter((p) => p.state === 'open');
+    const openIssues = state.issues.filter((i) => i.state === 'open');
+    const latestRuns = state.runs.slice().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 3);
+    const prRows = openPulls.slice(0, 3).map((p) => {
+      const cs = checkSummary(p.checks);
+      return `<button class="gd-ov-row" type="button" data-action="select-pr" data-pr="${p.number}">
+        <span class="ic st-run">${icon('gitPull')}</span>
+        <span class="gd-ov-main"><span class="gd-ov-title">${esc(p.title)}</span><span class="gd-ov-meta"><span>#${p.number}</span>${p.autoQueue ? '<span class="ev-badge auto">Auto queue</span>' : ''}${p.isDraft ? '<span class="gd-label">Draft</span>' : ''}<span class="gd-pill ${cs.cls}">${icon(cs.icon)}${cs.label}</span></span></span>
+        <span class="gd-ov-when" data-live="ago" data-at="${esc(p.updatedAt)}">${L.formatRelative(p.updatedAt, Date.now())}</span>
+      </button>`;
+    }).join('');
+    const issueRows = openIssues.slice(0, 3).map((issue) => `<button class="gd-ov-row" type="button" data-action="select-issue" data-issue="${issue.number}">
+        <span class="ic st-run">${icon('issue')}</span>
+        <span class="gd-ov-main"><span class="gd-ov-title">${esc(issue.title)}</span><span class="gd-ov-meta"><span>#${issue.number}</span>${(issue.labels || []).map((label) => `<span class="gd-label">${esc(label)}</span>`).join('')}<span>${issue.commentsCount} comment${issue.commentsCount === 1 ? '' : 's'}</span></span></span>
+        <span class="gd-ov-when" data-live="ago" data-at="${esc(issue.updatedAt)}">${L.formatRelative(issue.updatedAt, Date.now())}</span>
+      </button>`).join('');
+    const runRows = latestRuns.map((run) => {
+      const st = L.statusInfo(run);
+      const cls = st.kind === 'bad' ? 'st-bad' : st.kind === 'ok' ? 'st-ok' : st.kind === 'run' ? 'st-run' : 'st-neutral';
+      return `<button class="gd-ov-row" type="button" data-action="overview-run" data-run="${esc(run.id)}">
+        <span class="ic ${cls}">${icon(st.icon)}</span>
+        <span class="gd-ov-main"><span class="gd-ov-title">${esc(run.workflowName)} · ${esc(run.title || ('#' + run.runNumber))}</span><span class="gd-ov-meta">${esc(L.eventMeta(run.event).label)}<span class="gd-muted">·</span><span class="run-branch">${esc(run.branch)}</span><span class="gd-muted">·</span><span>${esc(st.label)}</span></span></span>
+        <span class="gd-ov-when" data-live="ago" data-at="${esc(run.createdAt)}">${L.formatRelative(run.createdAt, Date.now())}</span>
+      </button>`;
+    }).join('');
+    const branchRows = state.branches.slice(0, 4).map((b) => `<button class="gd-ov-row" type="button" data-action="view-branches">
+        <span class="ic">${icon(b.isDefault ? 'lock' : 'gitBranch')}</span>
+        <span class="gd-ov-main"><span class="gd-ov-title"><code class="gd-code">${esc(b.name)}</code></span><span class="gd-ov-meta">${b.isDefault ? '<span class="gd-label blue">default</span>' : ''}${b.autoQueue ? '<span class="ev-badge auto">Auto queue</span>' : ''}<span>${esc(b.commit || '')}</span></span></span>
+        <span class="gd-ov-when" data-live="ago" data-at="${esc(b.updatedAt || '')}">${b.updatedAt ? L.formatRelative(b.updatedAt, Date.now()) : ''}</span>
+      </button>`).join('');
+    const loading = (!state.pullsLoaded && state.pullsLoading) || (!state.issuesLoaded && state.issuesLoading) || (!state.branchesLoaded && state.branchesLoading);
+    const repo = state.status && state.status.repo;
+    const repoStrip = `<div class="gd-repo-strip"><span>${icon('book')} <b>GitHub repository</b></span><span>${icon('gitBranch')} default <b>${esc(repo ? repo.defaultBranch : '—')}</b></span><span>${icon('gitPull')} <b>${openPulls.length}</b> open PR${openPulls.length === 1 ? '' : 's'}</span><span>${icon('issue')} <b>${openIssues.length}</b> open issue${openIssues.length === 1 ? '' : 's'}</span></div>`;
+    return `<section class="ga-view" aria-label="Repository overview">
+      <header class="ga-head"><div class="ga-head-main"><div class="ga-eyebrow">${icon('gitPull')} GitHub · ${esc(repoLabel())}</div><h1 class="ga-title">Repository overview</h1><div class="ga-lede">Pull requests, issues, branches and Actions for this repository, read through your existing <code>gh</code> sign-in. Pick a row to open it here; mutating actions stay on GitHub.</div>${repoStrip}</div>
+        <div class="ga-head-actions"><span class="ga-updated"><span class="live-dot"></span><span data-live="updated">Updated ${L.formatUpdated((Date.now() - state.updatedAt) / 1000)}</span></span><button class="gd-btn" type="button" data-action="refresh"${state.refreshing ? ' disabled' : ''}>${icon('refresh', state.refreshing ? 'spin' : '')} Refresh</button></div></header>
+      <div class="gd-overview">
+        <div class="gd-ov-grid">
+          <div>
+            <div class="gd-card">
+              <div class="gd-card-head"><span class="gd-card-title">${icon('gitPull')} Open pull requests <span class="gd-count">${openPulls.length}</span></span><button class="gd-linkbtn" type="button" data-action="view-pulls">View all ${icon('arrowRight')}</button></div>
+              <div class="gd-card-body">${prRows || (state.pullsLoading ? '<div class="gd-empty-mini">Loading pull requests…</div>' : '<div class="gd-empty-mini">No open pull requests right now.</div>')}</div>
+            </div>
+            <div class="gd-card">
+              <div class="gd-card-head"><span class="gd-card-title">${icon('issue')} Open issues <span class="gd-count">${openIssues.length}</span></span><button class="gd-linkbtn" type="button" data-action="view-issues">View all ${icon('arrowRight')}</button></div>
+              <div class="gd-card-body">${issueRows || (state.issuesLoading ? '<div class="gd-empty-mini">Loading issues…</div>' : '<div class="gd-empty-mini">No open issues right now.</div>')}</div>
+            </div>
+          </div>
+          <div>
+            <div class="gd-card">
+              <div class="gd-card-head"><span class="gd-card-title">${icon('play')} Latest Actions runs <span class="gd-count">${state.runs.length}</span></span><button class="gd-linkbtn" type="button" data-action="view-runs">View all ${icon('arrowRight')}</button></div>
+              <div class="gd-card-body">${runRows || '<div class="gd-empty-mini">No workflow runs yet.</div>'}</div>
+            </div>
+            <div class="gd-card">
+              <div class="gd-card-head"><span class="gd-card-title">${icon('gitBranch')} Branches <span class="gd-count">${state.branches.length}</span></span><button class="gd-linkbtn" type="button" data-action="view-branches">View all ${icon('arrowRight')}</button></div>
+              <div class="gd-card-body">${branchRows || (state.branchesLoading ? '<div class="gd-empty-mini">Loading branches…</div>' : '<div class="gd-empty-mini">No remote branches readable.</div>')}</div>
+            </div>
+          </div>
+        </div>
+        ${loading ? '' : ''}
+      </div>
+    </section>`;
+  }
+
+  async function openGithubTarget(target) {
+    const res = await gh('openPath', { target });
+    if (res && res.ok) toast('Opened on GitHub in your browser', 'external');
+    else toast((res && (res.message || res.error)) || "Couldn't open GitHub in the browser.", 'alert');
+  }
+  async function explainPull(number) {
+    const p = (state.pullDetail && state.pullDetail.number === number ? state.pullDetail : state.pulls.find((x) => x.number === number));
+    if (!p) return;
+    await request('agent.useSkill', { name: 'gitdesk' });
+    const res = await request('agent.attachContext', { key: 'pull-' + number, label: 'Pull request #' + number, text: L.buildPullContext(p) });
+    if (res && res.ok) toast('Pull request attached to the Agent chat', 'sparkle');
+    else toast((res && (res.message || res.error)) || "Couldn't attach the pull request.", 'alert');
+  }
+  async function explainIssue(number) {
+    const issue = (state.issueDetail && state.issueDetail.number === number ? state.issueDetail : state.issues.find((x) => x.number === number));
+    if (!issue) return;
+    await request('agent.useSkill', { name: 'gitdesk' });
+    const res = await request('agent.attachContext', { key: 'issue-' + number, label: 'Issue #' + number, text: L.buildIssueContext(issue) });
+    if (res && res.ok) toast('Issue attached to the Agent chat', 'sparkle');
+    else toast((res && (res.message || res.error)) || "Couldn't attach the issue.", 'alert');
+  }
   /* ---------- sidebar panel and title ---------- */
   function panelIdForRun() { return 'runs'; }
   function syncPanel() {
     const connected = isConnected();
-    const items = [];
     const actions = {};
-    const views = [
+    const openPullCount = connected && state.pullsLoaded && state.pullsState === 'open' ? state.pulls.filter((p) => p.state === 'open').length : undefined;
+    const openIssueCount = connected && state.issuesLoaded && state.issuesState === 'open' ? state.issues.filter((i) => i.state === 'open').length : undefined;
+    const repoViews = [
+      { id: 'overview', label: 'Overview', active: connected && state.view === 'overview' },
+      { id: 'pulls', label: 'Pull requests', count: openPullCount, active: connected && state.view === 'pulls' },
+      { id: 'issues', label: 'Issues', count: openIssueCount, active: connected && state.view === 'issues' },
+      { id: 'branches', label: 'Branches', count: connected && state.branchesLoaded ? state.branches.length : undefined, active: connected && state.view === 'branches' },
+    ];
+    const repoItems = repoViews.map((item) => {
+      const entry = { id: item.id, label: item.label };
+      if (item.count !== undefined) entry.count = item.count;
+      if (item.active) entry.active = true;
+      if (!connected) entry.disabled = true;
+      actions[item.id] = () => openView(item.id);
+      return entry;
+    });
+    const actionItems = [
       { id: 'runs', label: 'Runs', count: connected ? state.runs.length : undefined, active: connected && state.view === 'runs' && state.workflowFilter === 'all', disabled: !connected },
       { id: 'schedules', label: 'Schedules', count: connected ? state.workflows.filter((wf) => wf.triggers && wf.triggers.schedules && wf.triggers.schedules.length).length : undefined, active: connected && state.view === 'schedules', disabled: !connected },
-    ];
-    views.forEach((item) => {
+    ].map((item) => {
       const entry = { id: item.id, label: item.label };
       if (item.count !== undefined) entry.count = item.count;
       if (item.active) entry.active = true;
       if (item.disabled) entry.disabled = true;
-      items.push(entry);
       actions[item.id] = item.id === 'runs' ? switchToRunsAll : switchToSchedules;
+      return entry;
     });
-    const sections = [{ heading: 'Views', items }];
+    const sections = [
+      { heading: 'Repository', items: repoItems },
+      { heading: 'Actions', items: actionItems },
+    ];
     if (connected && state.workflows.length) {
       const wfItems = state.workflows.map((wf) => {
         const active = state.view === 'runs' && state.workflowFilter === wf.file;
@@ -636,13 +1159,20 @@
   }
 
   function syncTitle() {
-    let title = 'GitActions';
+    let title = 'GitDesk';
     if (isConnected()) {
-      if (state.view === 'schedules') title = 'GitActions — Schedules';
-      else if (state.detail) title = ('GitActions — ' + state.detail.workflowName + ' #' + state.detail.runNumber).slice(0, 60);
-      else if (state.workflowFilter !== 'all') {
-        const wf = state.workflows.find((w) => w.file === state.workflowFilter);
-        if (wf) title = ('GitActions — ' + wf.name).slice(0, 60);
+      switch (state.view) {
+        case 'overview': title = 'GitDesk — Overview'; break;
+        case 'pulls': title = state.pullDetail ? ('GitDesk — Pull request #' + state.pullDetail.number).slice(0, 60) : 'GitDesk — Pull requests'; break;
+        case 'issues': title = state.issueDetail ? ('GitDesk — Issue #' + state.issueDetail.number).slice(0, 60) : 'GitDesk — Issues'; break;
+        case 'branches': title = 'GitDesk — Branches'; break;
+        case 'schedules': title = 'GitDesk — Schedules'; break;
+        default:
+          if (state.detail) title = ('GitDesk — ' + state.detail.workflowName + ' #' + state.detail.runNumber).slice(0, 60);
+          else if (state.workflowFilter !== 'all') {
+            const wf = state.workflows.find((w) => w.file === state.workflowFilter);
+            if (wf) title = ('GitDesk — ' + wf.name).slice(0, 60);
+          }
       }
     }
     if (title === state.lastTitle) return;
@@ -920,7 +1450,7 @@
     }
     const text = L.buildRunContext(detail, logText);
     const label = L.contextLabel(detail);
-    await request('agent.useSkill', { name: 'gitactions' });
+    await request('agent.useSkill', { name: 'gitdesk' });
     const res = await request('agent.attachContext', { key: 'run-' + detail.id, label: label, text: text });
     state.busyAction = '';
     if (res && res.ok) {
@@ -1140,9 +1670,9 @@
     const updated = state.updatedAt ? `<span class="live-dot pulse"></span><span data-live="updated">Updated ${esc(updatedLabel())}</span>` : '';
     const head = `<div class="ga-head">
       <div class="ga-head-main">
-        <div class="ga-eyebrow">${icon('gitBranch')} GitHub Actions · ${esc(repoLabel())}</div>
+        <div class="ga-eyebrow">${icon('gitBranch')} GitHub · ${esc(repoLabel())}</div>
         <h1 class="ga-title">Runs</h1>
-        <p class="ga-lede">What ran, what's running, and why it stopped — straight from this repository's GitHub Actions.</p>
+        <p class="ga-lede">What ran, what's running, and why it stopped — straight from this repository's GitHub.</p>
       </div>
       <div class="ga-head-actions">
         <span class="ga-updated">${updated}</span>
@@ -1210,7 +1740,7 @@
     const updated = state.updatedAt ? `<span class="live-dot pulse"></span><span data-live="updated">Updated ${esc(updatedLabel())}</span>` : '';
     const head = `<div class="ga-head">
       <div class="ga-head-main">
-        <div class="ga-eyebrow">${icon('gitBranch')} GitHub Actions · ${esc(repoLabel())}</div>
+        <div class="ga-eyebrow">${icon('gitBranch')} GitHub · ${esc(repoLabel())}</div>
         <h1 class="ga-title">Schedules</h1>
         <p class="ga-lede">When each workflow runs on its own, and what happened last time.</p>
       </div>
@@ -1260,7 +1790,7 @@
         if (!triggers.parsed) {
           note = `<div class="sch-note">${icon('info')}<span>The workflow's <code>on:</code> section couldn't be read, so its triggers and inputs are not shown.${wf.source == null ? ' The workflow file is not available in this repository.' : ''}</span></div>`;
         } else if (!dispatchEnabled) {
-          note = `<div class="sch-note">${icon('info')}<span>${triggers.push || triggers.pullRequest ? `This workflow doesn't declare <code>workflow_dispatch</code>, so GitHub only starts it on ${esc(L.triggerSource(triggers))}. Add <code>workflow_dispatch:</code> under <code>on:</code> to run it by hand.` : `This workflow doesn't declare <code>workflow_dispatch</code>, so it can't be run by hand from GitHub or GitActions.`}</span></div>`;
+          note = `<div class="sch-note">${icon('info')}<span>${triggers.push || triggers.pullRequest ? `This workflow doesn't declare <code>workflow_dispatch</code>, so GitHub only starts it on ${esc(L.triggerSource(triggers))}. Add <code>workflow_dispatch:</code> under <code>on:</code> to run it by hand.` : `This workflow doesn't declare <code>workflow_dispatch</code>, so it can't be run by hand from GitHub or GitDesk.`}</span></div>`;
         }
         const action = dispatchEnabled
           ? `<button class="btn secondary small" type="button" data-action="open-dispatch" data-workflow="${esc(wf.panelId)}">${icon('play')} Run now…</button>`
@@ -1298,7 +1828,14 @@
     const prevList = view.querySelector('.runs-list');
     if (prevList) state.listScroll = prevList.scrollTop;
     state.logKey = null;
-    view.innerHTML = state.view === 'schedules' ? renderSchedules() : renderRuns();
+    let html;
+    if (state.view === 'overview') html = renderOverview();
+    else if (state.view === 'pulls') html = renderPulls();
+    else if (state.view === 'issues') html = renderIssues();
+    else if (state.view === 'branches') html = renderBranches();
+    else if (state.view === 'schedules') html = renderSchedules();
+    else html = renderRuns();
+    view.innerHTML = html;
     const newList = view.querySelector('.runs-list');
     if (newList && state.listScroll != null) newList.scrollTop = state.listScroll;
     const newLog = view.querySelector('.log-body');
@@ -1435,6 +1972,44 @@
       case 'close-modal': closeModal(); break;
       case 'submit-dispatch': void submitDispatch(); break;
       case 'confirm-cancel': void confirmCancel(); break;
+      case 'view-overview': openView('overview'); break;
+      case 'view-pulls': openView('pulls'); break;
+      case 'view-issues': openView('issues'); break;
+      case 'view-branches': openView('branches'); break;
+      case 'set-pr-filter': {
+        state.pullsState = el.dataset.filter || 'open';
+        state.pulls = []; state.pullsLoaded = false; state.pullsLoading = false; state.selectedPullNumber = null; state.pullDetail = null; state.showListOnNarrow = false;
+        render();
+        void (async () => { await loadDeskForView(true, false); render(); })();
+        break;
+      }
+      case 'select-pr': {
+        const number = Number(el.dataset.pr);
+        state.view = 'pulls'; state.selectedPullNumber = number; state.pullDetail = null; state.showListOnNarrow = false;
+        savePrefs(); render();
+        void (async () => { await loadPullDetail(number, {}); if (state.selectedPullNumber === number) render(); })();
+        break;
+      }
+      case 'set-issue-filter': {
+        state.issuesState = el.dataset.filter || 'open';
+        state.issues = []; state.issuesLoaded = false; state.issuesLoading = false; state.selectedIssueNumber = null; state.issueDetail = null; state.showListOnNarrow = false;
+        render();
+        void (async () => { await loadDeskForView(true, false); render(); })();
+        break;
+      }
+      case 'select-issue': {
+        const number = Number(el.dataset.issue);
+        state.view = 'issues'; state.selectedIssueNumber = number; state.issueDetail = null; state.showListOnNarrow = false;
+        savePrefs(); render();
+        void (async () => { await loadIssueDetail(number, {}); if (state.selectedIssueNumber === number) render(); })();
+        break;
+      }
+      case 'open-pr': void openGithubTarget('pull/' + String(el.dataset.pr || '')); break;
+      case 'open-issue': void openGithubTarget('issues/' + String(el.dataset.issue || '')); break;
+      case 'open-branch': void openGithubTarget('tree/' + String(el.dataset.branch || '')); break;
+      case 'explain-pr': void explainPull(Number(el.dataset.pr)); break;
+      case 'explain-issue': void explainIssue(Number(el.dataset.issue)); break;
+      case 'overview-run': openRunFromSchedules(el.dataset.run || ''); break;
       default: break;
     }
   }
@@ -1539,6 +2114,7 @@
     if (wfOk) {
       await loadRuns({ initial: true });
       if (state.selectedRunId) await loadSelectedDetail({});
+      await loadDeskForView(false, true);
     }
     render();
   }

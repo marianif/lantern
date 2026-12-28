@@ -1691,6 +1691,196 @@ async function githubOpenRunDev(repoPath: string, rawId: string): Promise<unknow
   await githubRepoRootDev(repoPath);
   throw new Error(githubCoded('unsupported', 'Opening the browser is available in the Lantern desktop app.'));
 }
+function validateGithubNumber(raw: unknown): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 99_999_999) throw new Error(githubCoded('invalid_input', 'Number must be a positive integer.'));
+  return value;
+}
+
+function validateGithubState(raw: unknown): string {
+  const state = raw == null || String(raw).trim() === '' ? 'open' : String(raw).trim().toLowerCase();
+  if (!['open', 'closed', 'merged', 'all'].includes(state)) throw new Error(githubCoded('invalid_input', 'state must be open, closed, merged or all.'));
+  return state;
+}
+
+function validateGithubLimit(raw: unknown): number {
+  const count = raw == null ? 30 : Number(raw);
+  if (!Number.isInteger(count) || count < 1 || count > 50) throw new Error(githubCoded('invalid_input', 'limit must be between 1 and 50.'));
+  return count;
+}
+
+function githubChecksDev(raw: unknown): Array<{ name: string; status: string; conclusion: string | null }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ name: string; status: string; conclusion: string | null }> = [];
+  for (const item of raw as Array<Record<string, unknown>>) {
+    if (!item || typeof item !== 'object') continue;
+    const kind = String(item.__typename ?? '');
+    const name = kind === 'StatusContext' ? String(item.context ?? '') : String(item.name ?? '');
+    if (!name) continue;
+    let status = 'in_progress';
+    let conclusion: string | null = null;
+    if (kind === 'StatusContext') {
+      const state = String(item.state ?? '').toLowerCase();
+      if (state === 'success') { status = 'completed'; conclusion = 'success'; }
+      else if (state === 'pending' || state === 'expected') { status = 'in_progress'; }
+      else { status = 'completed'; conclusion = 'failure'; }
+    } else {
+      const rawStatus = String(item.status ?? '').toLowerCase();
+      status = rawStatus === 'completed' ? 'completed' : ['queued', 'pending', 'waiting'].includes(rawStatus) ? 'queued' : 'in_progress';
+      const rawConclusion = String(item.conclusion ?? '').toLowerCase();
+      conclusion = rawConclusion || null;
+    }
+    out.push({ name, status, conclusion });
+  }
+  return out;
+}
+
+function githubPullDev(value: Record<string, unknown>, detail: boolean): Record<string, unknown> {
+  const head = String(value.headRefName ?? '');
+  const author = (value.author ?? {}) as Record<string, unknown>;
+  const review = String(value.reviewDecision ?? '').toLowerCase();
+  const labels = Array.isArray(value.labels) ? value.labels.map((label) => typeof label === 'string' ? label : String((label as Record<string, unknown>)?.name ?? '')).filter(Boolean) : [];
+  const pull: Record<string, unknown> = {
+    number: Number(value.number ?? 0),
+    title: String(value.title ?? ''),
+    state: String(value.state ?? '').toLowerCase(),
+    isDraft: value.isDraft === true,
+    author: String(author.login ?? ''),
+    authorIsBot: author.is_bot === true,
+    headRefName: head,
+    baseRefName: String(value.baseRefName ?? ''),
+    mergeable: String(value.mergeable ?? '').toLowerCase(),
+    reviewDecision: review || null,
+    updatedAt: String(value.updatedAt ?? ''),
+    url: String(value.url ?? ''),
+    labels,
+    autoQueue: head.startsWith('auto/'),
+    checks: githubChecksDev(value.statusCheckRollup),
+  };
+  if (detail) {
+    const body = String(value.body ?? '');
+    pull.body = body.length > 4000 ? body.slice(0, 3999) + '…' : body;
+    pull.additions = Number(value.additions ?? 0);
+    pull.deletions = Number(value.deletions ?? 0);
+    pull.changedFiles = Number(value.changedFiles ?? 0);
+    pull.commentsCount = Array.isArray(value.comments) ? value.comments.length : Number(value.comments ?? 0);
+    pull.commitsCount = Array.isArray(value.commits) ? value.commits.length : Number(value.commits ?? 0);
+  }
+  return pull;
+}
+
+function githubIssueDev(value: Record<string, unknown>, detail: boolean): Record<string, unknown> {
+  const author = (value.author ?? {}) as Record<string, unknown>;
+  const labels = Array.isArray(value.labels) ? value.labels.map((label) => typeof label === 'string' ? label : String((label as Record<string, unknown>)?.name ?? '')).filter(Boolean) : [];
+  const issue: Record<string, unknown> = {
+    number: Number(value.number ?? 0),
+    title: String(value.title ?? ''),
+    state: String(value.state ?? '').toLowerCase(),
+    author: String(author.login ?? ''),
+    labels,
+    commentsCount: Array.isArray(value.comments) ? value.comments.length : Number(value.comments ?? 0),
+    updatedAt: String(value.updatedAt ?? ''),
+    url: String(value.url ?? ''),
+  };
+  if (detail) {
+    const body = String(value.body ?? '');
+    issue.body = body.length > 4000 ? body.slice(0, 3999) + '…' : body;
+  }
+  return issue;
+}
+
+async function githubPullsDev(repoPath: string, stateRaw: string | null, limitRaw: number | null): Promise<unknown> {
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const state = validateGithubState(stateRaw);
+  const count = validateGithubLimit(limitRaw);
+  const fields = 'number,title,state,isDraft,author,headRefName,baseRefName,mergeable,reviewDecision,updatedAt,url,labels,statusCheckRollup';
+  const out = await runGhDev(['pr', 'list', '-R', repo.fullName, '--state', state, '--limit', String(count), '--json', fields], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'pull requests'));
+  let parsed: unknown;
+  try { parsed = JSON.parse(out.stdout); } catch { throw new Error(githubCoded('gh_failed', 'gh returned an unexpected pull request list.')); }
+  const pulls = Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>).map((item) => githubPullDev(item, false)) : [];
+  return { pulls };
+}
+
+async function githubPullDevCall(repoPath: string, rawNumber: unknown): Promise<unknown> {
+  const number = validateGithubNumber(rawNumber);
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const fields = 'number,title,state,isDraft,author,headRefName,baseRefName,mergeable,reviewDecision,updatedAt,url,labels,statusCheckRollup,body,additions,deletions,changedFiles,comments,commits';
+  const out = await runGhDev(['pr', 'view', String(number), '-R', repo.fullName, '--json', fields], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'pull request'));
+  let parsed: Record<string, unknown>;
+  try { parsed = JSON.parse(out.stdout) as Record<string, unknown>; } catch { throw new Error(githubCoded('gh_failed', 'gh returned an unexpected pull request.')); }
+  return { pull: githubPullDev(parsed, true) };
+}
+
+async function githubIssuesDev(repoPath: string, stateRaw: string | null, limitRaw: number | null): Promise<unknown> {
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  let state = validateGithubState(stateRaw);
+  if (state === 'merged') state = 'closed';
+  const count = validateGithubLimit(limitRaw);
+  const fields = 'number,title,state,author,labels,updatedAt,url,comments';
+  const out = await runGhDev(['issue', 'list', '-R', repo.fullName, '--state', state, '--limit', String(count), '--json', fields], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'issues'));
+  let parsed: unknown;
+  try { parsed = JSON.parse(out.stdout); } catch { throw new Error(githubCoded('gh_failed', 'gh returned an unexpected issue list.')); }
+  const issues = Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>).map((item) => githubIssueDev(item, false)) : [];
+  return { issues };
+}
+
+async function githubIssueDevCall(repoPath: string, rawNumber: unknown): Promise<unknown> {
+  const number = validateGithubNumber(rawNumber);
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const fields = 'number,title,state,author,labels,updatedAt,url,comments,body';
+  const out = await runGhDev(['issue', 'view', String(number), '-R', repo.fullName, '--json', fields], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'issue'));
+  let parsed: Record<string, unknown>;
+  try { parsed = JSON.parse(out.stdout) as Record<string, unknown>; } catch { throw new Error(githubCoded('gh_failed', 'gh returned an unexpected issue.')); }
+  return { issue: githubIssueDev(parsed, true) };
+}
+
+async function githubBranchesDev(repoPath: string, limitRaw: number | null): Promise<unknown> {
+  const root = await githubRepoRootDev(repoPath);
+  const repo = await githubResolveRepoDev(root);
+  const count = validateGithubLimit(limitRaw);
+  const out = await runGhDev(['api', 'repos/' + repo.fullName + '/branches?per_page=' + String(count)], root, GITHUB_READ_TIMEOUT_MS);
+  if (!out.ok) throw new Error(classifyGithubFailure(out, 'branches'));
+  let parsed: unknown;
+  try { parsed = JSON.parse(out.stdout); } catch { throw new Error(githubCoded('gh_failed', 'gh returned an unexpected branch list.')); }
+  const branches = (Array.isArray(parsed) ? parsed as Array<Record<string, unknown>> : []).map((item) => {
+    const name = String(item.name ?? '');
+    const commit = (item.commit ?? {}) as Record<string, unknown>;
+    const inner = (commit.commit ?? {}) as Record<string, unknown>;
+    const message = String(inner.message ?? '').split(/\r?\n/)[0] ?? '';
+    const committer = (inner.committer ?? inner.author ?? {}) as Record<string, unknown>;
+    return {
+      name,
+      isDefault: !!name && name === repo.defaultBranch,
+      protected: item.protected === true,
+      autoQueue: name.startsWith('auto/'),
+      sha: String(commit.sha ?? ''),
+      commit: message.trim(),
+      updatedAt: typeof committer.date === 'string' ? committer.date : null,
+    };
+  }).sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''));
+  });
+  return { branches };
+}
+
+async function githubOpenPathDev(repoPath: string, targetRaw: string): Promise<unknown> {
+  const target = String(targetRaw ?? '').trim();
+  const match = target.match(/^(pull|issues)\/(\d{1,20})$/);
+  const tree = target.match(/^tree\/([A-Za-z0-9._/-]{1,100})$/);
+  if (!match && !(tree && !tree[1].startsWith('-') && !tree[1].includes('..'))) throw new Error(githubCoded('invalid_input', 'Unknown GitHub path.'));
+  await githubRepoRootDev(repoPath);
+  throw new Error(githubCoded('unsupported', 'Opening the browser is available in the Lantern desktop app.'));
+}
+
 async function pluginCommandDev(command: string, body: Record<string, unknown>): Promise<unknown> {
   const pluginId = String(body.pluginId ?? '');
   switch (command) {
@@ -1736,6 +1926,18 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
       return githubCancelDev(String(body.repoPath ?? ''), String(body.id ?? ''));
     case 'plugin_github_open_run':
       return githubOpenRunDev(String(body.repoPath ?? ''), String(body.id ?? ''));
+    case 'plugin_github_pulls':
+      return githubPullsDev(String(body.repoPath ?? ''), body.state == null ? null : String(body.state), body.limit == null ? null : Number(body.limit));
+    case 'plugin_github_pull':
+      return githubPullDevCall(String(body.repoPath ?? ''), body.number);
+    case 'plugin_github_issues':
+      return githubIssuesDev(String(body.repoPath ?? ''), body.state == null ? null : String(body.state), body.limit == null ? null : Number(body.limit));
+    case 'plugin_github_issue':
+      return githubIssueDevCall(String(body.repoPath ?? ''), body.number);
+    case 'plugin_github_branches':
+      return githubBranchesDev(String(body.repoPath ?? ''), body.limit == null ? null : Number(body.limit));
+    case 'plugin_github_open_path':
+      return githubOpenPathDev(String(body.repoPath ?? ''), String(body.target ?? ''));
     default:
       throw new Error('Unknown plugin dev command: ' + command);
   }
@@ -5805,6 +6007,12 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'plugin_github_rerun':
         case 'plugin_github_cancel':
         case 'plugin_github_open_run':
+        case 'plugin_github_pulls':
+        case 'plugin_github_pull':
+        case 'plugin_github_issues':
+        case 'plugin_github_issue':
+        case 'plugin_github_branches':
+        case 'plugin_github_open_path':
           return pluginCommandDev(command, body);
         default:
           throw new Error('Unknown dev bridge command: ' + command);

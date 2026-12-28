@@ -989,6 +989,283 @@ fn cancel_at(repo_path: &str, id: &str) -> Result<Value, String> {
     Ok(json!({ "cancelled": true }))
 }
 
+const PULL_LIST_FIELDS: &str = "number,title,state,isDraft,author,headRefName,baseRefName,mergeable,reviewDecision,updatedAt,url,labels,statusCheckRollup";
+const PULL_VIEW_FIELDS: &str = "number,title,state,isDraft,author,headRefName,baseRefName,mergeable,reviewDecision,updatedAt,url,labels,statusCheckRollup,body,additions,deletions,changedFiles,comments,commits";
+const ISSUE_LIST_FIELDS: &str = "number,title,state,author,labels,updatedAt,url,comments";
+const ISSUE_VIEW_FIELDS: &str = "number,title,state,author,labels,updatedAt,url,comments,body";
+const MAX_BODY_CHARS: usize = 4000;
+
+fn validate_number(raw: u64) -> Result<String, String> {
+    if raw == 0 || raw > 99_999_999 {
+        return Err(coded("invalid_input", "Number must be a positive integer."));
+    }
+    Ok(raw.to_string())
+}
+
+fn validate_pr_state(raw: Option<&str>) -> Result<String, String> {
+    let state = raw.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("open").to_lowercase();
+    if matches!(state.as_str(), "open" | "closed" | "merged" | "all") {
+        Ok(state)
+    } else {
+        Err(coded("invalid_input", "state must be open, closed, merged or all."))
+    }
+}
+
+fn validate_limit(limit: Option<u32>, max: u32) -> Result<u32, String> {
+    match limit {
+        None => Ok(30.min(max)),
+        Some(value) if (1..=max).contains(&value) => Ok(value),
+        Some(_) => Err(coded("invalid_input", format!("limit must be between 1 and {max}."))),
+    }
+}
+
+fn clip_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn author_login(value: &Value) -> String {
+    value.get("author").and_then(|author| author.get("login")).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn author_is_bot(value: &Value) -> bool {
+    value.get("author").and_then(|author| author.get("is_bot")).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn label_names(value: &Value) -> Vec<String> {
+    value.get("labels").and_then(Value::as_array).map(|labels| {
+        labels.iter().filter_map(|label| {
+            if let Some(text) = label.as_str() { Some(text.to_string()) }
+            else { label.get("name").and_then(Value::as_str).map(ToString::to_string) }
+        }).collect()
+    }).unwrap_or_default()
+}
+
+fn normalize_check_rollup(value: Option<&Value>) -> Vec<Value> {
+    let items = value.and_then(Value::as_array).cloned().unwrap_or_default();
+    items.iter().filter_map(|item| {
+        let kind = value_string(item, "__typename");
+        let name = if kind == "StatusContext" { value_string(item, "context") } else { value_string(item, "name") };
+        if name.is_empty() { return None; }
+        let (status, conclusion) = if kind == "StatusContext" {
+            match value_string(item, "state").to_lowercase().as_str() {
+                "success" => ("completed", "success".to_string()),
+                "pending" | "expected" => ("in_progress", String::new()),
+                _ => ("completed", "failure".to_string()),
+            }
+        } else {
+            let raw_status = value_string(item, "status").to_lowercase();
+            let status = if raw_status == "completed" { "completed" }
+                else if matches!(raw_status.as_str(), "queued" | "pending" | "waiting") { "queued" }
+                else { "in_progress" };
+            (status, value_string(item, "conclusion").to_lowercase())
+        };
+        let conclusion = if conclusion.is_empty() { Value::Null } else { json!(conclusion) };
+        Some(json!({ "name": name, "status": status, "conclusion": conclusion }))
+    }).collect()
+}
+
+fn normalize_pull(value: &Value) -> Value {
+    let head = value_string(value, "headRefName");
+    let review = value_string(value, "reviewDecision").to_lowercase();
+    json!({
+        "number": value.get("number").and_then(Value::as_i64).unwrap_or(0),
+        "title": value_string(value, "title"),
+        "state": value_string(value, "state").to_lowercase(),
+        "isDraft": value.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
+        "author": author_login(value),
+        "authorIsBot": author_is_bot(value),
+        "headRefName": head,
+        "baseRefName": value_string(value, "baseRefName"),
+        "mergeable": value_string(value, "mergeable").to_lowercase(),
+        "reviewDecision": if review.is_empty() { Value::Null } else { json!(review) },
+        "updatedAt": value_string(value, "updatedAt"),
+        "url": value_string(value, "url"),
+        "labels": label_names(value),
+        "autoQueue": head.starts_with("auto/"),
+        "checks": normalize_check_rollup(value.get("statusCheckRollup")),
+    })
+}
+
+fn array_or_number_len(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Array(items)) => items.len() as i64,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn pull_detail(value: &Value) -> Value {
+    let mut pull = normalize_pull(value);
+    if let Some(object) = pull.as_object_mut() {
+        object.insert("body".to_string(), json!(clip_chars(&value_string(value, "body"), MAX_BODY_CHARS)));
+        object.insert("additions".to_string(), json!(value.get("additions").and_then(Value::as_i64).unwrap_or(0)));
+        object.insert("deletions".to_string(), json!(value.get("deletions").and_then(Value::as_i64).unwrap_or(0)));
+        object.insert("changedFiles".to_string(), json!(value.get("changedFiles").and_then(Value::as_i64).unwrap_or(0)));
+        object.insert("commentsCount".to_string(), json!(array_or_number_len(value.get("comments"))));
+        object.insert("commitsCount".to_string(), json!(array_or_number_len(value.get("commits"))));
+    }
+    pull
+}
+
+fn normalize_issue(value: &Value) -> Value {
+    json!({
+        "number": value.get("number").and_then(Value::as_i64).unwrap_or(0),
+        "title": value_string(value, "title"),
+        "state": value_string(value, "state").to_lowercase(),
+        "author": author_login(value),
+        "labels": label_names(value),
+        "commentsCount": array_or_number_len(value.get("comments")),
+        "updatedAt": value_string(value, "updatedAt"),
+        "url": value_string(value, "url"),
+    })
+}
+
+fn issue_detail(value: &Value) -> Value {
+    let mut issue = normalize_issue(value);
+    if let Some(object) = issue.as_object_mut() {
+        object.insert("body".to_string(), json!(clip_chars(&value_string(value, "body"), MAX_BODY_CHARS)));
+    }
+    issue
+}
+
+fn normalize_branch(value: &Value, default_branch: &str) -> Value {
+    let name = value_string(value, "name");
+    let commit = value.get("commit");
+    let sha = commit.and_then(|c| c.get("sha")).and_then(Value::as_str).unwrap_or("").to_string();
+    let message = commit.and_then(|c| c.get("commit")).and_then(|c| c.get("message")).and_then(Value::as_str).unwrap_or("");
+    let headline = message.lines().next().unwrap_or("").trim().to_string();
+    let updated = commit.and_then(|c| c.get("commit"))
+        .and_then(|c| c.get("committer").or_else(|| c.get("author")))
+        .and_then(|a| a.get("date")).and_then(Value::as_str).unwrap_or("").to_string();
+    json!({
+        "name": name,
+        "isDefault": !name.is_empty() && name == default_branch,
+        "protected": value.get("protected").and_then(Value::as_bool).unwrap_or(false),
+        "autoQueue": name.starts_with("auto/"),
+        "sha": sha,
+        "commit": headline,
+        "updatedAt": if updated.is_empty() { Value::Null } else { json!(updated) },
+    })
+}
+
+fn pulls_list_args(repo: &RepoInfo, state: &str, limit: u32) -> Vec<String> {
+    vec!["pr".into(), "list".into(), "-R".into(), repo.full_name(), "--state".into(), state.into(), "--limit".into(), limit.to_string(), "--json".into(), PULL_LIST_FIELDS.into()]
+}
+
+fn pull_view_args(repo: &RepoInfo, number: &str) -> Vec<String> {
+    vec!["pr".into(), "view".into(), number.into(), "-R".into(), repo.full_name(), "--json".into(), PULL_VIEW_FIELDS.into()]
+}
+
+fn issues_list_args(repo: &RepoInfo, state: &str, limit: u32) -> Vec<String> {
+    vec!["issue".into(), "list".into(), "-R".into(), repo.full_name(), "--state".into(), state.into(), "--limit".into(), limit.to_string(), "--json".into(), ISSUE_LIST_FIELDS.into()]
+}
+
+fn issue_view_args(repo: &RepoInfo, number: &str) -> Vec<String> {
+    vec!["issue".into(), "view".into(), number.into(), "-R".into(), repo.full_name(), "--json".into(), ISSUE_VIEW_FIELDS.into()]
+}
+
+fn branches_args(repo: &RepoInfo, limit: u32) -> Vec<String> {
+    vec!["api".into(), format!("repos/{}/branches?per_page={limit}", repo.full_name())]
+}
+
+fn validate_open_target(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let Some((prefix, rest)) = trimmed.split_once('/') else {
+        return Err(coded("invalid_input", "Unknown GitHub path."));
+    };
+    match prefix {
+        "pull" | "issues" => {
+            validate_run_id(rest)?;
+        }
+        "tree" => {
+            validate_ref(rest)?;
+        }
+        _ => return Err(coded("invalid_input", "Unknown GitHub path.")),
+    }
+    Ok(trimmed.to_string())
+}
+
+fn pulls_at(repo_path: &str, state: Option<String>, limit: Option<u32>) -> Result<Value, String> {
+    let root = repo_root(repo_path)?;
+    let repo = resolve_repo_in(&root)?;
+    let state = validate_pr_state(state.as_deref())?;
+    let limit = validate_limit(limit, 50)?;
+    let out = run_gh(Some(&root), &pulls_list_args(&repo, &state, limit), READ_TIMEOUT, MAX_STDOUT_BYTES)?;
+    if !out.success {
+        return Err(gh_failure(&out, "pull requests"));
+    }
+    let parsed: Value = serde_json::from_str(&out.stdout)
+        .map_err(|error| coded("gh_failed", format!("gh returned an unexpected pull request list: {error}")))?;
+    let pulls: Vec<Value> = parsed.as_array().cloned().unwrap_or_default().iter().map(normalize_pull).collect();
+    Ok(json!({ "pulls": pulls }))
+}
+
+fn pull_at(repo_path: &str, number: u64) -> Result<Value, String> {
+    let number = validate_number(number)?;
+    let root = repo_root(repo_path)?;
+    let repo = resolve_repo_in(&root)?;
+    let out = run_gh(Some(&root), &pull_view_args(&repo, &number), READ_TIMEOUT, MAX_STDOUT_BYTES)?;
+    if !out.success {
+        return Err(gh_failure(&out, "pull request"));
+    }
+    let parsed: Value = serde_json::from_str(&out.stdout)
+        .map_err(|error| coded("gh_failed", format!("gh returned an unexpected pull request: {error}")))?;
+    Ok(json!({ "pull": pull_detail(&parsed) }))
+}
+
+fn issues_at(repo_path: &str, state: Option<String>, limit: Option<u32>) -> Result<Value, String> {
+    let root = repo_root(repo_path)?;
+    let repo = resolve_repo_in(&root)?;
+    let raw_state = state.map(|value| value.to_lowercase()).unwrap_or_else(|| "open".to_string());
+    let state = validate_pr_state(Some(&raw_state)).map(|s| if s == "merged" { "closed".to_string() } else { s })?;
+    let limit = validate_limit(limit, 50)?;
+    let out = run_gh(Some(&root), &issues_list_args(&repo, &state, limit), READ_TIMEOUT, MAX_STDOUT_BYTES)?;
+    if !out.success {
+        return Err(gh_failure(&out, "issues"));
+    }
+    let parsed: Value = serde_json::from_str(&out.stdout)
+        .map_err(|error| coded("gh_failed", format!("gh returned an unexpected issue list: {error}")))?;
+    let issues: Vec<Value> = parsed.as_array().cloned().unwrap_or_default().iter().map(normalize_issue).collect();
+    Ok(json!({ "issues": issues }))
+}
+
+fn issue_at(repo_path: &str, number: u64) -> Result<Value, String> {
+    let number = validate_number(number)?;
+    let root = repo_root(repo_path)?;
+    let repo = resolve_repo_in(&root)?;
+    let out = run_gh(Some(&root), &issue_view_args(&repo, &number), READ_TIMEOUT, MAX_STDOUT_BYTES)?;
+    if !out.success {
+        return Err(gh_failure(&out, "issue"));
+    }
+    let parsed: Value = serde_json::from_str(&out.stdout)
+        .map_err(|error| coded("gh_failed", format!("gh returned an unexpected issue: {error}")))?;
+    Ok(json!({ "issue": issue_detail(&parsed) }))
+}
+
+fn branches_at(repo_path: &str, limit: Option<u32>) -> Result<Value, String> {
+    let root = repo_root(repo_path)?;
+    let repo = resolve_repo_in(&root)?;
+    let limit = validate_limit(limit, 50)?;
+    let out = run_gh(Some(&root), &branches_args(&repo, limit), READ_TIMEOUT, MAX_STDOUT_BYTES)?;
+    if !out.success {
+        return Err(gh_failure(&out, "branches"));
+    }
+    let parsed: Value = serde_json::from_str(&out.stdout)
+        .map_err(|error| coded("gh_failed", format!("gh returned an unexpected branch list: {error}")))?;
+    let mut branches: Vec<Value> = parsed.as_array().cloned().unwrap_or_default().iter().map(|item| normalize_branch(item, &repo.default_branch)).collect();
+    branches.sort_by(|a, b| {
+        let a_default = a.get("isDefault").and_then(Value::as_bool).unwrap_or(false);
+        let b_default = b.get("isDefault").and_then(Value::as_bool).unwrap_or(false);
+        b_default.cmp(&a_default).then_with(|| value_string(b, "updatedAt").cmp(&value_string(a, "updatedAt")))
+    });
+    Ok(json!({ "branches": branches }))
+}
+
 // ---------- Tauri commands ----------
 
 async fn run_blocking<T, F>(task: F) -> Result<T, String>
@@ -1058,6 +1335,46 @@ pub async fn plugin_github_open_run(app: AppHandle, repo_path: String, id: Strin
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|error| coded("gh_failed", format!("Could not open the run in the browser: {error}")))?;
+    Ok(json!({ "opened": true }))
+}
+
+#[tauri::command]
+pub async fn plugin_github_pulls(repo_path: String, state: Option<String>, limit: Option<u32>) -> Result<Value, String> {
+    run_blocking(move || pulls_at(&repo_path, state, limit)).await
+}
+
+#[tauri::command]
+pub async fn plugin_github_pull(repo_path: String, number: u64) -> Result<Value, String> {
+    run_blocking(move || pull_at(&repo_path, number)).await
+}
+
+#[tauri::command]
+pub async fn plugin_github_issues(repo_path: String, state: Option<String>, limit: Option<u32>) -> Result<Value, String> {
+    run_blocking(move || issues_at(&repo_path, state, limit)).await
+}
+
+#[tauri::command]
+pub async fn plugin_github_issue(repo_path: String, number: u64) -> Result<Value, String> {
+    run_blocking(move || issue_at(&repo_path, number)).await
+}
+
+#[tauri::command]
+pub async fn plugin_github_branches(repo_path: String, limit: Option<u32>) -> Result<Value, String> {
+    run_blocking(move || branches_at(&repo_path, limit)).await
+}
+
+#[tauri::command]
+pub async fn plugin_github_open_path(app: AppHandle, repo_path: String, target: String) -> Result<Value, String> {
+    let target = validate_open_target(&target)?;
+    let url = run_blocking(move || {
+        let root = repo_root(&repo_path)?;
+        let repo = resolve_repo_in(&root)?;
+        Ok(format!("https://github.com/{}/{}", repo.full_name(), target))
+    })
+    .await?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| coded("gh_failed", format!("Could not open the page in the browser: {error}")))?;
     Ok(json!({ "opened": true }))
 }
 
@@ -1335,5 +1652,130 @@ mod tests {
         assert_eq!(workflow_name_from_source(&source, "auto-queue.yml"), "Auto queue");
         assert_eq!(workflow_name_from_source("on: push\n", "my-flow.yml"), "my-flow");
         let _ = fs::remove_dir_all(&temp);
+    }
+}
+#[cfg(test)]
+mod gitdesk_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_pull_requests_with_checks_and_auto_queue_flag() {
+        let value = json!({
+            "number": 3,
+            "title": "Auto queue — 2026-12-28",
+            "state": "OPEN",
+            "isDraft": false,
+            "author": { "login": "github-actions[bot]", "is_bot": true },
+            "headRefName": "auto/2026-12-28",
+            "baseRefName": "main",
+            "mergeable": "MERGEABLE",
+            "reviewDecision": "APPROVED",
+            "updatedAt": "2026-12-28T08:00:00Z",
+            "url": "https://github.com/marianif/lantern/pull/3",
+            "labels": [{ "name": "docs" }, "auto"],
+            "statusCheckRollup": [
+                { "__typename": "CheckRun", "name": "Spec audit", "status": "COMPLETED", "conclusion": "SUCCESS" },
+                { "__typename": "StatusContext", "context": "deploy", "state": "PENDING" }
+            ]
+        });
+        let pull = normalize_pull(&value);
+        assert_eq!(pull["number"], 3);
+        assert_eq!(pull["state"], "open");
+        assert_eq!(pull["author"], "github-actions[bot]");
+        assert_eq!(pull["authorIsBot"], true);
+        assert_eq!(pull["autoQueue"], true);
+        assert_eq!(pull["reviewDecision"], "approved");
+        assert_eq!(pull["labels"], json!(["docs", "auto"]));
+        assert_eq!(pull["checks"][0]["status"], "completed");
+        assert_eq!(pull["checks"][0]["conclusion"], "success");
+        assert_eq!(pull["checks"][1]["name"], "deploy");
+        assert_eq!(pull["checks"][1]["status"], "in_progress");
+        assert_eq!(pull["checks"][1]["conclusion"], Value::Null);
+
+        let mut detail = value.clone();
+        detail["body"] = json!("x".repeat(5000));
+        detail["additions"] = json!(12);
+        detail["deletions"] = json!(3);
+        detail["changedFiles"] = json!(2);
+        detail["comments"] = json!([{}, {}]);
+        detail["commits"] = json!([{}]);
+        let full = pull_detail(&detail);
+        assert_eq!(full["additions"], 12);
+        assert_eq!(full["commentsCount"], 2);
+        assert_eq!(full["commitsCount"], 1);
+        assert!(full["body"].as_str().unwrap().chars().count() <= MAX_BODY_CHARS);
+    }
+
+    #[test]
+    fn normalizes_issues_and_branches_bounded() {
+        let issue = normalize_issue(&json!({
+            "number": 12,
+            "title": "Rust tests slow on a cold cache",
+            "state": "OPEN",
+            "author": { "login": "marianif", "is_bot": false },
+            "labels": [{ "name": "performance" }],
+            "comments": [{}, {}, {}],
+            "updatedAt": "2026-12-28T09:00:00Z",
+            "url": "https://github.com/marianif/lantern/issues/12"
+        }));
+        assert_eq!(issue["state"], "open");
+        assert_eq!(issue["commentsCount"], 3);
+        assert_eq!(issue["labels"], json!(["performance"]));
+
+        let branch = normalize_branch(&json!({
+            "name": "auto/2026-12-28",
+            "protected": false,
+            "commit": {
+                "sha": "c318f54",
+                "commit": {
+                    "message": "spec(0098): verified by auto queue\n\nbody",
+                    "committer": { "date": "2026-12-28T08:10:00Z" }
+                }
+            }
+        }), "main");
+        assert_eq!(branch["name"], "auto/2026-12-28");
+        assert_eq!(branch["isDefault"], false);
+        assert_eq!(branch["autoQueue"], true);
+        assert_eq!(branch["commit"], "spec(0098): verified by auto queue");
+        assert_eq!(branch["sha"], "c318f54");
+
+        let main = normalize_branch(&json!({ "name": "main", "protected": true, "commit": { "sha": "abc" } }), "main");
+        assert_eq!(main["isDefault"], true);
+        assert_eq!(main["protected"], true);
+    }
+
+    #[test]
+    fn validates_gitdesk_inputs_and_open_targets() {
+        assert_eq!(validate_pr_state(None).unwrap(), "open");
+        assert_eq!(validate_pr_state(Some(" ALL ")).unwrap(), "all");
+        assert_eq!(validate_pr_state(Some("merged")).unwrap(), "merged");
+        assert!(validate_pr_state(Some("bogus")).unwrap_err().starts_with("invalid_input:"));
+        assert_eq!(validate_limit(None, 50).unwrap(), 30);
+        assert!(validate_limit(Some(0), 50).is_err());
+        assert!(validate_limit(Some(51), 50).is_err());
+        assert_eq!(validate_number(12).unwrap(), "12");
+        assert!(validate_number(0).is_err());
+
+        assert_eq!(validate_open_target("pull/3").unwrap(), "pull/3");
+        assert_eq!(validate_open_target("issues/12").unwrap(), "issues/12");
+        assert_eq!(validate_open_target("tree/auto/2026-12-28").unwrap(), "tree/auto/2026-12-28");
+        assert!(validate_open_target("settings/keys").is_err());
+        assert!(validate_open_target("pull/../admin").is_err());
+        assert!(validate_open_target("tree/-bad").is_err());
+        assert!(validate_open_target("tree/../secrets").is_err());
+    }
+
+    #[test]
+    fn builds_fixed_gitdesk_argv_for_the_open_repo() {
+        let repo = RepoInfo { owner: "marianif".into(), name: "lantern".into(), default_branch: "main".into(), url: "https://github.com/marianif/lantern".into() };
+        let pulls = pulls_list_args(&repo, "open", 12);
+        assert_eq!(&pulls[..9], &["pr", "list", "-R", "marianif/lantern", "--state", "open", "--limit", "12", "--json"]);
+        assert_eq!(pulls[9], PULL_LIST_FIELDS);
+        let pull = pull_view_args(&repo, "3");
+        assert_eq!(&pull[..6], &["pr", "view", "3", "-R", "marianif/lantern", "--json"]);
+        let issues = issues_list_args(&repo, "closed", 5);
+        assert_eq!(&issues[..9], &["issue", "list", "-R", "marianif/lantern", "--state", "closed", "--limit", "5", "--json"]);
+        let branches = branches_args(&repo, 20);
+        assert_eq!(branches, vec!["api".to_string(), "repos/marianif/lantern/branches?per_page=20".to_string()]);
     }
 }

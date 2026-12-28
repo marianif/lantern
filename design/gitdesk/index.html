@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitDesk — design study · Lantern</title>
+<script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="gitdesk.css">
+<link rel="stylesheet" href="gitdesk-extra.css">
+</head>
+<body class="review">
+<header class="review-top">
+  <a class="brand" href="index.html" title="GitDesk — design study"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2L19.2 12 12 20.8 4.8 12z" fill="currentColor"/><circle cx="12" cy="12" r="2.3" fill="var(--blue-fill)"/></svg></span><span class="brand-name">Lantern</span></a>
+  <span class="rt-label">Design study <span class="rt-tag">static HTML · not shipped</span></span>
+  <div class="rt-right">
+    <a class="link-btn accent" href="gitdesk.html" style="margin-right:8px">Apri il prototipo →</a>
+    <button class="icon-btn plain" id="theme-toggle" type="button" aria-label="Cambia tema" title="Cambia tema">
+      <span class="icon-dark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+      <span class="icon-light"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg></span>
+    </button>
+  </div>
+</header>
+
+<main class="review-wrap">
+  <section class="review-hero">
+    <div class="review-hero-main">
+      <div class="eyebrow"><span class="dot blue"></span> Design study · GitDesk plugin · 28 dicembre 2026</div>
+      <h1>Tutto il repository,<br><span class="dim">in un solo posto.</span></h1>
+      <p><b>GitDesk</b> è l'evoluzione di GitActions: da console delle sole GitHub Actions a scrivania GitHub del repository aperto. Overview, <b>pull requests</b> (comprese le PR di Auto queue), <b>issue</b>, <b>branch</b> remoti e le Actions già viste in GitActions, tutto letto dallo stesso <code>gh</code> già autenticato sul Mac. Nessun token nell'iframe, nessuna shell, nessuna azione di scrittura nuova: merge, commenti e push restano su GitHub.</p>
+    </div>
+    <div class="review-meta">
+      <div class="rm-row"><span class="k">Nome</span><span>GitDesk · plugin locale first-party</span></div>
+      <div class="rm-row"><span class="k">Scope</span><span>Solo il repository aperto · read-only</span></div>
+      <div class="rm-row"><span class="k">Prototipo</span><span><a href="gitdesk.html">gitdesk.html</a> · dati di esempio</span></div>
+      <div class="rm-row"><span class="k">Tema</span><span>Dark / Light · toggle in alto</span></div>
+      <div class="rm-row"><span class="k">Da</span><span>GitActions 0.1.0 (spec 0099)</span></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="cosa">
+    <div class="review-sec-head"><h2 id="cosa">Cosa c'è sulla scrivania</h2><p>La stessa shell di Lantern e la stessa allowlist <code>gh</code> di GitActions; in più il lato repository che prima stava solo su github.com.</p></div>
+    <div class="rev-flow">
+      <div class="rev-step"><span class="rv-n">01</span><b>Overview</b><span>Colpo d'occhio sul repository: pull request aperte, issue aperte, ultime run delle Actions e branch remoti. Ogni riga porta al punto giusto con un click.</span></div>
+      <div class="rev-step"><span class="rv-n">02</span><b>Pull requests</b><span>Lista master-detail con filtro <i>Open · Closed · All</i>: numero, titolo, autore, branch <code>head → base</code>, badge <b>Auto queue</b> sulle PR <code>auto/*</code>, stato dei check, mergeable, review, draft, file e commit. Dettaglio con elenco check, descrizione e <b>Open on GitHub</b>.</span></div>
+      <div class="rev-step"><span class="rv-n">03</span><b>Issues e Branches</b><span>Issue aperte e chiuse con label, commenti e descrizione. Branch remoti con default/protected, treno Auto queue, ultimo commit e PR collegata. Tutto in lettura.</span></div>
+      <div class="rev-step"><span class="rv-n">04</span><b>Actions</b><span>Runs e Schedules restano quelli già disegnati in GitActions: parlano della stessa repo, con la stessa allowlist. Nella sidebar ora vivono sotto il gruppo <i>Actions</i>.</span></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="schermate">
+    <div class="review-sec-head"><h2 id="schermate">Percorsi del prototipo</h2><p>Ogni link apre <code>gitdesk.html</code> sullo stato corrispondente. Dati di esempio in memoria, nessuna chiamata reale.</p></div>
+    <div class="rev-note-grid">
+      <div class="rev-note"><h3><a href="gitdesk.html">Overview</a></h3><p>Il punto di partenza: PR, issue, run e branch del repository. In alto visibilità, branch di default e ultimo push.</p></div>
+      <div class="rev-note"><h3><a href="gitdesk.html?view=pulls">Pull requests · open</a></h3><p>Tre PR aperte: la PR Auto queue <code>#3</code> con check verdi, <code>#4</code> con un check rosso e una review richiesta di modifiche, <code>#5</code> in bozza con check in coda.</p></div>
+      <div class="rev-note"><h3><a href="gitdesk.html?view=pulls&pr=4">Pull request #4 · check fallito</a></h3><p>Il dettaglio con elenco check, descrizione, file e stato merge. Il bottone <b>Open on GitHub</b> delega all'host; <b>Explain with Agent</b> allega un estratto.</p></div>
+      <div class="rev-note"><h3><a href="gitdesk.html?view=issues">Issues</a></h3><p>Aperte e chiuse, con label e commenti. Anche qui sola lettura: rispondere e chiudere si fa su GitHub.</p></div>
+      <div class="rev-note"><h3><a href="gitdesk.html?view=branches">Branches</a></h3><p><code>main</code> protetto, il treno <code>auto/2026-12-28</code> con la sua PR, e i branch di lavoro. Ogni riga ha l'ultimo commit e il tempo relativo.</p></div>
+      <div class="rev-note"><h3><a href="gitdesk.html?view=runs">Runs e Schedules</a></h3><p>Le viste Actions di GitActions restano raggiungibili dai gruppi della sidebar, con la stessa interazione (dettaglio, log, trigger, cancel).</p></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="scelte">
+    <div class="review-sec-head"><h2 id="scelte">Scelte di design</h2><p>Le decisioni che distinguono GitDesk da una pagina GitHub incollata in un iframe.</p></div>
+    <div class="rev-note-grid">
+      <div class="rev-note"><h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M3.5 9h17M9 9v11"/></svg> Una scrivania, non una seconda app</h3><p>GitDesk vive nella shell di Lantern: rail con l'icona attiva, sidebar nativa in due gruppi <i>Repository</i> e <i>Actions</i>, crumb <i>Plugins › GitDesk</i>. Il plugin disegna solo lo stage e riceve i token dal tema dell'host.</p></div>
+      <div class="rev-note"><h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg> Master-detail, stesso ritmo</h3><p>PR e issue usano lo stesso schema di Runs: lista a sinistra, dettaglio a destra, e sotto ~840 px di stage il dettaglio prende tutto con <i>← All pull requests</i>. Branch e Overview sono pagine a piena larghezza.</p></div>
+      <div class="rev-note"><h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.8v.1"/></svg> Auto queue si vede</h3><p>Le PR con head <code>auto/*</code> hanno un badge blu <b>Auto queue</b>, un'icona coerente e lo stesso trattamento nella lista, nel dettaglio, in Overview e in Branches. La PR del mattino si riconosce a colpo d'occhio e il suo esito (check verdi o rossi) è nella stessa riga.</p></div>
+      <div class="rev-note"><h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 3v5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9v-5z"/></svg> Letto, non toccato</h3><p>Pull requests, issue e branch sono <b>solo lettura</b>: nessun merge, approve, commento, chiusura o push dal plugin. Le mutazioni esistenti restano quelle delle Actions (dispatch, rerun, cancel) con conferma esplicita. Per il resto c'è <b>Open on GitHub</b>.</p></div>
+      <div class="rev-note"><h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7l4.5 4.5L4.5 16M12 17h7"/></svg> Solo <code>gh</code>, solo storia</h3><p>I nuovi metodi host saranno letture <code>gh</code> con argv fisso (<code>pr list/view</code>, <code>issue list/view</code>, <code>repo view</code>, <code>api</code> per i branch), numeri validati, limiti e output troncato; <code>-R owner/name</code> derivato dal repo aperto. Nessun token esposto all'iframe, che resta sandboxato e senza <code>network</code>.</p></div>
+      <div class="rev-note"><h3><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg> L'Agent spiega, non decide</h3><p><b>Explain with Agent</b> è disponibile su PR e issue oltre che sulle run fallite: allega un estratto limitato (metadati, check, stato) e apre il dock con la skill <code>gitdesk</code>. La risposta distingue evidenza e ipotesi e dice che l'Agent non può fare merge, commenti o azioni.</p></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="simulato">
+    <div class="review-sec-head"><h2 id="simulato">Cosa è simulato e cosa cambia nel contratto</h2><p>Il prototipo decide l'interfaccia; lo spec fisserà il contratto.</p></div>
+    <div class="rev-note-grid">
+      <div class="rev-note"><h3>Dati finti, zero rete</h3><ul><li>PR, issue, branch e run sono dati di esempio in memoria; nessuna chiamata a <code>gh</code> o GitHub.</li><li>Il selettore <b>Simula gh</b> nella pillola in basso mostra gli stati di connessione già visti in GitActions.</li><li>Reload azzera i dati; il tema resta. Nessuna persistenza di filtri o selezione.</li></ul></div>
+      <div class="rev-note"><h3>Host e capability</h3><ul><li>La capability <code>github</code> si allarga: nuovi metodi <code>github.pulls</code>, <code>github.pull</code>, <code>github.issues</code>, <code>github.issue</code>, <code>github.branches</code>, <code>github.openPull/openIssue/openBranch</code>; quelli Actions esistenti restano invariati.</li><li>Permessi del manifest: <code>github</code> dichiarato in installazione con una descrizione aggiornata («legge pull request, issue, branch, run e log…»).</li><li>Il nome visibile e l'id del plugin passano a <b>GitDesk</b> (nuovo plugin, non un rename silenzioso di GitActions).</li></ul></div>
+    </div>
+  </section>
+
+  <section class="review-section" aria-labelledby="provare">
+    <div class="review-sec-head"><h2 id="provare">Come provarla</h2><p>Statico: nessuna build, nessun font o script esterno.</p></div>
+    <div class="rev-try">
+      <ol>
+        <li><span class="n">1</span><span>Dal repo: <code>cd design/gitdesk && python3 -m http.server 5414</code>, poi apri <code>http://127.0.0.1:5414/index.html</code> (questa pagina) o <code>gitdesk.html</code> (il prototipo).</span></li>
+        <li><span class="n">2</span><span>Prova: Overview → click su una PR (o <i>View all</i>) → <b>Open on GitHub</b> / <b>Explain with Agent</b>; Issues → dettaglio; Branches; poi Runs e Schedules.</span></li>
+        <li><span class="n">3</span><span>La pillola in basso simula <code>gh</code> non connesso / mancante / senza remote; <b>Reset</b> riparte da capo.</span></li>
+      </ol>
+      <pre>http://127.0.0.1:5414/gitdesk.html
+http://127.0.0.1:5414/gitdesk.html?view=pulls
+http://127.0.0.1:5414/gitdesk.html?view=pulls&amp;pr=4
+http://127.0.0.1:5414/gitdesk.html?view=issues
+http://127.0.0.1:5414/gitdesk.html?view=branches
+http://127.0.0.1:5414/gitdesk.html?view=schedules</pre>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var btn = document.getElementById('theme-toggle');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('lantern-study-theme', next); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>

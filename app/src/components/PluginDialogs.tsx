@@ -52,7 +52,7 @@ export function PluginInstallModal({
             {definition.capabilities?.github && (
               <div className="pg-perm">
                 <span className="pg-perm-ic"><Icon name="play" size={15} /></span>
-                <div><b>Uses GitHub Actions</b><span>Reads runs, schedules and logs for the open repository, and can dispatch, re-run or cancel workflows through your gh CLI sign-in.</span></div>
+                <div><b>Uses GitHub</b><span>Reads pull requests, issues, branches, runs, schedules and logs for the open repository, and can dispatch, re-run or cancel workflows through your gh CLI sign-in.</span></div>
               </div>
             )}
             {hasNetwork ? (
@@ -232,7 +232,7 @@ export function AddLocalPluginModal({
           </div>
           <div className="pg-callout">
             <Icon name="info" size={15} />
-            <div><b>Local plugins are not reviewed.</b> Declared blocks are rendered natively; a JavaScript entry runs in the extension host with read-only access to tracked repository files; a UI entry runs in a sandboxed surface with no network access. A UI plugin can also declare plugin storage and a repository workspace (kept in .lantern/&lt;pluginId&gt;/ inside the open repository), a GitHub Actions capability that reads runs and can dispatch, re-run or cancel workflows in the open repository through your gh CLI sign-in, and skill files that Lantern injects into its own Agent chat only. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
+            <div><b>Local plugins are not reviewed.</b> Declared blocks are rendered natively; a JavaScript entry runs in the extension host with read-only access to tracked repository files; a UI entry runs in a sandboxed surface with no network access. A UI plugin can also declare plugin storage and a repository workspace (kept in .lantern/&lt;pluginId&gt;/ inside the open repository), a GitHub capability that reads pull requests, issues, branches, runs and workflows in the open repository and can dispatch, re-run or cancel workflows through your gh CLI sign-in, and skill files that Lantern injects into its own Agent chat only. Only add folders you trust; nothing from a repository is ever loaded automatically.</div>
           </div>
         </div>
         <div className="pg-modal-foot">

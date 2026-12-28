@@ -27,7 +27,7 @@ export interface PluginWorkspaceCapabilities {
 export interface PluginCapabilities {
   storage: boolean;
   workspace: PluginWorkspaceCapabilities;
-  /** Reads GitHub Actions runs and workflows, and can dispatch, re-run or cancel them through the host's gh CLI allowlist. */
+  /** Reads this repository's GitHub data (pull requests, issues, branches, Actions runs and workflows) and can dispatch, re-run or cancel workflows through the host's gh CLI allowlist. */
   github: boolean;
   /** Can attach selected context to the native Agent composer. */
   agent: boolean;
@@ -458,7 +458,7 @@ export function parseLocalPluginManifestObject(raw: unknown): { plugin?: PluginD
   const parsedCapabilities = normalizeCapabilities(raw.capabilities);
   if (parsedCapabilities.error || !parsedCapabilities.capabilities) return { error: parsedCapabilities.error ?? 'Invalid capabilities.' };
   if (parsedCapabilities.capabilities.github && !ui) {
-    return { error: 'capabilities.github requires a ui entry: GitHub Actions access is available only to UI plugins.' };
+    return { error: 'capabilities.github requires a ui entry: GitHub access is available only to UI plugins.' };
   }
   const skills: string[] = [];
   if (raw.skills !== undefined && raw.skills !== null) {
@@ -860,7 +860,7 @@ export function permissionSummary(definition: PluginDefinition): string {
   const capabilities = definition.capabilities;
   if (capabilities?.storage) parts.push('Plugin data');
   if (capabilities?.workspace.read) parts.push(capabilities.workspace.write ? 'Repo folder read/write' : 'Repo folder read');
-  if (capabilities?.github) parts.push('GitHub Actions');
+  if (capabilities?.github) parts.push('GitHub');
   if (capabilities?.agent) parts.push('Agent context');
   if (definition.skills?.length) parts.push('Agent instructions');
   return parts.length ? parts.join(' · ') : 'No permissions requested';

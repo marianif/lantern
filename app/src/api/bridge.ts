@@ -171,7 +171,7 @@ export async function runLocalPluginSurface(input: {
 }
 
 
-// ---------- GitHub Actions capability (host-owned gh allowlist) ----------
+// ---------- GitHub capability (host-owned gh allowlist) ----------
 
 export const GITHUB_ERROR_CODES = [
   'gh_missing',
@@ -272,6 +272,64 @@ export interface GitHubLog {
   truncated: boolean;
 }
 
+export interface GitHubCheck {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface GitHubPull {
+  number: number;
+  title: string;
+  state: string;
+  isDraft: boolean;
+  author: string;
+  authorIsBot: boolean;
+  headRefName: string;
+  baseRefName: string;
+  mergeable: string;
+  reviewDecision: string | null;
+  updatedAt: string;
+  url: string;
+  labels: string[];
+  autoQueue: boolean;
+  checks: GitHubCheck[];
+}
+
+export interface GitHubPullDetail extends GitHubPull {
+  body: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  commentsCount: number;
+  commitsCount: number;
+}
+
+export interface GitHubIssue {
+  number: number;
+  title: string;
+  state: string;
+  author: string;
+  labels: string[];
+  commentsCount: number;
+  updatedAt: string;
+  url: string;
+}
+
+export interface GitHubIssueDetail extends GitHubIssue {
+  body: string;
+}
+
+export interface GitHubBranch {
+  name: string;
+  isDefault: boolean;
+  protected: boolean;
+  autoQueue: boolean;
+  sha: string;
+  commit: string;
+  updatedAt: string | null;
+}
+
 function bridgeErrorText(reason: unknown): string {
   let text = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : String(reason ?? '');
   text = text.trim();
@@ -353,6 +411,30 @@ export async function pluginGitHubCancel(repoPath: string, id: string): Promise<
 
 export async function pluginGitHubOpenRun(repoPath: string, id: string): Promise<{ opened: boolean }> {
   return githubCall<{ opened: boolean }>('plugin_github_open_run', { repoPath, id });
+}
+
+export async function pluginGitHubPulls(repoPath: string, state?: string, limit?: number): Promise<{ pulls: GitHubPull[] }> {
+  return githubCall<{ pulls: GitHubPull[] }>('plugin_github_pulls', { repoPath, state: state ?? null, limit: limit ?? null });
+}
+
+export async function pluginGitHubPull(repoPath: string, number: number): Promise<{ pull: GitHubPullDetail }> {
+  return githubCall<{ pull: GitHubPullDetail }>('plugin_github_pull', { repoPath, number });
+}
+
+export async function pluginGitHubIssues(repoPath: string, state?: string, limit?: number): Promise<{ issues: GitHubIssue[] }> {
+  return githubCall<{ issues: GitHubIssue[] }>('plugin_github_issues', { repoPath, state: state ?? null, limit: limit ?? null });
+}
+
+export async function pluginGitHubIssue(repoPath: string, number: number): Promise<{ issue: GitHubIssueDetail }> {
+  return githubCall<{ issue: GitHubIssueDetail }>('plugin_github_issue', { repoPath, number });
+}
+
+export async function pluginGitHubBranches(repoPath: string, limit?: number): Promise<{ branches: GitHubBranch[] }> {
+  return githubCall<{ branches: GitHubBranch[] }>('plugin_github_branches', { repoPath, limit: limit ?? null });
+}
+
+export async function pluginGitHubOpenPath(repoPath: string, target: string): Promise<{ opened: boolean }> {
+  return githubCall<{ opened: boolean }>('plugin_github_open_path', { repoPath, target });
 }
 
 export async function loadAppState(): Promise<AppState | null> {

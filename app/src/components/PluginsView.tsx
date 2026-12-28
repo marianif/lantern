@@ -113,8 +113,8 @@ function PermissionsList({ definition }: { definition: PluginDefinition }) {
         <div className="pg-perm">
           <span className="pg-perm-ic"><Icon name="play" size={15} /></span>
           <div>
-            <b>Uses GitHub Actions</b>
-            <span>Reads runs, schedules and log excerpts for the open repository, and can dispatch, re-run or cancel workflows through your GitHub CLI (gh) sign-in. Only with your confirmation; the host runs gh with a fixed allowlist.</span>
+            <b>Uses GitHub</b>
+            <span>Reads pull requests, issues, branches, runs, schedules and log excerpts for the open repository, and can dispatch, re-run or cancel workflows through your GitHub CLI (gh) sign-in. Only with your confirmation; the host runs gh with a fixed allowlist.</span>
           </div>
         </div>
       )}

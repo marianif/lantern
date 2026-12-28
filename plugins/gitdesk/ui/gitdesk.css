@@ -1,4 +1,4 @@
-/* Lantern design study — GitActions (static, design-only). Tokens mirror app/src/styles.css. */
+/* Lantern design study — GitDesk (static, design-only). Tokens mirror app/src/styles.css. */
 :root {
   --frame: #101011;
   --canvas: #101011;
@@ -224,7 +224,7 @@ html[data-theme='dark'] .icon-light, html[data-theme='light'] .icon-dark { displ
 .runs-empty { height: 100%; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); box-shadow: var(--card-shadow); display: flex; }
 
 
-/* ---------- GitActions view ---------- */
+/* ---------- GitDesk view ---------- */
 .ga-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ga-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px 12px; }
 .ga-head-main { min-width: 0; flex: 1; }

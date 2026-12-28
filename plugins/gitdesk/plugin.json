@@ -1,0 +1,42 @@
+{
+  "id": "gitdesk",
+  "name": "GitDesk",
+  "version": "0.1.0",
+  "author": "Lantern",
+  "license": "MIT",
+  "category": "Utility",
+  "icon": "changes",
+  "tagline": "Pull requests, issues, branches and Actions for this repository.",
+  "description": "See the repository's GitHub state in one place: open and closed pull requests with checks and Auto queue badges, issues, remote branches, and the Actions runs, schedules and manual triggers. Read-only except explicitly confirmed workflow actions. Uses the GitHub CLI sign-in already on this Mac and works on the open repository only.",
+  "permissions": {
+    "repository": false,
+    "storage": true,
+    "network": []
+  },
+  "capabilities": {
+    "storage": true,
+    "github": true,
+    "agent": true
+  },
+  "ui": "ui/index.html",
+  "skills": [
+    "skills/gitdesk/SKILL.md"
+  ],
+  "adds": [
+    {
+      "icon": "changes",
+      "title": "Overview, pull requests, issues, branches",
+      "text": "Open pull requests with checks and Auto queue badges, issues, remote branches and a repository overview, read from the gh sign-in already on this Mac."
+    },
+    {
+      "icon": "play",
+      "title": "Runs, schedules and log tails",
+      "text": "Recent workflow runs with jobs, steps and the tail of a job's log, plus each workflow's schedule and Run now for workflows that declare workflow_dispatch."
+    },
+    {
+      "icon": "book",
+      "title": "Explain with Agent",
+      "text": "Attaches a bounded excerpt of a pull request, issue or failed run as context for this plugin's Agent chat; the Agent explains, it never merges, comments, triggers or cancels."
+    }
+  ]
+}

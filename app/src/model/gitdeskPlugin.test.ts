@@ -22,20 +22,20 @@ function findRepoRoot(): string {
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'),
   ];
   for (const candidate of candidates) {
-    if (existsSync(path.join(candidate, 'plugins', 'gitactions', 'plugin.json'))) return candidate;
+    if (existsSync(path.join(candidate, 'plugins', 'gitdesk', 'plugin.json'))) return candidate;
   }
-  throw new Error('Could not locate the repository root containing plugins/gitactions/plugin.json');
+  throw new Error('Could not locate the repository root containing plugins/gitdesk/plugin.json');
 }
 
 const REPO_ROOT = findRepoRoot();
-const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'gitactions');
+const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'gitdesk');
 const readPluginFile = (...segments: string[]): string => readFileSync(path.join(PLUGIN_DIR, ...segments), 'utf8');
 const parsedManifest = parseLocalPluginManifest(readPluginFile('plugin.json'));
-if (parsedManifest.error || !parsedManifest.plugin) throw new Error('The real GitActions manifest did not parse: ' + parsedManifest.error);
+if (parsedManifest.error || !parsedManifest.plugin) throw new Error('The real GitDesk manifest did not parse: ' + parsedManifest.error);
 const plugin = parsedManifest.plugin as PluginDefinition;
 
 const requireNode = createRequire(import.meta.url);
-interface GitActionsLibApi {
+interface GitDeskLibApi {
   parseWorkflowSource(source: string): Json;
   parseCronField(expr: string, min: number, max: number, mapDow?: boolean): Set<number> | null;
   nextCron(expr: string, from: Date): Date | null;
@@ -59,7 +59,7 @@ interface GitActionsLibApi {
   normalizePrefs(raw: unknown): { version: number; view: string; workflowFilter: string; statusFilter: string };
   [key: string]: any;
 }
-const L = requireNode(path.join(PLUGIN_DIR, 'ui', 'lib.js')) as GitActionsLibApi;
+const L = requireNode(path.join(PLUGIN_DIR, 'ui', 'lib.js')) as GitDeskLibApi;
 
 const DEPLOY_WORKFLOW = [
   'name: Deploy site',
@@ -84,12 +84,12 @@ const DEPLOY_WORKFLOW = [
   'permissions: {}',
 ].join('\n');
 
-describe('gitactions plugin manifest (real files)', () => {
+describe('gitdesk plugin manifest (real files)', () => {
   it('parses as a local UI plugin with the expected identity, license and version', () => {
     expect(parsedManifest.error).toBeUndefined();
     expect(plugin.source).toBe('local');
-    expect(plugin.id).toBe('gitactions');
-    expect(plugin.name).toBe('GitActions');
+    expect(plugin.id).toBe('gitdesk');
+    expect(plugin.name).toBe('GitDesk');
     expect(plugin.version).toBe('0.1.0');
     expect(plugin.license).toBe('MIT');
     expect(localPluginKind(plugin)).toBe('ui');
@@ -98,12 +98,12 @@ describe('gitactions plugin manifest (real files)', () => {
     expect(existsSync(path.join(PLUGIN_DIR, 'ui', 'index.html'))).toBe(true);
     expect(plugin.category).toBe('Utility');
     expect(PLUGIN_CATEGORIES as readonly string[]).toContain(plugin.category);
-    expect(plugin.icon).toBe('play');
+    expect(plugin.icon).toBe('changes');
     expect(PLUGIN_ICON_NAMES as readonly string[]).toContain(plugin.icon);
     expect(readPluginFile('LICENSE')).toContain('The MIT License (MIT)');
   });
 
-  it('declares only storage, GitHub Actions and agent context — no repository access and no network', () => {
+  it('declares only storage, GitHub and agent context — no repository access and no network', () => {
     expect(plugin.permissions.repository).toBe(false);
     expect(plugin.permissions.storage).toBe(true);
     expect(plugin.permissions.network).toEqual([]);
@@ -112,8 +112,8 @@ describe('gitactions plugin manifest (real files)', () => {
     expect(plugin.capabilities?.agent).toBe(true);
     expect(plugin.capabilities?.workspace.read).toBe(false);
     expect(plugin.capabilities?.workspace.write).toBe(false);
-    expect(plugin.skills).toEqual(['skills/gitactions/SKILL.md']);
-    expect(permissionSummary(plugin)).toBe('Plugin data · GitHub Actions · Agent context · Agent instructions');
+    expect(plugin.skills).toEqual(['skills/gitdesk/SKILL.md']);
+    expect(permissionSummary(plugin)).toBe('Plugin data · GitHub · Agent context · Agent instructions');
     expect(permissionSummary(plugin)).not.toContain('Local data');
     expect(permissionSummary(plugin)).not.toContain('Network');
     expect(permissionSummary(plugin)).not.toContain('Reads repo');
@@ -137,27 +137,27 @@ describe('gitactions plugin manifest (real files)', () => {
     const ok = parseLocalPluginManifest(JSON.stringify({ ...uiBase, capabilities: { github: true } }));
     expect(ok.error).toBeUndefined();
     expect(ok.plugin?.capabilities).toEqual({ storage: false, workspace: { read: false, write: false }, github: true, agent: false });
-    expect(ok.plugin && permissionSummary(ok.plugin)).toBe('Reads repo · GitHub Actions');
+    expect(ok.plugin && permissionSummary(ok.plugin)).toBe('Reads repo · GitHub');
   });
 
   it('ships a valid skill file and a CSP-friendly UI entry (no inline scripts)', () => {
-    const skillText = readPluginFile('skills', 'gitactions', 'SKILL.md');
-    const parsedSkill = parsePluginSkillFile('skills/gitactions/SKILL.md', skillText);
+    const skillText = readPluginFile('skills', 'gitdesk', 'SKILL.md');
+    const parsedSkill = parsePluginSkillFile('skills/gitdesk/SKILL.md', skillText);
     expect(parsedSkill.error).toBeUndefined();
-    expect(parsedSkill.skill?.name).toBe('gitactions');
+    expect(parsedSkill.skill?.name).toBe('gitdesk');
     expect(new TextEncoder().encode(skillText).length).toBeLessThanOrEqual(8 * 1024);
-    const bundle = buildPluginSkillBundle({ id: 'gitactions', name: 'GitActions', version: '0.1.0' }, [{ path: 'skills/gitactions/SKILL.md', text: skillText }]);
+    const bundle = buildPluginSkillBundle({ id: 'gitdesk', name: 'GitDesk', version: '0.1.0' }, [{ path: 'skills/gitdesk/SKILL.md', text: skillText }]);
     expect(bundle.error).toBeUndefined();
     const preamble = pluginSkillPreamble(bundle.bundle!);
-    expect(preamble).toContain('[Lantern plugin guidance · GitActions v0.1.0]');
-    expect(preamble).toContain('--- skill: gitactions ---');
+    expect(preamble).toContain('[Lantern plugin guidance · GitDesk v0.1.0]');
+    expect(preamble).toContain('--- skill: gitdesk ---');
     expect(skillText).toContain('never claim');
     const html = readPluginFile('ui', 'index.html');
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
     expect(html).toMatch(/<script src="lib\.js"><\/script>\s*<script src="app\.js"><\/script>/);
-    expect(html).toContain('rel="stylesheet" href="gitactions.css"');
+    expect(html).toContain('rel="stylesheet" href="gitdesk.css"');
     const appJs = readPluginFile('ui', 'app.js');
-    for (const method of ['github.status', 'github.workflows', 'github.runs', 'github.run', 'github.log', 'github.dispatch', 'github.rerun', 'github.cancel', 'github.openRun']) {
+    for (const method of ['github.status', 'github.workflows', 'github.runs', 'github.run', 'github.log', 'github.dispatch', 'github.rerun', 'github.cancel', 'github.openRun', 'github.pulls', 'github.pull', 'github.issues', 'github.issue', 'github.branches', 'github.openPath']) {
       expect(appJs).toContain("'" + method.slice('github.'.length) + "'");
     }
     expect(appJs).toContain("agent.attachContext");
@@ -165,7 +165,7 @@ describe('gitactions plugin manifest (real files)', () => {
   });
 });
 
-describe('gitactions workflow trigger parser (lib.js)', () => {
+describe('gitdesk workflow trigger parser (lib.js)', () => {
   it('reads the real Auto queue workflow: daily cron and workflow_dispatch, no inputs', () => {
     const source = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'auto-queue.yml'), 'utf8');
     const t = L.parseWorkflowSource(source);
@@ -214,7 +214,7 @@ describe('gitactions workflow trigger parser (lib.js)', () => {
   });
 });
 
-describe('gitactions cron and formatting (lib.js)', () => {
+describe('gitdesk cron and formatting (lib.js)', () => {
   it('computes the next UTC run and its human label', () => {
     expect(L.humanCron('0 22 * * *')).toBe('Every day at 22:00 UTC');
     expect(L.humanCron('*/15 * * * *')).toContain('Cron */15 * * * *');
@@ -258,7 +258,7 @@ describe('gitactions cron and formatting (lib.js)', () => {
   });
 });
 
-describe('gitactions dispatch helpers (lib.js)', () => {
+describe('gitdesk dispatch helpers (lib.js)', () => {
   const deployInputs = L.parseWorkflowSource(DEPLOY_WORKFLOW).dispatch.inputs as Json[];
 
   it('builds the exact gh command and only adds inputs that differ from their defaults', () => {
@@ -282,7 +282,7 @@ describe('gitactions dispatch helpers (lib.js)', () => {
   });
 });
 
-describe('gitactions Agent context and stored preferences (lib.js)', () => {
+describe('gitdesk Agent context and stored preferences (lib.js)', () => {
   const run = {
     id: '52103121041', runNumber: 56, workflowName: 'Auto queue', title: 'Auto queue', event: 'workflow_dispatch', branch: 'main', sha: '2f3a9c1f4b', status: 'completed', conclusion: 'failure',
     jobs: [{ id: '3101', name: 'auto-queue', status: 'completed', conclusion: 'failure', steps: [
@@ -308,9 +308,25 @@ describe('gitactions Agent context and stored preferences (lib.js)', () => {
     expect(L.buildRunContext(run, 'error: boom', 120).length).toBeLessThanOrEqual(120);
   });
 
+  it('builds bounded pull request and issue excerpts for the Agent', () => {
+    const pull = { number: 4, title: 'Lume: Dockerfile lab notes', state: 'open', isDraft: false, autoQueue: false, author: 'marianif', headRefName: 'docs/lume-devops-notes', baseRefName: 'main', mergeable: 'mergeable', reviewDecision: 'changes_requested', labels: ['docs'], changedFiles: 2, additions: 42, deletions: 3, commitsCount: 2, commentsCount: 1, checks: [{ name: 'Docs links', status: 'completed', conclusion: 'failure' }], body: 'B'.repeat(3000) };
+    const pullText = L.buildPullContext(pull);
+    expect(pullText).toContain('Pull request #4: Lume: Dockerfile lab notes');
+    expect(pullText).toContain('Branch: docs/lume-devops-notes -> main');
+    expect(pullText).toContain('- Docs links: completed / failure');
+    expect(pullText.length).toBeLessThanOrEqual(5500);
+    const issue = { number: 12, title: 'Rust tests slow on a cold cache', state: 'open', author: 'marianif', labels: ['performance'], commentsCount: 3, body: 'C'.repeat(3000) };
+    const issueText = L.buildIssueContext(issue);
+    expect(issueText).toContain('Issue #12: Rust tests slow on a cold cache');
+    expect(issueText).toContain('Comments: 3');
+    expect(issueText.length).toBeLessThanOrEqual(5500);
+  });
+
   it('normalizes stored UI preferences and falls back on invalid values', () => {
-    expect(L.normalizePrefs(null)).toEqual({ version: 1, view: 'runs', workflowFilter: 'all', statusFilter: 'all' });
+    expect(L.normalizePrefs(null)).toEqual({ version: 1, view: 'overview', workflowFilter: 'all', statusFilter: 'all' });
     expect(L.normalizePrefs({ view: 'schedules', workflowFilter: 'auto-queue.yml', statusFilter: 'failed', version: 99 })).toEqual({ version: 1, view: 'schedules', workflowFilter: 'auto-queue.yml', statusFilter: 'failed' });
-    expect(L.normalizePrefs({ view: 'other', workflowFilter: '../secret.yml', statusFilter: 'bogus' })).toEqual({ version: 1, view: 'runs', workflowFilter: 'all', statusFilter: 'all' });
+    expect(L.normalizePrefs({ view: 'other', workflowFilter: '../secret.yml', statusFilter: 'bogus' })).toEqual({ version: 1, view: 'overview', workflowFilter: 'all', statusFilter: 'all' });
+    expect(L.normalizePrefs({ view: 'pulls' }).view).toBe('pulls');
+    expect(L.normalizePrefs({ view: 'issues' }).view).toBe('issues');
   });
 });

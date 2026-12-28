@@ -2,17 +2,17 @@
 'use strict';
 
 /*
- * GitActions browser smoke (Playwright + Vite dev bridge + fake gh).
+ * GitDesk browser smoke (Playwright + Vite dev bridge + fake gh).
  *
  * Starts Vite with a throwaway cwd, creates a throwaway git repository with real
  * Auto queue / Spec audit workflows plus an illustrative Deploy site workflow,
  * points LANTERN_GH_BIN at a fake gh script that records argv and serves fixture
- * data, installs plugins/gitactions and drives the real host + plugin surface:
+ * data, installs plugins/gitdesk and drives the real host + plugin surface:
  *   runs + failed log → cancel/re-run → filters → schedules → dispatch (plain and
  *   with inputs) → validation → Explain with Agent → setup states → host theme.
  *
  * Usage:
- *   node scripts/smoke/gitactions-smoke.cjs [--keep] [--headed]
+ *   node scripts/smoke/gitdesk-smoke.cjs [--keep] [--headed]
  */
 
 const { spawn, execFileSync } = require('node:child_process');
@@ -23,7 +23,7 @@ const path = require('node:path');
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const REPO_ROOT = path.resolve(APP_DIR, '..');
-const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'gitactions');
+const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'gitdesk');
 const KEEP = process.argv.includes('--keep');
 const HEADED = process.argv.includes('--headed');
 const REPO_NAME = 'marianif/lantern';
@@ -89,7 +89,7 @@ function freePort() {
   });
 }
 function git(cwd, args) {
-  execFileSync('git', ['-c', 'user.name=GitActions Smoke', '-c', 'user.email=smoke@example.invalid', ...args], { cwd, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'user.name=GitDesk Smoke', '-c', 'user.email=smoke@example.invalid', ...args], { cwd, stdio: 'ignore' });
 }
 
 const DEPLOY_WORKFLOW = [
@@ -260,13 +260,59 @@ function fakeGhSource(stateFile, argvLog) {
     '  (run.jobs || []).forEach((j) => { j.status = "completed"; j.conclusion = "cancelled"; (j.steps || []).forEach((s) => { if (s.status !== "completed") { s.status = "completed"; s.conclusion = "cancelled"; } }); });',
     '  writeState(state); process.stdout.write("Requested cancel"); process.exit(0);',
     '}',
+    'if (args[0] === "pr" && args[1] === "list") {',
+    '  const stateArg = flag("--state") || "open"; const limit = Number(flag("--limit") || 30); const stamp = new Date().toISOString();',
+    '  let prs = [',
+    '    { number: 3, title: "Auto queue — 2026-12-28", state: "OPEN", isDraft: false, author: { login: "github-actions[bot]", is_bot: true }, headRefName: "auto/2026-12-28", baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "", updatedAt: stamp, url: "https://github.com/marianif/lantern/pull/3", labels: [], statusCheckRollup: [{ __typename: "CheckRun", name: "Spec audit", status: "COMPLETED", conclusion: "SUCCESS" }] },',
+    '    { number: 4, title: "Lume: Dockerfile lab notes", state: "OPEN", isDraft: false, author: { login: "marianif", is_bot: false }, headRefName: "docs/lume-devops-notes", baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "CHANGES_REQUESTED", updatedAt: stamp, url: "https://github.com/marianif/lantern/pull/4", labels: [{ name: "docs" }], statusCheckRollup: [{ __typename: "CheckRun", name: "Spec audit", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "CheckRun", name: "Docs links", status: "COMPLETED", conclusion: "FAILURE" }] },',
+    '    { number: 2, title: "Auto queue — 2026-12-27", state: "MERGED", isDraft: false, author: { login: "github-actions[bot]", is_bot: true }, headRefName: "auto/2026-12-27", baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "", updatedAt: stamp, url: "https://github.com/marianif/lantern/pull/2", labels: [], statusCheckRollup: [{ __typename: "CheckRun", name: "Spec audit", status: "COMPLETED", conclusion: "SUCCESS" }] }',
+    '  ];',
+    '  if (stateArg === "open") prs = prs.filter((p) => p.state === "OPEN");',
+    '  if (stateArg === "closed") prs = prs.filter((p) => p.state !== "OPEN");',
+    '  process.stdout.write(JSON.stringify(prs.slice(0, limit))); process.exit(0);',
+    '}',
+    'if (args[0] === "pr" && args[1] === "view") {',
+    '  const stamp = new Date().toISOString(); const base = { isDraft: false, baseRefName: "main", mergeable: "MERGEABLE", updatedAt: stamp, labels: [], body: "Fixture body for the GitDesk smoke.", additions: 12, deletions: 3, changedFiles: 2, comments: [], commits: [{ oid: "a" }, { oid: "b" }] };',
+    '  const prs = {',
+    '    3: Object.assign({}, base, { number: 3, title: "Auto queue — 2026-12-28", state: "OPEN", author: { login: "github-actions[bot]", is_bot: true }, headRefName: "auto/2026-12-28", url: "https://github.com/marianif/lantern/pull/3", reviewDecision: "APPROVED", statusCheckRollup: [{ __typename: "CheckRun", name: "Spec audit", status: "COMPLETED", conclusion: "SUCCESS" }] }),',
+    '    4: Object.assign({}, base, { number: 4, title: "Lume: Dockerfile lab notes", state: "OPEN", author: { login: "marianif", is_bot: false }, headRefName: "docs/lume-devops-notes", url: "https://github.com/marianif/lantern/pull/4", reviewDecision: "CHANGES_REQUESTED", labels: [{ name: "docs" }], statusCheckRollup: [{ __typename: "CheckRun", name: "Spec audit", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "CheckRun", name: "Docs links", status: "COMPLETED", conclusion: "FAILURE" }] }),',
+    '    2: Object.assign({}, base, { number: 2, title: "Auto queue — 2026-12-27", state: "MERGED", author: { login: "github-actions[bot]", is_bot: true }, headRefName: "auto/2026-12-27", url: "https://github.com/marianif/lantern/pull/2", reviewDecision: "", statusCheckRollup: [{ __typename: "CheckRun", name: "Spec audit", status: "COMPLETED", conclusion: "SUCCESS" }] })',
+    '  };',
+    '  const pr = prs[Number(args[2])]; if (!pr) fail("Could not resolve to a PullRequest with the number of " + args[2]);',
+    '  process.stdout.write(JSON.stringify(pr)); process.exit(0);',
+    '}',
+    'if (args[0] === "issue" && args[1] === "list") {',
+    '  const stateArg = flag("--state") || "open"; const limit = Number(flag("--limit") || 30); const stamp = new Date().toISOString();',
+    '  let issues = [',
+    '    { number: 12, title: "Rust tests slow on a cold cache", state: "OPEN", author: { login: "marianif" }, labels: [{ name: "performance" }], comments: [{}, {}, {}], updatedAt: stamp, url: "https://github.com/marianif/lantern/issues/12" },',
+    '    { number: 9, title: "Docs: explain the Auto queue schedule", state: "CLOSED", author: { login: "marianif" }, labels: [{ name: "docs" }], comments: [], updatedAt: stamp, url: "https://github.com/marianif/lantern/issues/9" }',
+    '  ];',
+    '  if (stateArg === "open") issues = issues.filter((i) => i.state === "OPEN");',
+    '  if (stateArg === "closed") issues = issues.filter((i) => i.state !== "OPEN");',
+    '  process.stdout.write(JSON.stringify(issues.slice(0, limit))); process.exit(0);',
+    '}',
+    'if (args[0] === "issue" && args[1] === "view") {',
+    '  const stamp = new Date().toISOString(); const issues = {',
+    '    12: { number: 12, title: "Rust tests slow on a cold cache", state: "OPEN", author: { login: "marianif" }, labels: [{ name: "performance" }], comments: [{}, {}, {}], updatedAt: stamp, url: "https://github.com/marianif/lantern/issues/12", body: "Fixture issue body from gh." },',
+    '    9: { number: 9, title: "Docs: explain the Auto queue schedule", state: "CLOSED", author: { login: "marianif" }, labels: [{ name: "docs" }], comments: [], updatedAt: stamp, url: "https://github.com/marianif/lantern/issues/9", body: "Closed fixture issue." }',
+    '  };',
+    '  const issue = issues[Number(args[2])]; if (!issue) fail("Could not resolve to an Issue with the number of " + args[2]);',
+    '  process.stdout.write(JSON.stringify(issue)); process.exit(0);',
+    '}',
+    'if (args[0] === "api" && String(args[1] || "").includes("/branches")) {',
+    '  const stamp = new Date().toISOString();',
+    '  process.stdout.write(JSON.stringify([',
+    '    { name: "main", protected: true, commit: { sha: "fd8a709", commit: { message: "Merge pull request #2 from marianif/auto/2026-12-27", committer: { date: stamp } } } },',
+    '    { name: "auto/2026-12-28", protected: false, commit: { sha: "c318f54", commit: { message: "spec(0098): verified by auto queue", committer: { date: stamp } } } }',
+    '  ])); process.exit(0);',
+    '}',
     'fail("unexpected gh command: " + args.join(" "));',
   ].join('\n') + '\n';
 }
 
 async function main() {
-  assert(fs.existsSync(path.join(PLUGIN_DIR, 'plugin.json')), 'GitActions plugin not found at ' + PLUGIN_DIR);
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-gitactions-smoke-'));
+  assert(fs.existsSync(path.join(PLUGIN_DIR, 'plugin.json')), 'GitDesk plugin not found at ' + PLUGIN_DIR);
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-gitdesk-smoke-'));
   const cwdDir = path.join(tempRoot, 'cwd');
   const repoDir = path.join(tempRoot, 'repo');
   const shotsDir = path.join(tempRoot, 'shots');
@@ -279,7 +325,7 @@ async function main() {
     fs.copyFileSync(path.join(REPO_ROOT, '.github', 'workflows', name), path.join(workflowsDir, name));
   }
   fs.writeFileSync(path.join(workflowsDir, 'deploy-site.yml'), DEPLOY_WORKFLOW, 'utf8');
-  fs.writeFileSync(path.join(repoDir, 'README.md'), '# GitActions smoke repo\n', 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'README.md'), '# GitDesk smoke repo\n', 'utf8');
   git(repoDir, ['add', '.']);
   git(repoDir, ['commit', '-qm', 'Initial commit']);
 
@@ -343,7 +389,7 @@ async function main() {
   };
   const pluginFrame = () => {
     const frame = refreshFrame();
-    if (!frame) throw new Error('GitActions plugin frame is not mounted');
+    if (!frame) throw new Error('GitDesk plugin frame is not mounted');
     return frame;
   };
   const frameWait = (fn, label, timeout = 9000) => waitFor(async () => {
@@ -369,9 +415,9 @@ async function main() {
   };
   const crumb = async () => (await page.locator('.crumb.current').count() ? String(await page.locator('.crumb.current').first().innerText()).trim() : '');
   const openFromRail = async () => {
-    await page.locator('.rail button[data-rail-plugin="gitactions"]').click();
+    await page.locator('.rail button[data-rail-plugin="gitdesk"]').click();
     await page.waitForSelector('.pg-ui-surface[data-plugin-ui-state="ready"]', { timeout: 15000 });
-    await frameWait(async (frame) => (await frame.locator('.ga-view').count()) > 0, 'GitActions surface rendered', 12000);
+    await frameWait(async (frame) => (await frame.locator('.ga-view').count()) > 0, 'GitDesk surface rendered', 12000);
   };
   const closePlugin = async () => {
     await page.locator('.rail button[data-rail="plugins"]').click();
@@ -421,7 +467,7 @@ async function main() {
       });
     });
 
-    await step('open throwaway repo, install plugins/gitactions and open it', async () => {
+    await step('open throwaway repo, install plugins/gitdesk and open it', async () => {
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.welcome-wrap', { timeout: 20000 });
       await page.getByRole('button', { name: /Open folder/ }).click();
@@ -440,26 +486,28 @@ async function main() {
       await page.waitForSelector('#plugin-folder-path');
       await page.fill('#plugin-folder-path', PLUGIN_DIR);
       await page.getByRole('button', { name: /Add plugin/ }).click();
-      await page.waitForSelector('.rail button[data-rail-plugin="gitactions"]', { timeout: 8000 });
+      await page.waitForSelector('.rail button[data-rail-plugin="gitdesk"]', { timeout: 8000 });
       const devState = JSON.parse(fs.readFileSync(path.join(cwdDir, '.lantern-dev-state.json'), 'utf8'));
-      const record = devState.plugins.installed.find((item) => item.id === 'gitactions');
-      assert(record, 'gitactions record missing from dev app state');
+      const record = devState.plugins.installed.find((item) => item.id === 'gitdesk');
+      assert(record, 'gitdesk record missing from dev app state');
       assertEq(record.manifest.capabilities.github, true, 'github capability persisted');
       await openFromRail();
-      await frameWait(async (frame) => (await frame.locator('.rd-title').count()) === 1, 'failed run detail rendered', 12000);
-      await shot('runs-failed');
+      await frameWait(async (frame) => (await frame.locator('.ga-title').first().textContent()).includes('Repository overview'), 'repository overview rendered', 12000);
+      await shot('overview');
     });
 
     await step('sidebar panel, title and host theme tokens reach the plugin', async () => {
       const side = await page.locator('.pg-side').innerText();
-      for (const label of ['GitActions', 'Runs', 'Schedules', 'Auto queue', 'Spec audit', 'Deploy site']) {
+      for (const label of ['GitDesk', 'Overview', 'Pull requests', 'Issues', 'Branches', 'Runs', 'Schedules', 'Auto queue', 'Spec audit', 'Deploy site']) {
         assert(side.includes(label), 'host sidebar missing "' + label + '": ' + side.replace(/\n+/g, ' | '));
       }
-      await waitFor(async () => (await crumb()).includes('Auto queue #56'), 'title "GitActions — Auto queue #56", got "' + (await crumb()) + '"', 5000);
+      await waitFor(async () => (await crumb()).includes('Overview'), 'title "GitDesk — Overview", got "' + (await crumb()) + '"', 5000);
       const panel = await waitFor(async () => { const model = await latestPanel(); return model && model.sections && model.sections.length ? model : null; }, 'surface.setPanel', 4000);
-      assertEq(panel.sections[0].heading, 'Views', 'first panel heading');
-      assertEq(panel.sections[1].heading, 'Workflows', 'second panel heading');
-      assert(panel.sections[0].items.some((item) => item.id === 'schedules'), 'Schedules item missing');
+      assertEq(panel.sections[0].heading, 'Repository', 'first panel heading');
+      assertEq(panel.sections[1].heading, 'Actions', 'second panel heading');
+      assertEq(panel.sections[2].heading, 'Workflows', 'third panel heading');
+      assert(panel.sections[0].items.some((item) => item.id === 'pulls'), 'Pull requests item missing');
+      assert(panel.sections[1].items.some((item) => item.id === 'schedules'), 'Schedules item missing');
       const host = await page.evaluate(() => ({
         theme: document.documentElement.dataset.theme,
         panel: getComputedStyle(document.documentElement).getPropertyValue('--panel').trim(),
@@ -475,7 +523,34 @@ async function main() {
       assertEq(frameTheme.blue, host.blue, 'plugin --blue-fill matches host');
     });
 
+    await step('GitDesk repository views: overview, pull requests, issues and branches', async () => {
+      assert((await ftext('.ga-title')).includes('Repository overview'), 'overview title');
+      assert((await pluginFrame().locator('.gd-card').count()) >= 4, 'overview cards missing');
+      await sidebarClick('Pull requests');
+      await frameWait(async () => (await ftext('.ga-title')) === 'Pull requests', 'pull requests view', 6000);
+      await frameWait(async () => (await fcount('.runs-list .run-row')) === 2, 'open pull requests rows', 6000);
+      assert((await pluginFrame().locator('.ev-badge.auto').count()) >= 1, 'Auto queue badge missing on pull request');
+      if (!(await pluginFrame().locator('.runs-list').isVisible().catch(() => false))) await fc('[data-action="show-list"]');
+      await frameWait(async () => pluginFrame().locator('.runs-list').isVisible(), 'pull request list visible', 4000);
+      await pluginFrame().locator('[data-action="select-pr"][data-pr="4"]').click();
+      await frameWait(async () => (await ftext('.rd-title')).includes('Lume'), 'pull request #4 detail', 6000);
+      assert((await ftext('.gd-checks')).includes('Docs links'), 'check list missing failed check');
+      assert((await fcount('[data-action="open-pr"]')) === 1, 'Open on GitHub action missing');
+      await sidebarClick('Issues');
+      await frameWait(async () => (await ftext('.ga-title')) === 'Issues', 'issues view', 6000);
+      await frameWait(async () => (await fcount('.runs-list .run-row')) === 1, 'open issue rows', 6000);
+      await frameWait(async () => (await ftext('.rd-title')).includes('Rust tests'), 'issue detail', 6000);
+      await sidebarClick('Branches');
+      await frameWait(async () => (await ftext('.ga-title')) === 'Branches', 'branches view', 6000);
+      await frameWait(async () => (await fcount('.gd-branch')) === 2, 'branch rows', 6000);
+      assert((await ftext('.gd-branch-list')).includes('auto/2026-12-28'), 'auto queue branch missing');
+      await sidebarClick('Overview');
+      await frameWait(async () => (await ftext('.ga-title')).includes('Repository overview'), 'back to overview', 6000);
+    });
     await step('runs list, failed detail, selected failed step and bounded log tail from gh', async () => {
+      await sidebarClick('Runs');
+      await frameWait(async () => (await ftext('.ga-title')) === 'Runs', 'runs view', 6000);
+      await frameWait(async () => (await fcount('.run-row')) === 5, 'run rows loaded', 6000);
       assertEq(await fcount('.run-row'), 5, 'run rows');
       assertEq(await ftext('.status-chip'), 'Failed', 'selected run status chip');
       assert((await ftext('.rd-top')).includes('#56'), 'run #56 not selected: ' + await ftext('.rd-top'));
@@ -572,7 +647,7 @@ async function main() {
       await frameWait(async () => (await fcount('.modal')) === 0, 'modal closed', 4000);
     });
 
-    await step('Explain with Agent attaches a bounded excerpt and selects the gitactions skill', async () => {
+    await step('Explain with Agent attaches a bounded excerpt and selects the gitdesk skill', async () => {
       await selectRunViaList('52103121041');
       await frameWait(async () => (await ftext('.rd-top')).includes('#56') && (await ftext('.status-chip')) === 'Failed', 'failed run selected again', 7000);
       await frameWait(async () => (await fcount('[data-action="explain-run"]')) === 1, 'explain button', 4000);
@@ -586,7 +661,7 @@ async function main() {
       assert(attach.params.text.includes('verification gate'), 'attach text missing log line');
       assert(attach.params.text.length <= 5500, 'attach text too long');
       const skill = list.filter((item) => item.method === 'agent.useSkill').pop();
-      assert(skill && skill.params.name === 'gitactions', 'gitactions skill was not selected');
+      assert(skill && skill.params.name === 'gitdesk', 'gitdesk skill was not selected');
       await frameWait(async () => (await ftext('[data-action="explain-run"]')).includes('Attached to Agent'), 'button reflects attached state', 4000);
     });
 
@@ -645,7 +720,7 @@ async function main() {
     active.vite = null;
     try { fs.closeSync(viteLogFd); } catch (error) { /* ignore */ }
     const failed = results.filter((item) => !item.ok);
-    console.log('\nGitActions smoke: ' + (results.length - failed.length) + '/' + results.length + ' checks passed');
+    console.log('\nGitDesk smoke: ' + (results.length - failed.length) + '/' + results.length + ' checks passed');
     if (failed.length) {
       console.log('\nFailed checks:');
       for (const item of failed) console.log('  - ' + item.name + ' :: ' + item.error);

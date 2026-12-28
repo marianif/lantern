@@ -1,10 +1,10 @@
-/* GitActions pure helpers: workflow trigger parsing, cron, formatting, dispatch validation and Agent context.
- * Shared by the sandboxed plugin UI (window.GitActionsLib) and Node tests (module.exports).
+/* GitDesk pure helpers: workflow trigger parsing, cron, formatting, dispatch validation and Agent context.
+ * Shared by the sandboxed plugin UI (window.GitDeskLib) and Node tests (module.exports).
  */
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.GitActionsLib = api;
+  else root.GitDeskLib = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
@@ -524,11 +524,55 @@
     return head + label + body;
   }
 
+  // ---------- GitDesk context excerpts ----------
+  function buildPullContext(pull) {
+    if (!pull || typeof pull !== 'object') return '';
+    var lines = [];
+    lines.push('Pull request #' + pull.number + ': ' + String(pull.title || ''));
+    lines.push('State: ' + String(pull.state || '') + (pull.isDraft ? ' (draft)' : '') + (pull.autoQueue ? ' · Auto queue train' : ''));
+    lines.push('Author: ' + String(pull.author || 'unknown'));
+    lines.push('Branch: ' + String(pull.headRefName || '') + ' -> ' + String(pull.baseRefName || ''));
+    if (pull.mergeable) lines.push('Mergeable: ' + String(pull.mergeable));
+    if (pull.reviewDecision) lines.push('Review: ' + String(pull.reviewDecision));
+    if (pull.url) lines.push('URL: ' + String(pull.url));
+    if (Array.isArray(pull.labels) && pull.labels.length) lines.push('Labels: ' + pull.labels.join(', '));
+    if (typeof pull.additions === 'number') lines.push('Changes: ' + pull.changedFiles + ' files, +' + pull.additions + ' -' + pull.deletions + ', ' + pull.commitsCount + ' commits, ' + pull.commentsCount + ' comments');
+    if (Array.isArray(pull.checks) && pull.checks.length) {
+      lines.push('Checks:');
+      pull.checks.slice(0, 20).forEach(function (check) {
+        lines.push('- ' + String(check.name || 'check') + ': ' + String(check.status || '') + (check.conclusion ? ' / ' + check.conclusion : ''));
+      });
+    }
+    var body = String(pull.body || '').trim();
+    if (body) {
+      lines.push('Description:');
+      lines.push(body.length > 1800 ? body.slice(0, 1799) + '…' : body);
+    }
+    return lines.join('\n').slice(0, 5500);
+  }
+
+  function buildIssueContext(issue) {
+    if (!issue || typeof issue !== 'object') return '';
+    var lines = [];
+    lines.push('Issue #' + issue.number + ': ' + String(issue.title || ''));
+    lines.push('State: ' + String(issue.state || ''));
+    lines.push('Author: ' + String(issue.author || 'unknown'));
+    if (issue.url) lines.push('URL: ' + String(issue.url));
+    if (Array.isArray(issue.labels) && issue.labels.length) lines.push('Labels: ' + issue.labels.join(', '));
+    lines.push('Comments: ' + String(issue.commentsCount == null ? 0 : issue.commentsCount));
+    var body = String(issue.body || '').trim();
+    if (body) {
+      lines.push('Description:');
+      lines.push(body.length > 2200 ? body.slice(0, 2199) + '…' : body);
+    }
+    return lines.join('\n').slice(0, 5500);
+  }
+
   // ---------- stored UI preferences ----------
   function normalizePrefs(raw) {
-    var prefs = { version: 1, view: 'runs', workflowFilter: 'all', statusFilter: 'all' };
+    var prefs = { version: 1, view: 'overview', workflowFilter: 'all', statusFilter: 'all' };
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return prefs;
-    if (raw.view === 'schedules') prefs.view = 'schedules';
+    if (['overview', 'pulls', 'issues', 'branches', 'runs', 'schedules'].indexOf(raw.view) >= 0) prefs.view = raw.view;
     var filters = ['all', 'in_progress', 'failed', 'passed'];
     if (typeof raw.statusFilter === 'string' && filters.indexOf(raw.statusFilter) >= 0) prefs.statusFilter = raw.statusFilter;
     if (raw.workflowFilter === 'all') prefs.workflowFilter = 'all';
@@ -560,6 +604,8 @@
     validateDispatch: validateDispatch,
     contextLabel: contextLabel,
     buildRunContext: buildRunContext,
+    buildPullContext: buildPullContext,
+    buildIssueContext: buildIssueContext,
     normalizePrefs: normalizePrefs,
   };
 });
