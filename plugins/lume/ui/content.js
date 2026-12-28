@@ -2048,6 +2048,1005 @@ window.LUME_CONTENT = {
   },
   {
    "schemaVersion": 1,
+   "id": "security-for-developers",
+   "title": "Security for developers",
+   "summary": "Learn the everyday security habits application developers need: keep secrets out of code and logs, separate authentication from authorization, manage sessions and tokens safely, treat input as untrusted, and keep dependencies and cryptography boring.",
+   "domain": "security",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Keep secrets out of source control, environment dumps and logs, and respond to a leak by rotating the credential",
+    "Separate who a caller is from what they may do and enforce every permission on the server with default deny",
+    "Configure session cookies and token lifetimes safely, store tokens where scripts cannot read them and revoke sessions when needed",
+    "Treat input as untrusted: parameterize queries, encode output for its context, validate with allow-lists and limit server-side fetches",
+    "Reduce supply-chain risk with lockfiles and pinned dependencies, use least-privilege tokens and avoid rolling your own cryptography"
+   ],
+   "why": {
+    "summary": "Most application security incidents start with ordinary engineering shortcuts: a secret committed to git, an endpoint that checks login but not ownership, a token in local storage, a query built by string concatenation or a copy-pasted crypto helper. This path builds the habits and mental models that prevent those common classes without turning every developer into a cryptographer.",
+    "useCases": [
+     "You are reviewing a pull request and need to spot security mistakes before they ship",
+     "You are building a feature that handles login, file access or user-supplied URLs",
+     "You need to rotate a leaked credential or reduce an over-privileged CI token quickly"
+    ],
+    "whenNot": [
+     "You are doing formal penetration testing or red-team work — use a specialist with explicit authorization and scope instead of learning techniques on your own systems",
+     "You need a compliance certification or a threat model for a regulated high-risk system — bring in security specialists; this path teaches everyday judgment, not an audit"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "secrets-are-not-config",
+     "title": "Secrets are not config",
+     "objective": "Keep secrets out of source control, logs and plain environment dumps, use a secret manager when one exists and rotate a credential as soon as it leaks.",
+     "minutes": 24,
+     "why": {
+      "summary": "A committed .env file or a startup config dump can expose database passwords, API keys and signing secrets to everyone with repository or log access. Secrets need a dedicated store, limited access, audit and a rotation plan so a leak is recoverable instead of permanent.",
+      "useCases": [
+       "A new service needs database and third-party API credentials in development and production",
+       "A secret scanner flags a credential in a pull request or an old commit",
+       "You discover a token or password in application logs shared with the whole team"
+      ],
+      "whenNot": [
+       "A local development placeholder that cannot reach production data — keep it clearly fake, never reuse a real production value as a default",
+       "A public configuration value such as a feature flag or API base URL — it is ordinary config and does not need a secret manager"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Deleting a committed .env file in a later commit",
+       "detail": "Git keeps history, and every existing clone, CI cache and fork may still contain the old file. Removing the file in a new commit does not remove the credential itself, so rotate it first and then clean history if appropriate."
+      },
+      {
+       "title": "Treating environment variables as a vault",
+       "detail": "Environment variables are a convenient delivery mechanism, not an access-controlled store. They are visible to child processes, crash reports and debug endpoints, and changing one usually needs a redeploy. Store production secrets in a secret manager and inject them at runtime."
+      },
+      {
+       "title": "Logging configuration to debug a connection problem",
+       "detail": "Dumping all environment variables or request headers writes tokens and passwords to log aggregation where many people and systems can read them. Log only non-sensitive fields and redact known secret keys explicitly."
+      }
+     ],
+     "concepts": [
+      "secret-management",
+      "credential-rotation",
+      "env-files"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-secrets",
+       "title": "A secret is a credential with a blast radius",
+       "body": "A **secret** is any value that grants access or proves identity: passwords, API keys, database connection strings, signing keys and private tokens. Treat it as a credential with a blast radius, not as ordinary configuration. Anyone who reads it can act as the service until it is revoked.\n\nFor local development, a `.env` file can be convenient, but it must be ignored by git from the first commit and contain fake or local-only values. Production secrets belong in a **secret manager** such as a cloud secret service or vault. A secret manager gives you access control, audit trails, versioning and a way to rotate a value without editing a repository. A production app fetches the current secret at runtime using its own workload identity, and only the code that needs the secret can read it.\n\n**Environment variables are not a vault.** They are fine as a delivery channel from a secret manager or orchestrator, but an environment dump exposes all of them at once, child processes inherit them and rotating one often means rebuilding the deployment. Avoid returning them in diagnostics, error pages or health endpoints, and never log whole environment objects or request headers.\n\nPlan for **rotation and leaks**. Assume a leaked secret is already compromised: revoke or rotate it first, then remove it from code, logs or history and check how it was exposed. Use short-lived credentials or per-environment, least-privilege secrets where possible so one leak has a small blast radius.",
+       "label": "Mental model",
+       "example": {
+        "title": "Read the secret at runtime and log only safe fields",
+        "file": "database.js",
+        "language": "js",
+        "code": "const password = await secretManager.read('apps/api/database');\n\nlogger.info('database pool starting', {\n  host: config.dbHost,\n  user: config.dbUser,\n  password: '[REDACTED]',\n});\n\nconst pool = createPool({\n  host: config.dbHost,\n  user: config.dbUser,\n  password,\n});",
+        "explanation": "The password comes from the secret manager at runtime and is never written to disk or logs. The log line keeps the fields needed to debug connectivity and replaces the password with a fixed label."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-committed-env",
+       "kind": "scenario",
+       "prompt": "Last week a `.env` file with a production database password and an API key was committed to a private repository. A later commit deleted the file, and the team assumes the problem is solved because the file is no longer in the latest tree. What is the best response?",
+       "explanation": "Deleting a file in a later commit leaves the secret in git history and in every existing clone. The priority is to revoke or rotate the exposed credentials, then move production secrets into a secret manager and stop tracking real values. History rewriting is cleanup, not remediation.",
+       "required": true,
+       "title": "A committed .env file was deleted later",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "rotate-and-remove-history",
+         "text": "Treat both credentials as compromised, rotate them immediately, stop committing real secrets and purge them from history if needed while moving production values to a secret manager",
+         "reason": "Right. The values still exist in history and in clones, so deletion alone does not undo exposure. Rotation removes the attacker's access, and a secret manager prevents the next commit."
+        },
+        {
+         "id": "later-commit-is-enough",
+         "text": "Nothing else is needed because the latest commit no longer contains the file and the repository is private",
+         "reason": "No. Git history keeps the old file, and anyone with a clone or CI cache may still have it. Private repositories are shared with many accounts and integrations."
+        },
+        {
+         "id": "add-to-gitignore",
+         "text": "Add `.env` to `.gitignore`, commit the ignore file and keep using the same credentials",
+         "reason": "No. An ignore rule only stops future untracked files from being added; it does not revoke a credential that is already exposed."
+        },
+        {
+         "id": "rewrite-history-only",
+         "text": "Rewrite git history to remove the file and stop there without changing the credentials",
+         "reason": "No. History cleanup may reduce future exposure, but copies, caches and forks may already hold the values. Rotate first, then clean history."
+        }
+       ],
+       "correct": "rotate-and-remove-history"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-secret-in-logs",
+       "kind": "diagnose",
+       "prompt": "To debug a connection timeout, an engineer temporarily added this code at startup. The service now prints this line on every boot, and logs are shipped to a central dashboard the whole company can search. What is the diagnosis and the right fix?",
+       "explanation": "Logging an entire environment object or request headers captures passwords, cookies and Authorization values. Log explicit non-sensitive fields and redact anything sensitive. Because the log shipped to a shared dashboard, treat the exposed credentials as compromised and rotate them.",
+       "required": true,
+       "title": "The startup debug log leaked the database password",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "stop-logging-and-rotate",
+         "text": "The log dumps secret environment variables and request headers; remove the dump, log only named non-sensitive fields with explicit redaction and rotate any credentials that were written",
+         "reason": "Right. `process.env` contains passwords and tokens, and headers can contain cookies or authorization values. Delete the broad log, restrict fields and rotate what was exposed because central logs are already readable."
+        },
+        {
+         "id": "restrict-dashboard",
+         "text": "Keep the log line and restrict the central dashboard to a smaller group of administrators",
+         "reason": "No. The secret is still written in plain text to log storage where many systems and people may access it. Reducing readers does not remove the exposure."
+        },
+        {
+         "id": "disable-all-logging",
+         "text": "Turn off all application logging so errors can never leak secrets",
+         "reason": "No. Losing all logs harms debugging and incident response. Log only the fields you need and redact sensitive keys deliberately."
+        },
+        {
+         "id": "change-password-only",
+         "text": "Rotate the database password but leave the log line in place",
+         "reason": "No. The next rotation or another environment variable would leak again. Remove the unsafe log and rotate the credentials that were already exposed."
+        }
+       ],
+       "correct": "stop-logging-and-rotate",
+       "code": {
+        "file": "server.js",
+        "language": "js",
+        "code": "logger.info('starting with env', {\n  env: process.env,\n  headers: req.headers,\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-secret-manager",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the service reads the database password from the secret manager at runtime, passes it to the connection pool and redacts it in the startup log. The secret is named `apps/api/database`, the client method is `secrets.read`, and the log should show the literal text `[REDACTED]`.",
+       "explanation": "The secret manager returns the current secret value at runtime, so rotating it does not require a code change. Passing `dbPassword` into the pool keeps it out of source and logs. The log line uses a fixed `[REDACTED]` label so the password is never written to shared logging.",
+       "required": true,
+       "title": "Load a database password from the secret manager",
+       "label": "Fill in",
+       "filename": "database.js",
+       "language": "js",
+       "template": "const dbPassword = await {{read-call}};\n\nconst pool = createPool({\n  host: config.dbHost,\n  user: config.dbUser,\n  password: {{password-binding}},\n});\n\nlogger.info('database pool ready', {\n  host: config.dbHost,\n  password: '{{redacted-label}}',\n});",
+       "blanks": [
+        {
+         "id": "read-call",
+         "answers": [
+          "secrets.read('apps/api/database')",
+          "secrets.read(\"apps/api/database\")"
+         ],
+         "size": 30,
+         "placeholder": "read secret"
+        },
+        {
+         "id": "password-binding",
+         "answers": [
+          "dbPassword"
+         ],
+         "size": 12,
+         "placeholder": "variable"
+        },
+        {
+         "id": "redacted-label",
+         "answers": [
+          "[REDACTED]"
+         ],
+         "size": 12,
+         "placeholder": "label"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-secret-storage",
+       "front": "Where should production secrets live, and why are environment variables not a vault?",
+       "back": "Keep production secrets in a secret manager with access control, audit and rotation. Environment variables are a delivery mechanism: whole-environment dumps expose every value at once, child processes inherit them and rotation usually needs a redeploy. Never commit real values; only fake local placeholders belong in ignored .env files."
+      },
+      {
+       "id": "security-secret-leak",
+       "front": "What do you do first when a secret is committed, logged or otherwise exposed?",
+       "back": "Treat it as compromised and rotate or revoke it immediately, then remove the unsafe code or log, check who could read it and move production secrets to a secret manager. Deleting a file in a later commit or rewriting history does not undo exposure that already happened."
+      }
+     ],
+     "done": {
+      "title": "You can keep secrets out of code and logs",
+      "body": "You can explain why committed env files, environment dumps and broad logs leak credentials, load secrets from a secret manager at runtime and respond to a leak by rotating first.",
+      "takeaways": [
+       "A secret is a credential with a blast radius, not ordinary configuration",
+       "A deleted .env file still lives in git history, so rotate exposed values",
+       "Environment variables deliver secrets; a secret manager stores, audits and rotates them",
+       "Log only named, non-sensitive fields and redact secrets explicitly"
+      ]
+     }
+    },
+    {
+     "id": "authentication-is-not-authorization",
+     "title": "Authentication is not authorization",
+     "objective": "Distinguish who a caller is from what they may do, enforce every permission on the server and deny by default, including object-level checks that prevent insecure direct object references.",
+     "minutes": 24,
+     "why": {
+      "summary": "Logging a user in only proves who they are. Authorization decides whether that user may read, change or delete this particular resource. Confusing the two produces the most common API bugs, such as any logged-in user reading another tenant's invoice by changing an id in the URL.",
+      "useCases": [
+       "An API endpoint loads a record by id and returns it to any authenticated caller",
+       "A frontend hides an admin menu and the team assumes the action is protected",
+       "You are designing roles, permissions or tenant isolation for a new service"
+      ],
+      "whenNot": [
+       "A single-user personal tool with no shared data or multiple tenants — still authenticate access if it is reachable on a network, but heavy role policy may be unnecessary",
+       "A static public page with no private data or actions — there is nothing to authorize, though you still validate any forms it submits"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Hiding the button as the security control",
+       "detail": "Hiding a menu item or disabling a button is user experience, not enforcement. Anyone can call the API directly with a script or client, so the server must check the permission for every request."
+      },
+      {
+       "title": "Checking login but not ownership",
+       "detail": "A handler that loads a record by id after verifying a session still leaks data when it never checks that the caller owns the record or belongs to the same tenant. Fetch by caller scope or run an explicit policy check."
+      },
+      {
+       "title": "Default allow",
+       "detail": "Code that checks known roles and lets everything else continue fails open when a new role or missing field appears. Write deny-by-default logic: start denied and allow only explicit, tested grants."
+      }
+     ],
+     "concepts": [
+      "authentication",
+      "authorization",
+      "idor",
+      "default-deny"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-authn-authz",
+       "title": "Identity says who; authorization says what they may do",
+       "body": "**Authentication** verifies identity: a password, passkey, one-time code or an SSO login tells you which account is making the request. **Authorization** decides whether that identity may perform a specific action on a specific resource. A valid session is only the starting point; every protected action still needs its own authorization decision.\n\nChecks belong on the **server**, close to the data. A frontend can hide controls for usability, but an attacker can call the endpoint directly. For each request, resolve the caller, load the target resource without assuming ownership, check a policy for this action and resource, and allow only if a rule grants it. When in doubt, **deny by default**: return `403` for a forbidden action or `404` when revealing existence would leak information.\n\nThe most common authorization bug is the **insecure direct object reference** (IDOR): the endpoint authenticates the caller, then loads `/invoices/42` or `/projects/42/files/9` purely by id. Changing the id reveals another customer's data. Fix it by scoping the lookup to the caller or tenant, such as finding the record by both id and owner, or by calling a policy function that checks ownership and permission.\n\nRoles and scopes are useful, but coarse roles often hide object-level rules. Keep authorization decisions explicit and testable, centralize them in a policy helper or middleware, and write tests for the negative cases: wrong tenant, missing permission, unknown role and missing session. Log authorization failures for sensitive operations without logging secrets.",
+       "label": "Mental model",
+       "example": {
+        "title": "Scope the lookup to the caller and fail closed",
+        "file": "invoices.route.js",
+        "language": "js",
+        "code": "app.get('/invoices/:id', requireUser, async (req, res) => {\n  const invoice = await invoices.findForUser(req.params.id, req.user.id);\n  if (!invoice) {\n    return res.sendStatus(404);\n  }\n  res.json(invoice);\n});",
+        "explanation": "The query includes the authenticated user's id, so changing the invoice id cannot return someone else's record. A missing record and a record owned by another user both look like not found."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-hide-the-button",
+       "kind": "scenario",
+       "prompt": "A team hides the Delete project button in the UI for non-admin members. The `DELETE /projects/:id` endpoint checks only that the caller is logged in and then deletes the project. A contractor using the API deleted several projects. What is the best fix?",
+       "explanation": "Hiding the button is a usability choice, not a security boundary. The DELETE endpoint must check both the action permission and the caller's right to that project on the server. Default deny plus negative tests ensure members, other tenants and unknown roles cannot delete.",
+       "required": true,
+       "title": "Members cannot see Delete, but they called the API",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "enforce-server-permission",
+         "text": "Check on the server that this caller has permission to delete this specific project, deny by default and add tests for members, other tenants and unauthenticated callers",
+         "reason": "Right. The UI is not an enforcement point. The endpoint must authorize the action and the target resource for the authenticated caller, and negative tests keep it that way."
+        },
+        {
+         "id": "hide-button-better",
+         "text": "Also hide the button in the mobile app and remove the endpoint URL from public documentation",
+         "reason": "No. Obscuring controls or URLs does not stop a directly constructed request. The server still accepts the delete from an authorized session without checking permission."
+        },
+        {
+         "id": "log-deletions",
+         "text": "Keep the endpoint as it is and add detailed logging of who deletes projects",
+         "reason": "No. Logging helps investigation after damage but does not prevent unauthorized deletion. Enforce the permission before acting."
+        },
+        {
+         "id": "warning-dialog",
+         "text": "Add a confirmation dialog that warns the user the action requires admin rights",
+         "reason": "No. A client-side warning is advice only; any script can skip it and call the endpoint directly."
+        }
+       ],
+       "correct": "enforce-server-permission"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-idor-invoice",
+       "kind": "diagnose",
+       "prompt": "A penetration test finds that an authenticated customer can read another customer's invoice by changing the id in the URL. What is the cause and the right fix?",
+       "explanation": "Authentication only proved which customer was calling; the query fetched the invoice solely by id. Fix it by finding the invoice for the authenticated account or by checking a policy that verifies ownership and action. Return 404 or 403 when access is not granted and test cross-account access.",
+       "required": true,
+       "title": "Changing the invoice id returns another customer's invoice",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "authorize-object",
+         "text": "The handler checks authentication but never ownership or permission for this invoice; load it scoped to the caller's account or run a policy check and return 404 or 403 when not allowed",
+         "reason": "Right. This is an IDOR: authentication succeeds for any valid customer. The lookup or policy must tie the invoice to the caller's account or granted permission."
+        },
+        {
+         "id": "stronger-login",
+         "text": "Require a stronger password and multi-factor authentication at login so attackers cannot obtain a session",
+         "reason": "No. The attacker is using a valid authenticated session as a normal customer. Stronger login does not stop one customer from reading another customer's invoice."
+        },
+        {
+         "id": "opaque-ids",
+         "text": "Replace sequential ids with random ids and keep the lookup unchanged",
+         "reason": "No. Random ids make guessing harder but are not authorization; leaked or observed ids still allow access. Enforce ownership on every request."
+        },
+        {
+         "id": "shorter-sessions",
+         "text": "Reduce session lifetime so a session is valid for only a few minutes",
+         "reason": "No. A short-lived session can still read any invoice during its lifetime. The missing object-level authorization remains."
+        }
+       ],
+       "correct": "authorize-object",
+       "code": {
+        "file": "invoices.route.js",
+        "language": "js",
+        "code": "app.get('/invoices/:id', requireUser, async (req, res) => {\n  const invoice = await db.invoices.findById(req.params.id);\n  if (!invoice) return res.sendStatus(404);\n  res.json(invoice);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-permission-flow",
+       "kind": "order",
+       "prompt": "Put the steps in order for handling a request that changes a project.",
+       "explanation": "Resolve who is calling, load the resource, then make an explicit server-side decision that denies unless a rule allows this caller and action. Only after the check passes should the change run, with an audit trail for sensitive operations.",
+       "required": true,
+       "title": "Authorize a request step by step",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "identify-caller",
+         "text": "Authenticate the request and resolve the caller's identity"
+        },
+        {
+         "id": "load-resource",
+         "text": "Load the target project by id without assuming the caller owns it"
+        },
+        {
+         "id": "check-policy",
+         "text": "Check a server-side policy for this caller, action and project"
+        },
+        {
+         "id": "default-deny",
+         "text": "Deny the request by default when no rule grants the action"
+        },
+        {
+         "id": "perform-action",
+         "text": "Perform the change only after authorization succeeds"
+        },
+        {
+         "id": "audit-decision",
+         "text": "Record the actor, decision and outcome for sensitive changes"
+        }
+       ],
+       "correct": [
+        "identify-caller",
+        "load-resource",
+        "check-policy",
+        "default-deny",
+        "perform-action",
+        "audit-decision"
+       ],
+       "initial": [
+        "perform-action",
+        "default-deny",
+        "identify-caller",
+        "audit-decision",
+        "load-resource",
+        "check-policy"
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-authn-vs-authz",
+       "front": "What is the difference between authentication and authorization, and where must authorization run?",
+       "back": "Authentication proves who the caller is; authorization decides whether that identity may perform this action on this resource. It must run on the server close to the data for every protected request, deny by default, because hidden UI controls can be bypassed."
+      },
+      {
+       "id": "security-idor",
+       "front": "What is an IDOR and how do you prevent it?",
+       "back": "An insecure direct object reference is an endpoint that authenticates the caller but fetches a record only by a client-supplied id, letting one user read or change another's data. Prevent it by scoping lookups to the caller or tenant or by running an object-level policy check, and return 403 or 404 when access is denied."
+      }
+     ],
+     "done": {
+      "title": "You can enforce who may do what on every request",
+      "body": "You can separate authentication from authorization, reject hidden-button logic and unchecked id lookups, and apply server-side default-deny checks with tests for the negative cases.",
+      "takeaways": [
+       "Authentication identifies the caller; authorization decides the action on the resource",
+       "Every protected request needs a server-side check; UI hiding is not security",
+       "Check ownership or tenant scope to prevent insecure direct object references",
+       "Start denied and allow only explicit grants, with tests for unauthorized callers"
+      ]
+     }
+    },
+    {
+     "id": "sessions-tokens-and-expiry",
+     "title": "Sessions, tokens and expiry",
+     "objective": "Configure session cookies and token lifetimes safely, store tokens where scripts cannot read them, revoke sessions reliably and keep credentials out of URLs and browser storage.",
+     "minutes": 24,
+     "why": {
+      "summary": "After login, a session cookie or token becomes the credential for every request. Weak cookie flags, long-lived tokens, script-readable storage and missing revocation turn a small cross-site scripting bug or stolen laptop into a lasting account takeover. Good expiry and storage choices limit the damage.",
+      "useCases": [
+       "You are setting the session cookie for a new web application",
+       "A security review asks where the frontend keeps access tokens and how logout works",
+       "You need to invalidate sessions after a password change or lost device"
+      ],
+      "whenNot": [
+       "Server-to-server calls with no browser — use short-lived workload credentials or signed tokens with narrow scope, not cookie flags",
+       "A local development session against a trusted local machine — keep the same cookie attributes where possible, but do not add production cookies to plain HTTP on a shared network"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Storing long-lived tokens in localStorage",
+       "detail": "Any script on the page, including injected code from a third-party widget or an XSS bug, can read localStorage and exfiltrate the token. Prefer an HttpOnly session cookie or a short-lived in-memory access token with a protected refresh flow."
+      },
+      {
+       "title": "A session cookie with no flags",
+       "detail": "Without HttpOnly, scripts can read the cookie; without Secure, it can travel over plain HTTP; without SameSite, other sites can trigger cross-site requests with it. Set all three and serve the site over HTTPS."
+      },
+      {
+       "title": "Tokens that never expire or cannot be revoked",
+       "detail": "A long-lived bearer token remains valid after logout, password change or device loss unless there is server-side revocation. Use short lifetimes, a session store or deny list and revoke on logout and credential change."
+      }
+     ],
+     "concepts": [
+      "sessions",
+      "cookies",
+      "token-expiry",
+      "revocation"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-sessions-tokens",
+       "title": "Sessions are state with an expiry you control",
+       "body": "After a user authenticates, the application usually issues a **session cookie** or a **token** so later requests do not repeat the password. A cookie session references server-side state; a token may carry signed claims. Both are bearer credentials: whoever holds one can act as the user, so their lifetime and storage matter as much as their generation.\n\nFor browser cookies, set protective attributes. **HttpOnly** stops JavaScript from reading the cookie, **Secure** sends it only over HTTPS and **SameSite=Lax or Strict** limits cross-site requests that carry it, reducing cross-site request forgery. Scope the cookie with `Path` and `Domain` no wider than necessary, use a random unguessable value and rotate the session identifier at login and privilege changes. Never put session tokens in URLs or query strings, because they leak through browser history, logs and referrer headers.\n\n**Tokens need short lifetimes.** A short-lived access token limits how long a stolen token works; a refresh token or server-side session supports renewal. Keep browser tokens out of `localStorage` and `sessionStorage` when they are long-lived, because any script on the page can read them. Prefer an HttpOnly cookie for browser sessions, or keep access tokens in memory and pair them with a protected refresh flow and strict Content Security Policy.\n\nDesign for **revocation**. Logout, password change, role change and lost-device reports should invalidate sessions: delete server-side session records or maintain a revocation list until tokens expire. Invalidate refresh tokens on reuse. Expiry is a backstop, not a replacement for revocation.",
+       "label": "Mental model",
+       "example": {
+        "title": "A session cookie with protective attributes",
+        "file": "auth.route.js",
+        "language": "js",
+        "code": "res.setHeader(\n  'Set-Cookie',\n  'session=' + sessionId + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=1800'\n);",
+        "explanation": "HttpOnly keeps scripts from reading the cookie, Secure requires HTTPS, SameSite limits cross-site requests and Max-Age expires the cookie after 30 minutes. The server stores the session so logout can revoke it immediately."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-cookie-flags",
+       "kind": "predict",
+       "prompt": "A site sets its session cookie with the header below and is also reachable over plain HTTP. A script injection bug is later found on one page. Which outcome is possible?",
+       "explanation": "A bare session cookie has none of the protective attributes. HttpOnly stops document.cookie access, Secure keeps it on HTTPS and SameSite limits cross-site sends. Serve the whole site over HTTPS and keep the session short-lived and revocable.",
+       "required": true,
+       "title": "What can happen with this session cookie?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "script-reads-and-http",
+         "text": "Injected JavaScript can read the cookie with document.cookie, the cookie can be sent over plain HTTP, and cross-site requests may include it; add HttpOnly, Secure and SameSite and serve over HTTPS",
+         "reason": "Right. Without HttpOnly any page script can read the session value, without Secure it can travel unencrypted, and without SameSite other sites can trigger requests with it. Fix all three attributes."
+        },
+        {
+         "id": "random-value-is-safe",
+         "text": "Nothing can happen because the session id is random and hard to guess",
+         "reason": "No. Randomness prevents guessing but does not stop a script from reading the cookie or an attacker from observing it over plain HTTP."
+        },
+        {
+         "id": "httponly-alone-enough",
+         "text": "Adding HttpOnly alone protects it completely from theft and cross-site requests",
+         "reason": "No. HttpOnly blocks script reads but does not stop plain HTTP transmission or cross-site requests; Secure and SameSite are still needed."
+        },
+        {
+         "id": "expiry-not-relevant",
+         "text": "Cookie attributes only affect styling and caching, not session security",
+         "reason": "No. HttpOnly, Secure and SameSite directly control script access, transport and cross-site sending of the session credential."
+        }
+       ],
+       "correct": "script-reads-and-http",
+       "code": {
+        "file": "auth.route.js",
+        "language": "js",
+        "code": "res.setHeader('Set-Cookie', 'session=' + sessionId + '; Path=/');"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-cookie-flags",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the session cookie cannot be read by JavaScript, is only sent over HTTPS and is not sent with most cross-site requests. Use `HttpOnly`, `Secure` and `SameSite=Lax` (or `Strict`).",
+       "explanation": "The assembled header includes HttpOnly so page scripts cannot read the cookie, Secure so it is sent only over HTTPS and SameSite=Lax or Strict to limit cross-site requests. A short Max-Age and server-side session store make expiry and revocation manageable.",
+       "required": true,
+       "title": "Set safe session cookie attributes",
+       "label": "Fill in",
+       "filename": "auth.route.js",
+       "language": "js",
+       "template": "const cookie = [\n  'session=' + sessionId,\n  'Path=/',\n  'Max-Age=1800',\n  '{{http-only}}',\n  '{{secure}}',\n  'SameSite={{same-site}}',\n].join('; ');\n\nres.setHeader('Set-Cookie', cookie);",
+       "blanks": [
+        {
+         "id": "http-only",
+         "answers": [
+          "HttpOnly"
+         ],
+         "size": 10,
+         "placeholder": "attribute"
+        },
+        {
+         "id": "secure",
+         "answers": [
+          "Secure"
+         ],
+         "size": 8,
+         "placeholder": "attribute"
+        },
+        {
+         "id": "same-site",
+         "answers": [
+          "Lax",
+          "Strict"
+         ],
+         "size": 7,
+         "placeholder": "policy"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-token-localstorage",
+       "kind": "diagnose",
+       "prompt": "A single-page app stores a long-lived bearer token in localStorage and sends it with every API call. A cross-site scripting bug is later found on a less important support page. Why is this dangerous and what is the better design?",
+       "explanation": "localStorage is readable by any script in the origin, so XSS turns into token theft for the token's full lifetime. Browser sessions should use an HttpOnly Secure SameSite cookie, or short-lived access tokens kept in memory with a protected refresh flow, plus server-side revocation and a strict Content Security Policy.",
+       "required": true,
+       "title": "A long-lived access token sits in localStorage",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "httponly-session-short-lived",
+         "text": "Any script can read localStorage, so one XSS bug steals the long-lived token; use an HttpOnly Secure SameSite session cookie or short-lived in-memory access tokens with a protected refresh flow and server-side revocation",
+         "reason": "Right. Script-injected code has the same access as the app, so localStorage cannot protect a long-lived bearer token. HttpOnly cookies keep it away from scripts, and short lifetimes plus revocation limit damage."
+        },
+        {
+         "id": "encrypt-localstorage",
+         "text": "Encrypt the token before writing it to localStorage and decrypt it in the app",
+         "reason": "No. The app must run the decryption in JavaScript, so injected script can call the same logic or intercept the decrypted value. Client-side encryption does not protect script-readable storage."
+        },
+        {
+         "id": "shorter-only",
+         "text": "Reduce the token lifetime but keep storing it in localStorage",
+         "reason": "No. A shorter lifetime narrows the window slightly, but injected script can still steal the token while the page is open. Move long-lived credentials out of script-readable storage."
+        },
+        {
+         "id": "delete-support-page",
+         "text": "Remove the support page and assume no other XSS bugs will exist",
+         "reason": "No. XSS can appear through user content, dependencies or future code. Design storage and lifetimes so one script bug does not hand over a long-lived credential."
+        }
+       ],
+       "correct": "httponly-session-short-lived",
+       "code": {
+        "file": "api-client.js",
+        "language": "js",
+        "code": "localStorage.setItem('access_token', response.access_token);\n\nfetch('/api/profile', {\n  headers: {\n    Authorization: 'Bearer ' + localStorage.getItem('access_token'),\n  },\n});"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-cookie-flags",
+       "front": "What do HttpOnly, Secure and SameSite each protect on a session cookie?",
+       "back": "HttpOnly stops JavaScript such as injected XSS code from reading the cookie, Secure sends it only over HTTPS, and SameSite=Lax or Strict limits cross-site requests that carry it. Scope path and domain narrowly, use random ids, rotate at login and serve over HTTPS."
+      },
+      {
+       "id": "security-token-storage",
+       "front": "Why not keep long-lived access tokens in localStorage, and how should sessions expire and be revoked?",
+       "back": "Any script in the origin can read localStorage, so one XSS bug steals the token. Use an HttpOnly Secure cookie or short-lived in-memory access tokens with a protected refresh flow. Expire tokens quickly, revoke on logout, password change or device loss, and keep a server-side session store or deny list."
+      }
+     ],
+     "done": {
+      "title": "You can set sessions and tokens that expire safely",
+      "body": "You can configure HttpOnly, Secure and SameSite cookies, keep long-lived tokens out of script-readable storage, limit token lifetimes and revoke sessions on logout or credential change.",
+      "takeaways": [
+       "A session cookie or token is a bearer credential and needs protective flags and HTTPS",
+       "HttpOnly blocks script reads, Secure requires HTTPS and SameSite limits cross-site sends",
+       "Keep long-lived tokens out of localStorage; prefer HttpOnly cookies or short-lived in-memory tokens",
+       "Use short expiry, rotate sessions at login and support server-side revocation"
+      ]
+     }
+    },
+    {
+     "id": "untrusted-input",
+     "title": "Untrusted input",
+     "objective": "Treat input as untrusted: use parameterized queries, encode output for its context, validate with allow-lists and restrict server-side fetches to prevent SSRF.",
+     "minutes": 24,
+     "why": {
+      "summary": "Input from users, files, APIs and headers is data until the moment it reaches SQL, HTML, a shell or a server-side HTTP client. Concatenating it into commands causes injection; fetching a user-supplied URL without limits causes server-side request forgery. Parameterize, encode and allow-list instead of trusting formatting tricks.",
+      "useCases": [
+       "You are building a search, upload or webhook feature that reads user-supplied values",
+       "A code review finds SQL built with string concatenation or raw HTML templates",
+       "The backend needs to fetch a URL or avatar supplied by a user"
+      ],
+      "whenNot": [
+       "Values that are generated by your own code from a closed allow-list — still use parameters and safe rendering, but full validation ceremony is unnecessary",
+       "Output that never leaves a trusted internal boundary — do not decode and re-encode blindly, but keep the boundary documented if data later becomes user-visible"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "String-built SQL with manual escaping",
+       "detail": "Adding quotes or removing suspicious words from user input is fragile and misses encodings, comment syntax and new databases. Parameterized queries send SQL and values separately so input is always data."
+      },
+      {
+       "title": "Encoding for the wrong context",
+       "detail": "HTML entity encoding is not safe for a JavaScript string, URL or shell argument, and encoding once then editing can break it. Encode at output time for the exact context, and prefer auto-escaping templates and DOM text APIs over string concatenation."
+      },
+      {
+       "title": "Server fetches any URL from a user",
+       "detail": "A fetch to a user-supplied URL can reach internal admin panels, cloud metadata endpoints or localhost. Use an allow-list of hosts and schemes, resolve and block private and link-local addresses, revalidate redirects and limit response size and time."
+      }
+     ],
+     "concepts": [
+      "injection",
+      "parameterized-queries",
+      "output-encoding",
+      "ssrf"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-untrusted-input",
+       "title": "Input is data until you decide where it goes",
+       "body": "Every value that crosses a trust boundary is **untrusted**: query parameters, request bodies, headers, cookies, uploaded files, third-party API responses and even database rows written earlier from user input. The risk depends on the destination: SQL parser, HTML page, shell command, URL or file path.\n\nValidation with **allow-lists** is a good first filter: accept the expected type, length and format, reject anything else and never rely on a blocklist of known bad characters. But validation alone does not make output safe. For database access, use **parameterized queries** or prepared statements so the SQL text and the values are sent separately; never concatenate user input into the query string. The placeholder syntax varies by database, but the principle is always the same.\n\nFor the browser, **encode output for its context** at render time. HTML content needs HTML escaping, attributes need attribute-safe escaping, URLs need URL encoding and JavaScript or CSS contexts have their own rules. Prefer templating engines with auto-escaping and DOM APIs such as `textContent` over manually building HTML with `innerHTML`. Do not pass user input to `eval`, dynamic code, shell commands or unsafe template sinks.\n\nA server-side fetch of a user-supplied URL needs **SSRF protection**. Start with an allow-list of approved schemes and hosts when possible. Resolve the hostname and reject loopback, private, link-local and cloud metadata addresses, then connect to the verified address; revalidate or disable redirects so a public URL cannot bounce to an internal one. Apply network egress limits and run the fetcher with an identity that cannot reach internal services. Limit response size and timeouts so the feature cannot tie up the server.",
+       "label": "Mental model",
+       "example": {
+        "title": "Bind the value and encode the output",
+        "file": "search.route.ts",
+        "language": "ts",
+        "code": "import { escapeHtml } from './html';\n\napp.get('/search', async (req, res) => {\n  const term = String(req.query.q ?? '').slice(0, 100);\n  const rows = await db.query(\n    'SELECT id, name FROM products WHERE name ILIKE $1',\n    ['%' + term + '%']\n  );\n  const items = rows.map((row) => '<li>' + escapeHtml(row.name) + '</li>').join('');\n  res.send('<h1>Results for ' + escapeHtml(term) + '</h1><ul>' + items + '</ul>');\n});",
+        "explanation": "The search term is bound as a query parameter, so SQL syntax inside it stays data. Length is limited as a small guard, and both the echoed term and database values are HTML-escaped before they are placed in the response."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-injection-query",
+       "kind": "diagnose",
+       "prompt": "A code review finds this search handler. Identify the security problems and the right fixes.",
+       "explanation": "Treat the two destinations separately. Pass the term as a bound query parameter instead of concatenating it into SQL, and encode values for HTML at render time, including the echoed search term and database fields. Prefer auto-escaping templates over manual string building.",
+       "required": true,
+       "title": "A search handler builds SQL and HTML from the query",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "parameterize-and-encode",
+         "text": "The query concatenates untrusted input into SQL and the response concatenates it into HTML; use a parameterized query for the search term and encode both echoed and stored values for HTML output",
+         "reason": "Right. Two separate sinks are unsafe. Parameter binding keeps SQL syntax out of data, while HTML encoding stops injected markup in the echoed term or product names."
+        },
+        {
+         "id": "escape-sql-only",
+         "text": "Escape single quotes in the search term before building the SQL string and keep the HTML response as it is",
+         "reason": "No. Manual SQL escaping is error-prone across syntax and encodings, and the HTML response still injects the raw search term and data values."
+        },
+        {
+         "id": "html-encode-only",
+         "text": "HTML-encode the term and keep concatenating it into the SQL query",
+         "reason": "No. HTML encoding does nothing for SQL syntax; the database query remains injectable."
+        },
+        {
+         "id": "limit-length",
+         "text": "Limit the search term to 20 characters and leave both sinks unchanged",
+         "reason": "No. Short payloads can still change SQL or inject HTML. Length limits help as defense in depth but do not replace parameterization and output encoding."
+        }
+       ],
+       "correct": "parameterize-and-encode",
+       "code": {
+        "file": "search.route.js",
+        "language": "js",
+        "code": "app.get('/search', async (req, res) => {\n  const term = req.query.q;\n  const rows = await db.query(\n    \"SELECT id, name FROM products WHERE name LIKE '%\" + term + \"%'\"\n  );\n  res.send('<h1>Results for ' + term + '</h1>' + renderRows(rows));\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-ssrf-hardening",
+       "kind": "order",
+       "prompt": "Put the steps in order for making a server-side fetch of a user-supplied URL safe against SSRF.",
+       "explanation": "Start by restricting where the fetcher may go, then resolve and verify the address before connecting. Revalidate redirects, cap size and time, and keep network egress limited so a mistake cannot reach internal services. Tests keep the guardrails honest.",
+       "required": true,
+       "title": "Harden a server-side URL fetch against SSRF",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "validate-scheme-host",
+         "text": "Validate the URL scheme and host against an explicit allow-list of approved destinations"
+        },
+        {
+         "id": "resolve-block-private",
+         "text": "Resolve the hostname and reject loopback, private, link-local and metadata addresses"
+        },
+        {
+         "id": "connect-verified",
+         "text": "Connect to the verified address while holding that result so DNS cannot change underneath"
+        },
+        {
+         "id": "revalidate-redirects",
+         "text": "Disable or revalidate every redirect, and cap response size and timeout"
+        },
+        {
+         "id": "limit-egress",
+         "text": "Run the fetcher with a least-privilege identity and network rules that cannot reach internal services"
+        },
+        {
+         "id": "test-blocked",
+         "text": "Test that blocked hosts, alternate IP encodings and redirects to internal targets are refused"
+        }
+       ],
+       "correct": [
+        "validate-scheme-host",
+        "resolve-block-private",
+        "connect-verified",
+        "revalidate-redirects",
+        "limit-egress",
+        "test-blocked"
+       ],
+       "initial": [
+        "connect-verified",
+        "limit-egress",
+        "validate-scheme-host",
+        "test-blocked",
+        "resolve-block-private",
+        "revalidate-redirects"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-parameterized-and-encoded",
+       "kind": "build",
+       "prompt": "Rewrite the starter function so `db.query` receives the email as a bound parameter instead of concatenating it into SQL, and the user's name is escaped with `escapeHtml` before it is placed in the HTML string. Keep the same exported function and return value. Do not concatenate the email into the SQL text or interpolate the raw user name into HTML.",
+       "explanation": "The solution binds email as a separate query parameter with a placeholder, so SQL stays fixed, and wraps the stored user name in `escapeHtml` before concatenating it into HTML. The starter fails because it concatenates the email into the SQL string and inserts raw user.name into the response.",
+       "required": true,
+       "title": "Parameterize the query and escape the HTML output",
+       "label": "Write",
+       "filename": "user-card.ts",
+       "language": "ts",
+       "starter": "import { db } from './db';\n\nexport async function findUserCard(email: string): Promise<string> {\n  const result = await db.query(\n    \"SELECT id, name FROM users WHERE email = '\" + email + \"'\"\n  );\n  const user = result.rows[0];\n  if (!user) {\n    return '<p>No user found</p>';\n  }\n  return '<article><h2>' + user.name + '</h2></article>';\n}\n",
+       "solution": "import { db } from './db';\nimport { escapeHtml } from './html';\n\nexport async function findUserCard(email: string): Promise<string> {\n  const result = await db.query(\n    'SELECT id, name FROM users WHERE email = $1',\n    [email]\n  );\n  const user = result.rows[0];\n  if (!user) {\n    return '<p>No user found</p>';\n  }\n  return '<article><h2>' + escapeHtml(user.name) + '</h2></article>';\n}\n",
+       "checks": [
+        {
+         "id": "parameter-placeholder",
+         "label": "Uses a bound placeholder and passes email as a parameter",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "query-placeholder",
+           "label": "SQL query uses a positional placeholder in the WHERE clause",
+           "kind": "regex",
+           "pattern": "db\\.query\\s*\\(\\s*['\"][^'\"]*\\bWHERE\\b[^'\"]*\\$1\\b",
+           "flags": "i"
+          },
+          {
+           "id": "bound-email-array",
+           "label": "Passes email in the parameter array to db.query",
+           "kind": "regex",
+           "pattern": "db\\.query\\s*\\(\\s*['\"][^'\"]*['\"]\\s*,\\s*\\[\\s*email\\s*\\]\\s*\\)",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "no-query-concatenation",
+         "label": "Does not concatenate the email into a string",
+         "kind": "absent",
+         "pattern": "['\"]\\s*\\+\\s*email\\b",
+         "flags": "i"
+        },
+        {
+         "id": "escapes-name",
+         "label": "Escapes user.name with escapeHtml before building HTML",
+         "kind": "regex",
+         "pattern": "escapeHtml\\s*\\(\\s*user\\.name\\s*\\)",
+         "flags": "i"
+        },
+        {
+         "id": "no-raw-name-concatenation",
+         "label": "Does not concatenate raw user.name into HTML",
+         "kind": "absent",
+         "pattern": "\\+\\s*user\\.name\\s*\\+",
+         "flags": "i"
+        },
+        {
+         "id": "no-name-interpolation",
+         "label": "Does not interpolate raw user.name in a template literal",
+         "kind": "absent",
+         "pattern": "\\$\\{\\s*user\\.name\\s*\\}",
+         "flags": "i"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-parameterized-queries",
+       "front": "Why do parameterized queries stop SQL injection better than escaping input?",
+       "back": "Parameterized queries send SQL text and values separately so the database treats input as data regardless of quotes, comments or encoding tricks. Manual escaping is easy to get wrong and does not fit every database. Validate with allow-lists and bind values in the query."
+      },
+      {
+       "id": "security-ssrf",
+       "front": "What is SSRF and how do you constrain a server-side fetch?",
+       "back": "SSRF tricks the server into requesting an internal or sensitive URL, such as localhost, private ranges or cloud metadata. Use an allow-list of schemes and hosts, resolve and reject private and link-local addresses, revalidate redirects, cap size and time, and limit network egress and identity."
+      }
+     ],
+     "done": {
+      "title": "You can treat input as untrusted on the way in and out",
+      "body": "You can spot string-built SQL and unsafe HTML output, use parameterized queries and context-appropriate encoding, validate with allow-lists and harden server-side fetches against SSRF.",
+      "takeaways": [
+       "Every input crossing a trust boundary is untrusted until proven otherwise",
+       "Bind values in parameterized queries; never concatenate input into SQL",
+       "Validate with allow-lists and encode output at render time for its context",
+       "Constrain server-side fetches with allow-lists, private-address blocks, redirect checks and egress limits"
+      ]
+     }
+    },
+    {
+     "id": "supply-chain-and-crypto",
+     "title": "Supply chain and DIY crypto",
+     "objective": "Reduce supply-chain risk with lockfiles and pinned dependencies, use least-privilege tokens, avoid inventing cryptography and recognize when a managed identity provider is the right boundary.",
+     "minutes": 24,
+     "why": {
+      "summary": "Your application includes more code than you wrote: transitive dependencies, CI actions, base images and build tokens. Unpinned installs and over-privileged CI credentials turn one compromised package or action into a breach, while homegrown cryptography turns ordinary bugs into credential leaks. Pinning, least privilege and delegation reduce both risks.",
+      "useCases": [
+       "You are setting up CI, dependency updates or a release pipeline for a service",
+       "A teammate proposes writing custom token encryption or password hashing to avoid a library",
+       "You need to decide whether to build login yourself or use a managed identity provider"
+      ],
+      "whenNot": [
+       "A throwaway prototype on a laptop with fake data — still commit the lockfile when it becomes real, but a full release pipeline can wait",
+       "A specialized cryptographic or product requirement with in-house security engineers and review — delegation is the default, yet an expert team may evaluate vetted libraries directly"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Unpinned dependencies and actions",
+       "detail": "Installing latest versions without a committed lockfile, or referencing a CI action by a moving branch, lets an unexpected release change what runs in your build. Commit lockfiles, install from them in CI and pin third-party actions to a reviewed commit."
+      },
+      {
+       "title": "Over-privileged CI tokens",
+       "detail": "A repository-wide write token or long-lived personal token available to every job lets one compromised dependency or pull-request workflow modify releases or other repositories. Grant per-job least privilege, prefer short-lived workload identity and avoid exposing secrets to untrusted pull requests."
+      },
+      {
+       "title": "Rolling your own cryptography",
+       "detail": "Custom encryption, password hashing, random token generation or signature checks often look correct and fail under real attackers. Use established, reviewed libraries and managed identity providers instead of inventing primitives or protocols."
+      }
+     ],
+     "concepts": [
+      "supply-chain",
+      "least-privilege",
+      "cryptography"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-supply-chain-crypto",
+       "title": "Prefer boring, pinned and delegated security",
+       "body": "Your software supply chain includes every package, container base image, CI action and build tool you depend on, plus the credentials those tools hold. A compromised release or a malicious transitive dependency runs with whatever access your build or application has. Reduce that blast radius with **lockfiles and pinning**: commit the lockfile, install from it in CI, pin third-party actions and container images to reviewed immutable versions and review dependency updates through automated pull requests with tests.\n\nTreat build credentials as production secrets. Grant **least privilege** per job: read-only permissions by default, short-lived workload tokens instead of long-lived personal tokens, environment protection for deployment jobs and no secrets available to untrusted fork pull requests. Rotate credentials and avoid printing them in build logs. A compromised dependency can read whatever the job can read, so give it as little as possible.\n\nFor cryptography, **do not invent your own primitives or protocols**. Use well-reviewed libraries for password hashing with a slow salted algorithm, authenticated encryption, secure random tokens and signature verification, and let TLS handle transport. Keys need a safe store and rotation plan. Even experienced developers should not design a custom cipher, token format or hashing scheme; subtle mistakes become full breaks.\n\nWhen authentication grows beyond a tiny experiment, a **managed identity provider** is often the right boundary. It handles login, multi-factor authentication, password reset, token issuance and session protections using standard protocols such as OIDC. Your application verifies the provider's tokens and still enforces its own authorization and data rules. Build custom login only with a clear constraint and a standard library, not with hand-rolled crypto.",
+       "label": "Mental model",
+       "example": {
+        "title": "Pinned dependencies and least-privilege CI",
+        "file": "ci.yml",
+        "language": "yaml",
+        "code": "permissions:\n  contents: read\n\nsteps:\n  # Pin third-party actions to a full reviewed commit, not a moving branch.\n  - uses: actions/checkout@full-commit-sha\n  # Install exactly the versions recorded in the committed lockfile.\n  - run: npm ci\n  - run: npm test",
+        "explanation": "The workflow requests only read access, pins the external action to an exact commit and installs from the lockfile. A compromised dependency gets no write token and cannot silently change which version runs."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-pin-or-latest",
+       "kind": "scenario",
+       "prompt": "A CI workflow runs `npm install` without a committed lockfile, uses a third-party action referenced as `@main` and exposes a write token for all repositories to every job. A dependency publishes a malicious patch release. Which change set best reduces supply-chain risk?",
+       "explanation": "Commit the lockfile and install from it with `npm ci`, pin CI actions and images to reviewed immutable versions, and give each job the narrowest short-lived permissions it needs. Update dependencies through reviewed pull requests rather than unpredictable floating installs.",
+       "required": true,
+       "title": "A workflow installs unpinned code with a write token",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "lock-pin-least-privilege",
+         "text": "Commit the lockfile and use `npm ci` in CI, pin third-party actions to a reviewed commit and grant each job least-privilege short-lived tokens instead of a broad write token",
+         "reason": "Right. Lockfiles and pinned actions make the executed code predictable and reviewable, while per-job least privilege limits what a compromised dependency can do."
+        },
+        {
+         "id": "auto-update-more",
+         "text": "Keep `npm install` but enable daily automatic updates to receive security patches faster",
+         "reason": "No. Faster updates help only after a fix exists; unpinned installs still run whatever version is published, including a malicious one. Pin and review updates instead."
+        },
+        {
+         "id": "private-registry-only",
+         "text": "Also reference third-party actions by `@main` but restrict the registry to a private mirror",
+         "reason": "No. A private mirror may delay or filter packages, but it does not pin versions or stop an action on a moving branch from changing, and the broad write token remains exposed."
+        },
+        {
+         "id": "disable-tests",
+         "text": "Remove dependency tests and code review from updates so patches reach production sooner",
+         "reason": "No. Skipping review and tests makes a compromised or breaking release harder to catch before it ships."
+        }
+       ],
+       "correct": "lock-pin-least-privilege"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-build-login",
+       "kind": "scenario",
+       "prompt": "A small product team with no security specialists plans to implement password hashing, its own token format, multi-factor authentication and password reset from scratch to avoid a vendor. What is the best boundary?",
+       "explanation": "A managed identity provider is the right boundary for login, multi-factor authentication, recovery and token issuance when the team lacks security specialists. Integrate through OIDC, verify provider tokens in the app and keep authorization and data access rules local.",
+       "required": true,
+       "title": "Should the team build login from scratch?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "managed-identity-provider",
+         "text": "Use a managed identity provider with standard OIDC integration for login, multi-factor authentication, password reset and token issuance, while keeping application authorization in the app",
+         "reason": "Right. Authentication and MFA are high-risk and well-served by a managed provider. Standard OIDC keeps the integration portable, and the app still owns its own permission checks."
+        },
+        {
+         "id": "custom-crypto-fast",
+         "text": "Build the token format and password hash with common hashing functions and ship quickly, planning to review it later",
+         "reason": "No. Homegrown hashing or token schemes usually contain subtle flaws, and authentication is hard to fix after launch without breaking every account."
+        },
+        {
+         "id": "plaintext-local",
+         "text": "Store passwords and reset codes in the database with reversible encryption chosen by the team",
+         "reason": "No. Passwords should be hashed with a slow salted algorithm and never made reversible; reset codes must be random, single-use and short-lived."
+        },
+        {
+         "id": "no-mfa-needed",
+         "text": "Skip multi-factor authentication and password reset because the team is small and the product is new",
+         "reason": "No. Small teams and new products are common targets, and account recovery is a frequent takeover path. Delegating login to a provider covers these features without building them."
+        }
+       ],
+       "correct": "managed-identity-provider"
+      },
+      {
+       "type": "lab",
+       "id": "explain-managed-idp",
+       "kind": "explain",
+       "prompt": "In your own words: when is a managed identity provider the right boundary for authentication, and what should you never build yourself?",
+       "explanation": "Delegate authentication when it involves security-sensitive flows the team is not equipped to build and maintain, and integrate through a standard protocol. Never design your own crypto or password hash; use reviewed libraries. Keep authorization local, and reduce supply-chain exposure with pinned dependencies and least-privilege tokens.",
+       "required": true,
+       "title": "When should authentication be delegated?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "Use a managed identity provider when login, multi-factor authentication, password reset, token issuance or session management would otherwise be built in-house without specialist security ownership",
+        "Never invent cryptographic primitives, password hashing or custom token schemes; use vetted libraries and standard protocols such as OIDC",
+        "The identity provider proves who the user is, while the application still enforces its own authorization and data-level permissions",
+        "Pin dependencies with lockfiles and reviewed versions, and give CI jobs least-privilege short-lived tokens to limit supply-chain damage"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-supply-chain",
+       "front": "How do lockfiles, pinned versions and least-privilege tokens reduce supply-chain risk?",
+       "back": "Commit lockfiles and install from them in CI so builds run reviewed versions, pin third-party actions and images to immutable commits or digests, and review updates through pull requests with tests. Give each CI job short-lived least-privilege permissions so a compromised dependency or action cannot write broadly."
+      },
+      {
+       "id": "security-diy-crypto",
+       "front": "Why should you not invent cryptography, and when is a managed identity provider the right boundary?",
+       "back": "Homegrown encryption, hashing or token schemes usually hide subtle flaws that become full breaks; use reviewed libraries for hashing, authenticated encryption and random tokens. Delegate login, MFA, recovery and token issuance to a managed identity provider through standard OIDC when you lack specialist security ownership, while keeping application authorization local."
+      }
+     ],
+     "done": {
+      "title": "You can keep the supply chain small and crypto boring",
+      "body": "You can pin dependencies and CI actions, use least-privilege short-lived tokens, refuse to invent cryptography and choose a managed identity provider when authentication should be delegated.",
+      "takeaways": [
+       "Commit lockfiles, install from them in CI and pin third-party actions to reviewed commits",
+       "Give each job short-lived least-privilege permissions; never expose broad write tokens to untrusted builds",
+       "Never invent encryption, password hashing or token formats; use reviewed libraries",
+       "A managed identity provider handles login, MFA and token issuance while the app keeps its own authorization"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
    "id": "sql-for-backend-developers",
    "title": "SQL & databases for backend developers",
    "summary": "Learn to make SQL and PostgreSQL decisions you can defend: indexes, query plans, isolation, safe migrations, and when one database is enough.",
