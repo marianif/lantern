@@ -4094,6 +4094,999 @@ window.LUME_CONTENT = {
      }
     }
    ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "testing-that-earns-its-keep",
+   "title": "Testing that earns its keep",
+   "summary": "Learn to write tests that earn their keep: what a test should catch, which boundary gives the best confidence for its cost, deterministic fixtures, diagnosing flaky tests, and reading coverage honestly.",
+   "domain": "testing",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Explain what a test is for and tell behavior tests apart from implementation-coupled tests",
+    "Choose unit, integration or end-to-end boundaries by confidence per cost and place contracts at seams",
+    "Write deterministic fixtures with factories, fake clocks, seeded randomness and isolated state",
+    "Diagnose flaky tests at the cause and treat coverage as a map rather than proof of correctness"
+   ],
+   "why": {
+    "summary": "Tests are supposed to make change safer, yet suites grow slow, brittle and full of sleeps. Most of that pain comes from a few choices: testing the wrong thing, testing at the wrong boundary, letting fixtures depend on time or shared state, and ignoring flakiness or chasing a coverage number. This path teaches the judgment behind a suite that stays fast and trustworthy.",
+    "useCases": [
+     "You inherit a slow test suite and need to decide what to keep, rewrite or delete",
+     "You are adding a feature and are unsure whether to test the unit, the API or the whole flow",
+     "A test fails only on CI and you want the real cause instead of adding a retry"
+    ],
+    "whenNot": [
+     "You are learning a language or framework for the first time — write a few simple tests to see how its runner works before perfecting strategy",
+     "A throwaway script or one-time migration will be deleted immediately — a full test harness earns nothing there"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "what-a-test-is-for",
+     "title": "What a test is for",
+     "objective": "Explain the jobs a test really does — regression safety, bug reproduction, design pressure — and spot tests coupled to implementation details instead of behavior.",
+     "minutes": 24,
+     "why": {
+      "summary": "A test is not there to prove the code works once; it is there to catch the next mistake. Knowing whether a test protects behavior or merely mirrors the current implementation helps you keep the ones that catch regressions and rewrite the ones that break on every harmless refactor.",
+      "useCases": [
+       "A refactor changes internal names and half the tests fail even though behavior is identical",
+       "You fix a bug and are deciding whether to write a failing test before the fix",
+       "A teammate wants to delete an old test and you need to judge what protection it adds"
+      ],
+      "whenNot": [
+       "The code is a prototype that will be thrown away within days — a quick smoke run is enough until behavior settles",
+       "The test would only restate a one-line getter with no logic — keep effort for places where mistakes are plausible"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Testing the implementation, not the behavior",
+       "detail": "A test that asserts private method calls, exact log lines or internal call order breaks when the code is reorganized even though users see no change. Assert observable results and contracts so refactors stay cheap; use mocks only at real seams."
+      },
+      {
+       "title": "A test that cannot fail proves nothing",
+       "detail": "Assertions that only check a function did not throw, compare a value with itself or store a snapshot nobody reads give false comfort. Make the test fail for the right reason first, then watch it pass."
+      },
+      {
+       "title": "Fixing a bug without a regression test",
+       "detail": "Fixing a bug without encoding the reproduction leaves the same mistake free to return. Write a small failing test that captures the bad case, then fix the code and keep the test."
+      }
+     ],
+     "concepts": [
+      "test-purpose",
+      "behavior-vs-implementation",
+      "regression-test"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-what-tests-are-for",
+       "title": "Tests protect future changes, not your confidence today",
+       "body": "A useful test earns its keep every time someone changes the code later. It does a few jobs: **regression safety** so a change that breaks intended behavior turns red, **bug reproduction** so a fixed defect stays fixed, **design pressure** because code that is hard to test is often too coupled, and **living documentation** of the contract other parts rely on.\n\nGood tests describe **behavior**: given an input or situation, the system returns this result or has this visible effect. Bad tests describe **implementation**: which private method was called, in what order, or how many times. Implementation tests fail when code is renamed or restructured even when nothing changed for users, so every refactor turns into test churn. Test through the public surface of the unit or service, and reserve mocks for boundaries you cannot or should not run.\n\nA test must also be able to fail. If removing the assertion, calling the function and ignoring its result, or comparing a value with itself would still pass, the test proves nothing. Write the assertion so it names the expected outcome, and when fixing a bug, make the test fail on the broken code first so you know it reproduces the defect.\n\nTests are not proof that no bugs exist, and they are not a checklist to maximize. Each test costs maintenance and runtime, so the question is always what failure it would catch and how likely and costly that failure is.",
+       "label": "Mental model",
+       "example": {
+        "title": "A test written as a sentence about behavior",
+        "file": "cart.test.ts",
+        "language": "ts",
+        "code": "test('applies the percentage discount to the subtotal', () => {\n  const cart = createCart([{ price: 25, quantity: 2 }]);\n  const total = priceCart(cart, { discountPercent: 10 });\n  expect(total).toBe(45);\n});",
+        "explanation": "The test states a behavior: two items at 25 total 50, and a 10 percent discount gives 45. It names no internal helper and checks no call order, so renaming or restructuring pricing code keeps it meaningful while a wrong discount rule fails it."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-refactor-breaks-tests",
+       "kind": "scenario",
+       "prompt": "A developer renames an internal helper and moves one file. Behavior is unchanged, but twenty tests fail because they assert that specific methods were called on mocks in a certain order. What is the best response?",
+       "explanation": "Tests that pin internal calls turn safe refactors into failures without catching user-visible regressions. Move the assertions to public results and contracts, use fakes only at boundaries, and delete mock verifications that only restate implementation.",
+       "required": true,
+       "title": "A harmless rename breaks twenty tests",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "rewrite-behavior",
+         "text": "Rewrite the failing tests to assert observable behavior and keep tests at public seams so internal refactors stop breaking them",
+         "reason": "Right. The tests were coupled to implementation details. Asserting results and contracts keeps the protection while allowing internal code to change."
+        },
+        {
+         "id": "revert-refactor",
+         "text": "Revert the rename and keep the tests as they are because passing tests matter more",
+         "reason": "No. Reverting is harmless once, but the tests will break again on the next refactor. They are testing structure instead of behavior."
+        },
+        {
+         "id": "delete-tests",
+         "text": "Delete the twenty tests because they caused churn during a refactor",
+         "reason": "No. Deleting removes real coverage along with the brittle assertions. Rewrite them around behavior so the failures become meaningful again."
+        },
+        {
+         "id": "update-mocks",
+         "text": "Update the mock expectations to the new method names and keep asserting call order",
+         "reason": "No. That fixes this rename only. The tests still mirror implementation and will fail on the next reorganization."
+        }
+       ],
+       "correct": "rewrite-behavior"
+      },
+      {
+       "type": "lab",
+       "id": "predict-test-will-fail",
+       "kind": "predict",
+       "prompt": "A developer changes `applyDiscount` so it returns the price unchanged and runs the test below. What happens?",
+       "explanation": "The test exercises the function but never states the expected result. It can only catch an exception. Adding `expect(applyDiscount(100, 20)).toBe(80)` makes it fail for the right reason when the arithmetic breaks.",
+       "required": true,
+       "title": "Will this test catch a wrong discount?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "passes-silently",
+         "text": "The test still passes because it calls the function without asserting the result, so it only fails if the function throws",
+         "reason": "Right. There is no expectation on the return value. Returning the price unchanged, a wrong formula or zero all pass silently."
+        },
+        {
+         "id": "fails-assertion",
+         "text": "The test fails because Jest checks the return value automatically",
+         "reason": "No. Test runners do not infer assertions from a called function. Without an expectation the test succeeds."
+        },
+        {
+         "id": "fails-type",
+         "text": "The test fails at compile time because the return value is unused",
+         "reason": "No. TypeScript allows calling a function and discarding its result, and the type is still number."
+        },
+        {
+         "id": "passes-only-first",
+         "text": "The test passes for 20 percent but fails for other discounts",
+         "reason": "No. No value is asserted for any percent, so every discount enters the same no-op test."
+        }
+       ],
+       "correct": "passes-silently",
+       "code": {
+        "file": "discount.test.ts",
+        "language": "ts",
+        "code": "function applyDiscount(price: number, percent: number): number {\n  return price - price * (percent / 100);\n}\n\ntest('applies a discount', () => {\n  applyDiscount(100, 20);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-bug-reproduction",
+       "kind": "explain",
+       "prompt": "In your own words: explain why reproducing a bug with a failing test before fixing it matters, and what the test does for you after the fix ships.",
+       "explanation": "Write a small test that captures the reported case and watch it fail: that proves the test reaches the defect. Then fix the cause and watch it pass. Keeping it in the suite means the same bug cannot silently return, and the next developer gets an executable description of the edge case.",
+       "required": true,
+       "title": "Why write a failing test before the fix?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "A failing test proves the reproduction actually reaches the bug and shows the current wrong behavior",
+        "It confirms the fix addresses the real cause instead of hiding symptoms",
+        "Keeping the test after the fix turns the bug report into a permanent regression guard",
+        "Running it red before green shows the test can fail for the expected reason"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-behavior-vs-implementation",
+       "front": "What is the difference between a behavior test and an implementation-coupled test?",
+       "back": "A behavior test asserts observable results and contracts through a public surface, so internal refactors keep passing while real regressions fail. An implementation-coupled test asserts private calls, exact call order or internal structure, so harmless renames break it and it often misses real behavior bugs."
+      },
+      {
+       "id": "testing-regression-guard",
+       "front": "Why write a failing test before fixing a bug?",
+       "back": "It proves the reproduction reaches the defect and shows the wrong behavior, confirms the fix targets the cause, and stays in the suite as a regression guard so the same bug cannot return unnoticed."
+      }
+     ],
+     "done": {
+      "title": "You can tell a test that protects from one that churns",
+      "body": "You can explain the jobs of a test, write assertions on observable behavior, spot tests coupled to implementation and turn a fixed bug into a regression test.",
+      "takeaways": [
+       "Tests exist to make future changes safer, not to prove code once",
+       "Assert behavior and contracts; avoid asserting private calls or call order",
+       "A test without a meaningful expectation proves nothing",
+       "Reproduce bugs with a failing test before fixing the cause"
+      ]
+     }
+    },
+    {
+     "id": "choose-the-boundary",
+     "title": "Choose the boundary",
+     "objective": "Choose unit, integration or end-to-end tests by confidence per cost, and place contract tests at the seams where two parts meet.",
+     "minutes": 24,
+     "why": {
+      "summary": "Most teams either mock so much that nothing is verified together, or run everything end to end until the suite takes an hour. Choosing the boundary deliberately gives you the most confidence for the least cost and catches the failures that actually escape.",
+      "useCases": [
+       "You are deciding whether a new validation rule needs a unit test, an API test or a browser test",
+       "Bug fixes keep escaping because every test mocks out the part that was broken",
+       "Your end-to-end suite is slow and flaky and you need to push checks down a level"
+      ],
+      "whenNot": [
+       "A single pure function with clear inputs and outputs — a focused unit test already gives complete confidence without extra layers",
+       "Only a real deployed environment can reveal the risk, such as third-party configuration or DNS — keep a small end-to-end check there instead of simulating everything"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Pyramid as a rule instead of a guide",
+       "detail": "The old test pyramid says many unit, some integration and few end-to-end tests. Treat it as a cost heuristic, not a quota. Some services need mostly integration tests at the API seam; the right mix follows where failures happen."
+      },
+      {
+       "title": "Testing the same thing at every layer",
+       "detail": "Repeating every validation case as a unit, API and browser test triples the cost without adding confidence. Test the logic deeply once, then test that the seam wires it together at the boundary."
+      },
+      {
+       "title": "Mocking the thing you are verifying",
+       "detail": "If a test mocks the database while proving a query works, or mocks the HTTP client while proving a request is formed, it only checks the mock. Use the real component at the seam you are trying to trust."
+      }
+     ],
+     "concepts": [
+      "test-boundaries",
+      "contract-tests",
+      "test-pyramid"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-choose-boundary",
+       "title": "Test at the boundary that gives the most confidence per cost",
+       "body": "Tests differ by how much of the real system they run. A **unit test** calls a small piece, usually a function or class, with dependencies controlled. It is fast and precise for branching logic. An **integration test** runs real pieces together, such as an HTTP handler through routing and validation to a real database in a test container, so it catches wiring, serialization and schema mistakes that unit tests cannot see. An **end-to-end test** drives the deployed flow through the UI and services; it gives the highest confidence that a user path works, at the highest cost in runtime and flakiness.\n\nChoose by **confidence per cost**. Ask what could break and which boundary would actually see it. A pricing formula with many edge cases is cheapest to verify with unit tests. A column rename breaks SQL that a mocked repository would hide, so it needs an integration test against the real schema. A login path that crosses browser, API, session store and redirects may need one end-to-end smoke test, while its validation rules stay unit tested.\n\nPut **contract tests at the seams** between parts: the request and response shape of an API, the fields of an event, the schema of a database or the interface of a module another team calls. A contract test verifies both sides still agree, so you can change internals freely without breaking callers.\n\nAvoid duplicating the same assertion at every layer. Cover logic deeply where it lives, cover wiring at the seam, and keep only a small number of end-to-end paths for the flows that justify the cost. When one test is slow or brittle, ask whether its confidence could come from a lower boundary instead.",
+       "label": "Mental model",
+       "example": {
+        "title": "One integration test at the HTTP contract seam",
+        "file": "orders.route.test.ts",
+        "language": "ts",
+        "code": "test('rejects an order with no items', async () => {\n  const response = await request(app)\n    .post('/orders')\n    .send({ items: [] });\n  expect(response.status).toBe(400);\n  expect(response.body.error).toBe('items required');\n});",
+        "explanation": "This exercises routing, request parsing, validation and the response shape together. A unit test on the validator would not catch a missing route or the wrong status code at the HTTP seam."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-mocked-seam",
+       "kind": "diagnose",
+       "prompt": "A column was renamed in the database. The repository unit test still passes because it replaces the data access layer with a stub, but production fails with a missing column error. What is the best diagnosis and fix?",
+       "explanation": "The bug lived at the seam between repository code and the database schema. A unit test with a mocked query can only verify the code above the mock. Keep fast unit tests for logic and add an integration test that runs the real query against a real migrated database so column and type drift fails locally.",
+       "required": true,
+       "title": "The test mocks the very thing that broke",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "add-integration-test",
+         "text": "The unit test replaced the database seam with a mock, so the SQL never ran; add an integration test against the real schema at the repository seam",
+         "reason": "Right. The mock returns whatever shape the test chooses, hiding the renamed column. A repository integration test executes the real query against a migrated database and catches schema drift."
+        },
+        {
+         "id": "assert-mock-called",
+         "text": "The unit test is fine; add an assertion that the query function was called with the tenant id",
+         "reason": "No. Checking that the mock was called still never executes SQL, so the missing column stays invisible."
+        },
+        {
+         "id": "more-unit-cases",
+         "text": "Add more unit test cases for empty and large result arrays using the same mock",
+         "reason": "No. Those cases test the mock's return values, not the database query, so they add no confidence about the schema."
+        },
+        {
+         "id": "manual-check",
+         "text": "Keep only the unit test and rely on staging to catch any database issues before production",
+         "reason": "No. Relying on staging repeats the gap until release. A small integration test at the seam gives cheap, automated confidence."
+        }
+       ],
+       "correct": "add-integration-test",
+       "code": {
+        "file": "orders.repository.test.ts",
+        "language": "ts",
+        "code": "test('loads open orders for a tenant', async () => {\n  const repo = new OrderRepository({ query: vi.fn().mockResolvedValue([\n    { id: 'o1', status: 'open', tenant_id: 't1' },\n  ]) });\n  const rows = await repo.openForTenant('t1');\n  expect(rows).toHaveLength(1);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-wiring-bug-boundary",
+       "kind": "scenario",
+       "prompt": "A bug let requests without a tenant header reach handlers that assumed one was present, causing wrong data to be returned. The handler logic itself is already well tested. Where should the new regression test live?",
+       "explanation": "The bug sat between components, so the test belongs where those components truly meet. An HTTP integration test through the real router and middleware fails when the tenant check is missing or misordered, while staying faster and more precise than a browser flow.",
+       "required": true,
+       "title": "Which boundary should catch this tenant bug?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "http-integration",
+         "text": "At the HTTP integration seam: send a request through the real routing and middleware stack into the handler and assert the rejection",
+         "reason": "Right. The defect was wiring between middleware and handler, so the test must exercise that real chain. It would fail if the middleware were skipped or ordered incorrectly."
+        },
+        {
+         "id": "handler-unit",
+         "text": "Only in the handler unit test, by passing a missing tenant directly to the handler",
+         "reason": "No. The handler does reject missing tenants and is already tested; the bug was that the request path never enforced it before the handler ran."
+        },
+        {
+         "id": "browser-e2e",
+         "text": "Only in one slow browser end-to-end test that clicks through the UI",
+         "reason": "No. An end-to-end test might catch it, but a focused HTTP-level integration test is faster, runs every build and pinpoints the middleware seam directly."
+        },
+        {
+         "id": "logger-mock",
+         "text": "In a unit test that asserts the middleware was called",
+         "reason": "No. Asserting that a mock was called re-tests implementation wiring, not the real request rejection behavior."
+        }
+       ],
+       "correct": "http-integration"
+      },
+      {
+       "type": "lab",
+       "id": "order-test-layers",
+       "kind": "order",
+       "prompt": "Put the steps in order for deciding where a new feature's tests should live.",
+       "explanation": "Start from the failures you fear, not from a layer quota. Cover logic where it lives, then verify that real components agree at their seams. Add slow end-to-end tests only where journey confidence is worth it, and review the suite for overlapping tests that cost time without adding protection.",
+       "required": true,
+       "title": "Choose boundaries for a new feature",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "list-risks",
+         "text": "List the behaviors and failure modes that would matter if they broke"
+        },
+        {
+         "id": "find-logic",
+         "text": "Push pure logic into focused units and cover edge cases there"
+        },
+        {
+         "id": "name-seams",
+         "text": "Name the seams where components meet: HTTP contract, database schema, events"
+        },
+        {
+         "id": "seam-tests",
+         "text": "Add integration and contract tests at those seams with real serialization and storage"
+        },
+        {
+         "id": "critical-e2e",
+         "text": "Add one end-to-end path only for critical user journeys that justify the cost"
+        },
+        {
+         "id": "check-cost",
+         "text": "Review runtime and overlap, moving or removing tests that duplicate confidence"
+        }
+       ],
+       "correct": [
+        "list-risks",
+        "find-logic",
+        "name-seams",
+        "seam-tests",
+        "critical-e2e",
+        "check-cost"
+       ],
+       "initial": [
+        "critical-e2e",
+        "find-logic",
+        "check-cost",
+        "list-risks",
+        "seam-tests",
+        "name-seams"
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-boundary-choice",
+       "front": "How do you choose between unit, integration and end-to-end tests?",
+       "back": "Choose by confidence per cost: unit tests for branching logic, integration tests where real components meet (routing, serialization, schema) to catch wiring bugs, and a few end-to-end tests for critical user journeys. Test each risk at the boundary that can actually see it."
+      },
+      {
+       "id": "testing-contract-seam",
+       "front": "What is a contract test and where should it live?",
+       "back": "A contract test verifies the agreed shape at a seam — an API request and response, an event payload, a database schema or a module interface — so both sides know they still agree. Place it at the boundary between the producer and consumer or against the real seam."
+      }
+     ],
+     "done": {
+      "title": "You can place tests at the right boundary",
+      "body": "You can choose boundaries by confidence per cost, recognize when mocks hide the bug, put contract tests at seams and avoid duplicating the same check across every layer.",
+      "takeaways": [
+       "Unit tests cover logic, integration tests cover wiring at real seams, end-to-end tests cover critical journeys",
+       "A mocked dependency cannot catch bugs in the dependency it replaces",
+       "Contract tests protect the shape at seams between components",
+       "The test pyramid is a cost guide, not a quota"
+      ]
+     }
+    },
+    {
+     "id": "fixtures-that-do-not-lie",
+     "title": "Fixtures that do not lie",
+     "objective": "Build deterministic fixtures with factories, fixed clocks and seeded randomness, and isolate state so tests pass in any order and on any machine.",
+     "minutes": 24,
+     "why": {
+      "summary": "Tests that depend on the current clock, real sleeps, random values or leftover shared data can pass on your machine and fail on CI tomorrow. Deterministic fixtures give every test a small, explicit world that behaves the same every time and leaves nothing behind.",
+      "useCases": [
+       "You need to test code that expires tokens, schedules jobs or compares dates",
+       "A test passes alone but fails when the whole suite runs",
+       "A fixture has grown into a huge shared setup object nobody dares to change"
+      ],
+      "whenNot": [
+       "A dedicated end-to-end environment test intentionally checks real deploy behavior — use a small separate smoke suite with explicit timeouts instead of faking the world",
+       "You are testing the time library itself — one small test may exercise the real clock at a safe margin, rather than a fake clock"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Sleeping until time passes",
+       "detail": "A real sleep such as waiting one hour for a session to expire makes the test slow and still race-prone. Inject a clock and advance it explicitly so time passes instantly and deterministically."
+      },
+      {
+       "title": "Shared mutable fixtures between tests",
+       "detail": "A module-level list or one database seeded once leaks state from one test to the next and makes results order dependent. Build a fresh fixture per test or reset state in a reliable hook."
+      },
+      {
+       "title": "Random or wall-clock data",
+       "detail": "Unseeded random values and current dates produce tests that fail rarely and confusingly. Use a seeded generator or explicit fixed values in fixtures and pass them into the code under test."
+      }
+     ],
+     "concepts": [
+      "test-fixtures",
+      "fake-clock",
+      "test-isolation"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-fixtures",
+       "title": "A fixture should describe the one world a test needs",
+       "body": "A **fixture** is the data and environment a test runs against. Good fixtures are small, explicit and created per test. Use **factories** with sensible defaults and named overrides so a test reads like a sentence: create a user with four failed logins, create a session expiring in 500 milliseconds. Only the fields that matter should appear in the test.\n\nMake time and randomness **deterministic**. Code that needs the current time should receive a clock or a `now` function; tests pass a **fake clock** they can advance by an exact amount. Code that needs randomness should receive a seeded generator or a value from the fixture. Never wait in real time with `sleep` or `setTimeout` when a fake clock can move the clock forward instantly. Fixed dates also avoid surprises when tests run at midnight, month boundaries or in different time zones.\n\nKeep tests **isolated**. Each test should start from clean state it owns: a fresh in-memory object, a unique test schema or transaction rollback, a temporary directory, a reset mock. Shared module globals, one seeded database reused across tests and leftover files make tests depend on execution order, so a failure in one test breaks the next and random ordering exposes hidden coupling.\n\nA fixture that lies makes a test pass while production fails: for example, hard-coding a date string that differs from what the clock returns, or seeding only a valid user so the duplicate-email path is never exercised. Build fixtures from the same factory the system expects, override only the field the test is about, and make the test assert the behavior clearly.",
+       "label": "Mental model",
+       "example": {
+        "title": "A factory and a manual clock make the test readable",
+        "file": "account.test.ts",
+        "language": "ts",
+        "code": "test('locks the account after five failed logins', () => {\n  const clock = manualClock(1_700_000_000_000);\n  const user = makeUser({ failedLogins: 4, createdAt: clock.now() });\n\n  recordFailedLogin(user, { now: clock.now });\n  expect(user.locked).toBe(false);\n  recordFailedLogin(user, { now: clock.now });\n  expect(user.locked).toBe(true);\n});",
+        "explanation": "The factory supplies only the two fields this test cares about and the manual clock replaces wall time. The test runs instantly, never sleeps and produces the same result on every machine at any hour."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-real-sleep-expiry",
+       "kind": "diagnose",
+       "prompt": "This session test passes when it finishes, but it makes the suite slow and sometimes fails under CI load with a timeout. What is the best diagnosis and fix?",
+       "explanation": "The test mixes expiry logic with real waiting. Pass a clock into `createSession`, use a fake clock set to a fixed instant, advance it by exactly one hour and assert both just before and at the expiry point. The test becomes milliseconds fast and identical on every run.",
+       "required": true,
+       "title": "The expiry test sleeps for an hour",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "inject-clock",
+         "text": "The test waits on real wall time; inject a fake clock into the session, advance it by one hour and remove the sleep",
+         "reason": "Right. Expiry depends on time passing, not on real work. A fake clock makes the test instant and deterministic, and verifies the boundary precisely."
+        },
+        {
+         "id": "longer-timeout",
+         "text": "Raise the test timeout and keep the one-hour sleep so CI does not kill it",
+         "reason": "No. That makes the suite slower and still depends on real timers and machine load; nothing about the test becomes deterministic."
+        },
+        {
+         "id": "shorten-ttl",
+         "text": "Change production session lifetime to one second so the test runs faster",
+         "reason": "No. Production behavior must not be weakened to make a test convenient; control time in the test instead."
+        },
+        {
+         "id": "retry-test",
+         "text": "Keep the sleep and retry the test twice when CI times out",
+         "reason": "No. Retries add cost and hide the real problem: the test depends on wall time and real waiting."
+        }
+       ],
+       "correct": "inject-clock",
+       "code": {
+        "file": "session.test.ts",
+        "language": "ts",
+        "code": "test('session expires after one hour', async () => {\n  const session = createSession();\n  await sleep(60 * 60 * 1000);\n  expect(session.isExpired()).toBe(true);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-fake-clock-fixture",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the test passes a fake clock into the session, advances time by one minute and checks expiry without sleeping.",
+       "explanation": "Passing `clock.now` gives the session a fake time source. The test checks the midpoint at 30 seconds, then `clock.advance(30 * 1000)` moves the fake clock to one full minute and `isExpired()` becomes `true`. No real timer or sleep is involved.",
+       "required": true,
+       "title": "Use a manual clock instead of waiting",
+       "label": "Fill in",
+       "filename": "session_clock.test.ts",
+       "language": "ts",
+       "template": "const clock = manualClock(1_700_000_000_000);\nconst session = createSession({ now: {{now-binding}} });\n\ntest('session expires after one minute', () => {\n  clock.advance(30 * 1000);\n  expect(session.isExpired()).toBe(false);\n  {{advance-call}}(30 * 1000);\n  expect(session.isExpired()).toBe({{expired-expectation}});\n});",
+       "blanks": [
+        {
+         "id": "now-binding",
+         "answers": [
+          "clock.now"
+         ],
+         "size": 10,
+         "placeholder": "function"
+        },
+        {
+         "id": "advance-call",
+         "answers": [
+          "clock.advance"
+         ],
+         "size": 14,
+         "placeholder": "call"
+        },
+        {
+         "id": "expired-expectation",
+         "answers": [
+          "true"
+         ],
+         "size": 5,
+         "placeholder": "boolean"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-fake-clock-test",
+       "kind": "build",
+       "prompt": "Rewrite the starter test so it uses a manual clock instead of real sleep and timers. Define a small `manualClock(startMs)` whose `now` returns the current time and whose `advance(ms)` moves it forward. Create the session with `ttlMs: 500` and `now: clock.now`; assert it is not expired, advance 500 milliseconds and assert it is expired. Do not use `sleep`, `setTimeout`, `setInterval`, `Date.now` or `new Date`.",
+       "explanation": "The solution replaces real waiting with a tiny manual clock whose `advance` method changes the stored time. Passing `clock.now` injects the time source, and advancing by exactly 500 proves the boundary instantly. The starter fails because it sleeps, uses `setTimeout` and never injects a fake clock.",
+       "required": true,
+       "title": "Rewrite an expiry test to use a fake clock",
+       "label": "Write",
+       "filename": "session.test.ts",
+       "language": "ts",
+       "starter": "async function sleep(ms: number): Promise<void> {\n  return new Promise((resolve) => setTimeout(resolve, ms));\n}\n\ntest('session expires after its ttl', async () => {\n  const session = createSession({ ttlMs: 500 });\n  expect(session.isExpired()).toBe(false);\n  await sleep(500);\n  expect(session.isExpired()).toBe(true);\n});\n",
+       "solution": "function manualClock(startMs: number) {\n  let current = startMs;\n  return {\n    now: () => current,\n    advance: (ms: number) => {\n      current += ms;\n    },\n  };\n}\n\ntest('session expires after its ttl', () => {\n  const clock = manualClock(1_000);\n  const session = createSession({ ttlMs: 500, now: clock.now });\n  expect(session.isExpired()).toBe(false);\n  clock.advance(500);\n  expect(session.isExpired()).toBe(true);\n});\n",
+       "checks": [
+        {
+         "id": "manual-clock",
+         "label": "Defines a manualClock helper with now and advance",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "manual-clock-fn",
+           "label": "Defines manualClock",
+           "kind": "regex",
+           "pattern": "(?:function\\s+manualClock|(?:const|let)\\s+manualClock\\s*=)",
+           "flags": ""
+          },
+          {
+           "id": "clock-advance-fn",
+           "label": "Provides an advance method",
+           "kind": "regex",
+           "pattern": "advance\\s*[:(]",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "injects-clock",
+         "label": "Passes clock.now into createSession",
+         "kind": "regex",
+         "pattern": "createSession\\s*\\(\\s*\\{[^}]*\\bnow\\s*:\\s*clock\\.now\\b",
+         "flags": ""
+        },
+        {
+         "id": "advances-time",
+         "label": "Advances the fake clock by 500 milliseconds",
+         "kind": "regex",
+         "pattern": "clock\\.advance\\s*\\(\\s*500\\s*\\)",
+         "flags": ""
+        },
+        {
+         "id": "asserts-before-and-after",
+         "label": "Asserts not expired before and expired after advancing",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "assert-before",
+           "label": "Asserts isExpired is false before",
+           "kind": "regex",
+           "pattern": "expect\\s*\\(\\s*session\\.isExpired\\s*\\(\\s*\\)\\s*\\)\\.toBe\\s*\\(\\s*false\\s*\\)",
+           "flags": ""
+          },
+          {
+           "id": "assert-after",
+           "label": "Asserts isExpired is true after",
+           "kind": "regex",
+           "pattern": "expect\\s*\\(\\s*session\\.isExpired\\s*\\(\\s*\\)\\s*\\)\\.toBe\\s*\\(\\s*true\\s*\\)",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "no-real-timers",
+         "label": "Does not sleep or use real timers",
+         "kind": "absent",
+         "pattern": "\\b(?:sleep|setTimeout|setInterval)\\s*\\(",
+         "flags": ""
+        },
+        {
+         "id": "no-wall-clock",
+         "label": "Does not read the wall clock",
+         "kind": "absent",
+         "pattern": "\\b(?:Date\\.now\\s*\\(|new\\s+Date\\s*\\()",
+         "flags": ""
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-deterministic-fixtures",
+       "front": "How do you make time-dependent tests deterministic and fast?",
+       "back": "Inject a clock or now function instead of reading the wall clock, use a fake clock fixed at an explicit start time, and advance it by exact durations in the test. Remove real sleeps and timers so the test runs instantly and behaves the same on every machine."
+      },
+      {
+       "id": "testing-fixture-isolation",
+       "front": "Why build a fresh fixture per test instead of sharing one?",
+       "back": "Shared mutable fixtures leak state between tests, making results depend on execution order and turning one failure into many. A fresh factory or per-test reset gives each test a small explicit world and keeps tests independent and reorderable."
+      }
+     ],
+     "done": {
+      "title": "You can make fixtures deterministic and independent",
+      "body": "You can use factories with defaults, replace wall time and real sleeps with a fake clock, seed randomness and isolate state so tests pass alone, in any order and on any machine.",
+      "takeaways": [
+       "Build small explicit fixtures per test with overrides only for the fields that matter",
+       "Inject a fake clock and advance it instead of sleeping in real time",
+       "Seed randomness and avoid current dates in test data",
+       "Reset or own test state so tests stay independent of execution order"
+      ]
+     }
+    },
+    {
+     "id": "flaky-tests-are-broken-tests",
+     "title": "Flaky tests are broken tests",
+     "objective": "Recognize timing races, order dependence, shared state and live network as root causes of flakiness, and fix the cause instead of retrying or masking it.",
+     "minutes": 24,
+     "why": {
+      "summary": "A test that fails once in fifty runs destroys trust in the whole suite: people ignore red builds and stop believing failures. Flakiness is not random bad luck; it is a symptom of a real race, leaked state, order dependence or external dependency that will also hurt production if left alone.",
+      "useCases": [
+       "A test passes locally but fails intermittently in CI with no code change",
+       "The suite passes when run in file order and fails with a random order flag",
+       "Someone proposes automatic retries to get the build green again"
+      ],
+      "whenNot": [
+       "A one-time environment outage such as DNS down during a deploy — record the incident and rerun, but do not treat infrastructure failure as proof of a flaky test",
+       "A test depends on a third-party sandbox with no deterministic fake yet — isolate it in a separate scheduled suite with explicit owner and expiry, rather than disguising it as a unit test"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Retries as a fix",
+       "detail": "Automatic retries make the dashboard green while the race or leak remains. They hide real failures and waste CI time. Retry only as a temporary quarantine with a tracked owner and deadline while the cause is fixed."
+      },
+      {
+       "title": "Works on my machine",
+       "detail": "A test that depends on machine speed, timezone, port availability or cached data will fail elsewhere. Reproduce with random order, repeated runs or constrained resources to expose the dependency instead of dismissing it."
+      },
+      {
+       "title": "Deleting the flaky test",
+       "detail": "Deleting removes the noise but also loses the protection and leaves the underlying race in production code. Find the cause, isolate it, fix it and only remove a test when its coverage is genuinely replaced."
+      }
+     ],
+     "concepts": [
+      "flaky-tests",
+      "test-isolation",
+      "timing-races"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-flaky-tests",
+       "title": "A flaky test is a real defect with a cause to find",
+       "body": "A **flaky test** passes and fails on unchanged code. It is not a property of luck; it means something is nondeterministic. Common causes fall into a few groups.\n\n**Timing and async races:** a test waits with a fixed sleep, asserts before an async task finishes, or depends on a timeout that is tight on busy CI machines. The fix is to await the real condition or completion rather than guessing a duration, and to fake time where the behavior is about time. Polling with a bounded timeout is acceptable for external effects; fixed sleeps are not.\n\n**Order dependence and shared state:** one test creates a row, changes a global, mutates a fixture or leaves a file behind, and another test sees it. The suite passes in one order and fails in another. Give each test its own state, reset shared dependencies, and run with randomized order in CI to expose leaks.\n\n**Environment and external dependencies:** tests hit the live network, real third-party APIs, a shared staging database, the real clock or free ports. Responses vary and rate limits or outages appear at random. Replace external calls with fakes at the boundary, bind to an ephemeral port, use transaction-scoped databases and inject time.\n\n**Unseeded randomness or concurrency:** random identifiers, map ordering or parallel workers collide. Control randomness with seeds, avoid shared names and design tests to run in parallel.\n\nWhen a test flakes, first make it reproducible: run it many times, in random order, with controlled CPU or by injecting a seed. Capture the failing assertion. Then fix the cause in production or test code. If you must protect the main build immediately, **quarantine** the test to a separate job with an owner and expiry date, but do not let retries become the permanent answer.",
+       "label": "Mental model",
+       "example": {
+        "title": "Wait for the real operation instead of sleeping",
+        "file": "search.test.ts",
+        "language": "ts",
+        "code": "test('indexes a new user for search', async () => {\n  await userIndex.add({ id: 'u1', name: 'Ada' });\n  const results = await searchUsers('ada');\n  expect(results).toEqual([{ id: 'u1', name: 'Ada' }]);\n});",
+        "explanation": "Awaiting the add and search operations makes ordering explicit. If search is eventually consistent, await the completion signal or poll a condition with a bounded timeout instead of sleeping a guessed number of milliseconds."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-fix-flaky-test",
+       "kind": "order",
+       "prompt": "Put the steps in order for diagnosing and fixing a test that fails intermittently in CI.",
+       "explanation": "Reproduce under stress before guessing, then classify from the real failure. Turn it into a deterministic reproduction, fix the underlying cause and prove stability by running it repeatedly in random order. Only then remove quarantine or retries.",
+       "required": true,
+       "title": "Fix a flaky test systematically",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "reproduce",
+         "text": "Reproduce the failure by repeating the test and running the suite in random order"
+        },
+        {
+         "id": "read-failure",
+         "text": "Read the exact failing assertion and timing to classify the cause"
+        },
+        {
+         "id": "deterministic-repro",
+         "text": "Make the failure deterministic with a seed, fake clock or isolated state"
+        },
+        {
+         "id": "fix-cause",
+         "text": "Fix the race, leaked state or external dependency instead of adding a sleep"
+        },
+        {
+         "id": "verify-repeatedly",
+         "text": "Run the fixed test repeatedly and in random order to confirm stability"
+        },
+        {
+         "id": "remove-quarantine",
+         "text": "Remove any quarantine or retry and watch CI for recurrence"
+        }
+       ],
+       "correct": [
+        "reproduce",
+        "read-failure",
+        "deterministic-repro",
+        "fix-cause",
+        "verify-repeatedly",
+        "remove-quarantine"
+       ],
+       "initial": [
+        "fix-cause",
+        "verify-repeatedly",
+        "reproduce",
+        "remove-quarantine",
+        "read-failure",
+        "deterministic-repro"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-order-dependent-test",
+       "kind": "diagnose",
+       "prompt": "The list test passes alone but fails when the full file runs. What is the cause and the right fix?",
+       "explanation": "The tests share one mutable module-level array, so the result depends on order. Build a fresh array in each test or reset shared state in a hook, and run with randomized order to catch any other leaks.",
+       "required": true,
+       "title": "A test fails only after another test runs",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "shared-state-reset",
+         "text": "The module-level array is shared state left over from the first test; create a fresh list inside each test or reset it in a hook",
+         "reason": "Right. The first test mutates the shared array, so the second sees its leftover item. Per-test state or a reliable reset makes order irrelevant."
+        },
+        {
+         "id": "reverse-order",
+         "text": "Run the tests in reverse order so the empty check happens first",
+         "reason": "No. That hides the leak for this order but another test or random order will expose it again."
+        },
+        {
+         "id": "remove-empty-test",
+         "text": "Delete the second test because it depends on state from the first",
+         "reason": "No. The second test describes valid behavior; the leak is the defect in the fixture and should be fixed."
+        },
+        {
+         "id": "add-await",
+         "text": "Mark the add test async and await addTodo so it finishes before the next test",
+         "reason": "No. The add is synchronous; awaiting it does not reset the array between tests."
+        }
+       ],
+       "correct": "shared-state-reset",
+       "code": {
+        "file": "todos.test.ts",
+        "language": "ts",
+        "code": "const todos: string[] = [];\n\ntest('adds a todo', () => {\n  addTodo(todos, 'buy milk');\n  expect(todos).toEqual(['buy milk']);\n});\n\ntest('starts empty', () => {\n  expect(todos).toEqual([]);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-retry-mask",
+       "kind": "scenario",
+       "prompt": "A payment test fails roughly one in twenty CI runs. A teammate proposes enabling automatic retries three times for the whole pipeline so builds stay green. What is the best decision?",
+       "explanation": "A one in twenty failure is a real signal of nondeterminism, often a race or live dependency. Quarantine protects the main signal only as a temporary measure with ownership and a deadline. Reproduce, find the cause and fix it so the test can return without retries.",
+       "required": true,
+       "title": "Should we add retries to the pipeline?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "quarantine-and-fix",
+         "text": "Quarantine that test from the required build with an owner and deadline, reproduce and fix the underlying race or external call, then remove the quarantine",
+         "reason": "Right. Quarantine stops the noise without pretending the test is healthy, and fixing the cause removes the defect that could also affect production."
+        },
+        {
+         "id": "enable-retries",
+         "text": "Enable three automatic retries for all tests so flaky failures disappear from the dashboard",
+         "reason": "No. Retries hide the defect, slow the pipeline and mask genuine intermittent bugs in production code."
+        },
+        {
+         "id": "keep-rerunning",
+         "text": "Keep rerunning the job by hand until it passes and do nothing else",
+         "reason": "No. Manual reruns waste time and leave the underlying nondeterminism uninvestigated."
+        },
+        {
+         "id": "delete-payment-test",
+         "text": "Delete the payment test because it is unreliable",
+         "reason": "No. That removes confidence in a critical flow and leaves any race in the production path untouched."
+        }
+       ],
+       "correct": "quarantine-and-fix"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-flaky-causes",
+       "front": "What are common root causes of flaky tests?",
+       "back": "Timing and async races (fixed sleeps, unawaited work), order dependence and leaked shared state, live network or shared environments, wall-clock and timezone dependence, unseeded randomness, and port or parallel collisions. Each is a real nondeterminism that needs a cause-level fix."
+      },
+      {
+       "id": "testing-quarantine-vs-retry",
+       "front": "How should you handle a flaky test without weakening the suite?",
+       "back": "Reproduce it under repeated runs or random order, classify and fix the cause, and verify stability repeatedly. If it must leave the required build meanwhile, quarantine it to a separate tracked job with an owner and deadline. Retries alone only mask the defect."
+      }
+     ],
+     "done": {
+      "title": "You can find and fix flaky tests instead of tolerating them",
+      "body": "You can name the common causes of flakiness, reproduce failures systematically, distinguish a real fix from a sleep or retry and use quarantine only as a temporary, owned step.",
+      "takeaways": [
+       "Flakiness means real nondeterminism in timing, state, environment or randomness",
+       "Reproduce with repeated runs and random order before changing code",
+       "Fix the cause; fixed sleeps and retries only hide flakes",
+       "Quarantine temporarily with an owner and deadline, never permanently"
+      ]
+     }
+    },
+    {
+     "id": "coverage-is-not-confidence",
+     "title": "Coverage is not confidence",
+     "objective": "Read line coverage honestly, apply mutation thinking and assertion checks instead of chasing a number, and decide when a test is not worth writing.",
+     "minutes": 24,
+     "why": {
+      "summary": "A coverage report tells you which lines ran, not which behavior was checked. Teams that chase one hundred percent often have a large suite that misses the bugs that matter. Reading coverage alongside assertions and risk helps you invest test effort where failure would actually hurt.",
+      "useCases": [
+       "A manager sets a ninety percent coverage target and engineers start writing tests for trivial lines",
+       "Coverage is high but a production bug slipped through an untested edge case",
+       "You need to explain why some code should stay intentionally untested"
+      ],
+      "whenNot": [
+       "A regulatory or safety standard explicitly requires documented line or branch coverage for specific components — satisfy the requirement, but still judge tests by assertions and mutation thinking",
+       "Legacy code has no seams to test yet — use coverage as a map during refactoring rather than blocking all work on a target number"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Coverage target as a goal",
+       "detail": "When the number becomes the target, people test trivial getters and framework glue while leaving complex branches light. Coverage is a diagnostic signal about what did not run, not a score to maximize."
+      },
+      {
+       "title": "Executed is not checked",
+       "detail": "A line covered by a test that makes no assertion gives almost no protection. A wrong return value or an off-by-one can still pass. Look at what the test asserts, not only which lines run."
+      },
+      {
+       "title": "Skipping tests everywhere",
+       "detail": "The opposite mistake is testing only happy paths because they are easy to cover. Risk lives in boundaries, error paths and edge cases. New untested branches in core logic deserve attention regardless of the total percentage."
+      }
+     ],
+     "concepts": [
+      "line-coverage",
+      "mutation-testing",
+      "test-roi"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-coverage",
+       "title": "Coverage shows what ran, not what was checked",
+       "body": "**Coverage** counts which lines, branches or functions executed during the test run. **Line coverage** marks a line as covered if any test reached it. **Branch coverage** also tracks whether both sides of conditions such as `if` and ternaries ran. High coverage means you executed code; it does not mean you verified the result.\n\nConsider a function that returns a shipping cost. A test that calls it for one input without asserting the result covers every line it passes through and proves nothing. Even with assertions, coverage can miss edge cases: a branch covered only with one value may hide an off-by-one on the boundary or a wrong operator. This is where **mutation thinking** helps: ask whether a plausible small change would make a test fail. If flipping a comparison, removing a default or changing a return value still passes the suite, the tests around that logic need assertions for those cases.\n\nUse coverage as a **map of gaps**: look for important paths with no coverage, new branches in risky code or error handlers nobody exercised. Prefer assertions on observable outputs, edge cases and failure modes over mirroring each line. Branch coverage is more informative than line coverage because it reveals untested conditions.\n\nFinally, testing has a **return on investment**. Not every line deserves a test. Throwaway scripts, generated code, framework behavior and stable glue often cost more to test than the risk they carry. Spend effort where failures are likely and expensive: business rules, security checks, data transformations, integrations and tricky edge cases. A slightly lower coverage number in trivial code with strong assertions in core logic is healthier than one hundred percent coverage backed by weak, slow tests.",
+       "label": "Mental model",
+       "example": {
+        "title": "Every line runs, but nothing is asserted",
+        "file": "shipping.test.ts",
+        "language": "ts",
+        "code": "test('calculates shipping cost', () => {\n  shippingCost(2);\n});\n\n// Mutation thinking: if the rule changed to return 0 or 10\n// for 2 kg, would this test fail? No — there is no expectation.",
+        "explanation": "The test reaches shippingCost and adds coverage, yet it cannot fail if the cost is wrong. Mutation thinking exposes the missing assertion: add expectations for an edge case such as zero weight, an in-range weight and a heavier weight."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-coverage-trap",
+       "kind": "predict",
+       "prompt": "The test below gives complete line coverage of `canRefund`. A developer changes the condition to `order.paid || order.refunded`. Will the test catch the bug?",
+       "explanation": "One asserted input cannot tell `&&` from `||` when `paid` is true and `refunded` is false. Full line coverage simply means the return line ran. Add cases for unpaid and already refunded orders, and ask what small mutation each test would catch.",
+       "required": true,
+       "title": "Will one hundred percent line coverage catch this change?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "passes-despite-bug",
+         "text": "The test still passes: the one input was true before and after, so the other branches and the false cases were never checked",
+         "reason": "Right. Line coverage is high, but only one input is asserted. Reversing the logic still returns true for paid and not refunded, while refunded or unpaid orders are now wrong."
+        },
+        {
+         "id": "fails-because-operator",
+         "text": "The test fails because coverage detects that the boolean operator changed",
+         "reason": "No. Coverage records which lines executed, not what expression they evaluated. The line still runs and returns true for this input."
+        },
+        {
+         "id": "fails-because-branch",
+         "text": "The test fails because the condition now has a different branch count",
+         "reason": "No. The test result is based on the assertion only; branch coverage reports numbers but does not fail tests."
+        },
+        {
+         "id": "passes-but-zero-coverage",
+         "text": "The test passes and coverage drops to zero for that line",
+         "reason": "No. The line still executes, so line coverage remains high. The problem is missing assertions for other cases, not lost coverage."
+        }
+       ],
+       "correct": "passes-despite-bug",
+       "code": {
+        "file": "refund.test.ts",
+        "language": "ts",
+        "code": "function canRefund(order: { paid: boolean; refunded: boolean }): boolean {\n  return order.paid && !order.refunded;\n}\n\ntest('checks refund eligibility', () => {\n  expect(canRefund({ paid: true, refunded: false })).toBe(true);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-mutation-thinking",
+       "kind": "explain",
+       "prompt": "In your own words: explain mutation thinking, why high line coverage can still hide bugs, and how you would use coverage alongside assertions.",
+       "explanation": "Mutation thinking tests the tests: imagine flipping a condition, changing a constant or removing a branch and ask which assertion would fail. If none would, coverage was misleading. High coverage still hides bugs when assertions are weak or edge cases absent. Read coverage to find risky untested paths, then strengthen assertions where failure would cost the most.",
+       "required": true,
+       "title": "What does mutation thinking tell you that coverage does not?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "Mutation thinking asks whether a small plausible change to the code would make a test fail",
+        "Line coverage only shows that code executed, not that its result or branches were checked",
+        "Tests need assertions on outcomes and edge cases, including false branches and boundaries",
+        "Use coverage as a map of untested risk rather than a target score to maximize"
+       ],
+       "placeholder": "In my own words…"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-chasing-100-coverage",
+       "kind": "scenario",
+       "prompt": "A team sets a goal of one hundred percent coverage and starts writing snapshot tests for generated API types and trivial getters, spending review time on them while refund and permission rules still have only happy-path tests. What is the best response?",
+       "explanation": "Coverage is a map, not a score. Exclude generated and trivial code with a clear policy, and direct the saved effort toward assertions on edge cases and failure paths in core business rules where bugs are likely and costly.",
+       "required": true,
+       "title": "The team mandates one hundred percent coverage",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "risk-based-testing",
+         "text": "Set coverage as a diagnostic guide, exclude trivial generated code with clear reasons and invest in assertions for risky logic like refunds and permissions",
+         "reason": "Right. Test effort should follow risk and cost. Strong assertions on business rules catch more bugs than snapshots of generated getters or a target percentage."
+        },
+        {
+         "id": "push-100",
+         "text": "Keep the one hundred percent target and add tests for every remaining getter until the number is reached",
+         "reason": "No. Chasing the number spends effort on low-risk lines and still does not strengthen the refund and permission tests that matter."
+        },
+        {
+         "id": "stop-writing-tests",
+         "text": "Stop adding any tests because coverage is not confidence",
+         "reason": "No. Coverage being imperfect does not mean tests are worthless. Refund and permission logic need stronger assertions and edge cases."
+        },
+        {
+         "id": "only-e2e",
+         "text": "Delete all unit tests and rely on one long end-to-end test to cover everything",
+         "reason": "No. End-to-end coverage is slow, brittle and imprecise; focused tests for risky rules give faster and clearer failures."
+        }
+       ],
+       "correct": "risk-based-testing"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-coverage-vs-assertions",
+       "front": "Why can a test suite have high coverage and still miss bugs?",
+       "back": "Coverage only records that code executed. Tests without strong assertions, or tests that exercise only one input, can cover every line while a wrong result, reversed condition or untested branch passes. Coverage says nothing about what was checked."
+      },
+      {
+       "id": "testing-mutation-thinking",
+       "front": "What is mutation thinking and how does it guide tests?",
+       "back": "Ask whether a small plausible change to the code — flipping a condition, changing a constant, removing a branch — would make a test fail. If it would not, add assertions on the behavior and edge cases that mutant would break. It judges test strength where line coverage cannot."
+      }
+     ],
+     "done": {
+      "title": "You can read coverage without being ruled by it",
+      "body": "You can explain line and branch coverage, use mutation thinking and edge-case assertions to judge test strength, invest effort by risk and decide when not to write a test.",
+      "takeaways": [
+       "Coverage shows what ran; assertions show what was actually verified",
+       "Mutation thinking reveals tests that would not notice a broken change",
+       "Use coverage to find risky untested paths, not as a score to maximize",
+       "Skip tests where cost outweighs risk; spend heavily on core business rules"
+      ]
+     }
+    }
+   ]
   }
  ],
  "calibration": {
