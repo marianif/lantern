@@ -7,7 +7,7 @@
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** author the five Terraform lessons, build `ui/content.js`, fold the path into the docs and manifest, then run the verification block
+- **Next step:** ready for independent Auto queue verification
 
 ## Goal
 
@@ -50,7 +50,7 @@ Curated track catalogue gains `terraform-for-developers` (5 lessons, 120 min, do
 
 - [x] T1 Author `plugins/lume/content/tracks/terraform-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
 - [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
-- [ ] T3 Run the verification block and confirm no out-of-scope files changed.
+- [x] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
 
@@ -67,7 +67,10 @@ Append-only while `doing`.
 
 - The new curated track has 5 lessons of 24 minutes (20 blocks total: one theory plus three labs per lesson), covering all seven non-interactive lab kinds with no pushback or guided labs; the module-call build lab's starter fails four of five static checks while the solution passes all five.
 - `plugins/lume/plugin.json` keeps version 0.1.0, its five skills, permissions and three adds cards; only the description and the Curated paths card text mention the new path.
+- Verification passed: content check with 4 curated tracks, `node --check`, and `lumePlugin.test.ts` 29/29. Only the track JSON, generated content, listed docs, plugin manifest and this spec changed; no `app/`, schema, skill, packaging, smoke or verified-spec files changed.
 
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · Added `terraform-for-developers` (5 lessons, 120 min, domain `devops`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
