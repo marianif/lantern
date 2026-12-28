@@ -1,13 +1,13 @@
 # 0094 — Lume curated path: Infrastructure as Code with Terraform
 
-- **Status:** approved
+- **Status:** doing
 - **Milestone:** Lume — curated path: Terraform
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready in the Auto queue; waits for the curated content harness (0091–0092)
+- **Next step:** author the five Terraform lessons, build `ui/content.js`, fold the path into the docs and manifest, then run the verification block
 
 ## Goal
 
@@ -48,7 +48,7 @@ Curated track catalogue gains `terraform-for-developers` (5 lessons, 120 min, do
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/terraform-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T1 Author `plugins/lume/content/tracks/terraform-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
 - [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
 - [ ] T3 Run the verification block and confirm no out-of-scope files changed.
 
@@ -64,6 +64,8 @@ grep -qF "terraform-for-developers" docs/06-plugins.md && grep -qF "Infrastructu
 ## Findings
 
 Append-only while `doing`.
+
+- The new curated track has 5 lessons of 24 minutes (20 blocks total: one theory plus three labs per lesson), covering all seven non-interactive lab kinds with no pushback or guided labs; the module-call build lab's starter fails four of five static checks while the solution passes all five.
 
 ## Open questions
 

@@ -3078,6 +3078,1022 @@ window.LUME_CONTENT = {
      }
     }
    ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "terraform-for-developers",
+   "title": "Infrastructure as Code with Terraform",
+   "summary": "Learn to read Terraform plans, respect state, use modules safely and know when infrastructure as code with Terraform is the wrong tool.",
+   "domain": "devops",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Explain declared desired state, providers and the init, plan and apply workflow",
+    "Protect and share state, lock concurrent applies and import existing resources",
+    "Read plans for replace, update and destroy risk before applying anything",
+    "Use modules, variables and version pins without copy-pasting environments",
+    "Spot drift, keep secrets out of state and judge when Terraform is overkill"
+   ],
+   "why": {
+    "summary": "Terraform turns infrastructure into configuration you can review, version and repeat. Most painful incidents do not come from HCL syntax: they come from state that nobody protected, a plan nobody read, a module copy that drifted, or a tool adopted where a managed platform was already enough. This path builds the judgment to read the plan, respect state and use modules safely before touching real infrastructure.",
+    "useCases": [
+     "You are new to a team that manages cloud infrastructure with Terraform and need to review changes safely",
+     "You are choosing between Terraform, a managed platform and shell scripts for a new project",
+     "You maintain shared modules and want environments that stay consistent without copy-paste"
+    ],
+    "whenNot": [
+     "You only click around a managed platform and have no repeating infrastructure to version — learn the platform's own declarative configuration first",
+     "You want a tool to run application migrations or configure software inside a server after provisioning — those belong to deployment and configuration management tools"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "declared-not-clicked",
+     "title": "Declared, not clicked",
+     "objective": "Explain how Terraform declares desired state, how providers turn configuration into API calls, and what init, plan and apply each do.",
+     "minutes": 24,
+     "why": {
+      "summary": "Console clicks and ad-hoc scripts record what someone did once, not what the system should always look like. Terraform lets you declare the destination, compare it with reality and apply the difference in a reviewable order.",
+      "useCases": [
+       "You inherited resources created by hand in a console and want them managed from a repository",
+       "A deployment script fails halfway and rerunning it creates duplicates",
+       "You need to explain to teammates why a Terraform change is safe before it runs"
+      ],
+      "whenNot": [
+       "You only need a single one-off resource that will be deleted tomorrow — a console or CLI command is faster than writing configuration",
+       "You want Terraform to configure the inside of a running server — use a configuration management or deployment tool for that"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Configuration is not a script",
+       "detail": "Terraform is declarative: you describe the desired result and it derives the order from dependencies. Do not translate a list of click steps one by one; describe the resources and their relationships instead."
+      },
+      {
+       "title": "Providers are versioned dependencies",
+       "detail": "Providers are plugins that translate configuration into provider API calls. `terraform init` downloads them, so pin provider versions and commit the dependency lock file to keep runs repeatable."
+      },
+      {
+       "title": "Plan is the preview",
+       "detail": "`terraform plan` compares desired configuration with recorded and observed state and shows the proposed actions without changing infrastructure. Apply changes infrastructure; read the plan before you run it."
+      }
+     ],
+     "concepts": [
+      "desired-state",
+      "providers",
+      "init-plan-apply"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-declared-state",
+       "title": "Declare the destination and let Terraform plan the route",
+       "body": "An **imperative** approach clicks in a console or runs commands that say what to do next. Running the same steps twice can create duplicates, and a failure halfway leaves you guessing what exists. Terraform takes a **declarative** approach: your configuration states the **desired state** of resources, such as a service with a name and a size, and Terraform works out what to create, update or delete to reach it.\n\nTerraform core does not know your cloud API directly. **Providers** are plugins that map configuration blocks to real API calls and read existing resources back. They are versioned dependencies: `terraform init` downloads the providers declared by the configuration and initializes any backend, and the dependency lock file records exact versions for repeatable runs.\n\nThe everyday loop has three commands. `terraform init` prepares the working directory. `terraform plan` builds an execution plan by comparing desired configuration with state and with the provider's refreshed view of real resources; it shows every proposed action without applying it. `terraform apply` executes a plan to create, update or delete resources. Because the configuration describes the target rather than the steps, applying it again after nothing changed should report no changes.\n\nThis loop is why Terraform changes are reviewable: configuration can live in version control, and the plan turns a diff of text into an explicit list of infrastructure actions before anything happens.",
+       "label": "Mental model",
+       "example": {
+        "title": "One small declared service",
+        "file": "main.tf",
+        "language": "hcl",
+        "code": "terraform {\n  required_providers {\n    example = {\n      source  = \"example.com/acme/example\"\n      version = \"~> 1.0\"\n    }\n  }\n}\n\nresource \"example_service\" \"web\" {\n  name    = \"web\"\n  enabled = true\n}",
+        "explanation": "The provider is pinned to a minor line and the resource declares the desired name and state. After `terraform init`, `terraform plan` shows one resource to create, and `terraform apply` creates it; a second plan should show no changes."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-clicks-to-config",
+       "kind": "scenario",
+       "prompt": "A small team provisions its services by clicking in a console and occasionally running a shell script that calls the provider CLI. A failed run leaves half-created resources, and running the script again creates duplicates. What is the best first step toward a safer workflow?",
+       "explanation": "Move the desired result into configuration under version control, then let the plan show what would change before an apply executes it. Adopt existing resources with state import rather than deleting them. Providers and `terraform init` keep the tools repeatable, and a second apply with no configuration change becomes a no-op.",
+       "required": true,
+       "title": "Scripts that cannot be replayed safely",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "declarative-config",
+         "text": "Describe the desired resources in version-controlled configuration, run plan, review it and apply so Terraform reconciles the difference",
+         "reason": "Right. Declarative configuration plus plan and apply gives a reviewable, repeatable path; existing resources can be imported into state as part of the migration."
+        },
+        {
+         "id": "longer-script",
+         "text": "Keep the shell script and add retry logic plus existence checks before every create call",
+         "reason": "No. More script logic treats symptoms of an imperative approach: you still maintain custom detection for every resource and cannot see a full diff before running."
+        },
+        {
+         "id": "manual-runbook",
+         "text": "Keep clicking in the console but write a runbook so everyone performs the same clicks",
+         "reason": "No. A runbook documents steps but still depends on memory and manual order, and it cannot detect drift or preview a batch of changes."
+        },
+        {
+         "id": "apply-twice",
+         "text": "Run the apply command twice every time so any failed first run is completed by the second",
+         "reason": "No. Running an imperative script twice does not make it idempotent; it may duplicate resources or fail on resources that already exist."
+        }
+       ],
+       "correct": "declarative-config"
+      },
+      {
+       "type": "lab",
+       "id": "predict-idempotent-apply",
+       "kind": "predict",
+       "prompt": "The configuration below was applied once and created one service. Nobody changed the configuration or the real service afterwards. What will the next `terraform apply` report?",
+       "explanation": "Terraform is declarative and tracks what it manages in state. When the declared name and enabled flag still match the real service, the plan reports no changes and apply does nothing. That convergence is what makes repeated runs safe.",
+       "required": true,
+       "title": "What does the second apply report?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "no-changes",
+         "text": "No changes: desired state already matches recorded and observed state, so the plan has nothing to apply",
+         "reason": "Right. Terraform compares configuration with state and refreshed real resources. When they match, the plan is empty and apply makes no changes."
+        },
+        {
+         "id": "duplicate-service",
+         "text": "One service added: every apply creates a fresh copy because configuration has no identity",
+         "reason": "No. The resource address in configuration identifies the managed resource, and state records its real identity, so apply does not create duplicates on every run."
+        },
+        {
+         "id": "replace-service",
+         "text": "One service destroyed and recreated to prove the configuration still works",
+         "reason": "No. Terraform only replaces a resource when the plan shows a replacement trigger, such as a changed immutable attribute, not on every apply."
+        },
+        {
+         "id": "apply-refused",
+         "text": "The command fails because apply can only run once per configuration version",
+         "reason": "No. Apply can run as many times as you like; it executes whatever plan the current configuration and state produce."
+        }
+       ],
+       "correct": "no-changes",
+       "code": {
+        "file": "main.tf",
+        "language": "hcl",
+        "code": "resource \"example_service\" \"web\" {\n  name    = \"web\"\n  enabled = true\n}"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-plan-before-apply",
+       "kind": "explain",
+       "prompt": "In your own words: a teammate says the pull request was already reviewed, so running `terraform plan` before `terraform apply` is redundant. Explain what the plan adds and why a saved plan file is useful.",
+       "explanation": "A configuration review checks intent; a plan checks intent against current state and the real provider view. It is where an accidental replacement, a deletion or a manual console change becomes visible before anything changes. Saving the plan and applying that exact file keeps the executed actions tied to what was reviewed.",
+       "required": true,
+       "title": "Why review a plan if the configuration was reviewed?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "The plan compares desired configuration with recorded state and refreshed real infrastructure, which the pull request cannot show",
+        "It lists the exact resources to create, update, replace or destroy and can reveal unexpected replacements or manual drift",
+        "The provider and current attributes can change outcomes even when the configuration diff looks small",
+        "Saving the plan with -out lets apply execute the reviewed actions instead of planning again later"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-desired-state",
+       "front": "What is the difference between declarative Terraform configuration and an imperative click or script?",
+       "back": "Imperative steps say what to do next and can duplicate or half-apply when repeated. Declarative configuration states the desired result, and Terraform derives the actions needed to reach it, so an unchanged configuration converges to no changes."
+      },
+      {
+       "id": "tf-init-plan-apply",
+       "front": "What do terraform init, plan and apply each do?",
+       "back": "init prepares the directory and downloads declared providers and backend plugins; plan compares configuration with state and refreshed real resources to show proposed actions without applying them; apply executes a plan to create, update or delete resources."
+      }
+     ],
+     "done": {
+      "title": "You can work from declared state",
+      "body": "You can explain why declarative configuration beats click sequences and shell scripts, describe the role of providers, and walk through init, plan and apply with a reviewable plan before touching real infrastructure.",
+      "takeaways": [
+       "Configuration declares desired state; Terraform derives the order and actions from dependencies",
+       "Providers are versioned plugins that translate configuration to provider APIs",
+       "init prepares providers and the backend, plan previews actions, apply executes them",
+       "Review the plan before apply because it reflects real state, not just the configuration diff"
+      ]
+     }
+    },
+    {
+     "id": "state-is-the-map",
+     "title": "State is the map",
+     "objective": "Explain how state maps configuration to real resources, why remote backends and locking matter, how imports adopt existing resources, and why state is sensitive.",
+     "minutes": 24,
+     "why": {
+      "summary": "State is how Terraform remembers which real resource belongs to each configuration block. Treat it as a shared, locked, sensitive map: lose it and Terraform may create duplicates; expose it and you expose the attributes inside it.",
+      "useCases": [
+       "Two engineers or CI pipelines run applies against the same configuration",
+       "A plan wants to create a resource that already exists in the provider",
+       "You need to decide where state lives and who can read it"
+      ],
+      "whenNot": [
+       "You only run a throwaway experiment in a temporary workspace with no shared resources — a local state file is fine as long as it is cleaned up",
+       "You have no resources that Terraform creates or reads — there is no mapping worth keeping"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "State is not source code",
+       "detail": "State files change on almost every apply and contain resource IDs and attributes. Never commit them to shared version control or copy them between machines as a way to share ownership; use a configured remote backend."
+      },
+      {
+       "title": "Two applies at once corrupt the map",
+       "detail": "Concurrent runs can read the same old state and write conflicting updates. Use a remote backend with state locking so only one apply changes state at a time, and let the second wait or fail cleanly."
+      },
+      {
+       "title": "Import is only half the job",
+       "detail": "`terraform import` records an existing resource in state, but it does not write configuration. After importing, write the matching resource block and run plan until no unexpected changes remain."
+      }
+     ],
+     "concepts": [
+      "state-file",
+      "remote-backend",
+      "import"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-state-map",
+       "title": "State binds configuration addresses to real resources",
+       "body": "Terraform state maps each **resource address** in configuration, such as `example_service.api`, to the real object in the provider and remembers its recorded attributes and dependencies. On a plan, Terraform compares desired configuration with that state and with a refreshed view of real resources to decide what to add, change or remove.\n\nThis is why losing state is dangerous. Without the mapping, Terraform sees the configured resource as unmanaged and plans to create it, which can collide with an object that already exists or leave the old object orphaned. When a resource exists but is not in state, adoption uses **import**: `terraform import <address> <id>` writes the resource into state. You still write the matching configuration block, then plan until differences are understood.\n\nTeams share state through a **remote backend**, which stores state in a shared location with access control and usually versioning. A backend with **state locking** takes a lock during an apply so a second run cannot write over the same state at once; without a lock, concurrent applies can race and corrupt the map. Moving state to a backend is initialized with `terraform init`, and `-migrate-state` copies an existing local state when changing backends.\n\nState is also **sensitive**. It stores attributes returned by the provider, including passwords, tokens and keys in plain text. Protect backend access, encrypt storage where supported, avoid committing state, and treat any leaked state as a secret exposure.",
+       "label": "Mental model",
+       "example": {
+        "title": "Shared state and an adopted resource",
+        "file": "backend.tf",
+        "language": "hcl",
+        "code": "terraform {\n  backend \"remote\" {\n    organization = \"acme\"\n\n    workspaces {\n      name = \"prod\"\n    }\n  }\n}\n\n# Adopt a service that already exists instead of creating a duplicate.\n# terraform import example_service.api svc-123",
+        "explanation": "The remote backend stores shared state for the prod workspace and supports locking. The import command adds the existing service to state under its configuration address; the resource block still has to describe it accurately."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-duplicate-create",
+       "kind": "diagnose",
+       "prompt": "A developer plans a previously applied configuration from a fresh machine after the local state file was deleted. The plan proposes creating a service that is already running, and apply fails with an already exists error. What is the right fix?",
+       "explanation": "Terraform decides create or update from state. When state is missing, restore shared state if it exists; otherwise import the existing service into state, write the matching configuration and plan again. Prevent the cause by keeping shared state in a remote backend instead of a workstation file.",
+       "required": true,
+       "title": "Plan wants to create a service that already exists",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "import-and-verify",
+         "text": "Restore or configure the shared remote state, import the existing service under its resource address, align the configuration and run plan again",
+         "reason": "Right. State lost the mapping, so Terraform tried to create a duplicate. Importing records the real resource under the configured address, and a follow-up plan verifies the configuration matches."
+        },
+        {
+         "id": "delete-and-recreate",
+         "text": "Delete the running service in the provider and apply again so state and reality match",
+         "reason": "No. Deleting a live service to fix a bookkeeping gap causes avoidable downtime and data loss; import exists precisely to adopt existing resources."
+        },
+        {
+         "id": "rename-resource",
+         "text": "Rename the resource block to a new address and apply so the name conflict disappears",
+         "reason": "No. A new address is still absent from state, so Terraform plans another create and may make duplicates or fail again."
+        },
+        {
+         "id": "ignore-error",
+         "text": "Add an ignore_changes lifecycle rule and apply until the plan is empty",
+         "reason": "No. ignore_changes hides attribute differences on a managed resource; it does not create the missing state mapping for an unmanaged resource."
+        }
+       ],
+       "correct": "import-and-verify",
+       "code": {
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "$ terraform plan\n  # example_service.api will be created\n  + resource \"example_service\" \"api\" {\n      + name = \"api\"\n    }\nPlan: 1 to add, 0 to change, 0 to destroy.\n\n$ terraform apply\nError: service already exists"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-concurrent-lock",
+       "kind": "predict",
+       "prompt": "Two CI pipelines run `terraform apply` simultaneously against the same configuration and the same remote backend, and state locking is enabled. What should happen?",
+       "explanation": "State locking makes one apply hold the lock while it reads and writes state. The second run is blocked from modifying the same state, so pipelines should fail honestly or retry after the first completes instead of forcing a stale write.",
+       "required": true,
+       "title": "Two pipelines apply at the same time",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "one-waits-or-fails",
+         "text": "One run takes the state lock and proceeds; the other waits or fails with a lock error instead of writing state at the same time",
+         "reason": "Right. Locking serializes applies that share state. The blocked run must wait, retry or stop; it cannot safely continue against stale state."
+        },
+        {
+         "id": "both-merge",
+         "text": "Both runs proceed and the backend automatically merges their state updates",
+         "reason": "No. State is not merged like source control. Two writers racing on the same state can lose or corrupt records, which is why a lock blocks the second run."
+        },
+        {
+         "id": "second-ignores-lock",
+         "text": "Both runs proceed because locking only applies when state is stored locally",
+         "reason": "No. Locking exists specifically to protect shared remote state from concurrent applies."
+        },
+        {
+         "id": "lock-deletes-state",
+         "text": "The backend deletes the state file so both runs start from an empty map",
+         "reason": "No. A lock prevents concurrent modification; it never discards state."
+        }
+       ],
+       "correct": "one-waits-or-fails",
+       "code": {
+        "file": "backend.tf",
+        "language": "hcl",
+        "code": "terraform {\n  backend \"remote\" {\n    organization = \"acme\"\n\n    workspaces {\n      name = \"prod\"\n    }\n  }\n}"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-backend-import",
+       "kind": "fill",
+       "prompt": "Fill the four gaps so the configuration uses a remote backend for the `prod` workspace and adopts the existing service with id `svc-123` instead of creating a duplicate.",
+       "explanation": "The `backend` block selects the shared remote state backend for the `prod` workspace. `terraform import example_service.api svc-123` records the existing service under the configured address in state. The resource block must still match the real service so the next plan shows no unexpected changes.",
+       "required": true,
+       "title": "Configure shared state and adopt an existing service",
+       "label": "Fill in",
+       "filename": "backend_import.tf",
+       "language": "hcl",
+       "template": "terraform {\n  {{backend-keyword}} \"remote\" {\n    organization = \"acme\"\n\n    workspaces {\n      name = \"{{workspace-name}}\"\n    }\n  }\n}\n\n# Adopt the existing service instead of creating a duplicate.\nterraform {{import-command}} example_service.api {{resource-id}}",
+       "blanks": [
+        {
+         "id": "backend-keyword",
+         "answers": [
+          "backend"
+         ],
+         "size": 8,
+         "placeholder": "keyword"
+        },
+        {
+         "id": "workspace-name",
+         "answers": [
+          "prod"
+         ],
+         "size": 6,
+         "placeholder": "workspace"
+        },
+        {
+         "id": "import-command",
+         "answers": [
+          "import"
+         ],
+         "size": 8,
+         "placeholder": "subcommand"
+        },
+        {
+         "id": "resource-id",
+         "answers": [
+          "svc-123"
+         ],
+         "size": 8,
+         "placeholder": "id"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-state-map",
+       "front": "Why does losing Terraform state cause duplicate resource creation?",
+       "back": "State maps each configured resource address to its real provider object and attributes. Without that mapping Terraform treats the configured resource as unmanaged and plans to create it, which can collide with the existing object or orphan it. Restore shared state or import the resource and align the configuration."
+      },
+      {
+       "id": "tf-state-locking",
+       "front": "Why put Terraform state in a remote backend with locking?",
+       "back": "A remote backend shares one controlled copy of state with access control and versioning. Locking lets only one apply modify state at a time, so concurrent engineers or pipelines cannot race and corrupt it. State is still sensitive because it stores provider attributes including secrets."
+      }
+     ],
+     "done": {
+      "title": "You can protect the map",
+      "body": "You can explain how state connects configuration to real resources, why shared remote state needs locking, how imports adopt existing resources and why state must be protected like a secret.",
+      "takeaways": [
+       "State maps configuration addresses to real resource IDs and attributes",
+       "Losing state leads to duplicate creates or orphaned resources; import adopts existing ones",
+       "A remote backend shares state and its lock serializes concurrent applies",
+       "State stores sensitive attributes in plain text and needs restricted encrypted storage"
+      ]
+     }
+    },
+    {
+     "id": "read-the-plan",
+     "title": "Read the plan before apply",
+     "objective": "Read the plan symbols for create, update, replace and destroy, spot replacement risk, and explain why -target is a debugging tool rather than a workflow.",
+     "minutes": 24,
+     "why": {
+      "summary": "A plan is the last checkpoint before infrastructure changes. Knowing what the symbols mean, when a resource will be replaced rather than updated and where destruction can happen turns apply from a hopeful command into a deliberate one.",
+      "useCases": [
+       "A plan shows a resource marked for replacement and you need to know what that will destroy",
+       "You are tempted to speed up a release by applying only a target module",
+       "You review a teammate's plan output before approving a production change"
+      ],
+      "whenNot": [
+       "Configuration and provider versions are unchanged and you only want to confirm nothing drifted — you still run plan, but a full apply is not planned",
+       "You are exploring provider behavior in a disposable sandbox — reading every plan line is less critical, though destruction still needs attention"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Update in place is not replacement",
+       "detail": "A `~` update changes attributes on the same resource. A `-/+` or `+/-` replacement destroys the existing resource and creates a new one, possibly with a new identity. Read the `forces replacement` note to see which attribute caused it."
+      },
+      {
+       "title": "Renaming can destroy",
+       "detail": "Changing a resource block name or a key in `count` or `for_each` changes its address, so Terraform plans to destroy the old resource and create a new one. Use a state move operation when you intend to rename without recreating."
+      },
+      {
+       "title": "-target is not a workflow",
+       "detail": "`-target` restricts a run to selected resources, which is useful for debugging or emergency recovery but bypasses parts of the dependency graph. Repeated targeted applies leave the rest out of date and hide drift; normal changes should plan and apply the whole configuration."
+      }
+     ],
+     "concepts": [
+      "plan-symbols",
+      "replace-vs-update",
+      "target-flag"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-read-plan",
+       "title": "Plan symbols are promises about what apply will do",
+       "body": "A plan lists every action Terraform intends to take. The symbols carry the meaning: `+` means **create**, `-` means **destroy**, `~` means **update in place**, and `-/+` means **replace by destroying first then creating** (while `+/-` creates the replacement first when supported). An attribute line ending in `forces replacement` explains which change triggered a replacement.\n\nRead the summary counts and then the risky lines. An **update in place** keeps the resource identity and changes attributes. A **replacement** destroys the existing resource and creates a new one, which can change IDs, drop locally stored data, break references or cause downtime. A standalone destroy removes a resource that is no longer in configuration or is removed by a count change. Renaming a resource block or changing a `for_each` key changes the address and therefore plans a destroy and create unless you move the state address intentionally.\n\n`terraform plan -out=tfplan` saves the exact plan, and `terraform apply tfplan` executes that saved file instead of planning again. That keeps the applied actions identical to the reviewed ones, which matters when time passes between review and apply.\n\n**`-target`** narrows a run to selected resources. It is valuable for debugging a broken resource or recovering from an incident when the full graph cannot run. It is not a normal workflow: a targeted apply skips unrelated parts of the configuration, can leave dependencies inconsistent and makes later full plans surprising. Use the whole configuration for routine changes and keep the target flag for exceptional situations you can explain.",
+       "label": "Mental model",
+       "example": {
+        "title": "One replace, one update and one destroy",
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "Terraform will perform the following actions:\n\n  # example_service.api must be replaced\n-/+ resource \"example_service\" \"api\" {\n      ~ name = \"api-v1\" -> \"api-v2\" # forces replacement\n    }\n\n  # example_service.worker will be updated in place\n  ~ resource \"example_service\" \"worker\" {\n      ~ replicas = 2 -> 4\n    }\n\n  # example_service.old_queue will be destroyed\n  - resource \"example_service\" \"old_queue\" {\n      - name = \"old-queue\" -> null\n    }\n\nPlan: 1 to add, 1 to change, 2 to destroy.",
+        "explanation": "The api resource is replaced because name forces replacement, so its old identity and any data tied to it will be destroyed. worker changes in place, while old_queue is removed entirely. The summary reflects the replacement as one add and one destroy plus the standalone destroy."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-review-apply",
+       "kind": "order",
+       "prompt": "Put the steps in order for a production change that should be reviewed and applied exactly as inspected.",
+       "explanation": "Saving the plan ties what you inspect to what apply executes. Read the actions and summary first, then dig into replacements and destruction because those are the changes that can lose identity or data. Apply the saved file only after confirming risk, and verify afterwards.",
+       "required": true,
+       "title": "Review and apply a change safely",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "plan-save",
+         "text": "Write the configuration change and run terraform plan -out=tfplan"
+        },
+        {
+         "id": "read-actions",
+         "text": "Read every action in the plan, including create, update and destroy counts"
+        },
+        {
+         "id": "investigate-replace",
+         "text": "Investigate any resource marked must be replaced or forces replacement"
+        },
+        {
+         "id": "confirm-risk",
+         "text": "Confirm that replacement and destruction are intended and that affected data is safe"
+        },
+        {
+         "id": "apply-saved",
+         "text": "Apply the reviewed plan with terraform apply tfplan"
+        },
+        {
+         "id": "verify",
+         "text": "Verify the resulting resources and keep the plan output with the change record"
+        }
+       ],
+       "correct": [
+        "plan-save",
+        "read-actions",
+        "investigate-replace",
+        "confirm-risk",
+        "apply-saved",
+        "verify"
+       ],
+       "initial": [
+        "apply-saved",
+        "read-actions",
+        "plan-save",
+        "verify",
+        "confirm-risk",
+        "investigate-replace"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "predict-replace-or-update",
+       "kind": "predict",
+       "prompt": "The plan below is for a service that stores customer uploads on its local disk. What will `terraform apply` do?",
+       "explanation": "The `-/+` symbol means the old resource is destroyed before the new one is created. Because `name` forces replacement, this is not a harmless rename: the old instance and any data tied to it are removed. Back up or migrate the data, or change the design so the attribute can be updated or replaced safely before applying.",
+       "required": true,
+       "title": "What will apply do to this service?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "destroy-then-create",
+         "text": "Destroy the existing service and create a replacement with a new identity, so data stored only on the old disk can be lost",
+         "reason": "Right. The -/+ symbol and forces replacement note mean destroy then create. The replacement may have a new identity and lose anything not recreated from configuration or backed up."
+        },
+        {
+         "id": "update-in-place",
+         "text": "Rename the existing service in place and keep its identity and local disk",
+         "reason": "No. In-place updates use the ~ symbol. The -/+ symbol and the forces replacement note mean the attribute cannot be changed in place."
+        },
+        {
+         "id": "no-change",
+         "text": "Change only a label shown in the plan without modifying the real service",
+         "reason": "No. The plan shows a real replacement action; applying it changes real infrastructure."
+        },
+        {
+         "id": "create-before-destroy",
+         "text": "Create a second copy and keep the old one running until someone removes it manually",
+         "reason": "No. Destroy then create is shown by -/+ without create_before_destroy. Unless that lifecycle setting is present, the old resource is destroyed first."
+        }
+       ],
+       "correct": "destroy-then-create",
+       "code": {
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "  # example_service.api must be replaced\n-/+ resource \"example_service\" \"api\" {\n      ~ name = \"api-v1\" -> \"api-v2\" # forces replacement\n    }\n\nPlan: 1 to add, 0 to change, 1 to destroy."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-target-workflow",
+       "kind": "diagnose",
+       "prompt": "A team's release workflow runs `terraform apply -target=module.app` on every deploy to save time. A shared queue resource outside that module was added weeks ago, is never created by the workflow, and full plans now show a growing list of unrelated differences. What is the best diagnosis and fix?",
+       "explanation": "`-target` limits the graph to selected resources, which is useful for recovering a single broken resource but unsafe as a routine deploy strategy: unrelated resources never get created and changes outside the target keep accumulating. Run a full plan, review it and apply the whole configuration; use targeted operations only deliberately during debugging or incident recovery.",
+       "required": true,
+       "title": "The release script only runs a targeted apply",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "target-not-workflow",
+         "text": "The target flag is a debugging tool that skips the rest of the graph; stop using it for routine releases and plan and apply the whole configuration",
+         "reason": "Right. -target leaves everything outside the target untouched and can bypass dependency context, so routine targeted applies accumulate missing and drifted resources. Use a full plan and apply, keeping -target for exceptional recovery."
+        },
+        {
+         "id": "add-more-targets",
+         "text": "Keep the targeted workflow and add another -target flag for every new resource as it is created",
+         "reason": "No. That turns the pipeline into a hand-maintained list that will miss the next resource and still bypasses the full dependency graph."
+        },
+        {
+         "id": "delete-state",
+         "text": "Delete state and re-import the app resources so the targeted apply can recreate everything",
+         "reason": "No. Deleting state removes ownership of all resources and risks duplicates or destruction; it does not fix the incomplete apply pattern."
+        },
+        {
+         "id": "double-target",
+         "text": "Run the same targeted apply twice on every deploy so skipped resources eventually appear",
+         "reason": "No. A resource outside the target is skipped every time regardless of how often the command runs."
+        }
+       ],
+       "correct": "target-not-workflow",
+       "noCode": true
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-plan-symbols",
+       "front": "What do the plan symbols +, ~, - and -/+ mean?",
+       "back": "+ creates a resource, ~ updates it in place while keeping identity, - destroys it, and -/+ replaces it by destroying then creating. A forces replacement note names the attribute that cannot be updated in place."
+      },
+      {
+       "id": "tf-target-not-workflow",
+       "front": "Why is terraform apply -target not a normal workflow?",
+       "back": "-target narrows a run to selected resources for debugging or recovery, bypassing the rest of the configuration and parts of the dependency graph. Routine targeted applies leave resources missing or drifted; normal releases should plan and apply the full configuration."
+      }
+     ],
+     "done": {
+      "title": "You can read a plan before it reads you",
+      "body": "You can decode create, update, replace and destroy actions, recognize when a replacement risks data or downtime, explain why saved plans matter and keep -target out of routine workflows.",
+      "takeaways": [
+       "Read the plan summary and risky resource actions before every apply",
+       "Replacement destroys and recreates a resource, often with a new identity",
+       "Renaming blocks or count keys can plan destruction; move state addresses intentionally",
+       "Use saved plans for reviewed applies and reserve -target for debugging or recovery"
+      ]
+     }
+    },
+    {
+     "id": "modules-and-variables",
+     "title": "Modules and variables",
+     "objective": "Use module inputs and outputs, pin module and provider versions, avoid copy-paste across environments and choose between workspaces and one directory per environment.",
+     "minutes": 24,
+     "why": {
+      "summary": "Copying the same configuration into staging and production folders starts consistent and ends in drift. Modules with variables and outputs let one reviewed definition serve several environments, while version pins and clear directory structure keep changes predictable.",
+      "useCases": [
+       "Staging and production directories have diverged and fixes keep missing one of them",
+       "You want to share a service pattern between teams without copying HCL",
+       "You need to decide whether to use Terraform workspaces or separate environment directories"
+      ],
+      "whenNot": [
+       "A project has only one environment and a handful of resources with no reuse planned — a module can add indirection before there is repetition",
+       "Two environments need completely different architectures, providers or trust boundaries — forcing them through one module can be worse than separate root configurations"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Unpinned modules move under you",
+       "detail": "A module call without a version pin can pick up new releases and change plans without any change in your repository. Pin a version constraint for published modules and commit the dependency lock file."
+      },
+      {
+       "title": "Workspaces are not environment isolation",
+       "detail": "Terraform workspaces share one configuration and backend prefix with separate state. They are easy to mix up and do not isolate credentials or architecture differences; use one directory per environment when isolation or configuration differs."
+      },
+      {
+       "title": "Hard-coded values defeat reuse",
+       "detail": "A module that hard-codes environment names, sizes or credentials forces callers to edit its code. Expose inputs with types and sensible defaults, and return values callers need through outputs."
+      }
+     ],
+     "concepts": [
+      "modules",
+      "variables-outputs",
+      "version-pinning"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-modules",
+       "title": "One reviewed definition, many environment calls",
+       "body": "A **module** is a folder of Terraform configuration that can be called from another configuration. The caller is the root module; it invokes a child module with a `module` block containing `source`, an optional `version` for published modules and values for the module's **input variables**. The child exposes results through **outputs**, which the caller reads as `module.<name>.<output>`.\n\nVariables make a module reusable: declare their types, descriptions and safe defaults, and pass environment-specific values at the call site. Outputs are the module's contract; avoid reaching into its internal resource attributes from outside because refactoring becomes a breaking change.\n\n**Version pinning** keeps dependencies predictable. Published modules accept a `version` constraint, providers belong in `required_providers` with constraints, and the lock file records exact selections. Pin to a range that allows patch updates and commit the lock file so every environment resolves the same versions.\n\nTo avoid copy-paste, keep one versioned module for the shared pattern and call it once per environment with different inputs. There are two common ways to separate environments. **Workspaces** reuse one configuration and one backend with a separate state per workspace; they suit light variants of the same setup but are easy to confuse and share credentials and code paths. **One directory per environment** gives each environment its own root configuration and state, allowing different providers, credentials or architectures and clearer blast radius. Choose separate directories for production isolation and use workspaces only when the environments truly share the same configuration.",
+       "label": "Mental model",
+       "example": {
+        "title": "Calling a pinned service module",
+        "file": "main.tf",
+        "language": "hcl",
+        "code": "variable \"environment\" {\n  type = string\n}\n\nmodule \"service\" {\n  source  = \"example.com/acme/service\"\n  version = \"~> 1.2\"\n\n  name     = \"api-${var.environment}\"\n  replicas = var.environment == \"prod\" ? 3 : 1\n}\n\noutput \"service_endpoint\" {\n  value = module.service.endpoint\n}",
+        "explanation": "The caller passes environment-specific values into the pinned module and exposes the module output. The module hides the resources inside it, so callers reuse one reviewed implementation without copying HCL."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-module-call",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the variable is a string, the module is pinned to the 1.2 line with `~> 1.2`, and the module receives the environment variable as its name input.",
+       "explanation": "The variable is declared as a string with a safe default. The module call pins the 1.2 minor line so unexpected releases cannot silently change the plan, and `var.environment` passes the caller's value into the module input instead of hard-coding an environment name.",
+       "required": true,
+       "title": "Pin a module and pass an input variable",
+       "label": "Fill in",
+       "filename": "service_call.tf",
+       "language": "hcl",
+       "template": "variable \"environment\" {\n  type    = {{var-type}}\n  default = \"staging\"\n}\n\nmodule \"service\" {\n  source  = \"example.com/acme/service\"\n  version = \"{{version-pin}}\"\n  name    = var.{{env-input}}\n}",
+       "blanks": [
+        {
+         "id": "var-type",
+         "answers": [
+          "string"
+         ],
+         "size": 8,
+         "placeholder": "type"
+        },
+        {
+         "id": "version-pin",
+         "answers": [
+          "~> 1.2"
+         ],
+         "size": 8,
+         "placeholder": "constraint"
+        },
+        {
+         "id": "env-input",
+         "answers": [
+          "environment"
+         ],
+         "size": 12,
+         "placeholder": "variable"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "order-refactor-module",
+       "kind": "order",
+       "prompt": "Two environment folders contain nearly identical configuration that has started to drift. Put the refactoring steps in a safe order.",
+       "explanation": "Start by finding what differs so the module interface carries real inputs. Extract and pin the module, then call it from each environment and plan before applying: stable resource addresses show that the refactor will not destroy and recreate resources. Remove old copies only after each environment is applied and verified.",
+       "required": true,
+       "title": "Replace copied environments with one module",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "find-copies",
+         "text": "Identify the resources copied across the environment folders and the values that actually differ"
+        },
+        {
+         "id": "extract-module",
+         "text": "Extract the shared resources into a module with typed input variables and outputs"
+        },
+        {
+         "id": "pin-versions",
+         "text": "Pin the module version and the provider versions the module requires"
+        },
+        {
+         "id": "call-per-env",
+         "text": "Replace each copy with one module call that passes environment-specific values"
+        },
+        {
+         "id": "plan-each-env",
+         "text": "Run terraform plan for every environment and confirm the resource addresses stay stable"
+        },
+        {
+         "id": "remove-old",
+         "text": "Apply one environment at a time and delete the old duplicated configuration"
+        }
+       ],
+       "correct": [
+        "find-copies",
+        "extract-module",
+        "pin-versions",
+        "call-per-env",
+        "plan-each-env",
+        "remove-old"
+       ],
+       "initial": [
+        "call-per-env",
+        "pin-versions",
+        "find-copies",
+        "remove-old",
+        "extract-module",
+        "plan-each-env"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-module-call",
+       "kind": "build",
+       "prompt": "Write an HCL snippet that calls a module named `service` from `example.com/acme/service`, pinned to the 1.2 line with `~> 1.2`. Pass `name = var.service_name` and `replicas = var.replicas`, and expose the module's `endpoint` output through an output named `service_endpoint`. Do not hard-code an environment name.",
+       "explanation": "The module call pins `~> 1.2` so patch releases within 1.2 are allowed but 1.3 cannot surprise the plan. Inputs come from variables instead of hard-coded environment values, and the caller exposes only the module output it needs. The starter omits the version pin and output and hard-codes a prod name; the checks require all of them.",
+       "required": true,
+       "title": "Write a pinned module call with inputs and an output",
+       "label": "Write",
+       "filename": "module_call.tf",
+       "language": "hcl",
+       "starter": "module \"service\" {\n  source = \"example.com/acme/service\"\n\n  name     = \"prod-api\"\n  replicas = 3\n}\n",
+       "solution": "module \"service\" {\n  source  = \"example.com/acme/service\"\n  version = \"~> 1.2\"\n\n  name     = var.service_name\n  replicas = var.replicas\n}\n\noutput \"service_endpoint\" {\n  value = module.service.endpoint\n}\n",
+       "checks": [
+        {
+         "id": "module-block",
+         "label": "Calls the service module from example.com/acme/service",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "module-service-regex",
+           "label": "Declares module service",
+           "kind": "regex",
+           "pattern": "module\\s+\"service\"\\s*\\{",
+           "flags": ""
+          },
+          {
+           "id": "module-source-regex",
+           "label": "Uses the example.com/acme/service source",
+           "kind": "regex",
+           "pattern": "source\\s*=\\s*\"example\\.com/acme/service\"",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "version-pin",
+         "label": "Pins the module to the 1.2 line",
+         "kind": "regex",
+         "pattern": "version\\s*=\\s*\"~>\\s*1\\.2\"",
+         "flags": ""
+        },
+        {
+         "id": "variable-inputs",
+         "label": "Passes both inputs from variables",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "name-var-regex",
+           "label": "Passes var.service_name",
+           "kind": "regex",
+           "pattern": "name\\s*=\\s*var\\.service_name\\b",
+           "flags": ""
+          },
+          {
+           "id": "replicas-var-regex",
+           "label": "Passes var.replicas",
+           "kind": "regex",
+           "pattern": "replicas\\s*=\\s*var\\.replicas\\b",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "endpoint-output",
+         "label": "Exposes module.service.endpoint as service_endpoint",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "output-regex",
+           "label": "Declares output service_endpoint",
+           "kind": "regex",
+           "pattern": "output\\s+\"service_endpoint\"\\s*\\{",
+           "flags": ""
+          },
+          {
+           "id": "output-value-regex",
+           "label": "Reads module.service.endpoint",
+           "kind": "regex",
+           "pattern": "value\\s*=\\s*module\\.service\\.endpoint\\b",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "no-hardcoded-environment",
+         "label": "Does not hard-code a prod environment name",
+         "kind": "absent",
+         "pattern": "name\\s*=\\s*\"[^\"]*prod",
+         "flags": "i"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-module-inputs-outputs",
+       "front": "How do a module's variables and outputs work at the call site?",
+       "back": "The caller passes values for the module's input variables inside its module block and reads results through outputs as `module.<name>.<output>`. Keep interfaces typed and small instead of reaching into internal resource attributes."
+      },
+      {
+       "id": "tf-version-pinning",
+       "front": "Why pin module and provider versions and commit the lock file?",
+       "back": "An unpinned module or provider can change plans without any change in your repository. Version constraints keep releases predictable, and the lock file records exact selections so every environment resolves the same versions."
+      }
+     ],
+     "done": {
+      "title": "You can reuse infrastructure without copy-paste",
+      "body": "You can shape a module around inputs and outputs, pin versions, replace copied environment folders with one reviewed call per environment and choose between workspaces and separate environment directories.",
+      "takeaways": [
+       "Modules take typed inputs and expose outputs; callers should not depend on internal resources",
+       "Pin module and provider versions and commit the dependency lock file",
+       "Replace copy-paste with one module called per environment with different values",
+       "Prefer one directory per environment for isolation or different config; workspaces fit light same-config variants"
+      ]
+     }
+    },
+    {
+     "id": "drift-secrets-and-not-now",
+     "title": "Drift, secrets, and when not to",
+     "objective": "Detect drift between real infrastructure and configuration, handle secrets stored in state, and recognize when Terraform is overkill against a managed platform.",
+     "minutes": 24,
+     "why": {
+      "summary": "Terraform only keeps infrastructure aligned if changes flow through it, and its state can expose secrets if handled casually. Knowing how to spot drift, limit state exposure and walk away when a managed platform is enough keeps the tool an asset rather than a second source of truth.",
+      "useCases": [
+       "Someone changed production manually during an incident and the next plan shows unexpected updates",
+       "Security review asks where database passwords live because they were passed as Terraform variables",
+       "A small product team is deciding whether to adopt Terraform for a platform-hosted app"
+      ],
+      "whenNot": [
+       "Your whole stack fits a managed platform with its own declarative configuration and deployment pipeline — adding Terraform duplicates configuration for little gain",
+       "You need a one-off or never-repeated task in a disposable environment — direct console or CLI use is simpler and safer than maintaining state for it"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Drift hides in manual changes",
+       "detail": "Console edits and emergency scripts are invisible to configuration until a plan refreshes real resources. The next apply may undo them or show confusing changes. Make changes through configuration or reconcile drift deliberately."
+      },
+      {
+       "title": "Sensitive is not encrypted",
+       "detail": "Marking a variable or output sensitive only hides it in UI and logs. Values still land in state and plan files. Protect the backend with encryption and access control, and never commit state or plan files."
+      },
+      {
+       "title": "Not every problem needs Terraform",
+       "detail": "Terraform adds state, backends, provider management and a learning curve. When a managed platform already provides declarative configuration, backups and guarded deploys, a second layer can create more drift and operations than it removes."
+      }
+     ],
+     "concepts": [
+      "drift",
+      "secrets-in-state",
+      "when-not-terraform"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-drift-secrets-limits",
+       "title": "Keep reality through the config, protect the map and skip the tool when it is not needed",
+       "body": "**Drift** is any difference between real infrastructure and what configuration and state expect. It happens when someone clicks in a console, runs a script outside Terraform or restores a backup. During a plan Terraform refreshes real resources and shows unexpected updates or replacements; a refresh-only plan can surface drift without proposing configuration changes. Reconcile it deliberately: either update configuration to match the intended reality or apply configuration to return reality to the declared state, after checking that no replacement or destruction is involved.\n\n**Secrets in state** are a normal consequence of tracking resource attributes. State can contain database passwords, tokens, private keys and connection strings in plain text, whether they come from variables, generated by the provider or exposed in outputs. Marking something sensitive hides it from terminal output and UI, but does not encrypt state. Reduce exposure by storing state in an encrypted remote backend with restricted access and history controls, never committing state or plan files, feeding secrets from a secret manager at apply time, and rotating anything that leaks.\n\nFinally, **when not to use Terraform**: it pays off when many resources, providers or environments need one reviewed lifecycle. It is often overkill for a small application whose managed platform already offers declarative configuration, backups, scaling and safe deploys. A static site, a single platform-hosted database, one-off cleanup tasks or ephemeral scratch environments can cost more in state and backend upkeep than they save. Terraform is also a poor fit when nobody owns the shared state or when a platform abstracts provisioning so completely that Terraform would just wrap a handful of platform settings.",
+       "label": "Mental model",
+       "example": {
+        "title": "Drift and a sensitive output",
+        "file": "outputs.tf",
+        "language": "hcl",
+        "code": "# Plan after someone scaled the service manually in the console:\n#   ~ replicas = 4 -> 2\n\noutput \"database_endpoint\" {\n  value     = example_database.main.endpoint\n  sensitive = true\n}",
+        "explanation": "The plan shows drift: configuration expects two replicas while the console change left four. Decide whether four should become the declared value or the plan should undo the change. The sensitive output is hidden from display, but its value is still stored in state."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-static-site-platform",
+       "kind": "scenario",
+       "prompt": "A two-person startup runs a static marketing site and a managed database entirely on a platform-as-a-service. The platform has its own declarative configuration, git-based deploys and backups, and the team owns no other cloud resources. Should they adopt Terraform now?",
+       "explanation": "Terraform earns its state backend and module upkeep when there are multiple resources or providers sharing one reviewed lifecycle. A small platform-hosted app already gets declarative configuration and safe deploys natively. Reconsider when the team needs cross-provider infrastructure, many environments or shared networking and identity that the platform does not manage.",
+       "required": true,
+       "title": "Terraform for a small app on a managed platform",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "stay-native",
+         "text": "Stay with the platform's native configuration and deploy pipeline, and revisit Terraform only if cross-provider resources or shared infrastructure make it insufficient",
+         "reason": "Right. The platform already provides the declarative lifecycle, backups and guarded deploys. Terraform would add remote state and provider maintenance without removing a real limitation yet."
+        },
+        {
+         "id": "adopt-now-everything",
+         "text": "Adopt Terraform now and manage the site, database and every platform setting through it",
+         "reason": "No. Wrapping a platform that already declares its own configuration adds a second source of truth and a state backend before there is a need."
+        },
+        {
+         "id": "terraform-only-dns",
+         "text": "Adopt Terraform only for one DNS record and keep the rest on the platform",
+         "reason": "No. That still introduces state, providers and a backend for a single record the platform or registrar may configure directly."
+        },
+        {
+         "id": "replace-platform",
+         "text": "Move off the managed platform to self-hosted servers so Terraform has more resources to manage",
+         "reason": "No. Moving to self-hosted infrastructure increases operational burden to justify a tool; choose infrastructure from requirements, not to fit Terraform."
+        }
+       ],
+       "correct": "stay-native"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-drift-console",
+       "kind": "diagnose",
+       "prompt": "Configuration declares two replicas for the api service. During an incident an engineer scaled it to four in the console. The next plan shows the change below. What is happening and what is the safe next step?",
+       "explanation": "Drift appears when a plan refreshes real resources and finds values that differ from configuration. Here the console scale left four replicas. The safe response is intentional reconciliation: update the declared value if four is now desired, or apply the single in-place change if two is still correct. Make urgent changes through configuration or record them immediately afterwards.",
+       "required": true,
+       "title": "Plan wants to shrink a manually scaled service",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "drift-reconcile-intent",
+         "text": "Drift: real infrastructure diverged from configuration. Decide whether four replicas is now the intended capacity, then either update configuration or apply the plan to return to two",
+         "reason": "Right. The console change created drift. Reconcile deliberately: if the extra capacity was a needed permanent change, declare it in configuration; if not, applying the plan restores two replicas."
+        },
+        {
+         "id": "state-corrupt",
+         "text": "State is corrupt because it shows four while configuration shows two, so delete state and re-import the service",
+         "reason": "No. State correctly recorded the real four replicas discovered on refresh. This is drift, not corruption."
+        },
+        {
+         "id": "ignore-drift",
+         "text": "Add ignore_changes for replicas so the plan stops reporting the difference",
+         "reason": "No. Ignoring the attribute hides the drift and leaves configuration and reality permanently inconsistent; future capacity changes through configuration will not apply either."
+        },
+        {
+         "id": "force-apply",
+         "text": "Apply immediately without checking why the count changed, since the plan only changes one number",
+         "reason": "No. The manual scale may have been a deliberate emergency mitigation. Check intent before undoing it, even when the plan looks small."
+        }
+       ],
+       "correct": "drift-reconcile-intent",
+       "code": {
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "$ terraform plan\n  ~ resource \"example_service\" \"api\" {\n      ~ replicas = 4 -> 2\n    }\n\nPlan: 0 to add, 1 to change, 0 to destroy."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-state-secrets",
+       "kind": "explain",
+       "prompt": "In your own words: explain why Terraform state must be protected even when secrets are passed as sensitive variables, and name two controls that reduce exposure.",
+       "explanation": "Sensitive only redacts display; the value still travels into state because Terraform needs the resource's attributes. Anyone with access to state or a plan file may read those secrets. Use an encrypted remote backend with tight access controls, keep state and plans out of version control, inject secrets from a secret manager and rotate anything that may have leaked.",
+       "required": true,
+       "title": "Why is state sensitive even with sensitive variables?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "State stores resource attributes such as passwords, tokens and keys in plain text as part of its mapping",
+        "A sensitive flag hides values in output and logs but does not encrypt or remove them from state or saved plan files",
+        "Protect state with an encrypted remote backend, restricted access and never committing state or plan files",
+        "Feed secrets from a secret manager at apply time, limit who can read state and rotate anything that was exposed"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-drift",
+       "front": "What is Terraform drift and how do you reconcile it safely?",
+       "back": "Drift is a difference between real infrastructure and configuration/state, usually from manual console or script changes. A plan or refresh-only plan reveals it; decide whether configuration should be updated to the new intended state or the plan applied to restore declared state, checking for replacements or destruction first."
+      },
+      {
+       "id": "tf-when-not-terraform",
+       "front": "When is Terraform overkill compared with a managed platform?",
+       "back": "When a small stack fits a platform that already provides declarative configuration, backups and safe deploys, or for one-off tasks and disposable environments. Terraform pays off when multiple resources, providers or environments need one reviewed lifecycle with shared state."
+      }
+     ],
+     "done": {
+      "title": "You can keep Terraform honest and bounded",
+      "body": "You can detect and reconcile drift, explain why state and plan files hold secrets and how to limit exposure, and recognize when a managed platform is the better choice than adding Terraform.",
+      "takeaways": [
+       "Drift comes from changes outside configuration; refresh and plan expose it before applying",
+       "Sensitive variables and outputs are still stored in state and saved plans",
+       "Protect state with encryption, restricted access and no version control commits",
+       "Skip Terraform when a managed platform already covers a small stack or the task is one-off"
+      ]
+     }
+    }
+   ]
   }
  ],
  "calibration": {
