@@ -49,7 +49,7 @@ Curated track catalogue gains `networking-for-developers` (5 lessons, 120 min, d
 ## Tasks
 
 - [x] T1 Author `plugins/lume/content/tracks/networking-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
 - [ ] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
