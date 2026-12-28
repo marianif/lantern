@@ -2045,6 +2045,1039 @@ window.LUME_CONTENT = {
      }
     }
    ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "sql-for-backend-developers",
+   "title": "SQL & databases for backend developers",
+   "summary": "Learn to make SQL and PostgreSQL decisions you can defend: indexes, query plans, isolation, safe migrations, and when one database is enough.",
+   "domain": "data",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Choose and explain indexes by selectivity, column order and write cost",
+    "Read EXPLAIN and EXPLAIN ANALYZE output to find why a query is slow",
+    "Handle concurrent transactions, locks, deadlocks and retries safely",
+    "Ship schema migrations in expand and contract steps, and judge when PostgreSQL is enough"
+   ],
+   "why": {
+    "summary": "Backend systems usually start with PostgreSQL, yet most bugs and slow pages come from a handful of SQL decisions: an index that does not match the query, a plan nobody read, a race between two transactions, or a migration that locks the busiest table. This path builds those decisions from first principles and keeps each one grounded in PostgreSQL behavior.",
+    "useCases": [
+     "You are tuning a slow endpoint and need to read its query plan",
+     "You maintain a service whose schema and data change while it is running",
+     "You are deciding whether PostgreSQL covers search, documents or jobs before adding another system"
+    ],
+    "whenNot": [
+     "You do not write SQL or own a database yet — learn basic SELECT and JOIN first",
+     "You only use a managed database through an ORM and cannot inspect queries or migrations — start with the ORM query and migration tools, then return here"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "indexes-are-a-trade",
+     "title": "Indexes are a trade",
+     "objective": "Explain what a B-tree index speeds up, choose composite column order and selectivity, and weigh the write and storage cost of every index.",
+     "minutes": 24,
+     "why": {
+      "summary": "An index is a lookup structure with a write tax. Knowing when the planner will use it, why column order matters and when it will be ignored keeps you from adding indexes blindly and wondering why queries did not get faster.",
+      "useCases": [
+       "A query filters on several columns and you are choosing one composite index",
+       "A teammate proposes an index for every reported slow query",
+       "A query on a low-cardinality flag is still slow despite an index"
+      ],
+      "whenNot": [
+       "The table is tiny — a sequential scan is already cheap and an index adds maintenance for no gain",
+       "You want to speed up a query without looking at its predicate or plan — measure the query first"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "More indexes are not free",
+       "detail": "Every insert, update and delete maintains each affected index, and every index consumes disk and cache. Add an index for a measured workload, not as a default for every column."
+      },
+      {
+       "title": "Leading column matters",
+       "detail": "A composite B-tree index on `(tenant_id, status, created_at)` is ordered left to right. It helps filters on `tenant_id`, or `tenant_id` and `status`, but a query filtering only on `status` cannot skip the leading column efficiently."
+      },
+      {
+       "title": "The planner may decline",
+       "detail": "An index on a column where most rows match is usually slower than a sequential scan because it adds random heap reads. Selectivity determines whether the index narrows the search enough."
+      }
+     ],
+     "concepts": [
+      "btree-index",
+      "selectivity",
+      "composite-index"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-indexes-trade",
+       "title": "An index is a lookup structure with a write tax",
+       "body": "An **index** is a second data structure that points into a table, usually a **B-tree** in PostgreSQL. It turns a search for a value or range into a short tree walk instead of reading every row. The planner uses it when the expected cost is lower than scanning the table; an index is never free.\n\nEvery index pays a **write and storage tax**. Inserting, updating or deleting a row maintains each affected index, and each index occupies disk and memory. A table with eight indexes writes eight extra structures on every change. More indexes make reads faster only when they match real workloads.\n\n**Selectivity** decides how much an index can narrow the search. A unique email matches one row and is highly selective. A boolean flag that is true for 95% of rows is not: reading the index plus most of the table costs more than a sequential scan, so the planner may ignore it.\n\n**Composite indexes** are ordered left to right. An index on `(tenant_id, status, created_at)` can serve queries that filter on `tenant_id`, on `tenant_id` and `status`, or on all three, and can supply that order for sorting. A query that filters only on `status` cannot use the index efficiently because `tenant_id` is the leading column. Put equality columns first, then range or sort columns, and keep the order aligned with your query pattern.",
+       "label": "Mental model",
+       "example": {
+        "title": "One index for a tenant's open tickets",
+        "file": "0005_tickets_index.sql",
+        "language": "sql",
+        "code": "CREATE INDEX tickets_tenant_status_created_idx\n  ON tickets (tenant_id, status, created_at);\n\nEXPLAIN SELECT id\nFROM tickets\nWHERE tenant_id = 42 AND status = 'open'\nORDER BY created_at DESC\nLIMIT 20;",
+        "explanation": "The leading equality columns narrow the tree walk to one tenant and status; created_at is already in order, so PostgreSQL can scan the index backward for the newest tickets first. A separate index on status alone would be far less selective."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-composite-index",
+       "kind": "predict",
+       "prompt": "The table `tickets` has an index on `(tenant_id, created_at)` and many columns, including `status`. Most tickets for a tenant are closed, but some are open. Can PostgreSQL use this index for the query below?",
+       "explanation": "A composite B-tree can use a leading prefix and then filter on columns it does not store. Here `tenant_id = 42` matches the leading column and `created_at` is already ordered, so the index can avoid a sort and scan backward for newest first; the planner compares that cost with a partial index or a full scan.",
+       "required": true,
+       "title": "Will this composite index help?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "scan-and-filter",
+         "text": "Yes: it can walk this tenant's rows in created_at order and filter status after reading rows, though the planner may prefer another index if most rows are closed",
+         "reason": "Right. The leading tenant_id matches and created_at supplies the requested order. status is not in the index, so it is checked as a filter on fetched rows; selectivity decides whether that is cheaper than another plan."
+        },
+        {
+         "id": "status-missing",
+         "text": "No: status is not in the index, so the index cannot be used at all",
+         "reason": "No. A missing column can be checked as a filter after the index finds candidate rows. It affects cost, not whether the index is syntactically usable."
+        },
+        {
+         "id": "order-blocks-index",
+         "text": "No: an index cannot provide ORDER BY when there is also a filter on another column",
+         "reason": "No. The index stores (tenant_id, created_at) in order, so it can supply ordering for one tenant; status filtering happens on the rows it visits."
+        },
+        {
+         "id": "only-open",
+         "text": "Yes, and it reads only open tickets because the index knows about status",
+         "reason": "No. status is not part of this index, so closed rows are read and discarded. That extra work is why a partial index or a different composite index may be better."
+        }
+       ],
+       "correct": "scan-and-filter",
+       "code": {
+        "file": "tickets_query.sql",
+        "language": "sql",
+        "code": "CREATE INDEX tickets_tenant_created_idx\n  ON tickets (tenant_id, created_at);\n\nSELECT id, subject\nFROM tickets\nWHERE tenant_id = 42\n  AND status = 'open'\nORDER BY created_at DESC\nLIMIT 20;"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-indexes",
+       "kind": "fill",
+       "prompt": "Three queries shape this schema: look up an order by primary key, list one tenant's open orders newest first, and find the few unpaid orders older than a date. Fill the four gaps so each index matches its query.",
+       "explanation": "The primary key index is on `id`. The composite index puts the equality columns `tenant_id` and `status` first and the sort column `created_at` last; PostgreSQL can scan a B-tree backward for DESC order. The partial index stores only rows matching `paid_at IS NULL`, so a small unpaid subset stays cheap to find.",
+       "required": true,
+       "title": "Write indexes for three query patterns",
+       "label": "Fill in",
+       "filename": "0006_orders_indexes.sql",
+       "language": "sql",
+       "template": "CREATE UNIQUE INDEX orders_pkey ON orders ({{pk}});\n\nCREATE INDEX orders_tenant_status_created_idx\n  ON orders (tenant_id, {{status-col}}, {{sort-col}});\n\nCREATE INDEX orders_unpaid_created_idx\n  ON orders (created_at)\n  WHERE {{unpaid-filter}};",
+       "blanks": [
+        {
+         "id": "pk",
+         "answers": [
+          "id"
+         ],
+         "size": 6,
+         "placeholder": "column"
+        },
+        {
+         "id": "status-col",
+         "answers": [
+          "status"
+         ],
+         "size": 8,
+         "placeholder": "column"
+        },
+        {
+         "id": "sort-col",
+         "answers": [
+          "created_at"
+         ],
+         "size": 12,
+         "placeholder": "column"
+        },
+        {
+         "id": "unpaid-filter",
+         "answers": [
+          "paid_at IS NULL"
+         ],
+         "size": 16,
+         "placeholder": "predicate"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-low-selectivity",
+       "kind": "diagnose",
+       "prompt": "A query on a 40-million-row events table filters on `kind`, and 92% of rows have `kind = 'click'`. The index exists and is valid, but the plan shows a sequential scan. What explains it?",
+       "explanation": "An index helps when it discards most rows quickly. For a value present in 92% of a large table, the planner estimates that reading the index plus most of the heap costs more than a sequential scan. A partial index for a rare subset or a composite index matching other filters could help; a plain index on the low-cardinality column will not.",
+       "required": true,
+       "title": "Why does the index not help?",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "low-selectivity",
+         "text": "The predicate matches most of the table, so an index scan would add random heap reads without narrowing the search much",
+         "reason": "Right. When almost every row matches, walking the index and fetching nearly the whole heap costs more than reading the table sequentially, so the planner keeps the sequential scan."
+        },
+        {
+         "id": "missing-vacuum",
+         "text": "The index is ignored until VACUUM finishes rebuilding it",
+         "reason": "No. VACUUM maintains visibility information and statistics; it does not turn a low-selectivity index into a fast choice for a predicate matching most rows."
+        },
+        {
+         "id": "text-index",
+         "text": "B-tree indexes cannot index text columns, so the index is never usable",
+         "reason": "No. B-tree indexes index text columns. The issue is the fraction of rows matched, not the column type."
+        },
+        {
+         "id": "explain-no-analyze",
+         "text": "EXPLAIN without ANALYZE never shows index scans",
+         "reason": "No. Plain EXPLAIN prints the planner's estimated plan, including index scans when it expects them to be cheaper."
+        }
+       ],
+       "correct": "low-selectivity",
+       "code": {
+        "file": "events_plan.sql",
+        "language": "sql",
+        "code": "CREATE TABLE events (\n  id bigint PRIMARY KEY,\n  kind text NOT NULL,\n  payload jsonb\n);\n\nCREATE INDEX events_kind_idx ON events (kind);\n\n-- 92% of rows have kind = 'click'\nEXPLAIN SELECT id FROM events WHERE kind = 'click';\n\n-- Seq Scan on events  (cost=0.00..1250000.00 rows=36800000 width=8)"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-index-trade",
+       "front": "What does an index cost on every write?",
+       "back": "Each insert, update or delete must maintain every affected index. Indexes also use disk and cache, so add them for measured query patterns rather than every column."
+      },
+      {
+       "id": "sql-index-composite",
+       "front": "How should columns be ordered in a composite B-tree index?",
+       "back": "Left to right by how queries filter: equality columns first, then range or sort columns. The index serves a leading prefix, so a query that skips the leading column usually cannot use it efficiently."
+      }
+     ],
+     "done": {
+      "title": "You can choose an index on purpose",
+      "body": "You can explain what a B-tree speeds up, match composite column order to a query, and recognize when an index will not help because the predicate is not selective.",
+      "takeaways": [
+       "Indexes trade faster lookups for write maintenance, disk and memory",
+       "Selectivity decides whether an index narrows the search enough to beat a sequential scan",
+       "Composite indexes serve a leading prefix; put equality columns first and sort or range columns last",
+       "The planner may ignore an index when most rows match the filter"
+      ]
+     }
+    },
+    {
+     "id": "read-the-query-plan",
+     "title": "Read the query plan",
+     "objective": "Read EXPLAIN and EXPLAIN ANALYZE output: distinguish sequential and index scans, compare estimated with actual rows, and recognize basic join strategies.",
+     "minutes": 24,
+     "why": {
+      "summary": "Slow SQL is usually a wrong estimate or a strategy that fits the wrong input size. Reading a plan turns a vague report that the endpoint is slow into a specific node, row count or loop count you can fix.",
+      "useCases": [
+       "A query is fast in staging and slow in production with the same SQL",
+       "You want to know whether an index was used and why the planner chose a join order",
+       "A colleague asks you to review a query plan pasted from a slow request"
+      ],
+      "whenNot": [
+       "The endpoint is slow before it reaches the database — profile the whole request first",
+       "The table has a few hundred rows and the query is already fast — a plan reading session can wait for a real slow query"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "EXPLAIN is an estimate",
+       "detail": "Plain EXPLAIN does not run the query. It shows what the planner expects from statistics. A plan without actual rows cannot tell you the true row counts or where time went."
+      },
+      {
+       "title": "Estimated and actual rows are the clue",
+       "detail": "When the planner expects 1 row and gets 50,000, it may pick a nested loop that looks cheap on paper and then repeats the inner scan 50,000 times. Inspect the worst ratio before changing indexes blindly."
+      },
+      {
+       "title": "Sequential scan is not a bug",
+       "detail": "A sequential scan can be optimal for a small table, a broad filter or a query that needs most columns. Judge the node by rows read and time, not by whether the word Index appears."
+      }
+     ],
+     "concepts": [
+      "explain",
+      "query-plan",
+      "join-strategy"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-query-plan",
+       "title": "A plan is a tree of estimated costs",
+       "body": "`EXPLAIN` shows the plan PostgreSQL **estimates** it will run: a tree of nodes with startup and total costs and expected row counts. It does not execute the query. `EXPLAIN ANALYZE` executes it, wrapping writes in a transaction you roll back, and adds **actual** rows, time and loops per node so estimates and reality sit side by side.\n\nRead plans from the costs and row counts, not from a single node name. A **sequential scan** reads the whole table and is often right for small tables or broad filters. An **index scan** walks an index and fetches matching rows; an **index-only scan** can answer from the index when visibility information allows.\n\nWhen estimates and actual rows diverge by orders of magnitude, the planner chose a strategy for the wrong size: stale statistics, correlated columns or a function on the column can do this. Run `ANALYZE`, check for missing indexes, or rewrite the predicate. A `rows=1` estimate that produces 50,000 rows can make a nested loop look cheap and then run 50,000 inner probes.\n\nThe common join strategies reflect input sizes. A **nested loop** is good when the outer side is small and the inner side has an index. A **hash join** builds a hash table for equality joins on larger inputs and needs memory. A **merge join** walks two sorted inputs, often from indexes or explicit sorts. The planner picks a strategy from estimates; the plan shows what it chose and whether reality matched.",
+       "label": "Mental model",
+       "example": {
+        "title": "Estimate versus actual in one plan",
+        "file": "plan.sql",
+        "language": "sql",
+        "code": "EXPLAIN (ANALYZE, BUFFERS)\nSELECT o.id, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.status = 'open';\n\n-- Nested Loop  (cost=0.85..145.20 rows=10) (actual time=0.05..820.40 rows=48000 loops=1)\n--   ->  Index Scan using orders_status_idx on orders o\n--         (actual rows=48000 loops=1)\n--   ->  Index Scan using customers_pkey on customers c\n--         (actual rows=1 loops=48000)",
+        "explanation": "The planner expected 10 open orders and chose a nested loop. There were 48,000, so the inner index scan ran 48,000 times and the actual time exploded; the row estimate is the first thing to inspect."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-row-estimate",
+       "kind": "diagnose",
+       "prompt": "This plan takes more than 800 ms on a query that should return a modest page. The join is on an indexed primary key. What is the most likely cause of the bad choice?",
+       "explanation": "The planner chose a nested loop because it estimated only 10 qualifying orders; with 48,000 actual rows, the inner index lookup repeats 48,000 times. Refresh statistics with `ANALYZE`, check whether the predicate or column correlation makes the estimate wrong, and re-run `EXPLAIN ANALYZE` to confirm the fix.",
+       "required": true,
+       "title": "Why did the planner choose a nested loop?",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "bad-estimate",
+         "text": "The estimate of 10 rows is far below the actual 48,000, so the nested loop's inner scan runs 48,000 times; refresh statistics and find why the estimate is off",
+         "reason": "Right. Nested loops are cheap when the outer side is tiny. The optimizer believed it had 10 rows, so it did not choose a hash join; actual rows and loops reveal the gap."
+        },
+        {
+         "id": "nested-no-index",
+         "text": "Nested loops cannot use indexes, so the inner scan is always a sequential scan",
+         "reason": "No. The inner node is an index scan and nested loops often rely on an index on the inner side. The problem is how many times it runs."
+        },
+        {
+         "id": "hash-needs-sort",
+         "text": "The planner wanted a hash join but hash joins require sorted input, which this query lacks",
+         "reason": "No. Hash joins build a hash table and do not require sorted input; merge joins work on sorted input. The issue here is the bad row estimate."
+        },
+        {
+         "id": "buffers-full",
+         "text": "The BUFFERS option means the server is out of shared memory and fell back to nested loops",
+         "reason": "No. BUFFERS reports cache reads and hits per node. It does not force a join strategy."
+        }
+       ],
+       "correct": "bad-estimate",
+       "code": {
+        "file": "slow_plan.txt",
+        "language": "text",
+        "code": "EXPLAIN (ANALYZE, BUFFERS)\nSELECT o.id, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.status = 'open';\n\nNested Loop  (cost=0.85..145.20 rows=10)\n             (actual time=0.05..820.40 rows=48000 loops=1)\n  ->  Index Scan using orders_status_idx on orders o\n        (actual rows=48000 loops=1)\n  ->  Index Scan using customers_pkey on customers c\n        (actual rows=1 loops=48000)"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-plan-investigation",
+       "kind": "order",
+       "prompt": "A colleague reports a slow endpoint. Put the investigation steps in order, from first measurement to verified change.",
+       "explanation": "Start from the real SQL and parameters because a plan for a different parameter value can tell the wrong story. Read the actual plan to locate the expensive node and compare estimated against actual rows, then change one variable and re-measure so you know what helped.",
+       "required": true,
+       "title": "Investigate a slow query",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "measure",
+         "text": "Measure the endpoint and capture the slow SQL together with its real parameters"
+        },
+        {
+         "id": "explain",
+         "text": "Run EXPLAIN (ANALYZE, BUFFERS) on that exact SQL and its parameters"
+        },
+        {
+         "id": "slow-node",
+         "text": "Find the node with the largest actual time or the worst estimate-versus-actual row gap"
+        },
+        {
+         "id": "hypothesis",
+         "text": "Form one hypothesis: missing index, bad estimate, extra loops or an unsuitable join strategy"
+        },
+        {
+         "id": "change",
+         "text": "Change one thing, such as refreshing statistics, adding an index or rewriting a predicate"
+        },
+        {
+         "id": "compare",
+         "text": "Re-run EXPLAIN (ANALYZE, BUFFERS) and compare actual rows, loops and time with the baseline"
+        }
+       ],
+       "correct": [
+        "measure",
+        "explain",
+        "slow-node",
+        "hypothesis",
+        "change",
+        "compare"
+       ],
+       "initial": [
+        "hypothesis",
+        "measure",
+        "change",
+        "explain",
+        "compare",
+        "slow-node"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "explain-explain-analyze",
+       "kind": "explain",
+       "prompt": "In your own words: a teammate runs plain `EXPLAIN`, sees an index scan and declares the query healthy. Explain what plain `EXPLAIN` shows, what `EXPLAIN ANALYZE` adds, and why a mismatch between estimated and actual rows matters.",
+       "explanation": "A healthy-looking estimated plan can hide a costly mismatch. Plain `EXPLAIN` is a prediction; `EXPLAIN ANALYZE` runs the statement and shows what actually happened, including repeated inner loops. Compare estimates to actual rows at each node to find the assumption that sent the planner down the wrong strategy.",
+       "required": true,
+       "title": "Why run EXPLAIN ANALYZE?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "EXPLAIN shows the planner's estimated plan and costs without executing the query",
+        "EXPLAIN ANALYZE executes the query and adds actual rows, loops and timing per node",
+        "Large gaps between estimated and actual rows reveal stale statistics or a wrong assumption behind the chosen strategy",
+        "Because it executes the query, wrap writes in a transaction you roll back and be careful about load"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-plan-estimate",
+       "front": "What does plain EXPLAIN show, and what does EXPLAIN ANALYZE add?",
+       "back": "Plain EXPLAIN shows the estimated plan, costs and expected rows without running the query. EXPLAIN ANALYZE runs it and adds actual rows, loops and timing per node, which is where estimate-versus-reality mismatches appear."
+      },
+      {
+       "id": "sql-plan-join",
+       "front": "When is a nested loop join a good choice?",
+       "back": "When the outer input is small and the inner side can be looked up efficiently, usually through an index. Large outer inputs make the repeated inner probes expensive, and a bad row estimate can trick the planner into choosing one."
+      }
+     ],
+     "done": {
+      "title": "You can read a query plan",
+      "body": "You can tell estimated from actual rows, spot the node where time goes, recognize when an estimate sent the planner toward the wrong join strategy, and verify a fix with a second measurement.",
+      "takeaways": [
+       "EXPLAIN estimates; EXPLAIN ANALYZE executes and reports actual rows, loops and time",
+       "Compare estimated and actual rows to find stale statistics or wrong assumptions",
+       "Sequential scans and nested loops are tools, not bugs; judge them by cost and input size",
+       "Change one thing at a time and compare plans with the same parameters"
+      ]
+     }
+    },
+    {
+     "id": "transactions-and-isolation",
+     "title": "Transactions and isolation",
+     "objective": "Choose between read committed and repeatable read, prevent lost updates with locks or atomic statements, and recover from deadlocks with a bounded retry.",
+     "minutes": 24,
+     "why": {
+      "summary": "Concurrency bugs appear only when two requests overlap, so they survive tests and show up as impossible balances or intermittent errors. Isolation levels, row locks and retry loops are the three levers that make concurrent writes predictable.",
+      "useCases": [
+       "Two requests read the same counter or seat count and overwrite each other",
+       "You are choosing an isolation level for a payment or inventory transaction",
+       "Production intermittently logs deadlock or serialization failures and you need a safe retry policy"
+      ],
+      "whenNot": [
+       "The data is append-only and nothing reads then rewrites the same row — extra locking just adds contention",
+       "You can express the change as one guarded UPDATE — start there before adding explicit locks"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Read committed does not prevent lost updates",
+       "detail": "Under read committed each statement sees a fresh snapshot. Two transactions can read the same value, decide independently and overwrite each other. Lock the row before the read-check-write pair or use one guarded statement."
+      },
+      {
+       "title": "Retry the whole transaction",
+       "detail": "A deadlock or serialization failure aborts the transaction. Catch it outside the transaction block, roll back, wait with a small backoff and rerun from the beginning; continuing midway leaves partial work behind."
+      },
+      {
+       "title": "Locks last until commit",
+       "detail": "Row locks and the snapshot of a long transaction live until it ends. Keep transactions short and lock rows in a consistent order to reduce blocking and deadlocks."
+      }
+     ],
+     "concepts": [
+      "transaction-isolation",
+      "row-locks",
+      "deadlock-retry"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-transactions-isolation",
+       "title": "Isolation levels are promises about concurrent reads and writes",
+       "body": "A transaction groups statements so they commit or roll back together. Isolation controls what concurrent transactions may see while they overlap. PostgreSQL defaults to **read committed**: each statement takes a fresh snapshot, so a row can change between two reads in the same transaction. **Repeatable read** gives the transaction one snapshot for the whole run, which stops non-repeatable reads, but a conflicting write can be rejected with a serialization failure that the caller must retry. **Serializable** adds checks for predicate-level anomalies and can also abort conflicting transactions.\n\nA classic **lost update** happens under read committed: two sessions read a balance of 10, both decide to subtract 1 and write 9, so one update disappears. Isolation alone did not serialize the read-then-write pair. Fix it by locking the row with `SELECT ... FOR UPDATE` inside the transaction, using a single guarded `UPDATE` such as `SET seats = seats - 1 WHERE seats > 0`, or handling serialization failures with a retry loop.\n\nRow locks live until the transaction ends, so keep transactions short and lock rows in a consistent order. A **deadlock** occurs when two transactions each hold a lock the other needs: the database detects the cycle, aborts one transaction and leaves the other to continue. Treat deadlock and serialization errors as expected outcomes: roll back the whole transaction, wait with bounded backoff and retry from the beginning.",
+       "label": "Mental model",
+       "example": {
+        "title": "Claim a row before changing it",
+        "file": "reserve_seat.sql",
+        "language": "sql",
+        "code": "BEGIN;\n\nSELECT seats\nFROM events\nWHERE id = $1\nFOR UPDATE;\n\n-- Application checks seats > 0 here.\nUPDATE events\nSET seats = seats - 1\nWHERE id = $1 AND seats > 0;\n\nCOMMIT;",
+        "explanation": "FOR UPDATE takes a row lock and blocks another transaction that tries to lock the same event, so the read and the update act as one ordered step. The transaction is short and the guard in the UPDATE is a second line of defence."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-stock-race",
+       "kind": "scenario",
+       "prompt": "Two API workers run this transaction for the last seat of an event: begin a transaction, read `seats`, check that it is greater than 0, run `UPDATE events SET seats = seats - 1 WHERE id = $1`, then commit. Both read 1 and both commit, leaving the event oversold. Which change fixes the race while keeping the transaction small?",
+       "explanation": "The read-check-write sequence must be serialized for that row. `FOR UPDATE` makes the second transaction wait, or an atomic guarded update such as `UPDATE ... SET seats = seats - 1 WHERE seats > 0` achieves the same protection for this simple case. Changing isolation also requires a retry path for serialization failures.",
+       "required": true,
+       "title": "Prevent overselling the last seat",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "lock-row",
+         "text": "Lock the row with `SELECT ... FOR UPDATE` before reading seats, then check, update and commit",
+         "reason": "Right. The second worker waits for the row lock, reads the updated value after the first commits and sees that no seat remains. The lock lasts only for the short transaction."
+        },
+        {
+         "id": "repeatable-only",
+         "text": "Switch to repeatable read and keep the code unchanged",
+         "reason": "Not enough by itself. Repeatable read can prevent the lost update by aborting one transaction with a serialization failure, but the code must retry the whole transaction; unchanged code treats that error as a failure."
+        },
+        {
+         "id": "update-lock",
+         "text": "Rely on the UPDATE row lock, because UPDATE blocks other updates",
+         "reason": "No. Both workers already read the stale value before either update takes a lock. The second update simply overwrites from the same stale read, so the lost update remains."
+        },
+        {
+         "id": "add-index",
+         "text": "Add an index on seats so each worker reads a fresh value",
+         "reason": "No. An index changes lookup cost, not isolation or lock order. Both reads still happen before either write."
+        }
+       ],
+       "correct": "lock-row"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-deadlock",
+       "kind": "diagnose",
+       "prompt": "Two transfer workers lock the same pair of account rows in opposite order and the database logs this error. What is the correct fix?",
+       "explanation": "Deadlocks come from lock cycles. Sort the account ids before locking, for example with `SELECT ... FOR UPDATE ... ORDER BY id`, so every worker acquires locks in the same order. Keep a bounded retry loop around the whole transaction for deadlock and serialization errors, because one worker will still be aborted when a cycle occurs.",
+       "required": true,
+       "title": "Two transfers keep deadlocking",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "lock-order",
+         "text": "The sessions lock the same rows in opposite order; lock rows in a consistent order and retry the aborted transaction",
+         "reason": "Right. A consistent order removes the cycle. One transaction can still fail, so roll back the whole transaction, back off briefly and retry with a bound on attempts."
+        },
+        {
+         "id": "lower-isolation",
+         "text": "Deadlocks only happen in serializable isolation, so switch to read committed",
+         "reason": "No. Read committed is the default and still has row locks, so these opposite-order updates deadlock there too."
+        },
+        {
+         "id": "index-account",
+         "text": "Add an index on the account id so the rows are updated without locks",
+         "reason": "No. Updating a primary key row still takes row locks; an index does not remove lock conflicts."
+        },
+        {
+         "id": "retry-update",
+         "text": "Retry only the failed UPDATE statement inside the same transaction",
+         "reason": "No. A deadlock aborts the transaction. After an error the transaction cannot simply continue; roll it back and retry the whole logical unit of work."
+        }
+       ],
+       "correct": "lock-order",
+       "code": {
+        "file": "postgres.log",
+        "language": "text",
+        "code": "ERROR: deadlock detected\nDETAIL: Process 100 waits for ShareLock on transaction 200; blocked by process 200.\n        Process 200 waits for ShareLock on transaction 100; blocked by process 100.\nHINT: See server log for query details.\nCONTEXT: while updating tuple (0,4) in relation \"accounts\"\n\n-- Worker A: UPDATE accounts SET balance = ... WHERE id = 1;\n--           UPDATE accounts SET balance = ... WHERE id = 2;\n-- Worker B: UPDATE accounts SET balance = ... WHERE id = 2;\n--           UPDATE accounts SET balance = ... WHERE id = 1;"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-retry-transaction",
+       "kind": "order",
+       "prompt": "Put the steps in order for a payment transfer that runs safely under concurrency and retries when the database aborts it.",
+       "explanation": "A transaction begins, locks rows in a stable order, checks and writes, then commits. If the database aborts it because of a deadlock or serialization conflict, the error is caught outside the transaction, the transaction is rolled back and the whole unit is retried after backoff. A retry limit prevents a persistent bug from spinning forever.",
+       "required": true,
+       "title": "Order the retryable transaction flow",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "begin",
+         "text": "Start a fresh transaction"
+        },
+        {
+         "id": "lock-order",
+         "text": "Lock the account rows in a consistent order, such as by ascending id"
+        },
+        {
+         "id": "check-write",
+         "text": "Read balances, check the business rule and write the transfer"
+        },
+        {
+         "id": "commit",
+         "text": "Commit the transaction and stop when it succeeds"
+        },
+        {
+         "id": "handle-abort",
+         "text": "On deadlock or serialization failure, roll back the whole transaction"
+        },
+        {
+         "id": "backoff-retry",
+         "text": "Wait a short randomized backoff, retry from the start and stop after a fixed attempt limit"
+        }
+       ],
+       "correct": [
+        "begin",
+        "lock-order",
+        "check-write",
+        "commit",
+        "handle-abort",
+        "backoff-retry"
+       ],
+       "initial": [
+        "handle-abort",
+        "check-write",
+        "begin",
+        "backoff-retry",
+        "commit",
+        "lock-order"
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-isolation-lost-update",
+       "front": "How do you prevent a lost update under read committed?",
+       "back": "Serialize the read-check-write pair: lock the row with SELECT ... FOR UPDATE inside the transaction, use one guarded atomic UPDATE, or use a stricter isolation level with a retry loop for serialization failures."
+      },
+      {
+       "id": "sql-deadlock-retry",
+       "front": "What should a transaction do when PostgreSQL reports a deadlock or serialization failure?",
+       "back": "Roll back the whole transaction, wait with bounded randomized backoff and retry from the beginning, up to a fixed attempt limit. Do not continue midway in the failed transaction."
+      }
+     ],
+     "done": {
+      "title": "You can keep concurrent transactions honest",
+      "body": "You can explain why two transactions overwrite each other, choose a lock or isolation level that fits the job, and build a bounded retry around deadlocks and serialization failures.",
+      "takeaways": [
+       "Read committed takes a fresh snapshot per statement and does not stop lost updates",
+       "Lock the row with FOR UPDATE or use a guarded atomic UPDATE for read-check-write",
+       "Deadlocks come from lock cycles; use a consistent lock order and keep transactions short",
+       "Retry the whole transaction with backoff and a bounded attempt count"
+      ]
+     }
+    },
+    {
+     "id": "migrations-without-fear",
+     "title": "Migrations without fear",
+     "objective": "Plan schema changes as expand and contract steps: avoid long locks, backfill in batches, add NOT NULL only after data is complete, and keep a rollback plan.",
+     "minutes": 24,
+     "why": {
+      "summary": "A migration is a change to a system that is serving traffic. Splitting it into small, compatible steps keeps locks short, lets old and new application versions coexist and gives you a way back when a deploy goes wrong.",
+      "useCases": [
+       "You need to add a required column to a table with millions of rows",
+       "You are renaming or replacing a column without downtime",
+       "A migration works on a small test database but locks production when it runs"
+      ],
+      "whenNot": [
+       "A personal prototype with no live traffic can often take a simpler one-step migration",
+       "You are changing data in a one-off local script that nobody else runs — still back it up, but deploy choreography is overhead"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "One big migration locks writes",
+       "detail": "Adding a strict constraint, rewriting a column or building an index normally can hold a lock for the whole operation. Split schema changes from backfills and use concurrent index builds where PostgreSQL supports them."
+      },
+      {
+       "title": "Backfill in one UPDATE",
+       "detail": "A single update over millions of rows holds row locks, creates a huge transaction and can lag replicas. Update small batches by a stable key and pause between batches."
+      },
+      {
+       "title": "NOT NULL before the data is ready",
+       "detail": "Adding NOT NULL before existing rows have values fails or forces a default. Add the column nullable, backfill it, validate a CHECK constraint separately and only then set NOT NULL."
+      }
+     ],
+     "concepts": [
+      "expand-contract",
+      "locking-ddl",
+      "batched-backfill"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-migrations",
+       "title": "Expand, backfill, switch, contract",
+       "body": "A production migration changes a running system, so success depends on lock duration and deploy compatibility, not just on the final schema. Use **expand and contract**: first add new structures in a backward-compatible way, deploy code that can work with both old and new shapes, backfill and verify data, switch reads, and only later remove the old structures after a rollback window.\n\nSome DDL takes locks that block writes or reads. Adding a nullable column is usually cheap, but filling every row, adding a strict constraint or building an index normally can hold a lock for the whole operation. Prefer nullable additions, create indexes with `CREATE INDEX CONCURRENTLY` outside a transaction block, and use `NOT VALID` plus a separate `VALIDATE CONSTRAINT` so validation does not block normal writes for the full scan. Test the exact statements on a production-sized copy and set lock and statement timeouts.\n\nBackfill existing rows in **batches** with a stable key range and a small sleep between batches. One huge `UPDATE` holds locks, grows a large transaction and can lag replicas; batches keep each transaction short and movable. Add `NOT NULL` only after the backfill is complete and verified: add a nullable column, backfill it, add a `CHECK (column IS NOT NULL)` as `NOT VALID`, validate it, then set `NOT NULL` so the final step can use the already validated constraint.\n\nEvery migration needs a **rollback plan**. Expanding is easy to leave in place; dropping a column or rewriting data is not. Keep old columns and dual writes until the new path is proven, and prefer forward fixes over destructive down migrations when rollback would lose writes.",
+       "label": "Mental model",
+       "example": {
+        "title": "Add a required column without a long lock",
+        "file": "0009_add_country_code.sql",
+        "language": "sql",
+        "code": "-- 1. Expand with a nullable column\nALTER TABLE customers ADD COLUMN country_code text;\n\n-- 2. Backfill in batches (run repeatedly until zero rows)\nUPDATE customers\nSET country_code = 'US'\nWHERE id IN (\n  SELECT id FROM customers\n  WHERE country_code IS NULL\n  ORDER BY id\n  LIMIT 1000\n);\n\n-- 3. Validate the rule, then make it NOT NULL\nALTER TABLE customers\n  ADD CONSTRAINT customers_country_code_present\n  CHECK (country_code IS NOT NULL) NOT VALID;\nALTER TABLE customers VALIDATE CONSTRAINT customers_country_code_present;\nALTER TABLE customers ALTER COLUMN country_code SET NOT NULL;",
+        "explanation": "The column is added nullable, old rows are filled in small transactions, and the constraint is validated separately before NOT NULL is set. The backfill loop and application dual writes run outside this file."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-expand-contract",
+       "kind": "order",
+       "prompt": "You are replacing `customers.name` with `first_name` and `last_name` in a running service. Put the expand-and-contract steps in order so old and new code can coexist and rollback stays possible.",
+       "explanation": "Expand first so both old and new application versions have columns to use. Dual writes keep the old column valid for rollback while the new columns are filled. Switch reads only after the backfill, keep writing the old column through the rollback window, then stop writing and finally drop it in a separate change.",
+       "required": true,
+       "title": "Rename a column without downtime",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "expand",
+         "text": "Add nullable first_name and last_name columns"
+        },
+        {
+         "id": "dual-write",
+         "text": "Deploy code that writes name, first_name and last_name"
+        },
+        {
+         "id": "backfill",
+         "text": "Backfill first_name and last_name from name in small batches"
+        },
+        {
+         "id": "switch-reads",
+         "text": "Deploy code that reads the new columns while still writing name for rollback"
+        },
+        {
+         "id": "stop-old-write",
+         "text": "After the rollback window, stop writing name"
+        },
+        {
+         "id": "contract",
+         "text": "Drop name in a later migration once no code or report reads it"
+        }
+       ],
+       "correct": [
+        "expand",
+        "dual-write",
+        "backfill",
+        "switch-reads",
+        "stop-old-write",
+        "contract"
+       ],
+       "initial": [
+        "switch-reads",
+        "expand",
+        "contract",
+        "backfill",
+        "dual-write",
+        "stop-old-write"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "fill-safe-not-null",
+       "kind": "fill",
+       "prompt": "This migration adds an invoice timestamp, prepares an index without blocking writes and enforces NOT NULL in low-risk steps. Fill the three gaps with the PostgreSQL keywords that keep the lock short.",
+       "explanation": "`CREATE INDEX CONCURRENTLY` builds the index while normal writes continue, and it must run outside a transaction block. `NOT VALID` adds the check for new rows without scanning old ones, and `VALIDATE CONSTRAINT` checks existing rows in a separate step that takes a weaker lock. Once validated, `SET NOT NULL` can use the constraint instead of scanning from scratch.",
+       "required": true,
+       "title": "Finish the safe NOT NULL migration",
+       "label": "Fill in",
+       "filename": "0010_invoices_paid_at.sql",
+       "language": "sql",
+       "template": "-- 1. Add the column nullable first.\nALTER TABLE invoices ADD COLUMN paid_at timestamptz;\n\n-- 2. Backfill existing rows in batches outside this migration.\n--    UPDATE invoices SET paid_at = created_at WHERE id IN (... LIMIT 1000);\n\n-- 3. Build an index without blocking writes (run outside a transaction).\nCREATE INDEX {{concurrent-kw}} invoices_paid_at_idx ON invoices (paid_at);\n\n-- 4. Enforce NOT NULL in two low-risk steps.\nALTER TABLE invoices\n  ADD CONSTRAINT invoices_paid_at_not_null CHECK (paid_at IS NOT NULL) {{not-valid-kw}};\n\nALTER TABLE invoices {{validate-kw}} CONSTRAINT invoices_paid_at_not_null;",
+       "blanks": [
+        {
+         "id": "concurrent-kw",
+         "answers": [
+          "CONCURRENTLY"
+         ],
+         "size": 12,
+         "placeholder": "keyword"
+        },
+        {
+         "id": "not-valid-kw",
+         "answers": [
+          "NOT VALID"
+         ],
+         "size": 10,
+         "placeholder": "keywords"
+        },
+        {
+         "id": "validate-kw",
+         "answers": [
+          "VALIDATE"
+         ],
+         "size": 9,
+         "placeholder": "keyword"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-safe-migration",
+       "kind": "build",
+       "prompt": "Write a migration for the `customers` table that adds a required `email` column without a long lock. The table already has millions of rows. The file must add `email text` as nullable, backfill `email` from `profiles.email` in batches using `LIMIT` and only rows where `email IS NULL`, create a unique index on `email` concurrently, and only after the backfill set `email` to `NOT NULL` with `ALTER TABLE ... ALTER COLUMN ... SET NOT NULL`. Assume the backfill statement will be run repeatedly until no rows remain.",
+       "explanation": "The safe path adds the column nullable, backfills in small transactions that stop when no null rows remain, builds the unique index with `CONCURRENTLY` outside a transaction, and only then sets `NOT NULL`. If duplicate emails exist, resolve them before the concurrent unique index; if the index build fails, drop the invalid index and retry.",
+       "required": true,
+       "title": "Write a safe migration for a required email",
+       "label": "Write",
+       "filename": "migrations/0010_add_customer_email.sql",
+       "language": "sql",
+       "starter": "-- Unsafe starter: locks the table and builds the index normally.\nALTER TABLE customers ADD COLUMN email text NOT NULL DEFAULT '';\n\nCREATE UNIQUE INDEX customers_email_uidx ON customers (email);\n\nUPDATE customers\nSET email = profiles.email\nFROM profiles\nWHERE profiles.customer_id = customers.id;\n",
+       "solution": "-- Expand: add the column as nullable so existing rows stay valid.\nALTER TABLE customers ADD COLUMN email text;\n\n-- Backfill in small batches; run this statement until no rows remain.\nUPDATE customers\nSET email = profiles.email\nFROM profiles\nWHERE profiles.customer_id = customers.id\n  AND customers.email IS NULL\n  AND customers.id IN (\n    SELECT id FROM customers\n    WHERE email IS NULL\n    ORDER BY id\n    LIMIT 1000\n  );\n\n-- Build the unique index without blocking reads or writes (outside a transaction).\nCREATE UNIQUE INDEX CONCURRENTLY customers_email_uidx ON customers (email);\n\n-- Contract: enforce the rule once every row has a value.\nALTER TABLE customers ALTER COLUMN email SET NOT NULL;\n",
+       "checks": [
+        {
+         "id": "add-nullable-column",
+         "label": "Adds email as a nullable column",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "add-email-regex",
+           "label": "Adds the email text column",
+           "kind": "regex",
+           "pattern": "ALTER\\s+TABLE\\s+customers\\s+ADD\\s+(?:COLUMN\\s+)?email\\s+text\\b",
+           "flags": "i"
+          },
+          {
+           "id": "add-email-not-null-absent",
+           "label": "Does not set NOT NULL inside ADD COLUMN",
+           "kind": "absent",
+           "pattern": "ADD\\s+(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?email\\s+text\\s+NOT\\s+NULL",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "batched-backfill",
+         "label": "Backfills customers.email from profiles in batches with LIMIT",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "update-customers",
+           "label": "Updates customers",
+           "kind": "regex",
+           "pattern": "UPDATE\\s+customers\\b",
+           "flags": "i"
+          },
+          {
+           "id": "from-profiles",
+           "label": "Reads the value from profiles",
+           "kind": "regex",
+           "pattern": "FROM\\s+profiles\\b",
+           "flags": "i"
+          },
+          {
+           "id": "only-null-rows",
+           "label": "Skips rows that already have email",
+           "kind": "regex",
+           "pattern": "email\\s+IS\\s+NULL",
+           "flags": "i"
+          },
+          {
+           "id": "batch-limit",
+           "label": "Limits each backfill batch",
+           "kind": "regex",
+           "pattern": "LIMIT\\s+\\d+",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "concurrent-index",
+         "label": "Builds the unique email index concurrently",
+         "kind": "regex",
+         "pattern": "CREATE\\s+UNIQUE\\s+INDEX\\s+CONCURRENTLY\\s+[A-Za-z0-9_]+\\s+ON\\s+customers\\s*\\(\\s*email\\s*\\)",
+         "flags": "i"
+        },
+        {
+         "id": "not-null-last",
+         "label": "Sets email NOT NULL only after the backfill",
+         "kind": "order",
+         "patterns": [
+          {
+           "pattern": "ALTER\\s+TABLE\\s+customers\\s+ADD\\s+(?:COLUMN\\s+)?email\\s+text\\b",
+           "flags": "i"
+          },
+          {
+           "pattern": "UPDATE\\s+customers\\b",
+           "flags": "i"
+          },
+          {
+           "pattern": "ALTER\\s+TABLE\\s+customers\\s+ALTER\\s+(?:COLUMN\\s+)?email\\s+SET\\s+NOT\\s+NULL",
+           "flags": "i"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-expand-contract",
+       "front": "What are the expand and contract phases of a zero-downtime column change?",
+       "back": "Expand adds backward-compatible columns or structures; deploy code that dual-writes while keeping the old shape; backfill and verify; switch reads; stop writing the old shape after the rollback window; contract by removing old structures in a later migration."
+      },
+      {
+       "id": "sql-not-null-steps",
+       "front": "How do you safely add NOT NULL to a large existing table?",
+       "back": "Add the column nullable, backfill it in batches, add a CHECK (column IS NOT NULL) constraint as NOT VALID, VALIDATE CONSTRAINT in a separate step, and then set NOT NULL using the validated constraint."
+      }
+     ],
+     "done": {
+      "title": "You can ship a schema change while traffic runs",
+      "body": "You can split a migration into expand and contract steps, avoid long locks with concurrent index builds and separate validation, backfill in batches and explain the rollback path.",
+      "takeaways": [
+       "Expand first, dual-write and backfill, switch reads, then contract after a rollback window",
+       "Keep locks short: nullable columns, CONCURRENTLY indexes and NOT VALID plus VALIDATE",
+       "Backfill in small batches by a stable key and pause between batches",
+       "Set NOT NULL only after the backfill is complete and validated"
+      ]
+     }
+    },
+    {
+     "id": "when-postgres-is-enough",
+     "title": "When Postgres is enough",
+     "objective": "Use JSONB, PostgreSQL full-text search and SKIP LOCKED job queues where they fit, and recognize when a dedicated store or search engine is justified.",
+     "minutes": 24,
+     "why": {
+      "summary": "Every new datastore adds operations, backups and consistency questions. PostgreSQL already handles flexible documents, text search and transactional job queues well for many products; knowing the boundaries tells you when adding a second system is genuinely justified.",
+      "useCases": [
+       "A feature needs sparse attributes that differ by tenant or category",
+       "You need keyword search over a modest document or product catalog",
+       "Background jobs must stay consistent with the business rows they update"
+      ],
+      "whenNot": [
+       "You need global-scale full-text relevance, typo tolerance or complex faceting — a dedicated search engine earns its cost there",
+       "You need high-throughput fan-out, complex routing or long delayed queues — a dedicated message broker is a better fit"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "JSONB is not a schema escape",
+       "detail": "JSONB is useful for sparse attributes, but unbounded documents lose type checks, drift in shape and rewrite the whole value on update. Keep core fields as normal columns and index the JSON paths you query."
+      },
+      {
+       "title": "SKIP LOCKED is not a full broker",
+       "detail": "A job table with `FOR UPDATE SKIP LOCKED` works for transactional work claimed by competing workers. It does not give you multi-consumer fan-out, complex routing or long retention by itself; add a dedicated broker when those become requirements."
+      },
+      {
+       "title": "Full-text search is not a search engine",
+       "detail": "PostgreSQL text search handles stemming, stop words and ranking with a GIN index. Dedicated search becomes justified when you need typo tolerance, sophisticated relevance tuning, large facet aggregations or a corpus bigger than one database should serve."
+      }
+     ],
+     "concepts": [
+      "jsonb",
+      "full-text-search",
+      "skip-locked"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-postgres-toolbox",
+       "title": "PostgreSQL is a toolbox, not a single trick",
+       "body": "PostgreSQL already covers many needs that teams reach for another system to solve, as long as you know the limits.\n\n**JSONB** stores flexible JSON documents with binary storage and indexing. Use it for sparse or per-tenant attributes while keeping stable fields that every query filters on as normal typed columns. A `GIN` index supports containment operators such as `@>`, so query by keys you actually index instead of parsing JSON in application code. JSONB does not remove the need for validation or migrations: unbounded shapes drift, and deep updates rewrite the whole document.\n\n**Full-text search** turns text into normalized tokens using a text search configuration. Store a `tsvector` in a generated column, index it with `GIN`, and query with `tsquery` and `ts_rank` to order matches. It handles stemming, stop words and ranking for ordinary product or document search. Reach for a dedicated search engine when you need typo tolerance, sophisticated relevance tuning, large faceted aggregation or a corpus and query volume beyond what one database should serve.\n\nA transactional **job queue** can live in a table. Workers claim work with `SELECT ... FOR UPDATE SKIP LOCKED` inside a short transaction: each worker locks a row, skips rows already locked by others and updates the job state before committing. If a worker crashes, the transaction rolls back and the job becomes visible again. This is a good fit when jobs belong to the same database and volume is moderate. A dedicated broker or queue becomes justified when you need fan-out to many consumers, complex routing, long delays, high throughput or independent scaling from the database.",
+       "label": "Mental model",
+       "example": {
+        "title": "Claim one job without blocking other workers",
+        "file": "claim_job.sql",
+        "language": "sql",
+        "code": "BEGIN;\n\nUPDATE jobs\nSET status = 'running', started_at = now()\nWHERE id = (\n  SELECT id\n  FROM jobs\n  WHERE status = 'queued'\n  ORDER BY created_at\n  FOR UPDATE SKIP LOCKED\n  LIMIT 1\n)\nRETURNING id, payload;\n\nCOMMIT;",
+        "explanation": "FOR UPDATE locks the selected queued row; SKIP LOCKED lets another worker move past it and claim a different row. The transaction is short so the lock is released as soon as the claim commits."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-jsonb-document",
+       "kind": "scenario",
+       "prompt": "A team runs its product and orders data in PostgreSQL. Products need sparse attributes that differ by category and tenant, the team queries a handful of those keys, data is moderate, and product rows must stay consistent with orders in the same transaction. What is the best choice today?",
+       "explanation": "Use JSONB for the flexible edge, not for everything: stable fields queried everywhere remain columns, and the JSON keys that filters use get a GIN index. A dedicated document store becomes worth considering when document access patterns, volume or independent scaling outweigh the cost of a second system.",
+       "required": true,
+       "title": "Flexible attributes for a small catalog",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "jsonb-column",
+         "text": "Keep core fields as relational columns, store sparse attributes in a JSONB column and add a GIN index for the keys queried most",
+         "reason": "Right. JSONB handles variable attributes without a new system, keeps transactional consistency and can be indexed for the keys that matter. Core fields stay typed and queryable as columns."
+        },
+        {
+         "id": "document-store",
+         "text": "Add a dedicated document database and dual-write products to it now",
+         "reason": "No. That introduces a second source of truth and distributed consistency work before a real scaling or query limit exists."
+        },
+        {
+         "id": "json-text",
+         "text": "Store the attributes as JSON text and parse them in application code for every query",
+         "reason": "No. Text has no JSONB operators or GIN index support, so filtering requires reading and parsing every candidate row in the application."
+        },
+        {
+         "id": "null-columns",
+         "text": "Create a nullable relational column for every possible attribute",
+         "reason": "No. Sparse categories turn into a wide table that every migration and insert must maintain, with mostly empty columns."
+        }
+       ],
+       "correct": "jsonb-column"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-search-fit",
+       "kind": "scenario",
+       "prompt": "A team has 20,000 internal documents stored in PostgreSQL. Users need English keyword search ordered by relevance, with filters on owner and date; typo tolerance is nice to have but not required yet. The team is small and wants to avoid another service. What is the best next step?",
+       "explanation": "A `tsvector` generated column with a GIN index gives stemming, stop-word handling and `ts_rank` ordering; ordinary columns still handle owner and date filters. A dedicated search engine is justified by needs such as typo tolerance, complex relevance tuning, large faceted analytics or a corpus and traffic PostgreSQL should not carry.",
+       "required": true,
+       "title": "Search when Postgres is enough — or not",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "postgres-fts",
+         "text": "Add a generated tsvector column with a GIN index and use tsquery plus ts_rank for keyword search and ranking",
+         "reason": "Right. At this size, PostgreSQL full-text search covers stemming, relevance order and filters without a new service. Revisit a dedicated engine if typo tolerance, complex relevance tuning or much larger scale becomes a real requirement."
+        },
+        {
+         "id": "search-engine-now",
+         "text": "Deploy a dedicated search engine now and sync every document change into it",
+         "reason": "No. That adds a service to operate and a synchronization pipeline before the current requirements need it. Postgres full-text search handles this corpus and query shape."
+        },
+        {
+         "id": "like-scan",
+         "text": "Use LIKE with a leading wildcard over the document text and sort in the application",
+         "reason": "No. A leading wildcard cannot use an ordinary B-tree index, does not provide stemming or ranking and scans the table for every query."
+        },
+        {
+         "id": "document-store-search",
+         "text": "Move all documents to a document database because JSON document stores are built for search",
+         "reason": "No. Moving storage does not by itself give relevance search or filters, and it adds a migration and a second datastore without a demonstrated limit."
+        }
+       ],
+       "correct": "postgres-fts"
+      },
+      {
+       "type": "lab",
+       "id": "explain-skip-locked",
+       "kind": "explain",
+       "prompt": "In your own words: explain to a colleague how a job queue in PostgreSQL uses `FOR UPDATE SKIP LOCKED`, why several workers can claim jobs without blocking each other, and one sign that a dedicated broker may be justified instead.",
+       "explanation": "The lock is the claim. A short transaction holds the row lock while updating the job to running and committing; other workers skip locked rows rather than queue behind them. Because the job lives beside the business data, the claim and related writes can commit together. When you need fan-out, routing, long delays or independent scale, that is when a dedicated broker earns its cost.",
+       "required": true,
+       "title": "Why does SKIP LOCKED scale workers?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "A worker selects a queued row with FOR UPDATE inside a short transaction, which locks that row so another worker cannot claim it",
+        "SKIP LOCKED makes other workers step past locked rows and take the next available job instead of waiting",
+        "The job update commits with the business work, and a crashed worker rolls back so the job becomes visible again",
+        "A dedicated broker is justified when requirements grow beyond competing workers, such as fan-out, complex routing, long delays or very high throughput"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-jsonb-fit",
+       "front": "When is JSONB a good fit in PostgreSQL, and how do you query it efficiently?",
+       "back": "For sparse or variable attributes alongside normal typed columns. Add a GIN index for the JSON keys you filter on and use containment operators instead of parsing every row in the application; validate shapes because JSONB still drifts."
+      },
+      {
+       "id": "sql-skip-locked",
+       "front": "How does a PostgreSQL job queue claim a job without blocking other workers?",
+       "back": "Inside a short transaction, select one queued job with FOR UPDATE SKIP LOCKED, update it to running and commit. The row lock claims it, other workers skip locked rows, and a crash rolls back so the job is claimable again."
+      }
+     ],
+     "done": {
+      "title": "You can tell when PostgreSQL is enough",
+      "body": "You can use JSONB for sparse attributes, PostgreSQL full-text search for ordinary keyword search and SKIP LOCKED for a transactional job queue, and name the conditions that justify a dedicated store, search engine or broker.",
+      "takeaways": [
+       "Store stable fields as columns and sparse attributes as indexed JSONB",
+       "PostgreSQL full-text search covers stemming, ranking and filters for modest catalogs; dedicated engines need a concrete limit",
+       "A job table with FOR UPDATE SKIP LOCKED gives transactional claims for competing workers",
+       "Fan-out, complex routing, long delays and independent scaling are signals for a dedicated broker"
+      ]
+     }
+    }
+   ]
   }
  ],
  "calibration": {
