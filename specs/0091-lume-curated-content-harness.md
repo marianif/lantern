@@ -1,13 +1,13 @@
 # 0091 — Lume curated content harness
 
-- **Status:** doing
+- **Status:** verified
 - **Milestone:** Lume — curated content harness
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (verification gates), `docs/06-plugins.md` (reference plugin), `plugins/lume/README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** allowed
-- **Next step:** Await independent verification of 0091, then run spec 0092 (Lume smoke content-driven harness).
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -68,3 +68,4 @@ node plugins/lume/scripts/build-content.mjs --check
 
 ## Runs
 - 2026-12-28 · agent · done · Curated-track tests and bundle sync now derive from `content/tracks/*.json`; build-lab invariant added; all verification commands passed (build-content --check OK, 29/29 vitest in `lumePlugin.test.ts`, `tsc --noEmit` clean).
+- 2026-12-28 · agent · done · verification passed · branch feature/0091-lume-curated-content-harness · run https://github.com/marianif/lantern/actions/runs/52204896202
