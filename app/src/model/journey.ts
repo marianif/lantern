@@ -8,7 +8,6 @@ import { languageForPath } from './support';
 export const MAX_JOURNEY_STEPS = 3;
 export const MAX_AREA_FILES = 6;
 export const MAX_AREA_FLOWS = 4;
-export const MAX_AREA_CONCEPTS = 4;
 
 export type JourneyStepKind = 'area' | 'flow' | 'concept';
 export type JourneySource = 'reading' | 'derived';
@@ -57,8 +56,11 @@ export interface AreaCardConcept {
   description: string | null;
   chapterId: string;
   chapterOrder: string;
+  /** Zero-based index of this step inside its chapter; pass it to open the tour at that step. */
+  stepIndex: number;
   position: number;
   total: number;
+  seen: boolean;
 }
 
 export interface AreaCardChapter {
@@ -70,6 +72,7 @@ export interface AreaCardChapter {
   status: ChapterStatus;
   seenCount: number;
   total: number;
+  derived: boolean;
 }
 
 export interface AreaCardModel {
@@ -488,17 +491,20 @@ export function buildAreaCardModel(input: AreaCardInput): AreaCardModel {
         status: chapter.status,
         seenCount: chapter.seenCount,
         total: chapter.total,
+        derived: chapter.chapter.provenance === 'derived',
       }
     : null;
   const concepts: AreaCardConcept[] = chapter
-    ? chapter.steps.slice(0, MAX_AREA_CONCEPTS).map((item, index) => ({
+    ? chapter.steps.map((item, index) => ({
         id: item.step.id,
         title: item.step.title,
         description: item.step.ess || item.step.fact || null,
         chapterId: chapter.chapter.id,
         chapterOrder,
+        stepIndex: index,
         position: index + 1,
         total: chapter.steps.length,
+        seen: item.seen,
       }))
     : [];
 

@@ -260,6 +260,8 @@ export function AgentPanel({
   const [input, setInput] = useState('');
   const [retryTick, setRetryTick] = useState(0);
   const conversationSeqRef = useRef(0);
+  const initTargetRef = useRef<string | null>(null);
+  const pendingFocusRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const commandListRef = useRef<HTMLDivElement>(null);
@@ -410,14 +412,38 @@ export function AgentPanel({
     if (providerSwitchLocked) setProviderPopoverOpen(false);
   }, [providerSwitchLocked]);
 
-  // Ask about this area: attach the current object and focus the composer.
+  // Ask about this area / chapter: attach the current object and request composer focus.
   useEffect(() => {
     if (!focusSignal) return;
     if (attachment) setAttached(attachment);
-    inputRef.current?.focus();
-    // Only a new request should re-attach and focus; attachment changes alone must not steal focus.
+    pendingFocusRef.current = true;
+    // Only a new request should re-attach and request focus; attachment changes alone must not steal focus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSignal]);
+
+  // Focus once the dock is active and the session is not opening (the input is disabled while it opens).
+  useEffect(() => {
+    if (!pendingFocusRef.current) return undefined;
+    const cancel = () => {
+      pendingFocusRef.current = false;
+    };
+    if (!active || openingSession || configBusy) {
+      document.addEventListener('pointerdown', cancel, true);
+      return () => document.removeEventListener('pointerdown', cancel, true);
+    }
+    const node = inputRef.current;
+    if (!node) return undefined;
+    node.focus({ preventScroll: true });
+    // Session start can briefly disable the input; clear the request only once focus has settled.
+    const verify = window.setTimeout(() => {
+      if (document.activeElement === node) pendingFocusRef.current = false;
+    }, 300);
+    document.addEventListener('pointerdown', cancel, true);
+    return () => {
+      window.clearTimeout(verify);
+      document.removeEventListener('pointerdown', cancel, true);
+    };
+  }, [active, openingSession, configBusy, focusSignal, providerReady, sessionError]);
 
   useEffect(() => {
     if (active) setActivated(true);
@@ -672,6 +698,9 @@ export function AgentPanel({
   // Initialize local history + transcript + ACP session when provider/repo/retry changes.
   useEffect(() => {
     let cancelled = false;
+    const initTarget = [repoPath, threadScopeKey, activeProviderId ?? '', String(workspaceTargetNonce ?? '')].join('|');
+    const sameTarget = initTargetRef.current === initTarget;
+    initTargetRef.current = initTarget;
     setInitializedTargetNonce(workspaceTargetNonce);
     clearPendingEvents();
     const seq = conversationSeqRef.current + 1;
@@ -688,7 +717,9 @@ export function AgentPanel({
     setSession(null);
     setSessionId(null);
     sessionIdRef.current = null;
-    setAttached(null);
+    // First activation, provider readiness or retry keep an explicitly attached context (Ask about this chapter/area);
+    // switching repository, scope, provider or workspace target resets the composer.
+    if (!sameTarget) setAttached(null);
     setInput('');
     setConfigError(null);
     setSessionError(null);

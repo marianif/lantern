@@ -572,12 +572,25 @@
     return { words: words, solid: solid, gaps: gaps, checkFirst: checkFirst, bridge: bridge };
   }
 
+  /* Display status for one computeProfile() word: solid, gap, shaky (wrong probe) or pending (probe not checked yet). */
+  function profileWordStatus(word, cal) {
+    var lv = LEVELS[word.level] ? LEVELS[word.level].short : 'Never';
+    var target = LEVELS[word.target] ? LEVELS[word.target].short : String(word.target);
+    if (word.state === 'check-first') return { cls: 'shaky', label: 'Shaky · check first' };
+    if (word.state === 'solid') {
+      if (word.isProbe && word.level >= word.target && cal && !cal.probeChecked) return { cls: 'pending', label: lv + ' · to check' };
+      return { cls: 'solid', label: 'Solid · ' + lv };
+    }
+    return { cls: 'gap', label: lv + ' · goal ' + target };
+  }
+
   return {
     LEVELS: LEVELS, LADDER_DAYS: LADDER_DAYS, DAY_MS: DAY_MS, DOMAINS: DOMAINS, LAB_KINDS: LAB_KINDS, ALL_LAB_KINDS: ALL_LAB_KINDS,
     SLUG_RE: SLUG_RE, SHORT_SLUG_RE: SHORT_SLUG_RE,
     escapeHtml: escapeHtml, inlineMd: inlineMd, rich: rich, plainMd: plainMd,
     evaluateCheck: evaluateCheck, evaluateChecks: evaluateChecks,
     normalizeCheck: normalizeCheck, normalizeTrack: normalizeTrack, validateCalibration: validateCalibration,
-    scheduleReview: scheduleReview, gradeReview: gradeReview, computeProfile: computeProfile
+    scheduleReview: scheduleReview, gradeReview: gradeReview, computeProfile: computeProfile,
+    profileWordStatus: profileWordStatus
   };
 });

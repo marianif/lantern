@@ -23,7 +23,7 @@ import {
   type PluginDefinition,
 } from './plugins';
 
-const EXPECTED_VERSION = '0.1.0';
+const EXPECTED_VERSION = '0.1.1';
 const EXPECTED_SKILL_NAMES = ['tutor', 'examiner', 'track-author', 'interviewer', 'sparring'];
 
 function findRepoRoot(): string {
@@ -73,6 +73,7 @@ interface LumeSchemaApi {
     checkFirst: Json[];
     bridge: Json | null;
   };
+  profileWordStatus(word: Json, cal?: Json): { cls: 'solid' | 'gap' | 'shaky' | 'pending'; label: string };
 }
 const schemaPath = path.join(UI_DIR, 'schema.js');
 const schema = requireNode(schemaPath) as LumeSchemaApi;
@@ -176,7 +177,7 @@ describe('lume plugin manifest (real files)', () => {
     expect(plugin.id).toBe('lume');
     expect(plugin.name).toBe('Lume');
     expect(plugin.version).toBe(EXPECTED_VERSION);
-    expect(rawManifest.version).toBe('0.1.0');
+    expect(rawManifest.version).toBe('0.1.1');
     expect(plugin.license).toBe('MIT');
     expect(rawManifest.license).toBe('MIT');
 
@@ -363,12 +364,24 @@ describe('lume UI static contract', () => {
     expect(html).toMatch(/<link[^>]*rel\s*=\s*["']stylesheet["'][^>]*href\s*=\s*["']lume\.css["']/);
   });
 
-  it('lume.css is self-contained, has no remote URLs, no @import and no @container dependence, with balanced blocks', () => {
+  it('lume.css is self-contained, flat (no gradients/glass), responsive via media queries and respects reduced motion', () => {
     expect(lumeCss.length).toBeGreaterThan(1000);
     expect(lumeCss).not.toMatch(/@import\b/i);
     expect(lumeCss).not.toMatch(/https?:\/\//i);
     expect(lumeCss).not.toMatch(/url\(\s*['"]?\s*(?:https?:)?\/\//i);
     expect(lumeCss).not.toMatch(/@container\b/i);
+    // D · Quaderno: flat Lantern surfaces on host tokens. No gradients, glass or decorative backdrop filters.
+    expect(lumeCss).not.toMatch(/(?:linear|radial|conic)-gradient\s*\(/i);
+    expect(lumeCss).not.toMatch(/backdrop-filter\s*:/i);
+    // Stage-responsive breakpoints for narrower plugin widths (dock/sidebar open).
+    expect(lumeCss).toMatch(/@media\s*\(max-width:\s*\d+px\)/);
+    expect(lumeCss).toContain('@media (prefers-reduced-motion: reduce)');
+    // Dark and light fallback tokens cover the interface before the host theme payload arrives.
+    expect(lumeCss).toMatch(/^:root\s*\{/m);
+    expect(lumeCss).toContain("html[data-theme='light']");
+    for (const token of ['--panel', '--surface', '--line', '--text', '--blue-fill', '--amber', '--green', '--red', '--code-bg', '--focus-ring']) {
+      expect(lumeCss, token).toContain(token + ':');
+    }
     const opens = (lumeCss.match(/\{/g) ?? []).length;
     const closes = (lumeCss.match(/\}/g) ?? []).length;
     expect(opens).toBe(closes);
@@ -409,27 +422,77 @@ describe('lume UI static contract', () => {
 
   it('app.js only talks to the documented bridge methods under the lume storage key and applies host themes', () => {
     expect(appJs).toContain("const STORE_KEY = 'lume'");
+    expect(appJs).toContain('version: 1');
     const methods = [...appJs.matchAll(/request\(\s*'([a-z]+\.[a-zA-Z]+)'/g)].map((match) => match[1]);
     const allowed = new Set([
       'storage.get', 'storage.set',
-      'surface.setPanel', 'surface.setTitle',
+      'surface.setTitle',
       'workspace.files', 'workspace.readText', 'workspace.writeText', 'workspace.stat',
       'agent.useSkill', 'agent.attachContext',
     ]);
     for (const method of methods) expect(allowed.has(method), method).toBe(true);
     expect(new Set(methods)).toEqual(new Set([
-      'storage.get', 'storage.set', 'surface.setPanel', 'surface.setTitle',
+      'storage.get', 'storage.set', 'surface.setTitle',
       'workspace.files', 'workspace.readText', 'workspace.writeText',
       'agent.useSkill', 'agent.attachContext',
     ]));
+    // D · Quaderno: Lume owns the whole stage, so it never publishes a native sidebar panel.
+    expect(appJs).not.toContain('surface.setPanel');
+    expect(appJs).not.toContain('panel.select');
     // Theme payload: init carries theme and host theme events are applied.
     expect(appJs).toContain('applyTheme(data.theme)');
     expect(appJs).toMatch(/data\.name\s*===\s*['"]theme['"][\s\S]{0,80}applyTheme\(data\.theme\)/);
     expect(appJs).toContain("document.documentElement.dataset.theme");
     expect(appJs).toContain("document.documentElement.style.setProperty");
-    // No mock chrome: the plugin renders only stage content inside #view.
+    // No mock chrome or prototype furniture: the plugin renders only real stage content inside #view.
     expect(appJs).not.toContain('mock-topbar');
     expect(appJs).not.toMatch(/class="[^"]*\b(?:topbar|mock-dock|study-pill)\b/);
+    expect(appJs).not.toMatch(/DOCK_SAMPLES|DOCK_REPLIES|sample-tag|notes-panel|study-nav/);
+  });
+
+  it('app.js ships the D · Quaderno surfaces: header tabs, settings popover, focus management, review deck and live calibration', () => {
+    for (const surface of ['renderDesk', 'renderPath', 'renderSitting', 'renderTableScene', 'renderReview', 'renderCalibrate', 'renderProfile']) {
+      expect(appJs, surface).toContain('function ' + surface + '(');
+    }
+    // No in-plugin sidebar: navigation is the header tabs plus a settings popover.
+    expect(appJs).toContain('function lumeHead(');
+    expect(appJs).toContain('aria-label="Lume sections"');
+    expect(appJs).toContain('data-action="toggle-settings"');
+    expect(appJs).toContain('Content language');
+    expect(appJs).toContain('Tutor voice');
+    // Focus management: modal trap, Escape closes modal/popover, focus returns to opener.
+    expect(appJs).toContain('function trapFocus(');
+    expect(appJs).toContain('function applyFocus(');
+    expect(appJs).toContain("event.key === 'Escape'");
+    expect(appJs).toContain("'#setLang'");
+    expect(appJs).toContain("'.settings-btn'");
+    // Review deck: keyboard Space / 1 / 2 and pointer drag with a 96px threshold.
+    expect(appJs).toContain("event.code === 'Space'");
+    expect(appJs).toContain("event.key === '1' || event.key === '2'");
+    expect(appJs).toContain('function bindReviewDrag(');
+    expect(appJs).toMatch(/Math\.abs\(dx\)\s*>=\s*96/);
+    // Live calibration uses real computeProfile() through profileWordStatus(); no mock/sample lessons.
+    expect(appJs).toContain('S.computeProfile(state.cal, calibration)');
+    expect(appJs).toContain('S.profileWordStatus(w, state.cal)');
+    expect(appJs).toContain('Your profile, so far');
+    expect(appJs).toContain('Save &amp; open profile');
+    // Real bridge-card awareness and real agent skills.
+    expect(appJs).toContain('function bridgeInfo(');
+    for (const skill of ['tutor', 'examiner', 'track-author', 'interviewer', 'sparring']) {
+      expect(appJs, skill).toContain("'" + skill + "'");
+    }
+  });
+
+  it('README describes the D · Quaderno interface at 0.1.1 and no longer promises a native sidebar panel', () => {
+    const readme = readPluginFile('README.md');
+    expect(readme).toContain('0.1.1');
+    expect(readme).toContain('does not publish a native sidebar panel');
+    expect(readme).toContain('surface.setPanel');
+    expect(readme).toContain('Review deck');
+    expect(readme).toContain('Calibration & Profile');
+    expect(readme).toContain('No native sidebar panel');
+    expect(readme).not.toContain('a split view: guidance on the left, workbench on the right');
+    expect(readme).not.toContain('library a card');
   });
 });
 
@@ -812,5 +875,28 @@ describe('lume review schedule and profile', () => {
     expect(profile.words.find((word) => word.id === 'ingress')?.state).toBe('solid');
     expect(profile.bridge?.id).toBe('service-account');
     expect(schema.LEVELS.map((level) => level.short)).toEqual(['Never', 'Recognize', 'Explain', 'Use', 'Decide']);
+  });
+
+  it('derives display statuses for the live profile card: pending probe, shaky, solid and gap', () => {
+    const words = { 'service-account': 1, 'iam-role': 2, ingress: 2, 'ci-runner': 3, 'image-layer': 2 };
+    const checked = { done: false, words: { ...words }, probeChecked: false, probeChoice: null };
+    const pending = schema.computeProfile(checked, calibration);
+    const pendingWord = pending.words.find((word) => word.id === 'iam-role') as Json;
+    expect(schema.profileWordStatus(pendingWord, checked)).toEqual({ cls: 'pending', label: 'Explain · to check' });
+    expect(pending.solid.map((word) => word.id)).toContain('iam-role');
+    expect(schema.profileWordStatus(pending.words.find((word) => word.id === 'ci-runner') as Json, checked)).toEqual({ cls: 'solid', label: 'Solid · Use' });
+    expect(schema.profileWordStatus(pending.words.find((word) => word.id === 'service-account') as Json, checked)).toEqual({ cls: 'gap', label: 'Recognize · goal Explain' });
+
+    const right = { ...checked, probeChecked: true, probeChoice: 'correct' };
+    const rightWord = schema.computeProfile(right, calibration).words.find((word) => word.id === 'iam-role') as Json;
+    expect(schema.profileWordStatus(rightWord, right)).toEqual({ cls: 'solid', label: 'Solid · Explain' });
+
+    const wrong = { ...checked, probeChecked: true, probeChoice: 'misconception' };
+    const wrongWord = schema.computeProfile(wrong, calibration).words.find((word) => word.id === 'iam-role') as Json;
+    expect(schema.profileWordStatus(wrongWord, wrong)).toEqual({ cls: 'shaky', label: 'Shaky · check first' });
+    // A probe word below target is an ordinary gap, never "to check".
+    const low = { ...checked, words: { ...words, 'iam-role': 1 } };
+    const lowWord = schema.computeProfile(low, calibration).words.find((word) => word.id === 'iam-role') as Json;
+    expect(schema.profileWordStatus(lowWord, low)).toEqual({ cls: 'gap', label: 'Recognize · goal Explain' });
   });
 });

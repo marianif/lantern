@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_NAV_HISTORY, navKey, navSection, pushNavLocation, pushSectionNav, seedSectionNav, topSectionNav, type NavLocation, type NavStacks } from './navHistory';
+import { MAX_NAV_HISTORY, canonicalView, navKey, navSection, pushNavLocation, pushSectionNav, sectionRootSteps, seedSectionNav, topSectionNav, type NavLocation, type NavStacks } from './navHistory';
 
 function make(partial: Partial<NavLocation> = {}): NavLocation {
   return {
@@ -45,7 +45,7 @@ describe('navigation history', () => {
     expect(navKey(make({ view: 'files', activeFilePath: 'src/App.tsx' }))).toBe('files|src/App.tsx');
     expect(navKey(make({ view: 'blast-scenario', blastAnchorId: 'node:1', activeScenarioId: 'remove' }))).toBe('blast-scenario|node:1|remove');
     expect(navKey(make({ view: 'overview', selectedAreaId: 'api' }))).toBe('overview');
-    expect(navKey(make({ view: 'coverage', selectedAreaId: 'api' }))).toBe('coverage');
+    expect(navKey(make({ view: 'coverage', selectedAreaId: 'api' }))).toBe('syllabus');
     expect(navKey(make({ view: 'plugins', pluginTab: 'installed', pluginDetail: null }))).toBe('plugins|installed|');
     expect(navKey(make({ view: 'plugins', pluginTab: 'installed', pluginDetail: 'spec-visualizer' }))).toBe('plugins|installed|spec-visualizer');
     expect(navKey(make({ view: 'plugin', activePluginId: 'spec-visualizer' }))).toBe('plugin|spec-visualizer');
@@ -117,13 +117,40 @@ describe('section-scoped navigation', () => {
     expect(stacks.system?.map((item) => item.label)).toEqual(['Overview', 'API app']);
   });
 
+  it('treats Coverage as a Syllabus alias and roots the section at Syllabus (Itinerario)', () => {
+    expect(canonicalView('coverage')).toBe('syllabus');
+    expect(canonicalView('chapter')).toBe('chapter');
+    expect(navKey(make({ view: 'coverage' }))).toBe(navKey(make({ view: 'syllabus' })));
+    const base = make();
+    const target = (view: NavLocation['view'], activeChapterId: string | null = null) => ({
+      ...base,
+      view,
+      activeChapterId,
+    });
+    // The section root is Syllabus; no Coverage entry is seeded behind chapters or tours.
+    expect(sectionRootSteps(target('coverage'))).toEqual([]);
+    expect(sectionRootSteps(target('syllabus'))).toEqual([]);
+    expect(sectionRootSteps(target('chapter', 'chapter:area:api'))).toEqual([{ view: 'syllabus' }]);
+    expect(sectionRootSteps(target('tour', 'chapter:area:api'))).toEqual([
+      { view: 'syllabus' },
+      { view: 'chapter', activeChapterId: 'chapter:area:api' },
+    ]);
+    // Other sections keep their own roots.
+    expect(sectionRootSteps(target('area'))).toEqual([{ view: 'overview' }]);
+    expect(sectionRootSteps(target('overview'))).toEqual([]);
+    expect(sectionRootSteps({ ...target('files'), activeFilePath: 'src/App.tsx' })).toEqual([{ view: 'files' }]);
+    expect(sectionRootSteps(target('change-diff'))).toEqual([{ view: 'changes' }]);
+    expect(sectionRootSteps({ ...target('plugins'), pluginTab: 'installed' })).toEqual([{ view: 'plugins' }]);
+    expect(sectionRootSteps({ ...target('plugins'), pluginTab: 'discover' })).toEqual([]);
+  });
+
   it('keeps one bounded stack per section and seeds destination roots only when empty', () => {
     const overview = make({ view: 'overview', label: 'Overview' });
     const area = make({ view: 'area', selectedAreaId: 'api', label: 'API app' });
     const stacks = pushSectionNav({}, overview, area);
-    const trail = [make({ view: 'coverage', label: 'Coverage' }), make({ view: 'syllabus', label: 'Syllabus' })];
+    const trail = [make({ view: 'syllabus', label: 'Syllabus' })];
     const seeded = seedSectionNav(stacks, 'coverage', trail);
-    expect(seeded.coverage?.map((item) => item.label)).toEqual(['Coverage', 'Syllabus']);
+    expect(seeded.coverage?.map((item) => item.label)).toEqual(['Syllabus']);
     expect(seeded.system?.map((item) => item.label)).toEqual(['Overview']);
     expect(seedSectionNav(seeded, 'coverage', [area])).toBe(seeded);
     expect(seedSectionNav(stacks, 'coverage', [])).toBe(stacks);

@@ -1,0 +1,1654 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System map — redesign study · Atlante</title>
+<style>
+/* System map — Atlante · redesign study. Tokens mirror app/src/styles.css (dark + light). */
+:root {
+  --frame: #101011;
+  --canvas: #101011;
+  --panel: #19191b;
+  --surface: #212124;
+  --surface-2: #29292d;
+  --surface-3: #313136;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #eeedef;
+  --text-2: #aaa9b1;
+  --text-3: #82818a;
+  --text-4: #64636c;
+  --blue: #6faaf9;
+  --blue-fill: #2f80e8;
+  --blue-fill-hover: #3c8df2;
+  --blue-soft: rgba(76, 157, 240, 0.14);
+  --blue-line: rgba(76, 157, 240, 0.42);
+  --amber: #e0a36b;
+  --amber-soft: rgba(224, 163, 107, 0.12);
+  --amber-line: rgba(224, 163, 107, 0.32);
+  --green: #7fc99a;
+  --green-soft: rgba(127, 201, 154, 0.13);
+  --green-line: rgba(127, 201, 154, 0.3);
+  --red: #e58780;
+  --red-soft: rgba(229, 135, 128, 0.1);
+  --red-line: rgba(229, 135, 128, 0.28);
+  --code-bg: #161618;
+  --code-head: #1c1c1f;
+  --seg-track: #121213;
+  --pop-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.22);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --focus-ring: rgba(76, 157, 240, 0.28);
+  --overlay: rgba(5, 5, 7, 0.56);
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', system-ui, sans-serif;
+  --mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --r-panel: 13px;
+  --r-card: 11px;
+  --r-ctrl: 8px;
+  color-scheme: dark;
+}
+html[data-theme='light'] {
+  --frame: #e7e7e4;
+  --canvas: #e7e7e4;
+  --panel: #ffffff;
+  --surface: #f7f7f5;
+  --surface-2: #f0f0ee;
+  --surface-3: #e8e8e6;
+  --line: rgba(18, 20, 28, 0.08);
+  --line-strong: rgba(18, 20, 28, 0.16);
+  --text: #1d1e22;
+  --text-2: #5f6068;
+  --text-3: #80818a;
+  --text-4: #9e9fa8;
+  --blue: #2378d6;
+  --blue-fill: #2383e2;
+  --blue-fill-hover: #1a73ce;
+  --blue-soft: rgba(35, 131, 226, 0.1);
+  --blue-line: rgba(35, 131, 226, 0.45);
+  --amber: #b86e26;
+  --amber-soft: rgba(217, 115, 13, 0.1);
+  --amber-line: rgba(217, 115, 13, 0.28);
+  --green: #2c8a57;
+  --green-soft: rgba(47, 143, 91, 0.11);
+  --green-line: rgba(47, 143, 91, 0.28);
+  --red: #c4433a;
+  --red-soft: rgba(196, 67, 58, 0.08);
+  --red-line: rgba(196, 67, 58, 0.24);
+  --code-bg: #f7f7f5;
+  --code-head: #efefed;
+  --seg-track: #ececeb;
+  --pop-shadow: 0 16px 40px rgba(20, 22, 30, 0.16), 0 0 0 1px rgba(20, 22, 30, 0.06);
+  --panel-shadow: 0 1px 2px rgba(20, 22, 30, 0.06), 0 12px 30px rgba(20, 22, 30, 0.08);
+  --card-shadow: 0 1px 2px rgba(20, 22, 30, 0.04);
+  --focus-ring: rgba(35, 131, 226, 0.22);
+  --overlay: rgba(18, 20, 28, 0.34);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: var(--font); font-size: 13px; line-height: 1.5; color: var(--text);
+  background: var(--frame); overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+[hidden] { display: none !important; }
+* { scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 8px; border: 3px solid transparent; background-clip: content-box; }
+::selection { background: var(--blue-soft); }
+.ico { display: inline-flex; flex: none; vertical-align: -2px; }
+.mono { font-family: var(--mono); }
+.spacer { flex: 1; }
+code { font-family: var(--mono); font-size: 0.92em; background: var(--surface-2); border-radius: 4px; padding: 1px 4px; color: var(--text); }
+strong, b { font-weight: 600; }
+
+/* ---------- shell ---------- */
+#study { height: 100dvh; display: flex; flex-direction: column; min-height: 0; }
+.app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.topbar { height: 46px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px 0 12px; position: relative; z-index: 40; }
+.tb-left, .tb-right { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; margin-right: 2px; }
+.brand-glyph { width: 20px; height: 20px; border-radius: 6px; background: var(--blue-fill); display: grid; place-items: center; flex: none; }
+.brand-glyph::before { content: ''; width: 7px; height: 7px; background: #fff; transform: rotate(45deg); border-radius: 1px; }
+.icon-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text-3); display: inline-grid; place-items: center; flex: none; padding: 0; }
+.icon-btn:hover { background: var(--surface); color: var(--text); }
+.icon-btn[aria-expanded='true'], .icon-btn[aria-pressed='true'] { background: var(--blue-soft); border-color: var(--blue-line); color: var(--blue); }
+.repo-pill, .sync-pill, .pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); font-size: 11px; color: var(--text-2); white-space: nowrap;
+}
+.repo-pill:hover, .pill:hover { border-color: var(--line-strong); color: var(--text); }
+.repo-branch { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); display: inline-flex; align-items: center; gap: 3px; margin-left: 1px; }
+.lang-chips { font: 600 8.5px var(--mono); border-radius: 3px; padding: 1px 3px; background: var(--blue-soft); color: var(--blue); border: 1px solid var(--blue-line); line-height: 1.2; }
+.lang-chips.py { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-line); }
+.sync-pill { background: transparent; border-color: transparent; color: var(--text-3); }
+.crumbs { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); white-space: nowrap; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; }
+.crumbs .sep { color: var(--text-4); }
+.crumbs .crumb-current { color: var(--text); font-weight: 600; }
+.crumbs .crumb-link { color: var(--text-3); }
+.reading-wrap { position: relative; }
+.reading-pill .dot { width: 6px; height: 6px; }
+.reading-pill[aria-expanded='true'] { background: var(--surface-2); border-color: var(--line-strong); color: var(--text); }
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; background: var(--text-4); }
+.dot.blue { background: var(--blue); }
+.dot.green { background: var(--green); }
+.dot.amber { background: var(--amber); }
+.dot.red { background: var(--red); }
+.reading-popover {
+  position: absolute; top: 34px; right: 0; width: 332px; background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 11px; box-shadow: var(--pop-shadow); padding: 12px; z-index: 90;
+}
+.reading-popover h3 { margin: 2px 4px 8px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.075em; color: var(--text-3); font-weight: 600; }
+.mode-opt { width: 100%; text-align: left; display: flex; gap: 10px; align-items: flex-start; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 8px 9px; color: var(--text); }
+.mode-opt:hover { background: var(--surface); }
+.mode-opt[aria-checked='true'] { background: var(--surface); border-color: var(--line-strong); }
+.mode-radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: grid; place-items: center; margin-top: 2px; flex: none; }
+.mode-opt[aria-checked='true'] .mode-radio { border-color: var(--blue); }
+.mode-radio .fill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); display: none; }
+.mode-opt[aria-checked='true'] .mode-radio .fill-dot { display: block; }
+.mode-name { display: block; font-size: 12px; font-weight: 600; }
+.mode-desc { display: block; font-size: 10.5px; line-height: 1.45; color: var(--text-3); margin-top: 2px; }
+.reading-pop-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--text-4); }
+
+.workbench { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 0 8px 0 0; }
+.side-card { flex: none; display: flex; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
+.rail { width: 46px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 8px; }
+.rail-btn { width: 30px; height: 30px; border-radius: 7px; border: 0; background: transparent; color: var(--text-3); display: grid; place-items: center; flex: none; padding: 0; }
+.rail-btn:hover { background: var(--surface); color: var(--text); }
+.rail-btn.on { background: var(--blue-soft); color: var(--blue); }
+.rail-sep-v { width: 20px; height: 1px; background: var(--line); margin: 3px 0; }
+.rail-spacer { flex: 1; }
+.compass { width: 252px; flex: none; border-left: 1px solid var(--line); overflow: auto; padding: 16px 15px 14px; display: flex; flex-direction: column; }
+.compass-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.eyebrow { display: flex; align-items: center; gap: 7px; font-size: 10.5px; line-height: 1.25; font-weight: 600; letter-spacing: 0.075em; text-transform: uppercase; color: var(--text-3); }
+.compass h2 { font-size: 19px; letter-spacing: -0.02em; font-weight: 640; margin: 8px 0 3px; line-height: 1.2; }
+.compass-sub { font-size: 11px; color: var(--text-3); margin: 0 0 12px; line-height: 1.45; }
+.compass .btn.primary { width: 100%; margin-bottom: 16px; }
+.compass-section { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 2px; }
+.compass-secline { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 9px; }
+.compass-src { font-size: 9.5px; color: var(--text-4); white-space: nowrap; }
+.compass-steps { display: flex; flex-direction: column; gap: 6px; }
+.compass-step { text-align: left; width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 9px; padding: 10px 11px; color: var(--text); }
+.compass-step:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.step-kind-row { display: flex; gap: 7px; align-items: baseline; margin-bottom: 5px; }
+.step-kind { font: 500 9px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-4); }
+.compass-step b { display: block; font-size: 12px; font-weight: 600; line-height: 1.35; }
+.compass-step .note { display: block; font-size: 10.5px; line-height: 1.45; color: var(--text-3); margin-top: 3px; }
+.compass-step .dest { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--blue); margin-top: 7px; }
+
+.stage {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden;
+  container-type: inline-size; container-name: stage; position: relative;
+}
+.dock { width: 344px; flex: none; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; }
+.footbar { height: 26px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px 0 54px; font-size: 10px; color: var(--text-4); }
+.footbar span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+
+/* ---------- shared controls ---------- */
+.btn {
+  appearance: none; border: 1px solid transparent; border-radius: var(--r-ctrl); height: 32px; padding: 0 12px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 12px; font-weight: 550;
+  letter-spacing: -0.005em; white-space: nowrap; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.btn.primary { background: var(--blue-fill); color: #fff; }
+.btn.primary:hover { background: var(--blue-fill-hover); }
+.btn.secondary { background: var(--surface); border-color: var(--line); color: var(--text); }
+.btn.secondary:hover { background: var(--surface-2); border-color: var(--line-strong); }
+.btn.ghost { background: transparent; color: var(--text-2); }
+.btn.ghost:hover { background: var(--surface); color: var(--text); }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 11.5px; border-radius: 7px; }
+.btn.lg { height: 36px; padding: 0 15px; font-size: 12.5px; }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.link-quiet { border: 0; background: none; padding: 0; color: var(--text-2); font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px; border-radius: 4px; line-height: 1.4; }
+.link-quiet:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.link-accent { color: var(--blue); }
+.link-accent:hover { color: var(--blue); }
+.back-quiet { border: 0; background: none; color: var(--text-2); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 7px; white-space: nowrap; }
+.back-quiet:hover { color: var(--text); background: var(--surface); }
+.mini-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 600; color: var(--text-4); margin-bottom: 8px; }
+
+/* provenance chips */
+.prov { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-2); border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 3px 7px; line-height: 1.3; white-space: nowrap; }
+.prov .dot { width: 5px; height: 5px; background: var(--text-4); }
+.prov.narrated .dot { background: var(--amber); }
+.prov.derived .dot { background: var(--text-4); }
+.prov.stale { border-color: var(--amber-line); background: var(--amber-soft); color: var(--amber); }
+.prov.stale .dot { background: var(--amber); }
+.lang-chip { font: 500 9px var(--mono); border-radius: 4px; padding: 2px 4px; border: 1px solid var(--blue-line); background: var(--blue-soft); color: var(--blue); line-height: 1.25; }
+.lang-chip.py { border-color: var(--amber-line); background: var(--amber-soft); color: var(--amber); }
+.lang-chip.neutral { border-color: var(--line); background: var(--surface); color: var(--text-3); }
+
+/* ---------- overview ---------- */
+.overview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sys-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 22px 30px 13px; }
+.sys-head-main { min-width: 0; }
+.sys-head h1 { font-size: 26px; line-height: 1.14; letter-spacing: -0.028em; font-weight: 640; margin: 8px 0 8px; }
+.sys-lede { font-size: 12.5px; line-height: 1.58; color: var(--text-2); margin: 0; max-width: 660px; }
+.sys-head-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; padding-top: 3px; }
+.graph-stamp { font: 500 10px var(--mono); color: var(--text-4); white-space: nowrap; }
+.graph-stamp code { background: transparent; color: var(--text-3); padding: 0; font-size: 10px; }
+.change-strip {
+  flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 30px 10px; padding: 8px 11px;
+  border: 1px solid var(--line); background: var(--surface); border-radius: 9px; font-size: 11.5px; color: var(--text-2); min-height: 36px;
+}
+.change-lead { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.065em; font-weight: 600; color: var(--text-3); white-space: nowrap; }
+.change-strip b { color: var(--text); font-weight: 600; font-size: 11.5px; white-space: nowrap; }
+.change-sub { color: var(--text-3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 40px; }
+.change-strip .link-quiet { margin-left: auto; white-space: nowrap; }
+
+.map-layout { flex: 1; min-height: 0; display: flex; position: relative; }
+.canvas-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.canvas-scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 26px 14px; display: flex; }
+.map-grid {
+  position: relative; display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  column-gap: 58px; row-gap: 0; max-width: 1120px; min-width: 800px; margin: auto; padding: 26px 10px 16px; align-items: start;
+}
+.role-lane { position: relative; min-width: 0; }
+.role-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 0 2px 10px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.075em; font-weight: 600; color: var(--text-3); }
+.role-count { font: 500 9.5px var(--mono); color: var(--text-4); letter-spacing: 0; }
+.lane-nodes { display: flex; flex-direction: column; gap: 24px; }
+.map-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
+.edge { fill: none; stroke: var(--text-3); stroke-opacity: 0.5; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; transition: stroke-opacity 0.16s ease, stroke-width 0.16s ease, stroke 0.16s ease; }
+.edge.unverified { stroke: var(--amber); stroke-opacity: 0.64; stroke-dasharray: 4 4.5; }
+.edge.active { stroke-width: 1.6; stroke-opacity: 1; }
+.edge.verified.active { stroke: var(--blue); }
+.edge.unverified.active { stroke: var(--amber); }
+.edge.dim { stroke-opacity: 0.14; }
+.edge.unverified.dim { stroke-opacity: 0.2; }
+.edge-arrow-muted { fill: #82818a; }
+.edge-arrow-amber { fill: var(--amber); }
+.edge-arrow-active { fill: var(--blue); }
+
+.area-node {
+  position: relative; z-index: 1; width: 100%; display: flex; flex-direction: column; text-align: left;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 13px 10px;
+  color: var(--text); min-height: 112px;
+  transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+.area-node:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.area-node.sel { border-color: var(--blue-line); background: var(--blue-soft); }
+.area-node.related:not(.sel) { border-color: var(--line-strong); }
+.area-node.dim { opacity: 0.48; }
+.node-top { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; }
+.node-ico { display: inline-flex; color: var(--text-3); flex: none; }
+.area-node.sel .node-ico { color: var(--blue); }
+.node-name { font-size: 13px; font-weight: 600; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node-summary { font-size: 11.5px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 33px; }
+.node-path { font: 10px/1.4 var(--mono); color: var(--text-4); margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 9px; border-top: 1px solid var(--line); font-size: 10px; color: var(--text-3); white-space: nowrap; }
+.node-foot b { color: var(--text-2); font-weight: 600; }
+.node-out { margin-left: auto; }
+.map-status { flex: none; height: 34px; display: flex; align-items: center; gap: 14px; padding: 0 26px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.legend { display: flex; align-items: center; gap: 13px; flex: none; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-line { width: 22px; height: 0; border-top: 1.4px solid var(--text-3); opacity: 0.7; }
+.legend-line.dash { border-top-style: dashed; border-top-color: var(--amber); opacity: 0.9; }
+.status-mid { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.status-mid button { border: 0; background: none; padding: 0; color: var(--blue); font-size: 10.5px; }
+.status-mid button:hover { text-decoration: underline; text-underline-offset: 2px; }
+.status-sep { color: var(--text-4); }
+.status-note { margin-left: auto; color: var(--text-4); }
+
+/* inspector (selection peek) */
+.inspector {
+  width: 306px; flex: none; min-height: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--line); background: var(--panel); z-index: 3;
+}
+.insp-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 13px 14px 8px 18px; }
+.insp-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 18px 12px; }
+.insp-title-row { display: flex; align-items: center; gap: 9px; }
+.insp-glyph { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; color: var(--text-2); flex: none; }
+.insp-title-row h2 { font-size: 19px; line-height: 1.15; letter-spacing: -0.02em; font-weight: 640; margin: 0; }
+.insp-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 10px; font-size: 10.5px; color: var(--text-3); }
+.insp-prose { margin: 11px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.insp-know { margin-top: 10px; font-size: 11px; line-height: 1.52; color: var(--text-3); }
+.insp-know b { display: block; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.065em; color: var(--text-4); margin-bottom: 2px; }
+.prov-note { margin: 11px 0 0; padding: 9px 10px; border: 1px solid var(--line); background: var(--canvas); border-radius: 8px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.prov-note.stale { border-color: var(--amber-line); background: var(--amber-soft); color: var(--text-2); }
+.insp-stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 13px 0 14px; padding: 9px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 10px; color: var(--text-3); }
+.insp-stats b { color: var(--text); font-weight: 600; font-size: 11px; }
+.insp-section { margin-top: 2px; }
+.insp-links { border-top: 1px solid var(--line); }
+.link-row { width: 100%; text-align: left; border: 0; background: transparent; display: flex; align-items: flex-start; gap: 7px; padding: 8px 0; color: var(--text); }
+.link-row:hover .link-name { text-decoration: underline; text-underline-offset: 2px; }
+.link-row + .link-row { border-top: 1px solid var(--line); }
+.link-dir { color: var(--text-4); margin-top: 1px; flex: none; display: inline-flex; }
+.link-main { flex: 1; min-width: 0; }
+.link-name { display: block; font-size: 11.5px; font-weight: 550; }
+.link-note { display: block; font-size: 10px; line-height: 1.42; color: var(--text-3); margin-top: 1px; }
+.link-verify { font: 500 8.5px var(--mono); text-transform: uppercase; letter-spacing: 0.03em; border-radius: 4px; padding: 2px 4px; flex: none; margin-top: 1px; white-space: nowrap; }
+.link-verify.ok { color: var(--green); border: 1px solid var(--green-line); background: var(--green-soft); }
+.link-verify.unverified { color: var(--amber); border: 1px solid var(--amber-line); background: var(--amber-soft); }
+.insp-no-links { font-size: 11px; color: var(--text-4); padding: 8px 0; border-top: 1px solid var(--line); }
+.insp-actions { flex: none; border-top: 1px solid var(--line); padding: 11px 18px 13px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.insp-actions .btn { width: 100%; }
+
+/* ---------- area page (area card) ---------- */
+.area-page { flex: 1; min-height: 0; overflow: auto; }
+.area-top { max-width: 1060px; margin: 0 auto; padding: 14px 30px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.area-top-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.area-head { scroll-margin-top: 18px; }
+.area-layout { max-width: 1060px; margin: 0 auto; padding: 10px 30px 70px; display: grid; grid-template-columns: minmax(0, 740px) 176px; gap: 50px; justify-content: center; align-items: start; }
+.area-article { min-width: 0; }
+.area-head .eyebrow { margin-bottom: 10px; }
+.area-title-row { display: flex; align-items: center; gap: 10px; }
+.area-glyph { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; color: var(--text-2); flex: none; }
+.area-title-row h1 { font-size: 30px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 640; margin: 0; outline: none; }
+.area-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; font-size: 11px; color: var(--text-3); }
+.area-meta .link-quiet { margin-left: 4px; }
+.area-brief { font-size: 14px; line-height: 1.62; color: var(--text-2); margin: 15px 0 0; max-width: 640px; }
+.area-know { margin-top: 15px; padding: 12px 14px; border: 1px solid var(--line); background: var(--surface); border-radius: 9px; font-size: 12px; line-height: 1.6; color: var(--text-2); max-width: 660px; }
+.know-label { display: block; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 600; color: var(--text-3); margin-bottom: 4px; }
+.area-block { margin-top: 24px; padding-top: 17px; border-top: 1px solid var(--line); scroll-margin-top: 18px; }
+.area-block h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.block-meta { font-size: 10px; color: var(--text-4); font-weight: 400; margin-left: 2px; }
+.area-connect-line { font-size: 13px; line-height: 1.65; color: var(--text-2); margin: 0; }
+.neighbor-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.neighbor-chip { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 7px; padding: 5px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 6px; line-height: 1.3; }
+.neighbor-chip:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.neighbor-chip small { font: 500 8.5px var(--mono); color: var(--text-4); text-transform: uppercase; letter-spacing: 0.03em; }
+.chapter-block { margin-top: 24px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-card); padding: 17px 19px 12px; scroll-margin-top: 18px; }
+.chapter-block .eyebrow { margin-bottom: 8px; }
+.chapter-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.chapter-title { font-size: 20px; letter-spacing: -0.02em; font-weight: 630; margin: 0 0 6px; line-height: 1.2; }
+.chapter-obj { font-size: 12.5px; line-height: 1.58; color: var(--text-2); margin: 0; max-width: 430px; }
+.chapter-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.chapter-steps { margin-top: 13px; border-top: 1px solid var(--line); }
+.chapter-step { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); display: grid; grid-template-columns: 24px minmax(0, 1fr) 14px; gap: 9px; padding: 9px 2px; align-items: start; }
+.chapter-step:hover { background: var(--surface-2); }
+.chapter-step:last-child { border-bottom: 0; }
+.step-num { font: 500 9.5px var(--mono); color: var(--text-4); padding-top: 2px; }
+.step-title { font-size: 12.5px; font-weight: 550; display: block; line-height: 1.4; }
+.step-note { font-size: 11px; line-height: 1.45; color: var(--text-3); margin-top: 2px; display: block; }
+.chapter-step .step-chev { color: var(--text-4); margin-top: 3px; }
+.chapter-foot { font-size: 10.5px; color: var(--text-4); margin: 9px 0 0; }
+.row-list { border-top: 1px solid var(--line); }
+.dest-row { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; display: flex; align-items: flex-start; gap: 10px; padding: 11px 2px; color: var(--text); }
+.dest-row:hover { background: var(--surface); }
+.dest-ico { color: var(--text-3); margin-top: 2px; flex: none; display: inline-flex; }
+.dest-main { flex: 1; min-width: 0; }
+.dest-title-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.dest-title { font-size: 12.5px; font-weight: 550; }
+.dest-note { display: block; font-size: 11px; line-height: 1.45; color: var(--text-3); margin-top: 2px; }
+.dest-meta { display: block; font-size: 10px; color: var(--text-4); margin-top: 3px; font-family: var(--mono); }
+.dest-right { font-size: 10.5px; color: var(--text-3); display: inline-flex; align-items: center; gap: 4px; flex: none; margin-top: 2px; white-space: nowrap; }
+.entry-tag { font: 500 8.5px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
+.more-link { border: 0; background: none; padding: 10px 2px 0; color: var(--blue); font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
+.more-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.area-rail { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 1px; align-items: flex-start; padding-top: 58px; }
+.rail-link { border: 0; background: none; padding: 5px 0; font-size: 11.5px; color: var(--text-3); text-align: left; display: flex; align-items: center; gap: 6px; width: 100%; }
+.rail-link:hover { color: var(--text); }
+.rail-sep { width: 100%; height: 1px; background: var(--line); margin: 10px 0; }
+.area-rail .btn { width: 100%; }
+
+/* ---------- agent dock mock ---------- */
+.dock-head { height: 42px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); }
+.dock-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; }
+.dock-body { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; min-height: 0; }
+.dock-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-2); padding: 2px 2px 0; }
+.skill-chip { font: 500 10px var(--mono); color: var(--blue); background: var(--blue-soft); border: 1px solid var(--blue-line); border-radius: 5px; padding: 3px 6px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.ctx-pill { display: flex; align-items: flex-start; gap: 6px; font-size: 10.5px; color: var(--text-3); border: 1px solid var(--line); background: var(--surface); border-radius: 7px; padding: 6px 8px; line-height: 1.45; }
+.ctx-pill b { color: var(--text-2); font-weight: 500; }
+.dock-msg { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 11px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); max-width: 94%; }
+.dock-msg.user { background: var(--surface-2); border-color: var(--line-strong); color: var(--text); margin-left: auto; max-width: 88%; }
+.dock-msg .dm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 10px; color: var(--text-3); }
+.dock-msg .dm-head b { font-weight: 600; color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; }
+.sample-tag { font: 500 9px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-4); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+.dock-compose { flex: none; border-top: 1px solid var(--line); padding: 10px 12px 12px; }
+.dock-compose-box { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 10px; }
+.dock-input { width: 100%; border: 0; background: transparent; outline: none; resize: none; font-size: 12px; line-height: 1.5; color: var(--text); min-height: 36px; display: block; }
+.dock-compose-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.dock-send { width: 26px; height: 26px; border-radius: 7px; border: 0; background: var(--blue-fill); color: #fff; display: grid; place-items: center; flex: none; }
+.dock-send:hover { background: var(--blue-fill-hover); }
+.dock-send:disabled { opacity: 0.35; cursor: default; }
+.dock-hint { font-size: 10px; color: var(--text-4); line-height: 1.45; margin: 8px 2px 0; }
+
+/* ---------- study bar ---------- */
+.studybar { flex: none; height: 46px; display: flex; align-items: center; gap: 14px; padding: 0 14px; background: var(--panel); border-top: 1px solid var(--line); color: var(--text-3); }
+.study-id { display: flex; align-items: center; gap: 8px; font-size: 11px; white-space: nowrap; }
+.study-glyph { width: 8px; height: 8px; border-radius: 2px; background: var(--amber); transform: rotate(45deg); flex: none; }
+.study-id b { font-weight: 600; color: var(--text-2); }
+.study-id .tag { font: 500 10px var(--mono); color: var(--text-4); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; }
+.study-id .muted { color: var(--text-4); }
+.study-nav { margin: 0 auto; display: flex; align-items: center; gap: 2px; background: var(--canvas); border: 1px solid var(--line); border-radius: 9px; padding: 3px; overflow-x: auto; max-width: 62vw; }
+.study-nav button { border: 0; background: transparent; color: var(--text-3); font-size: 11px; padding: 5px 10px; border-radius: 6px; white-space: nowrap; }
+.study-nav button:hover { color: var(--text); }
+.study-nav button.on { background: var(--surface-2); color: var(--text); font-weight: 550; }
+.study-actions { display: flex; align-items: center; gap: 6px; }
+.study-btn { height: 27px; border: 1px solid var(--line); background: transparent; border-radius: 7px; padding: 0 9px; color: var(--text-2); font-size: 11px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.study-btn:hover { background: var(--surface); color: var(--text); }
+
+/* ---------- toast & notes ---------- */
+.toast { position: fixed; left: 50%; bottom: 62px; transform: translate(-50%, 4px); background: var(--surface-3); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 12px; font-size: 11.5px; line-height: 1.4; box-shadow: var(--pop-shadow); opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease; z-index: 200; max-width: min(560px, 80vw); text-align: center; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.notes-scrim { position: fixed; inset: 0; background: var(--overlay); z-index: 300; display: flex; justify-content: flex-end; }
+.notes-panel { width: min(560px, 100vw); height: 100%; overflow: auto; background: var(--panel); border-left: 1px solid var(--line-strong); padding: 24px 26px 40px; }
+.notes-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.notes-head h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; font-weight: 640; line-height: 1.25; }
+.notes-kicker { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--amber); font-weight: 600; margin-bottom: 6px; }
+.notes-panel h3 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.075em; color: var(--text-3); font-weight: 600; margin: 22px 0 9px; }
+.notes-panel p { font-size: 12.5px; line-height: 1.68; color: var(--text-2); margin: 0 0 9px; }
+.notes-panel ol, .notes-panel ul { margin: 0 0 10px; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+.notes-panel li { font-size: 12.5px; line-height: 1.62; color: var(--text-2); }
+.notes-panel b { color: var(--text); font-weight: 600; }
+.notes-panel code { font-family: var(--mono); font-size: 11px; background: var(--surface-2); border-radius: 4px; padding: 1px 4px; color: var(--text); }
+.notes-panel em { font-style: italic; color: var(--text-2); }
+.notes-ref { border: 1px solid var(--line); background: var(--surface); border-radius: 9px; padding: 12px 13px; margin-bottom: 9px; }
+.notes-ref b { display: block; font-size: 12px; margin-bottom: 2px; }
+.notes-ref span { font-size: 10px; color: var(--text-4); font-family: var(--mono); display: block; margin-bottom: 5px; }
+.notes-ref p { margin: 0; font-size: 12px; }
+.notes-table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; }
+.notes-table td { border-top: 1px solid var(--line); padding: 8px 8px 8px 0; vertical-align: top; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.notes-table td:first-child { color: var(--text); font-weight: 500; width: 43%; padding-right: 12px; }
+.notes-limit { font-size: 11px; color: var(--text-4); line-height: 1.6; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* ---------- container queries ---------- */
+@container stage (max-width: 1120px) {
+  .inspector { position: absolute; right: 14px; top: 12px; bottom: 12px; width: 298px; border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--panel-shadow); background: var(--panel); overflow: hidden; }
+  .sys-head { padding: 18px 24px 11px; }
+  .change-strip { margin-left: 24px; margin-right: 24px; }
+  .canvas-scroll { padding-left: 18px; padding-right: 18px; }
+  .map-status { padding: 0 24px; }
+  .map-status .status-note { display: none; }
+  .area-rail { display: none; }
+  .area-layout { grid-template-columns: minmax(0, 760px); }
+}
+@container stage (max-width: 820px) {
+  .sys-head { flex-direction: column; gap: 10px; }
+  .sys-head-meta { flex-direction: row; align-items: center; padding-top: 0; }
+  .inspector { width: calc(100% - 28px); left: 14px; right: 14px; }
+  .change-sub { display: none; }
+  .map-status .status-mid { display: none; }
+  .map-status .status-note { margin-left: auto; }
+  .chapter-head { flex-direction: column; gap: 12px; }
+  .chapter-actions { justify-content: flex-start; }
+  .sys-head { padding-left: 18px; padding-right: 18px; }
+  .change-strip { margin-left: 18px; margin-right: 18px; }
+  .canvas-scroll { padding-left: 14px; padding-right: 14px; }
+  .area-top { padding-left: 18px; padding-right: 18px; }
+  .area-layout { padding-left: 18px; padding-right: 18px; }
+  .map-status { padding: 0 18px; }
+  .map-grid { column-gap: 40px; }
+}
+@media (max-width: 1120px) {
+  .sync-pill { display: none; }
+}
+@media (max-width: 1000px) {
+  .study-id .tag, .study-id .muted { display: none; }
+  .dock { width: 300px; }
+}
+@media (max-width: 920px) {
+  .crumbs { display: none; }
+  .repo-pill .lang-chips { display: none; }
+  .study-id b { display: none; }
+  .dock { width: 276px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div id="study">
+  <div class="app">
+    <header class="topbar">
+      <div class="tb-left">
+        <span class="brand"><span class="brand-glyph"></span> Lantern</span>
+        <button class="icon-btn" id="sidebarToggle" type="button" data-action="toggle-sidebar" aria-expanded="false" title="Toggle compass sidebar" aria-label="Toggle compass sidebar"><span data-icon="sidebar"></span></button>
+        <button class="repo-pill" type="button" data-action="out-of-scope" data-label="Repository switcher" title="Repository switcher (prototype)"><span data-icon="folder"></span> storyroom <span class="lang-chips">TS</span><span class="lang-chips py">PY</span><span class="repo-branch">main</span></button>
+        <span class="sync-pill"><i class="dot green"></i> Code map · In sync</span>
+        <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+      </div>
+      <div class="tb-right">
+        <div class="reading-wrap">
+          <button class="pill reading-pill" id="readingPill" type="button" data-action="toggle-reading" aria-haspopup="true" aria-expanded="false"><i class="dot blue" id="readingDot"></i><span id="readingLabel">Agent reading</span><span data-icon="chevronDown" data-size="11"></span></button>
+          <div class="reading-popover" id="readingPopover" hidden></div>
+        </div>
+        <button class="icon-btn" id="dockToggle" type="button" data-action="toggle-dock" aria-pressed="false" title="Agent dock" aria-label="Toggle Agent dock"><span data-icon="message"></span></button>
+        <button class="icon-btn" id="themeBtn" type="button" data-action="toggle-theme" title="Toggle dark / light" aria-label="Switch theme"></button>
+        <button class="icon-btn" type="button" data-action="out-of-scope" data-label="Settings" title="Settings" aria-label="Settings"><span data-icon="gear"></span></button>
+      </div>
+    </header>
+    <div class="workbench">
+      <div class="side-card" id="sideCard">
+        <aside class="rail" aria-label="Sections">
+          <button class="rail-btn on" type="button" data-action="noop" title="System map" aria-label="System map"><span data-icon="map"></span></button>
+          <button class="rail-btn" type="button" data-action="out-of-scope" data-label="Files" title="Files" aria-label="Files"><span data-icon="fileText"></span></button>
+          <button class="rail-btn" type="button" data-action="out-of-scope" data-label="Git" title="Git" aria-label="Git"><span data-icon="git"></span></button>
+          <button class="rail-btn" type="button" data-action="out-of-scope" data-label="Coverage & syllabus" title="Coverage &amp; syllabus" aria-label="Coverage and syllabus"><span data-icon="book"></span></button>
+          <span class="rail-sep-v"></span>
+          <button class="rail-btn" type="button" data-action="out-of-scope" data-label="Plugins & Marketplace" title="Plugins &amp; Marketplace" aria-label="Plugins and Marketplace"><span data-icon="puzzle"></span></button>
+          <span class="rail-spacer"></span>
+          <button class="rail-btn" type="button" data-action="out-of-scope" data-label="Settings" title="Settings" aria-label="Settings"><span data-icon="gear"></span></button>
+        </aside>
+        <aside class="compass" id="compass" hidden aria-label="Path compass"></aside>
+      </div>
+      <main id="lume" class="stage" aria-label="System map plugin"></main>
+      <aside id="dock" class="dock" hidden aria-label="Agent dock"></aside>
+    </div>
+    <footer class="footbar">
+      <span><span data-icon="terminal"></span> Terminal &nbsp; Problems &nbsp; Output</span>
+      <span><span>Code map · 1,633 nodes · In sync</span><span><i class="dot green"></i> Agent · OpenCode ready</span><span>Read-only</span></span>
+    </footer>
+  </div>
+  <div class="studybar">
+    <div class="study-id"><span class="study-glyph"></span><b>System map — Atlante</b><span class="tag">proposta · 28 dic 2026</span><span class="muted">studio statico · dati di esempio</span></div>
+    <nav class="study-nav" aria-label="Prototype screens">
+      <button type="button" data-action="study-view" data-view="overview">Map</button>
+      <button type="button" data-action="study-view" data-view="area">Area card</button>
+    </nav>
+    <div class="study-actions">
+      <button class="study-btn" type="button" data-action="open-notes"><span data-icon="notes"></span> Note</button>
+      <button class="study-btn" type="button" data-action="reset-all">Reset</button>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<div id="notes" class="notes-scrim" hidden>
+  <aside class="notes-panel" role="dialog" aria-modal="true" aria-labelledby="notes-title">
+    <div class="notes-head">
+      <div>
+        <div class="notes-kicker">System map · proposta di redesign · 28 dicembre 2026</div>
+        <h2 id="notes-title">Atlante — la mappa come palco</h2>
+      </div>
+      <button class="icon-btn" type="button" data-action="close-notes" aria-label="Chiudi note"><span data-icon="x"></span></button>
+    </div>
+    <p>Oggi la System map è un pannello dentro una pagina: header, callout delle modifiche, poi una card con dentro altre card, connettori che passano dietro i nodi senza direzione, e la selezione che vive nella sidebar. La proposta rovescia il rapporto: <b>la mappa è il palco</b>, il resto sono note a margine. I nodi sono le aree; i collegamenti diventano leggibili; la selezione apre un <b>inspector</b> che lascia la mappa viva; l’area card diventa un dossier calmo con il capitolo in testa.</p>
+
+    <h3>Le sei mosse</h3>
+    <ol>
+      <li><b>La mappa è il palco, non un pannello.</b> Via il contenitore <code>.panel</code> dentro la pagina: header compatto, la riga delle modifiche al posto del callout gigante, la mappa occupa tutta l’altezza residua, un footer di stato con legenda, copertura reale dei file e <code>graph stamp</code>.</li>
+      <li><b>Connettori leggibili.</b> Ogni link parte da una porta sul bordo del nodo, corre in orizzontale o in verticale con angoli da 8&nbsp;px, ha una freccia a destinazione e una legenda: <b>linea piena = graph-verified</b>, <b>tratteggiata ambra = agent-proposed / unverified</b>. Hover, focus o selezione accendono il sottografo (nodo + vicini + link) e attenuano il resto; niente più linee nascoste dietro le card.</li>
+      <li><b>La selezione è un inspector, non un salto.</b> Cliccare un’area apre a destra un pannello ancorato alla mappa: brief, provenienza, conteggi, collegamenti cliccabili (entrata/uscenta con verifica), <code>Open area →</code> e <code>Ask about this area</code>. La mappa resta visibile e navigabile; <kbd>Esc</kbd> o un click sul vuoto chiude; frecce direzionali spostano il focus tra i nodi; l’apertura dell’area riporta il focus al nodo quando torni.</li>
+      <li><b>Area card = dossier.</b> <code>Open area →</code> apre una pagina editoriale: intestazione con provenienza e lingue, brief, <i>Good to know</i>, <i>How it connects</i> con i vicini cliccabili, poi il blocco <b>Chapter</b> come protagonista (obiettivo, passi, <code>Open chapter</code> + <code>Start tour</code>), <b>Flows</b>, <b>Entry points and files</b>. Una rail laterale <i>On this page</i> tiene l’indice; il resto è spazio bianco e filetti.</li>
+      <li><b>Provenienza onesta e visibile.</b> La pill di lettura in alto è viva e dimostra tre stati: <b>Agent reading</b>, <b>Derived areas</b>, <b>Reading stale</b>. Cambiano dati, ruoli, aree, chip e copy: in derived niente prosa narrata; in stale la prosa sparisce e l’area card mostra la nota fact-only. Nessun conteggio o testo inventato.</li>
+      <li><b>Tastiera, focus e reduced motion.</b> I nodi sono bottoni; le frecce navigano spazialmente; <kbd>Esc</kbd> chiude popover, inspector o dock; focus visibile; con reduced motion tutto appare senza viaggi. La sidebar del path compass resta un toggle discreto: la mappa non dipende più da lei, ma quando è aperta continua a dire dove sei e cosa fare dopo.</li>
+    </ol>
+
+    <h3>Open UI — cosa ha guidato cosa</h3>
+    <div class="notes-ref">
+      <b>Blinkit — Map Expand</b>
+      <span>Open UI · shots/0479 · guida + contact sheet</span>
+      <p>La preview della mappa si espande sul posto senza cambiare pagina e mantiene il contesto spaziale; un solo ancoraggio visivo attraversa gli stati; il focus si sposta solo quando la destinazione è interattiva; cancellazione e attivazione restano separate. <b>Adattato:</b> il nodo area resta l’ancora tra inspector, area card e ritorno; tornando alla mappa la selezione è preservata e il focus torna al nodo; lo stato è comunicato da bordo, forma e etichetta, non dal solo colore. Niente animazione di morph: in desktop sostituiamo con uno stato selezionato stabile e, in reduced motion, nessun movimento.</p>
+    </div>
+    <div class="notes-ref">
+      <b>Apple Maps — Route Direction Top Sheet</b>
+      <span>Open UI · shots/0474 · guida + contact sheet</span>
+      <p>La mappa resta visibile e il dettaglio si espande accanto senza sostituirla; il focus resta nella superficie presentata e torna all’opener alla chiusura; esiste sempre un’alternativa da tastiera. <b>Adattato:</b> l’inspector è una rail ancorata a destra (overlay sopra la mappa quando il palco è stretto) con chiusura esplicita ed <kbd>Esc</kbd>; nessun drag-detent alla mobile. Il dock Agent apre contesto e skill e restituisce il focus al bottone <code>Ask about this area</code>. Il resto — topologia, routing ortogonale, statificazione per ruoli — viene da convenzioni Lantern e principi desktop, perché Open UI è mobile-centrico e non copre le mappe di codice.</p>
+    </div>
+
+    <h3>Da com’è oggi a Atlante</h3>
+    <table class="notes-table">
+      <tr><td>Oggi</td><td>Atlante</td></tr>
+      <tr><td>System map in un panel, card dentro card</td><td>Mappa a tutta altezza, lane per ruolo, nodi piatti</td></tr>
+      <tr><td>Connettori dietro le card, senza frecce né legenda</td><td>Porte, routing ortogonale, frecce, legenda e sottografo in evidenza</td></tr>
+      <tr><td>Selezione = alone blu + sidebar compass</td><td>Inspector ancorato alla mappa + mappa viva + compass opzionale</td></tr>
+      <tr><td>Change callout grande sopra la mappa</td><td>Riga compatta con conteggi reali e link</td></tr>
+      <tr><td>Area card = un lungo panel</td><td>Dossier con indice laterale, capitolo protagonista, file in coda</td></tr>
+      <tr><td>Provenienza solo come chip</td><td>Reading pill viva con tre stati dimostrabili</td></tr>
+    </table>
+
+    <h3>Stati, stub e onestà del prototipo</h3>
+    <ul>
+      <li><b>Dati di esempio:</b> le sei aree <em>Storyroom</em> (Experience · Journey API · Engine &amp; data), i loro brief, capitoli, flussi e file sono un campione coerente costruito dallo screenshot reale; <em>Derived areas</em> e <em>Reading stale</em> sono stati rappresentativi, non calcolati da un code map. Tutto vive in memoria: il reload resetta, tranne il tema.</li>
+      <li><b>Perimetro:</b> è disegnata solo la sezione System map. Rail Files/Git/Coverage, <em>Open change entry</em>, capitoli, tour, flussi, file, <code>Read system</code>/<code>Read again</code> e il selettore repository mostrano un toast onesto invece di fingere una destinazione.</li>
+      <li><b>Dock Agent:</b> è un mock del dock nativo; <code>Ask about this area</code> apre il contesto giusto e il focus torna al trigger; le risposte sono sample, non ACP.</li>
+      <li><b>Non cambia:</b> nessun file in <code>app/</code>, <code>plugins/</code> o <code>docs/</code> è stato toccato. I principi restano quelli di <code>specs/0028</code>, <code>0035</code>, <code>0038</code>, <code>0044</code>: selezione iniziale vuota, niente agente chiamato all’apertura, niente coverage o percentuali inventate, prosa narrata solo se fresca, link non verificati dichiarati.</li>
+      <li><b>Verificato:</b> Playwright a 1440×900, 1280×800 e 1024×768, dark/light, dock aperto, sidebar aperta, tre modalità di lettura, tastiera e reduced motion; zero errori pagina.</li>
+    </ul>
+
+    <h3>Domande aperte</h3>
+    <ul>
+      <li>L’inspector a destra va bene, o è meglio a sinistra per non competere con il dock Agent?</li>
+      <li>Con l’inspector, la sidebar compass ha ancora senso come toggle o può diventare solo un pannello di navigazione “Cosa c’è dopo”?</li>
+      <li><code>Ask about this area</code> anche nell’inspector (coerente con Coverage) o solo come contesto allegato manualmente?</li>
+      <li>Le aree di supporto: un filtro locale nella mappa o restano in Settings → Reading?</li>
+      <li>Per repository molto grandi serve zoom/pan sul canvas, oppure basta la lane che scorre?</li>
+    </ul>
+    <div class="notes-limit">Studio di design statico · file singolo, nessuna dipendenza esterna, nessuna richiesta di rete · riferimenti Open UI: shots/0479 (Map Expand) e shots/0474 (Route Direction Top Sheet), guide + contact sheet.</div>
+  </aside>
+</div>
+<script>
+/* System map — Atlante · redesign study. Sample data in memory; no network, no external deps. */
+const REPO = { name: 'storyroom', graphStamp: '4f0694d6db54d9c' };
+const ICONS = {
+  sidebar: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/>',
+  folder: '<path d="M2 4.6A1.6 1.6 0 0 1 3.6 3h2.8L8 4.6h4.4A1.6 1.6 0 0 1 14 6.2v5.2A1.6 1.6 0 0 1 12.4 13H3.6A1.6 1.6 0 0 1 2 11.4z"/>',
+  branch: '<circle cx="4" cy="3.6" r="1.3"/><circle cx="4" cy="12.4" r="1.3"/><circle cx="12" cy="3.6" r="1.3"/><path d="M4 4.9v6.2M12 4.9c0 3-4 2-6.3 4.2"/>',
+  terminal: '<path d="M3 4.5 7 8l-4 3.5"/><path d="M8.5 12h4.5"/>',
+  gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>',
+  map: '<path d="M2 3.8 6 2.4l4 1.4 4-1.4v9.8l-4 1.4-4-1.4-4 1.4z"/><path d="M6 2.4v9.8M10 3.8v9.8"/>',
+  fileText: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/><path d="M6.2 8h3.6M6.2 10.4h3.6"/>',
+  git: '<circle cx="5" cy="3.7" r="1.4"/><circle cx="5" cy="12.3" r="1.4"/><circle cx="11" cy="3.7" r="1.4"/><path d="M5 5.1v5.8M11 5.1c0 3-5.4 1.8-5.8 4.2"/>',
+  book: '<path d="M2.5 3.5c1.8-.6 3.6-.6 5.5.3 1.9-.9 3.7-.9 5.5-.3v8.4c-1.8-.6-3.6-.6-5.5.3-1.9-.9-3.7-.9-5.5-.3z"/><path d="M8 3.8v8.4"/>',
+  puzzle: '<path d="M6.2 2.5a1.6 1.6 0 0 1 3.2 0v.9h2.2a1 1 0 0 1 1 1v2.2h-.9a1.6 1.6 0 0 0 0 3.2h.9v2.3a1 1 0 0 1-1 1h-2.2v-.9a1.6 1.6 0 0 0-3.2 0v.9H3.9a1 1 0 0 1-1-1v-2.3h.9a1.6 1.6 0 0 0 0-3.2h-.9V4.4a1 1 0 0 1 1-1h2.3z"/>',
+  message: '<path d="M2.5 3.5h11v7.4h-6l-3 2.4v-2.4h-2z"/>',
+  chevronDown: '<path d="M4 6l4 4 4-4"/>',
+  chevronRight: '<path d="M6 4l4 4-4 4"/>',
+  arrowLeft: '<path d="M9.5 3 4.5 8l5 5"/><path d="M4.8 8h8.2"/>',
+  arrowRight: '<path d="M6.5 3l5 5-5 5"/><path d="M11.2 8H3"/>',
+  x: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
+  check: '<path d="M2.8 8.3 6.3 11.8 13.2 4.6"/>',
+  notes: '<path d="M3 2.5h7l3 3V13.5H3z"/><path d="M6 7h4M6 9.5h4"/>',
+  sparkles: '<path d="M8 2.2 9.3 5l3.1.4-2.2 2.2.5 3.1L8 9.3l-2.7 1.4.5-3.1L3.6 5.4 6.7 5z"/>',
+  code: '<path d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"/>',
+  layers: '<path d="M8 2.2 14 5.5 8 8.8 2 5.5z"/><path d="M2 8.5 8 11.8l6-3.3"/><path d="M2 11.2 8 14.5l6-3.3"/>',
+  coverage: '<circle cx="8" cy="8" r="5.4"/><path d="M8 4.8v3.5l2.3 1.4"/>',
+  flow: '<circle cx="3.4" cy="4" r="1.4"/><circle cx="12.6" cy="8" r="1.4"/><circle cx="3.4" cy="12" r="1.4"/><path d="M4.8 4h2.4c2 0 2 4 4 4M4.8 12h2.4c2 0 2-4 4-4"/>',
+  sun: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M12.6 3.4l-1 1M4.4 11.6l-1 1"/>',
+  moon: '<path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8 5.6 5.6 0 1 0 13.2 9.8z"/>'
+};
+function icon(name, size = 14) {
+  return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+}
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function escAttr(s) { return esc(s).replace(/'/g, '&#39;'); }
+function langChip(code) {
+  const cls = code === 'py' ? ' py' : (code === 'ts' ? '' : ' neutral');
+  const label = code === 'ts' ? 'TS' : code === 'py' ? 'PY' : String(code || '').toUpperCase();
+  return `<span class="lang-chip${cls}">${esc(label)}</span>`;
+}
+
+/* ---------- sample data: fresh reading (Storyroom) ---------- */
+const FRESH_AREAS = [
+  {
+    id: 'screens', name: 'Screens', role: 'Experience', kind: 'ui', icon: 'code',
+    summary: 'The place where a story takes shape.', path: 'apps/web/src/screens', filesCount: 15, nodesCount: 118, languages: ['ts'],
+    brief: 'The place where a story takes shape.',
+    goodToKnow: 'Screens own layout and local state only. Anything that leaves a screen goes through Journey client.',
+    connectsText: 'Screens call the typed client for every request; nothing in Screens talks to the store directly.',
+    chapter: { order: 2, status: 'Not started', title: 'Screens', objective: 'Learn how a story moves from the first ritual screen to a saved project.', steps: [
+      { title: 'The first ritual screen', note: 'Layout, entry point and the shape of a story draft.' },
+      { title: 'Choosing a visual style', note: 'How a preset composition is selected without leaving the screen.' },
+      { title: 'Review before render', note: 'What the review screen shows and what it hands on.' },
+      { title: 'Where state lives', note: 'Local component state vs the typed client.' }
+    ] },
+    flows: [
+      { title: 'Start a film from six ritual answers', goal: 'A new project exists with a saved style and a story seed.', steps: 6, parts: 4 },
+      { title: 'Pick a visual style', goal: 'A preset composition is chosen and stored on the draft.', steps: 3, parts: 2 }
+    ],
+    entryFiles: [
+      { name: 'main.tsx', path: 'apps/web/src/main.tsx', note: 'Bootstraps the studio web app.', entry: true },
+      { name: 'App.tsx', path: 'apps/web/src/App.tsx', note: 'Routes between the studio screens.', entry: true },
+      { name: 'FirstRitualScreen.tsx', path: 'apps/web/src/screens/FirstRitualScreen.tsx', note: 'The opening screen of a new story.' }
+    ],
+    moreFiles: 12
+  },
+  {
+    id: 'journey-client', name: 'Journey client', role: 'Experience', kind: 'api', icon: 'map',
+    summary: 'Typed calls into /api/v1.', path: 'apps/web/src/api/journey.ts', filesCount: 1, nodesCount: 74, languages: ['ts'],
+    brief: 'The typed boundary between the screens and the API.',
+    goodToKnow: 'No fetch call is written inside a screen; every endpoint returns a typed result.',
+    connectsText: 'Every screen request goes through Journey client and lands at Journey API.',
+    chapter: { order: 3, status: 'Not started', title: 'Journey client', objective: 'Read the typed client that every screen calls.', steps: [
+      { title: 'One function per endpoint', note: 'How /api/v1 routes map to typed calls.' },
+      { title: 'Errors as values', note: 'What a failed request looks like to a screen.' }
+    ] },
+    flows: [ { title: 'Submit a story request', goal: 'A draft becomes a typed /api/v1 call.', steps: 3, parts: 2 } ],
+    entryFiles: [ { name: 'journey.ts', path: 'apps/web/src/api/journey.ts', note: 'The typed client for the story API.', entry: true } ],
+    moreFiles: 0
+  },
+  {
+    id: 'journey-api', name: 'Journey API', role: 'Journey API', kind: 'api', icon: 'map',
+    summary: 'The HTTP edge for a single studio story.', path: 'apps/api/storyroom_api/journey/…', filesCount: 2, nodesCount: 137, languages: ['py'],
+    brief: 'The HTTP edge for a single studio story.',
+    goodToKnow: 'One router, one story at a time — there are no batch endpoints.',
+    connectsText: 'Journey client calls in; Journey API validates and saves through Journey store, and asks Binder for a story composition.',
+    chapter: { order: 4, status: 'Not started', title: 'Journey API', objective: 'Follow one story through the API: request shape, validation, persistence.', steps: [
+      { title: 'The route for one story', note: 'POST /api/v1/story and the handler behind it.' },
+      { title: 'Validating ritual answers', note: 'What the request schema accepts and refuses.' },
+      { title: 'Saving through Journey store', note: 'The store call and what is checked before write.' },
+      { title: 'Returning a rendered job', note: 'The response shape the client waits for.' }
+    ] },
+    flows: [
+      { title: 'Submit a story', goal: 'A validated story is saved and queued for composition.', steps: 5, parts: 3 },
+      { title: 'Fetch a story result', goal: 'A completed story comes back to the client.', steps: 3, parts: 2 },
+      { title: 'Compose a story', goal: 'Journey API asks Binder for a filled composition.', steps: 4, parts: 2 }
+    ],
+    entryFiles: [
+      { name: '__init__.py', path: 'apps/api/storyroom_api/journey/__init__.py', note: 'Exports the journey router.', entry: true },
+      { name: 'router.py', path: 'apps/api/storyroom_api/journey/router.py', note: 'HTTP handlers for one story.' }
+    ],
+    moreFiles: 0
+  },
+  {
+    id: 'journey-store', name: 'Journey store', role: 'Journey API', kind: 'state', icon: 'layers',
+    summary: 'Disk is the truth: state checked before save.', path: 'apps/api/storyroom_api/journey/store.py', filesCount: 1, nodesCount: 45, languages: ['py'],
+    brief: 'Where a story is checked and saved.',
+    goodToKnow: 'Writes are synchronous; the store refuses a state that has not been validated.',
+    connectsText: 'Journey store is called by Journey API before a story is queued; nothing else writes to it.',
+    chapter: { order: 5, status: 'Not started', title: 'Journey store', objective: 'See how a validated story is turned into a durable record.', steps: [
+      { title: 'The record shape', note: 'What a saved story stores on disk.' },
+      { title: 'Check before write', note: 'Where validation ends and persistence begins.' }
+    ] },
+    flows: [ { title: 'Save a validated story', goal: 'A story record exists on disk exactly once.', steps: 3, parts: 1 } ],
+    entryFiles: [ { name: 'store.py', path: 'apps/api/storyroom_api/journey/store.py', note: 'The story store and its write guard.', entry: true } ],
+    moreFiles: 0
+  },
+  {
+    id: 'binder', name: 'Binder', role: 'Engine & data', kind: 'engine', icon: 'layers',
+    summary: 'Fills preset compositions with story values.', path: 'packages/binder/core.py', filesCount: 1, nodesCount: 42, languages: ['py'],
+    brief: 'Turns story values into a filled composition.',
+    goodToKnow: 'Binder never renders pixels; it only produces the plan Operators execute.',
+    connectsText: 'Journey API asks Binder for a composition; Binder hands the result to Operators.',
+    chapter: { order: 6, status: 'Not started', title: 'Binder', objective: 'Follow a story value into a composition and out to the operators.', steps: [
+      { title: 'Presets and slots', note: 'How a composition declares what it needs.' },
+      { title: 'Filling from story values', note: 'How ritual answers map into slots.' },
+      { title: 'Handing off to Operators', note: 'The step list Binder returns.' }
+    ] },
+    flows: [ { title: 'Compose a story', goal: 'Story values become a runnable composition.', steps: 4, parts: 2 } ],
+    entryFiles: [ { name: 'core.py', path: 'packages/binder/core.py', note: 'Preset lookup and value binding.', entry: true } ],
+    moreFiles: 0
+  },
+  {
+    id: 'operators', name: 'Operators', role: 'Engine & data', kind: 'engine', icon: 'coverage',
+    summary: 'The pixel operators behind every look.', path: 'packages/operators', filesCount: 15, nodesCount: 98, languages: ['py'],
+    brief: 'The small filters that render a look.',
+    goodToKnow: 'Operators are pure functions over frames — no IO, no globals.',
+    connectsText: 'Operators are invoked by Binder’s composition; they never call the API.',
+    chapter: { order: 7, status: 'Not started', title: 'Operators', objective: 'Read the filter pipeline that turns frames into a rendered film.', steps: [
+      { title: 'Filters as values', note: 'How each operator declares its input and output.' },
+      { title: 'Chaining operators', note: 'How a composition orders the filters.' },
+      { title: 'Deterministic frames', note: 'Why no operator reads the clock or the disk.' }
+    ] },
+    flows: [ { title: 'Render a film', goal: 'A composed plan becomes rendered frames.', steps: 6, parts: 4 } ],
+    entryFiles: [
+      { name: 'pipeline.py', path: 'packages/operators/pipeline.py', note: 'Runs a list of operators over frames.', entry: true },
+      { name: 'filters.py', path: 'packages/operators/filters.py', note: 'The shipped pixel filters.' }
+    ],
+    moreFiles: 13
+  }
+];
+const FRESH_LINKS = [
+  { id: 'l1', from: 'screens', to: 'journey-client', verified: true, note: 'Screens call the typed client' },
+  { id: 'l2', from: 'journey-client', to: 'journey-api', verified: true, note: 'Typed calls into /api/v1' },
+  { id: 'l3', from: 'journey-api', to: 'journey-store', verified: true, note: 'Saves a validated story' },
+  { id: 'l4', from: 'journey-api', to: 'binder', verified: false, note: 'Hands a story composition to Binder' },
+  { id: 'l5', from: 'binder', to: 'operators', verified: true, note: 'Binder runs operator steps' }
+];
+
+/* ---------- sample data: derived areas (code-map facts only) ---------- */
+const DERIVED_AREAS = [
+  {
+    id: 'web', name: 'Web app', role: 'Applications', kind: 'ui', icon: 'code',
+    summary: 'apps/web · TypeScript', path: '', filesCount: 30, nodesCount: 192, languages: ['ts'], chapterOrder: 2,
+    connectsText: '',
+    flows: [
+      { title: 'Start a film from six ritual answers', goal: 'A new project exists with a saved style and a story seed.', steps: 6, parts: 4 },
+      { title: 'Submit a story request', goal: 'A draft becomes a typed /api/v1 call.', steps: 3, parts: 2 }
+    ],
+    entryFiles: [
+      { name: 'main.tsx', path: 'apps/web/src/main.tsx', note: 'Bootstraps the studio web app.', entry: true },
+      { name: 'App.tsx', path: 'apps/web/src/App.tsx', note: 'Routes between the studio screens.', entry: true }
+    ],
+    moreFiles: 20
+  },
+  {
+    id: 'api', name: 'API app', role: 'Applications', kind: 'api', icon: 'map',
+    summary: 'apps/api · Python', path: '', filesCount: 18, nodesCount: 182, languages: ['py'], chapterOrder: 4,
+    connectsText: '',
+    flows: [
+      { title: 'Submit a story', goal: 'A validated story is saved and queued for composition.', steps: 5, parts: 3 },
+      { title: 'Fetch a story result', goal: 'A completed story comes back to the client.', steps: 3, parts: 2 }
+    ],
+    entryFiles: [
+      { name: 'main.py', path: 'apps/api/storyroom_api/main.py', note: 'Application entry point.', entry: true },
+      { name: 'router.py', path: 'apps/api/storyroom_api/journey/router.py', note: 'HTTP handlers for one story.' }
+    ],
+    moreFiles: 11
+  },
+  {
+    id: 'binder', name: 'Binder', role: 'Packages', kind: 'engine', icon: 'layers',
+    summary: 'packages/binder · Python', path: '', filesCount: 1, nodesCount: 42, languages: ['py'], chapterOrder: 6,
+    connectsText: '',
+    flows: [ { title: 'Compose a story', goal: 'Story values become a runnable composition.', steps: 4, parts: 2 } ],
+    entryFiles: [ { name: 'core.py', path: 'packages/binder/core.py', note: 'Preset lookup and value binding.', entry: true } ],
+    moreFiles: 0
+  },
+  {
+    id: 'operators', name: 'Operators', role: 'Packages', kind: 'engine', icon: 'coverage',
+    summary: 'packages/operators · Python', path: '', filesCount: 15, nodesCount: 98, languages: ['py'], chapterOrder: 7,
+    connectsText: '',
+    flows: [ { title: 'Render a film', goal: 'A composed plan becomes rendered frames.', steps: 6, parts: 4 } ],
+    entryFiles: [
+      { name: 'pipeline.py', path: 'packages/operators/pipeline.py', note: 'Runs a list of operators over frames.', entry: true },
+      { name: 'filters.py', path: 'packages/operators/filters.py', note: 'The shipped pixel filters.' }
+    ],
+    moreFiles: 13
+  },
+  {
+    id: 'workspace', name: 'Workspace files', role: 'Workspace', kind: 'data', icon: 'folder',
+    summary: 'root files · JSON, Markdown', path: '', filesCount: 6, nodesCount: 14, languages: ['json', 'md'], chapterOrder: 1,
+    connectsText: '',
+    flows: [],
+    entryFiles: [
+      { name: 'package.json', path: 'package.json', note: 'Workspace manifest and scripts.', entry: true },
+      { name: 'README.md', path: 'README.md', note: 'Repository entry documentation.', entry: true }
+    ],
+    moreFiles: 4
+  }
+];
+const DERIVED_LINKS = [
+  { id: 'd1', from: 'web', to: 'api', verified: true, note: 'Typed calls into the API app' },
+  { id: 'd2', from: 'api', to: 'binder', verified: true, note: 'Composition request' },
+  { id: 'd3', from: 'binder', to: 'operators', verified: true, note: 'Operator steps' }
+];
+
+const MODELS = {
+  fresh: {
+    id: 'fresh', pill: 'Agent reading', dot: 'blue', prov: 'agent reading', provType: 'narrated',
+    desc: 'Narrated areas anchored to real files, validated against the code map.',
+    title: 'Storyroom, at a glance',
+    lede: 'A local-first film desk: one project, six ritual answers, a style, then stories that become rendered film.',
+    roles: ['Experience', 'Journey API', 'Engine & data'],
+    coveredFiles: 35, totalFiles: 124, unassignedFiles: 89, hiddenSupport: 1,
+    change: { files: 9, units: 2, added: 51, removed: 0 },
+    graphStamp: '4f0694d6db54d9c'
+  },
+  derived: {
+    id: 'derived', pill: 'Derived areas', dot: 'gray', prov: 'derived areas', provType: 'derived',
+    desc: 'Deterministic path groups from the code map. Nothing is narrated.',
+    title: 'storyroom, at a glance',
+    lede: 'What storyroom is made of — derived path groups from the local Trail code map, not narrated.',
+    roles: ['Applications', 'Packages', 'Workspace'],
+    coveredFiles: 70, totalFiles: 124, unassignedFiles: 54, hiddenSupport: 1,
+    change: { files: 9, units: 2, added: 51, removed: 0 },
+    graphStamp: '4f0694d6db54d9c'
+  },
+  stale: {
+    id: 'stale', pill: 'Reading stale', dot: 'amber', prov: 'stale reading', provType: 'stale',
+    desc: 'The stored reading no longer matches the code map. Prose is hidden; facts stay.',
+    title: 'Storyroom, at a glance',
+    lede: 'A local-first film desk: one project, six ritual answers, a style, then stories that become rendered film.',
+    roles: ['Experience', 'Journey API', 'Engine & data'],
+    coveredFiles: 35, totalFiles: 124, unassignedFiles: 89, hiddenSupport: 1,
+    change: { files: 9, units: 2, added: 51, removed: 0 },
+    graphStamp: '7b91c2e403df1a86'
+  }
+};
+
+/* ---------- state ---------- */
+const state = {
+  mode: 'fresh',
+  view: 'overview',
+  selectedAreaId: null,
+  hoverId: null,
+  sidebarOpen: false,
+  readingOpen: false,
+  notesOpen: false,
+  dock: { open: false, context: '', messages: [], input: '', openerSelector: null, turn: 0 },
+  _focus: null,
+  _resetScroll: false
+};
+function modelMeta() { return MODELS[state.mode]; }
+function areasForMode() { return state.mode === 'derived' ? DERIVED_AREAS : FRESH_AREAS; }
+function linksForMode() { return state.mode === 'derived' ? DERIVED_LINKS : FRESH_LINKS; }
+function areaById(id) { return areasForMode().find(a => a.id === id) || null; }
+function currentArea() { return state.selectedAreaId ? areaById(state.selectedAreaId) : null; }
+function proseAllowed() { return state.mode === 'fresh'; }
+function provInfo() {
+  if (state.mode === 'fresh') return { cls: 'narrated', label: 'agent reading' };
+  if (state.mode === 'stale') return { cls: 'stale', label: 'stale reading' };
+  return { cls: 'derived', label: 'derived areas' };
+}
+function chapterFor(area) {
+  const derived = state.mode !== 'fresh';
+  if (!derived && area.chapter) return { derived: false, ...area.chapter };
+  const order = (area.chapter && area.chapter.order) || area.chapterOrder || 1;
+  return {
+    derived: true,
+    order,
+    status: 'derived',
+    title: 'Read it from the code map',
+    objective: `A guided read of the files and flows in ${area.name}. No narrated prose is shown in ${state.mode === 'stale' ? 'this stale reading' : 'derived mode'}.`,
+    steps: []
+  };
+}
+function incidentLinks(areaId) {
+  const areas = areasForMode();
+  return linksForMode().filter(l => l.from === areaId || l.to === areaId).map(l => {
+    const otherId = l.from === areaId ? l.to : l.from;
+    const other = areas.find(a => a.id === otherId);
+    return other ? { dir: l.from === areaId ? 'out' : 'in', other, link: l } : null;
+  }).filter(Boolean);
+}
+
+/* ---------- map render ---------- */
+function nodeMarkup(area) {
+  const selected = state.selectedAreaId === area.id;
+  const outs = linksForMode().filter(l => l.from === area.id).length;
+  return `<button class="area-node${selected ? ' sel' : ''}" type="button" data-action="select-area" data-area-id="${escAttr(area.id)}" aria-pressed="${selected}" title="${escAttr(area.name)} · ${escAttr(area.role)} · ${area.filesCount} files · ${area.nodesCount} nodes">
+    <span class="node-top"><span class="node-ico">${icon(area.icon, 15)}</span><span class="node-name">${esc(area.name)}</span></span>
+    <span class="node-summary">${esc(area.summary)}</span>
+    ${area.path ? `<span class="node-path">${esc(area.path)}</span>` : ''}
+    <span class="node-foot"><span><b>${area.filesCount}</b> files</span><span><b>${area.nodesCount}</b> nodes</span><span class="node-out">${outs} ${outs === 1 ? 'link' : 'links'} out</span></span>
+  </button>`;
+}
+function changeStripHtml(change) {
+  if (!change) return '';
+  if (change.files === 0) {
+    return `<div class="change-strip clean"><span class="change-lead"><i class="dot"></i> Change entry · Working tree</span><b>Working tree is clean</b><span class="change-sub">No uncommitted or untracked files.</span><button class="link-quiet link-accent" type="button" data-action="open-changes">Open change entry ${icon('arrowRight', 12)}</button></div>`;
+  }
+  return `<div class="change-strip"><span class="change-lead"><i class="dot amber"></i> Change entry · Working tree</span><b>${change.files} changed files across ${change.units} derived units</b><span class="change-sub">+${change.added} −${change.removed} diff lines · read grouped by system understanding, with real unified diff proof</span><button class="link-quiet link-accent" type="button" data-action="open-changes">Open change entry ${icon('arrowRight', 12)}</button></div>`;
+}
+function renderInspector(area) {
+  const meta = modelMeta();
+  const prov = provInfo();
+  const inc = incidentLinks(area.id);
+  const outCount = linksForMode().filter(l => l.from === area.id).length;
+  const inCount = linksForMode().filter(l => l.to === area.id).length;
+  let prose = '';
+  if (area && proseAllowed()) {
+    prose = `<p class="insp-prose">${esc(area.brief || area.summary)}</p>${area.goodToKnow ? `<div class="insp-know"><b>Good to know</b>${esc(area.goodToKnow)}</div>` : ''}`;
+  } else if (state.mode === 'stale') {
+    prose = `<p class="prov-note stale">Reading stale — code-map facts only. Read the system again for a fresh brief.</p>`;
+  } else {
+    prose = `<p class="prov-note derived">Derived area — code-map facts only. No agent brief or Good to know.</p>`;
+  }
+  const rows = inc.length ? inc.map(x => `<button class="link-row" type="button" data-action="select-area" data-area-id="${escAttr(x.other.id)}">
+      <span class="link-dir">${x.dir === 'out' ? icon('arrowRight', 12) : icon('arrowLeft', 12)}</span>
+      <span class="link-main"><span class="link-name">${esc(x.other.name)}</span><span class="link-note">${esc(x.link.note)}</span></span>
+      <span class="link-verify ${x.link.verified ? 'ok' : 'unverified'}">${x.link.verified ? 'graph' : 'unverified'}</span>
+    </button>`).join('') : `<div class="insp-no-links">No recorded links to other areas.</div>`;
+  return `<aside class="inspector" id="inspector" aria-label="Selected area details">
+    <div class="insp-head"><span class="eyebrow"><span class="dot amber"></span> Selected area</span><button class="icon-btn" type="button" data-action="clear-selection" aria-label="Clear selection">${icon('x', 13)}</button></div>
+    <div class="insp-scroll">
+      <div class="insp-title-row"><span class="insp-glyph">${icon(area.icon, 15)}</span><h2>${esc(area.name)}</h2></div>
+      <div class="insp-meta"><span class="prov ${prov.cls}"><i class="dot"></i>${esc(prov.label)}</span><span>${esc(area.role)}</span>${(area.languages || []).map(langChip).join('')}</div>
+      ${prose}
+      <div class="insp-stats"><span><b>${area.filesCount}</b> files</span><span><b>${area.nodesCount}</b> nodes</span><span><b>${outCount}</b> out</span><span><b>${inCount}</b> in</span></div>
+      <section class="insp-section"><div class="mini-label">How it connects</div><div class="insp-links">${rows}</div></section>
+    </div>
+    <div class="insp-actions">
+      <button class="btn primary" type="button" data-action="open-area" data-area-id="${escAttr(area.id)}">Open area ${icon('arrowRight', 13)}</button>
+      <button class="link-quiet" type="button" data-action="ask-area" data-area-id="${escAttr(area.id)}">${icon('sparkles', 12)} Ask about this area</button>
+    </div>
+  </aside>`;
+}
+function renderOverview() {
+  const meta = modelMeta();
+  const areas = areasForMode();
+  const prov = provInfo();
+  const roles = meta.roles.filter(role => areas.some(a => a.role === role));
+  const columns = roles.map(role => {
+    const list = areas.filter(a => a.role === role);
+    return `<div class="role-lane"><div class="role-head"><span>${esc(role)}</span><span class="role-count">${list.length}</span></div><div class="lane-nodes">${list.map(nodeMarkup).join('')}</div></div>`;
+  }).join('');
+  const selected = currentArea();
+  return `<div class="overview" data-screen="overview">
+    <header class="sys-head">
+      <div class="sys-head-main">
+        <div class="eyebrow"><span class="dot blue"></span> Territory · Whole system</div>
+        <h1>${esc(meta.title)}</h1>
+        <p class="sys-lede">${esc(meta.lede)}</p>
+      </div>
+      <div class="sys-head-meta">
+        <span class="prov ${prov.cls}"><i class="dot"></i>${esc(prov.label)}</span>
+        <span class="graph-stamp" title="First 16 hex of sha256 over the local wiring snapshot">graph <code>${esc(meta.graphStamp)}</code></span>
+      </div>
+    </header>
+    ${changeStripHtml(meta.change)}
+    <div class="map-layout">
+      <div class="canvas-col">
+        <div class="canvas-scroll" id="canvasScroll" data-keep-scroll="canvas">
+          <div class="map-grid" id="mapGrid" style="--cols:${roles.length || 1}">
+            <svg class="map-edges" id="mapEdges" aria-hidden="true"></svg>
+            ${columns}
+          </div>
+        </div>
+        <div class="map-status">
+          <div class="legend" aria-label="Legend">
+            <span class="legend-item"><i class="legend-line"></i> Graph-verified</span>
+            <span class="legend-item"><i class="legend-line dash"></i> Agent-proposed · unverified</span>
+          </div>
+          <span class="status-mid"><i class="dot blue"></i> ${meta.coveredFiles} of ${meta.totalFiles} mapped files sit in areas <span class="status-sep">·</span> ${meta.unassignedFiles} outside ${icon('arrowRight', 10)} <button type="button" data-action="out-of-scope" data-label="Files">Open Files</button></span>
+          ${meta.hiddenSupport ? `<span class="status-note">${meta.hiddenSupport} support area hidden · Settings → Reading</span>` : ''}
+        </div>
+      </div>
+      ${selected ? renderInspector(selected) : ''}
+    </div>
+  </div>`;
+}
+
+/* ---------- area page ---------- */
+function renderAreaPage(area) {
+  const meta = modelMeta();
+  const prov = provInfo();
+  const derivedMode = state.mode !== 'fresh';
+  const inc = incidentLinks(area.id);
+  const neighborChips = inc.map(x => `<button class="neighbor-chip" type="button" data-action="open-area" data-area-id="${escAttr(x.other.id)}">${x.dir === 'out' ? icon('arrowRight', 11) : icon('arrowLeft', 11)} ${esc(x.other.name)}${x.link.verified ? '' : '<small>agent · unverified</small>'}</button>`).join('');
+  let headProse = '';
+  if (!derivedMode) {
+    headProse = `${area.brief ? `<p class="area-brief">${esc(area.brief)}</p>` : ''}${area.goodToKnow ? `<div class="area-know"><span class="know-label">Good to know</span>${esc(area.goodToKnow)}</div>` : ''}`;
+  } else if (state.mode === 'stale') {
+    headProse = `<p class="prov-note stale">Reading stale — the agent reading no longer matches the code map, so this card shows code-map facts only. Read the system again for a fresh brief.</p>`;
+  } else {
+    headProse = `<p class="prov-note derived">Derived area — path group from the code map. No agent brief, no narrated Good to know.</p>`;
+  }
+  const ch = chapterFor(area);
+  const order = String(ch.order || 1).padStart(2, '0');
+  const chapterStatus = ch.derived ? 'derived' : (ch.status || 'Not started');
+  const stepsHtml = ch.derived ? '' : `<div class="chapter-steps">${(ch.steps || []).map((s, i) => `<button class="chapter-step" type="button" data-action="stub-chapter" data-label="Chapter ${order} · ${s.title}"><span class="step-num">${String(i + 1).padStart(2, '0')}</span><span><span class="step-title">${esc(s.title)}</span><span class="step-note">${esc(s.note || '')}</span></span><span class="step-chev">${icon('chevronRight', 12)}</span></button>`).join('')}</div>`;
+  const chapterFoot = ch.derived ? 'Derived from code-map facts · read at your pace' : `${(ch.steps || []).length} steps · read at your pace`;
+  const chapterHtml = `<section class="chapter-block" id="sec-chapter" aria-labelledby="chapter-title">
+    <div class="eyebrow"><span class="dot ${ch.derived ? '' : 'blue'}"></span> Chapter ${order} <span class="block-meta">· ${esc(chapterStatus)}</span></div>
+    <div class="chapter-head">
+      <div><h2 class="chapter-title" id="chapter-title">${esc(ch.title)}</h2><p class="chapter-obj">${esc(ch.objective)}</p></div>
+      <div class="chapter-actions"><button class="btn primary" type="button" data-action="stub-chapter" data-label="Open chapter ${order}"><span>Open chapter ${order}</span> ${icon('arrowRight', 12)}</button><button class="btn secondary" type="button" data-action="stub-tour" data-label="Start tour">Start tour</button></div>
+    </div>
+    ${stepsHtml}
+    <p class="chapter-foot">${esc(chapterFoot)}</p>
+  </section>`;
+  const flows = area.flows || [];
+  const flowsHtml = flows.length ? `<section class="area-block" id="sec-flows" aria-labelledby="flows-title">
+    <h2 id="flows-title">Flows through this area <span class="block-meta">${flows.length}</span></h2>
+    <div class="row-list">${flows.map(f => `<button class="dest-row" type="button" data-action="stub-flow" data-label="${escAttr(f.title)}"><span class="dest-ico">${icon('flow', 14)}</span><span class="dest-main"><span class="dest-title-line"><span class="dest-title">${esc(f.title)}</span></span>${f.goal ? `<span class="dest-note">${esc(f.goal)}</span>` : ''}<span class="dest-meta">${f.steps} ${f.steps === 1 ? 'step' : 'steps'} · ${f.parts} ${f.parts === 1 ? 'part' : 'parts'}</span></span><span class="dest-right">Flow ${icon('arrowRight', 11)}</span></button>`).join('')}</div>
+  </section>` : '';
+  const ef = area.entryFiles || [];
+  const filesHtml = ef.length ? `<section class="area-block" id="sec-files" aria-labelledby="files-title">
+    <h2 id="files-title">Entry points and files <span class="block-meta">${ef.length}${area.moreFiles ? ` of ${ef.length + area.moreFiles}` : ''}</span></h2>
+    <div class="row-list">${ef.map(f => `<button class="dest-row" type="button" data-action="stub-file" data-label="${escAttr(f.path)}"><span class="dest-ico">${icon('fileText', 14)}</span><span class="dest-main"><span class="dest-title-line"><span class="dest-title">${esc(f.name)}</span>${f.entry ? '<span class="entry-tag">entry</span>' : ''}</span>${f.note ? `<span class="dest-note">${esc(f.note)}</span>` : ''}<span class="dest-meta">${esc(f.path)}</span></span><span class="dest-right">Files ${icon('arrowRight', 11)}</span></button>`).join('')}</div>
+    ${area.moreFiles ? `<button class="more-link" type="button" data-action="stub-more-files" data-label="${area.moreFiles} more files">${area.moreFiles} more ${area.moreFiles === 1 ? 'file' : 'files'} in Files ${icon('arrowRight', 11)}</button>` : ''}
+  </section>` : '';
+  const railTargets = [['sec-head', 'Overview'], ['sec-connect', 'How it connects'], ['sec-chapter', `Chapter ${order}`]];
+  if (flows.length) railTargets.push(['sec-flows', 'Flows']);
+  if (ef.length) railTargets.push(['sec-files', 'Files']);
+  const railHtml = `<aside class="area-rail" aria-label="On this page">
+    <div class="mini-label">On this page</div>
+    ${railTargets.map(([id, label]) => `<button class="rail-link" type="button" data-action="area-jump" data-target="${id}">${esc(label)}</button>`).join('')}
+    <div class="rail-sep"></div>
+    <button class="btn secondary sm" type="button" data-action="view-on-map">${icon('map', 12)} View on map</button>
+  </aside>`;
+  const connectsHtml = `<section class="area-block" id="sec-connect" aria-labelledby="connect-title">
+    <h2 id="connect-title">How it connects</h2>
+    ${!derivedMode && area.connectsText ? `<p class="area-connect-line">${esc(area.connectsText)}</p>` : ''}
+    ${neighborChips ? `<div class="neighbor-row">${neighborChips}</div>` : `<p class="area-connect-line">No recorded links to other areas.</p>`}
+  </section>`;
+  return `<div class="area-page" id="areaPage" data-keep-scroll="area">
+    <div class="area-top">
+      <button class="back-quiet" type="button" data-action="back-to-map">${icon('arrowLeft', 13)} System map</button>
+      <div class="area-top-actions">
+        <button class="link-quiet" type="button" data-action="ask-area" data-area-id="${escAttr(area.id)}">${icon('sparkles', 12)} Ask about this area</button>
+        <button class="link-quiet" type="button" data-action="view-on-map">${icon('map', 12)} View on map</button>
+      </div>
+    </div>
+    <div class="area-layout">
+      <article class="area-article">
+        <header class="area-head" id="sec-head">
+          <div class="eyebrow"><span class="dot blue"></span> Area · ${esc(area.role)}</div>
+          <div class="area-title-row"><span class="area-glyph">${icon(area.icon, 16)}</span><h1 tabindex="-1" id="areaTitle">${esc(area.name)}</h1></div>
+          <div class="area-meta"><span class="prov ${prov.cls}"><i class="dot"></i>${esc(prov.label)}</span>${(area.languages || []).map(langChip).join('')}</div>
+          ${headProse}
+        </header>
+        <div class="spacer" aria-hidden="true"></div>
+        ${connectsHtml}
+        ${chapterHtml}
+        ${flowsHtml}
+        ${filesHtml}
+      </article>
+      ${railHtml}
+    </div>
+  </div>`;
+}
+
+/* ---------- compass (optional shell sidebar) ---------- */
+function renderCompass() {
+  const sel = currentArea();
+  const viewArea = state.view === 'area' && sel;
+  const meta = modelMeta();
+  let stepsHtml = '';
+  const source = state.mode === 'fresh' ? 'from agent reading' : 'from code-map facts';
+  if (sel) {
+    const ch = chapterFor(sel);
+    const order = String(ch.order || 1).padStart(2, '0');
+    const steps = [];
+    steps.push({ kind: 'Concept', title: 'Read the chapter', note: ch.objective, dest: `Open chapter ${order}`, action: 'compass-step', kindAttr: 'concept', area: sel.id });
+    if (sel.flows && sel.flows[0]) steps.push({ kind: 'Flow', title: sel.flows[0].title, note: sel.flows[0].goal, dest: 'Open flow', action: 'compass-step', kindAttr: 'flow', area: sel.id });
+    stepsHtml = steps.slice(0, 3).map(s => `<button class="compass-step" type="button" data-action="${s.action}" data-kind="${s.kindAttr}" data-area="${escAttr(s.area)}" data-label="${escAttr(s.dest)}"><span class="step-kind-row"><span class="step-kind">${s.kind}</span></span><b>${esc(s.title)}</b><span class="note">${esc(s.note)}</span><span class="dest">${esc(s.dest)} ${icon('arrowRight', 11)}</span></button>`).join('');
+  } else {
+    const areas = areasForMode();
+    const areaStep = areas.find(a => a.id === 'journey-api') || areas[0];
+    const flowTitle = areaStep && areaStep.flows && areaStep.flows[0] ? areaStep.flows[0].title : 'Follow a flow';
+    const flowGoal = areaStep && areaStep.flows && areaStep.flows[0] ? areaStep.flows[0].goal : 'See how one request crosses the system.';
+    stepsHtml = `
+      <button class="compass-step" type="button" data-action="compass-step" data-kind="concept" data-label="Open chapter 01"><span class="step-kind-row"><span class="step-kind">Concept</span></span><b>Read the chapter</b><span class="note">Boundary, key files and top symbols in one place.</span><span class="dest">Open chapter 01 ${icon('arrowRight', 11)}</span></button>
+      <button class="compass-step" type="button" data-action="compass-step" data-kind="area" data-area="${escAttr(areaStep ? areaStep.id : '')}" data-label="Open area"><span class="step-kind-row"><span class="step-kind">Area</span></span><b>${esc(areaStep ? areaStep.name : 'Start with an area')}</b><span class="note">${esc(areaStep ? areaStep.summary : '')}</span><span class="dest">Open area ${icon('arrowRight', 11)}</span></button>
+      <button class="compass-step" type="button" data-action="compass-step" data-kind="flow" data-label="Open flow"><span class="step-kind-row"><span class="step-kind">Flow</span></span><b>${esc(flowTitle)}</b><span class="note">${esc(flowGoal)}</span><span class="dest">Open flow ${icon('arrowRight', 11)}</span></button>`;
+  }
+  const destLabel = viewArea ? `${sel.role} · open in the stage` : (sel ? `${sel.role} · selected on the map` : 'No area selected · system journey');
+  return `<div class="compass-top"><div class="eyebrow"><span class="dot amber"></span> Where you are</div><button class="icon-btn" type="button" data-action="toggle-sidebar" aria-label="Close compass">${icon('x', 13)}</button></div>
+    <h2>${esc(sel ? sel.name : 'Overview')}</h2>
+    <p class="compass-sub">${esc(destLabel)}</p>
+    ${sel && !viewArea ? `<button class="btn primary" type="button" data-action="open-area" data-area-id="${escAttr(sel.id)}">Open area ${icon('arrowRight', 13)}</button>` : ''}
+    <div class="compass-section">
+      <div class="compass-secline"><div class="eyebrow">What next</div><span class="compass-src">${esc(source)}</span></div>
+      <div class="compass-steps">${stepsHtml}</div>
+    </div>`;
+}
+
+/* ---------- shell sync ---------- */
+function crumbsHtml() {
+  const sel = currentArea();
+  if (state.view === 'area' && sel) return `<span class="crumb-link">System map</span><span class="sep">›</span><span class="crumb-link">${esc(REPO.name)}</span><span class="sep">›</span><span class="crumb-current">${esc(sel.name)}</span>`;
+  return `<span class="crumb-link">System map</span><span class="sep">›</span><span class="crumb-current">${esc(REPO.name)}</span>`;
+}
+function readingPopoverHtml() {
+  const modes = ['fresh', 'derived', 'stale'];
+  return `<h3>How this system is read</h3><div role="radiogroup" aria-label="Reading state">${modes.map(id => {
+    const m = MODELS[id];
+    return `<button class="mode-opt" type="button" role="radio" aria-checked="${state.mode === id}" data-action="set-mode" data-mode="${id}"><span class="mode-radio"><span class="fill-dot"></span></span><span><span class="mode-name">${esc(m.pill)}</span><span class="mode-desc">${esc(m.desc)}</span></span></button>`;
+  }).join('')}</div><div class="reading-pop-foot"><span>Prototype · representative states</span><button class="link-quiet link-accent" type="button" data-action="read-action">${state.mode === 'fresh' ? 'Read again' : 'Read system'} ${icon('arrowRight', 11)}</button></div>`;
+}
+function syncShell() {
+  const meta = modelMeta();
+  const compass = document.getElementById('compass');
+  const sideCard = document.getElementById('sideCard');
+  const toggle = document.getElementById('sidebarToggle');
+  if (compass) {
+    compass.hidden = !state.sidebarOpen;
+    if (state.sidebarOpen) compass.innerHTML = renderCompass();
+  }
+  if (sideCard) sideCard.classList.toggle('open', state.sidebarOpen);
+  if (toggle) toggle.setAttribute('aria-expanded', state.sidebarOpen ? 'true' : 'false');
+  const crumbs = document.getElementById('crumbs');
+  if (crumbs) crumbs.innerHTML = crumbsHtml();
+  const label = document.getElementById('readingLabel');
+  if (label) label.textContent = meta.pill;
+  const dot = document.getElementById('readingDot');
+  if (dot) dot.className = 'dot ' + meta.dot;
+  const pill = document.getElementById('readingPill');
+  if (pill) pill.setAttribute('aria-expanded', state.readingOpen ? 'true' : 'false');
+  const pop = document.getElementById('readingPopover');
+  if (pop) {
+    pop.hidden = !state.readingOpen;
+    if (state.readingOpen) pop.innerHTML = readingPopoverHtml();
+  }
+  const dockToggle = document.getElementById('dockToggle');
+  if (dockToggle) {
+    dockToggle.setAttribute('aria-pressed', state.dock.open ? 'true' : 'false');
+    dockToggle.classList.toggle('on', state.dock.open);
+  }
+  document.querySelectorAll('.study-nav [data-action="study-view"]').forEach(btn => {
+    const on = btn.dataset.view === state.view;
+    btn.classList.toggle('on', on);
+    if (on) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
+  });
+  updateThemeIcon();
+}
+
+/* ---------- map edges ---------- */
+let mapObserver = null;
+function roundedPath(points, radius) {
+  if (!points.length) return '';
+  const r = radius || 9;
+  let d = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const x0 = points[i - 1][0], y0 = points[i - 1][1];
+    const x1 = points[i][0], y1 = points[i][1];
+    const x2 = points[i + 1][0], y2 = points[i + 1][1];
+    const v1x = x1 - x0, v1y = y1 - y0, v2x = x2 - x1, v2y = y2 - y1;
+    const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+    if (l1 < 0.01 || l2 < 0.01) { d += ` L ${x1.toFixed(1)} ${y1.toFixed(1)}`; continue; }
+    const rr = Math.min(r, l1 / 2, l2 / 2);
+    const p1x = x1 - (v1x / l1) * rr, p1y = y1 - (v1y / l1) * rr;
+    const p2x = x1 + (v2x / l2) * rr, p2y = y1 + (v2y / l2) * rr;
+    d += ` L ${p1x.toFixed(1)} ${p1y.toFixed(1)} Q ${x1.toFixed(1)} ${y1.toFixed(1)} ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
+  return d;
+}
+function paintHighlight(focusId) {
+  const grid = document.getElementById('mapGrid');
+  if (!grid) return;
+  const links = linksForMode();
+  const related = new Set();
+  if (focusId) links.forEach(l => { if (l.from === focusId) related.add(l.to); if (l.to === focusId) related.add(l.from); });
+  grid.querySelectorAll('.area-node').forEach(el => {
+    const id = el.dataset.areaId;
+    el.classList.toggle('related', !!focusId && related.has(id));
+    el.classList.toggle('dim', !!focusId && id !== focusId && !related.has(id));
+  });
+  grid.querySelectorAll('.edge').forEach(p => {
+    const from = p.dataset.from, to = p.dataset.to;
+    const active = !!focusId && (from === focusId || to === focusId);
+    p.classList.toggle('active', active);
+    p.classList.toggle('dim', !!focusId && !active);
+    const verified = p.classList.contains('verified');
+    p.setAttribute('marker-end', active ? (verified ? 'url(#arrowActive)' : 'url(#arrowAmber)') : (verified ? 'url(#arrowMuted)' : 'url(#arrowAmber)'));
+  });
+}
+function drawMapEdges() {
+  const grid = document.getElementById('mapGrid');
+  const svg = document.getElementById('mapEdges');
+  if (!grid || !svg) return;
+  const g = grid.getBoundingClientRect();
+  if (!g.width || !g.height) { svg.innerHTML = ''; return; }
+  const rects = new Map();
+  grid.querySelectorAll('.area-node').forEach(el => {
+    const r = el.getBoundingClientRect();
+    rects.set(el.dataset.areaId, { x: r.left - g.left, y: r.top - g.top, w: r.width, h: r.height });
+  });
+  const links = linksForMode().filter(l => rects.has(l.from) && rects.has(l.to));
+  const focusId = state.hoverId || state.selectedAreaId || null;
+  const defs = `<defs>
+    <marker id="arrowMuted" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0.5 0.9 L7 4 L0.5 7.1 z" class="edge-arrow-muted"/></marker>
+    <marker id="arrowAmber" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0.5 0.9 L7 4 L0.5 7.1 z" class="edge-arrow-amber"/></marker>
+    <marker id="arrowActive" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0.5 0.9 L7 4 L0.5 7.1 z" class="edge-arrow-active"/></marker>
+  </defs>`;
+  const pieces = [];
+  links.forEach((link, idx) => {
+    const a = rects.get(link.from), b = rects.get(link.to);
+    const acx = a.x + a.w / 2, bcx = b.x + b.w / 2;
+    const sameCol = Math.abs(acx - bcx) < 14;
+    let d = '';
+    if (sameCol) {
+      const gapBelow = b.y - (a.y + a.h);
+      const gapAbove = a.y - (b.y + b.h);
+      if (gapBelow > -4 && gapBelow < 72) {
+        const sx = acx, sy = a.y + a.h + 2, ey = b.y - 4;
+        d = `M ${sx.toFixed(1)} ${sy.toFixed(1)} V ${ey.toFixed(1)}`;
+      } else if (gapAbove > -4 && gapAbove < 72) {
+        const sx = acx, sy = a.y - 2, ey = b.y + b.h + 4;
+        d = `M ${sx.toFixed(1)} ${sy.toFixed(1)} V ${ey.toFixed(1)}`;
+      } else {
+        const sideX = Math.max(a.x + a.w, b.x + b.w) + 24 + (idx % 3) * 4;
+        const sx = a.x + a.w + 2, sy = a.y + a.h / 2, tx = b.x + b.w + 4, ty = b.y + b.h / 2;
+        d = roundedPath([[sx, sy], [sideX, sy], [sideX, ty], [tx, ty]], 8);
+      }
+    } else {
+      const toRight = bcx > acx;
+      const sx = toRight ? a.x + a.w + 2 : a.x - 2;
+      const sy = a.y + a.h / 2;
+      const tx = toRight ? b.x - 4 : b.x + b.w + 4;
+      const ty = b.y + b.h / 2;
+      if (Math.abs(sy - ty) < 2.5) {
+        d = `M ${sx.toFixed(1)} ${sy.toFixed(1)} H ${tx.toFixed(1)}`;
+      } else {
+        const midX = toRight
+          ? ((a.x + a.w) + b.x) / 2 + ((idx % 3) - 1) * 5
+          : (a.x + (b.x + b.w)) / 2 + ((idx % 3) - 1) * 5;
+        d = roundedPath([[sx, sy], [midX, sy], [midX, ty], [tx, ty]], 9);
+      }
+    }
+    const active = !!focusId && (link.from === focusId || link.to === focusId);
+    const dim = !!focusId && !active;
+    const marker = active ? (link.verified ? 'arrowActive' : 'arrowAmber') : (link.verified ? 'arrowMuted' : 'arrowAmber');
+    pieces.push(`<path class="edge ${link.verified ? 'verified' : 'unverified'}${active ? ' active' : ''}${dim ? ' dim' : ''}" data-edge="${escAttr(link.id)}" data-from="${escAttr(link.from)}" data-to="${escAttr(link.to)}" d="${d}" marker-end="url(#${marker})"/>`);
+  });
+  svg.setAttribute('viewBox', `0 0 ${g.width.toFixed(1)} ${g.height.toFixed(1)}`);
+  svg.innerHTML = defs + pieces.join('');
+  paintHighlight(focusId);
+}
+function handleNodeKey(e, node) {
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  const grid = document.getElementById('mapGrid');
+  if (!grid) return;
+  const nodes = Array.from(grid.querySelectorAll('.area-node'));
+  const cur = node.getBoundingClientRect();
+  const cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2;
+  const dirs = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  const dir = dirs[e.key];
+  let best = null, bestScore = Infinity;
+  nodes.forEach(n => {
+    if (n === node) return;
+    const r = n.getBoundingClientRect();
+    const nx = r.left + r.width / 2, ny = r.top + r.height / 2;
+    const vx = nx - cx, vy = ny - cy;
+    const primary = dir[0] ? vx * dir[0] : vy * dir[1];
+    const secondary = dir[0] ? Math.abs(vy) : Math.abs(vx);
+    if (primary <= 6) return;
+    const score = primary + secondary * 1.8;
+    if (score < bestScore) { bestScore = score; best = n; }
+  });
+  if (best) best.focus();
+}
+function bindStage() {
+  if (mapObserver) { mapObserver.disconnect(); mapObserver = null; }
+  const grid = document.getElementById('mapGrid');
+  if (!grid) return;
+  grid.querySelectorAll('.area-node').forEach(node => {
+    const id = node.dataset.areaId;
+    node.addEventListener('mouseenter', () => { state.hoverId = id; paintHighlight(id); });
+    node.addEventListener('mouseleave', () => { if (state.hoverId === id) { state.hoverId = null; paintHighlight(state.selectedAreaId); } });
+    node.addEventListener('focus', () => { state.hoverId = id; paintHighlight(id); });
+    node.addEventListener('blur', () => { if (state.hoverId === id) { state.hoverId = null; paintHighlight(state.selectedAreaId); } });
+    node.addEventListener('keydown', (e) => handleNodeKey(e, node));
+  });
+  const canvasScroll = document.getElementById('canvasScroll');
+  if (canvasScroll) {
+    canvasScroll.addEventListener('click', (e) => {
+      if (e.target.closest('.area-node')) return;
+      if (!state.selectedAreaId) return;
+      state.selectedAreaId = null;
+      state.hoverId = null;
+      state.view = 'overview';
+      render();
+    });
+  }
+  drawMapEdges();
+  requestAnimationFrame(() => { drawMapEdges(); });
+  if (typeof ResizeObserver !== 'undefined') {
+    mapObserver = new ResizeObserver(() => { requestAnimationFrame(() => drawMapEdges()); });
+    mapObserver.observe(grid);
+  }
+}
+
+/* ---------- dock ---------- */
+function renderDock() {
+  const dock = document.getElementById('dock');
+  if (!dock) return;
+  if (!state.dock.open) { dock.hidden = true; dock.innerHTML = ''; return; }
+  const d = state.dock;
+  dock.hidden = false;
+  const messages = d.messages.map(m => {
+    if (m.role === 'user') return `<div class="dock-msg user"><div class="dm-head"><b>You</b></div>${esc(m.text)}</div>`;
+    return `<div class="dock-msg"><div class="dm-head"><b>${icon('sparkles', 11)} Lantern Agent</b><span class="sample-tag">sample</span></div>${esc(m.text)}</div>`;
+  }).join('');
+  dock.innerHTML = `<div class="dock-head"><span class="dock-title"><i class="dot green"></i> Agent</span><button class="icon-btn" type="button" data-action="close-dock" aria-label="Close Agent dock">${icon('x', 14)}</button></div>
+    <div class="dock-body" id="dockBody">
+      <div class="dock-chat-head"><span>Agent · ACP</span><span class="skill-chip">${d.context ? 'context attached' : 'read-only'}</span></div>
+      ${d.context ? `<div class="ctx-pill">${icon('map', 12)}<span><b>Context</b> · ${esc(d.context)}</span></div>` : ''}
+      ${messages}
+    </div>
+    <div class="dock-compose"><div class="dock-compose-box"><textarea class="dock-input" data-field="dock-input" rows="2" placeholder="Ask about this repository or the attached area…" aria-label="Message the Agent">${esc(d.input)}</textarea><div class="dock-compose-foot"><button class="link-quiet" type="button" data-action="dock-sample">Use a sample line</button><button class="dock-send" type="button" data-action="dock-send" aria-label="Send message" ${d.input.trim() ? '' : 'disabled'}>${icon('arrowRight', 14)}</button></div></div><p class="dock-hint">Native Agent dock, simulated here · sample replies only; the real plugin only attaches context and focuses the composer.</p></div>`;
+  const body = document.getElementById('dockBody');
+  if (body) body.scrollTop = body.scrollHeight;
+}
+function openDock(context, greeting, openerSelector) {
+  state.readingOpen = false;
+  state.dock = { open: true, context: context || '', messages: [{ role: 'assistant', text: greeting }], input: '', openerSelector: openerSelector || null, turn: 0 };
+  state._focus = '#dock .dock-input';
+  render();
+}
+function closeDock(restoreFocus = true) {
+  const opener = state.dock.openerSelector;
+  state.dock.open = false;
+  state._focus = restoreFocus ? (opener || null) : null;
+  render();
+}
+function syncDockSend() {
+  const btn = document.querySelector('#dock .dock-send');
+  if (btn) btn.disabled = !String(state.dock.input || '').trim();
+}
+function sendDock() {
+  const text = String(state.dock.input || '').trim();
+  if (!text || !state.dock.open) return;
+  state.dock.messages.push({ role: 'user', text });
+  state.dock.input = '';
+  state.dock.turn += 1;
+  state.dock.messages.push({ role: 'assistant', text: state.dock.context ? `Sample reply for ${state.dock.context.split(' · ')[0].toLowerCase()} — in the real app the Agent reads the context attached here and answers over ACP.` : 'Sample reply — in the real app the Agent answers over ACP with the repository in scope.' });
+  state._focus = '#dock .dock-input';
+  render();
+}
+
+/* ---------- actions ---------- */
+function selectArea(id) {
+  if (state.selectedAreaId === id) state.selectedAreaId = null;
+  else state.selectedAreaId = id;
+  state.view = 'overview';
+  state.hoverId = null;
+  state._focus = `[data-action="select-area"][data-area-id="${id}"]`;
+  render();
+}
+function clearSelection(focusNode = true) {
+  const id = state.selectedAreaId;
+  state.selectedAreaId = null;
+  state.hoverId = null;
+  state.view = 'overview';
+  if (focusNode && id) state._focus = `[data-action="select-area"][data-area-id="${id}"]`;
+  render();
+}
+function openArea(id) {
+  if (!areaById(id)) return;
+  state.selectedAreaId = id;
+  state.view = 'area';
+  state.hoverId = null;
+  state._resetScroll = true;
+  state._focus = '#areaTitle';
+  render();
+}
+function backToMap() {
+  const sel = state.selectedAreaId;
+  state.view = 'overview';
+  state.hoverId = null;
+  state._resetScroll = true;
+  state._focus = sel ? `[data-action="select-area"][data-area-id="${sel}"]` : null;
+  render();
+}
+function setMode(mode) {
+  if (!MODELS[mode]) return;
+  state.mode = mode;
+  state.readingOpen = false;
+  state.view = 'overview';
+  state.selectedAreaId = null;
+  state.hoverId = null;
+  state._resetScroll = true;
+  state._focus = '#readingPill';
+  render();
+  showToast(`Reading state: ${MODELS[mode].pill}${mode === 'derived' ? ' · code-map facts only' : mode === 'stale' ? ' · prose hidden' : ''}`);
+}
+function askArea(id) {
+  const area = areaById(id);
+  if (!area) return;
+  const context = `Area · ${area.name} · ${area.role}`;
+  const greeting = proseAllowed()
+    ? `The dock is open with this area attached: ${area.name} — ${area.summary.replace(/\.$/, '')}. Ask a question, or use a sample line.`
+    : `The dock is open with this area attached: ${area.name}. ${state.mode === 'stale' ? 'The reading is stale — facts only.' : 'Derived area — code-map facts only.'} Ask a question, or use a sample line.`;
+  openDock(context, greeting, `[data-action="ask-area"][data-area-id="${id}"]`);
+}
+function captureScroll() {
+  const out = {};
+  document.querySelectorAll('#lume [data-keep-scroll]').forEach(el => { out[el.dataset.keepScroll] = [el.scrollTop, el.scrollLeft]; });
+  return out;
+}
+function restoreScroll(saved) {
+  document.querySelectorAll('#lume [data-keep-scroll]').forEach(el => {
+    if (state._resetScroll) { el.scrollTop = 0; el.scrollLeft = 0; return; }
+    const v = saved[el.dataset.keepScroll];
+    if (v) { el.scrollTop = v[0]; el.scrollLeft = v[1]; }
+  });
+}
+function applyFocus() {
+  if (!state._focus) return;
+  const sel = state._focus;
+  state._focus = null;
+  let el = null;
+  try { el = document.querySelector(sel); } catch (e) { el = null; }
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (el.tagName === 'TEXTAREA' && el.dataset.field === 'dock-input') {
+    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {}
+  }
+}
+function render() {
+  if (state.selectedAreaId && !areaById(state.selectedAreaId)) state.selectedAreaId = null;
+  if (state.view === 'area' && !currentArea()) state.view = 'overview';
+  const saved = state._resetScroll ? {} : captureScroll();
+  const lume = document.getElementById('lume');
+  lume.innerHTML = state.view === 'area' && currentArea() ? renderAreaPage(currentArea()) : renderOverview();
+  restoreScroll(saved);
+  if (state._resetScroll) state._resetScroll = false;
+  syncShell();
+  renderDock();
+  bindStage();
+  applyFocus();
+}
+
+/* ---------- toast / theme / notes ---------- */
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+function reduceMotion() { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+function updateThemeIcon() {
+  const btn = document.getElementById('themeBtn');
+  if (!btn) return;
+  const light = document.documentElement.dataset.theme === 'light';
+  btn.innerHTML = icon(light ? 'moon' : 'sun', 15);
+  btn.setAttribute('aria-label', light ? 'Switch to dark theme' : 'Switch to light theme');
+}
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('lantern-atlas-theme', next); } catch (e) {}
+  updateThemeIcon();
+}
+function openNotes() {
+  const notes = document.getElementById('notes');
+  if (!notes) return;
+  state.notesOpen = true;
+  notes.hidden = false;
+  const close = notes.querySelector('[data-action="close-notes"]');
+  if (close) close.focus();
+  drawMapEdges();
+}
+function closeNotes() {
+  const notes = document.getElementById('notes');
+  if (!notes) return;
+  state.notesOpen = false;
+  notes.hidden = true;
+  const btn = document.querySelector('.study-actions [data-action="open-notes"]');
+  if (btn) btn.focus();
+  requestAnimationFrame(() => drawMapEdges());
+}
+function trapFocus(e, rootSel) {
+  const root = document.querySelector(rootSel);
+  if (!root) return;
+  const els = Array.from(root.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(el => !el.disabled && el.offsetParent !== null);
+  if (!els.length) return;
+  const first = els[0], last = els[els.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+function handleAction(action, el) {
+  switch (action) {
+    case 'noop': break;
+    case 'toggle-theme': toggleTheme(); break;
+    case 'toggle-sidebar': state.sidebarOpen = !state.sidebarOpen; render(); break;
+    case 'toggle-reading': state.readingOpen = !state.readingOpen; syncShell(); break;
+    case 'set-mode': setMode(el.dataset.mode); break;
+    case 'read-action': showToast('Prototype: reading generation opens its own layer; nothing is generated here.'); break;
+    case 'toggle-dock':
+      if (state.dock.open) closeDock(false);
+      else openDock('', 'I’m the Lantern Agent. Ask about this repository — or select an area and use “Ask about this area” to attach it.', '#dockToggle');
+      break;
+    case 'close-dock': closeDock(); break;
+    case 'select-area': selectArea(el.dataset.areaId); break;
+    case 'clear-selection': clearSelection(true); break;
+    case 'open-area': openArea(el.dataset.areaId); break;
+    case 'back-to-map': backToMap(); break;
+    case 'view-on-map': backToMap(); break;
+    case 'ask-area': askArea(el.dataset.areaId); break;
+    case 'area-jump': {
+      const target = document.getElementById(el.dataset.target);
+      if (target) target.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+      break;
+    }
+    case 'study-view': {
+      const view = el.dataset.view;
+      try { el.blur(); } catch (e) {}
+      if (view === 'area') {
+        const list = areasForMode();
+        const id = (state.selectedAreaId && areaById(state.selectedAreaId)) ? state.selectedAreaId : (areaById('journey-api') ? 'journey-api' : (list[0] && list[0].id));
+        if (id) openArea(id); else showToast('Prototype: no areas in this state.');
+      } else {
+        state.view = 'overview';
+        state._resetScroll = true;
+        state._focus = state.selectedAreaId ? `[data-action="select-area"][data-area-id="${state.selectedAreaId}"]` : null;
+        render();
+      }
+      break;
+    }
+    case 'compass-step': {
+      const kind = el.dataset.kind;
+      const areaId = el.dataset.area;
+      if (kind === 'area' && areaId && areaById(areaId)) { openArea(areaId); }
+      else showToast(`Prototype: ${el.dataset.label || 'destination'} opens in its own surface.`);
+      break;
+    }
+    case 'open-changes': showToast('Prototype: Change entry opens in Git › Changes.'); break;
+    case 'out-of-scope': showToast(`Prototype: ${el.dataset.label || 'this surface'} is outside this System map study.`); break;
+    case 'stub-chapter': showToast(`Prototype: ${el.dataset.label || 'the chapter'} opens in Coverage & syllabus.`); break;
+    case 'stub-tour': showToast('Prototype: the guided tour opens in Coverage & syllabus.'); break;
+    case 'stub-flow': showToast(`Prototype: flow “${el.dataset.label || ''}” opens in the Flow view.`); break;
+    case 'stub-file': showToast(`Prototype: ${el.dataset.label || 'the file'} opens in Files.`); break;
+    case 'stub-more-files': showToast(`Prototype: ${el.dataset.label || 'more files'} open in Files.`); break;
+    case 'dock-sample': {
+      const sample = state.dock.context ? 'Explain this area in three sentences.' : 'Summarize what this repository does.';
+      state.dock.input = sample;
+      const ta = document.querySelector('#dock .dock-input');
+      if (ta) { ta.value = sample; ta.focus(); try { ta.setSelectionRange(sample.length, sample.length); } catch (e) {} }
+      syncDockSend();
+      break;
+    }
+    case 'dock-send': sendDock(); break;
+    case 'open-notes': openNotes(); break;
+    case 'close-notes': closeNotes(); break;
+    case 'reset-all': location.reload(); break;
+    default: break;
+  }
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', (e) => {
+  const target = e.target;
+  if (!target || !target.closest) return;
+  if (target.id === 'notes') { closeNotes(); return; }
+  if (state.readingOpen && !target.closest('.reading-wrap')) { state.readingOpen = false; syncShell(); }
+  const el = target.closest('[data-action]');
+  if (!el) return;
+  if (el.disabled) return;
+  handleAction(el.dataset.action, el);
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!t || !t.dataset) return;
+  if (t.dataset.field === 'dock-input') { state.dock.input = t.value; syncDockSend(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (state.notesOpen) { closeNotes(); return; }
+    if (state.readingOpen) { state.readingOpen = false; syncShell(); const pill = document.getElementById('readingPill'); if (pill) pill.focus(); return; }
+    if (state.dock.open && document.activeElement && document.activeElement.closest && document.activeElement.closest('#dock')) { closeDock(); return; }
+    const ae = document.activeElement;
+    const typing = ae && ae.closest && ae.closest('input, textarea, select, [contenteditable]');
+    if (typing) return;
+    if (state.view === 'overview' && state.selectedAreaId) { clearSelection(true); return; }
+    if (state.view === 'area') { backToMap(); return; }
+  }
+  if (state.notesOpen) {
+    if (e.key === 'Tab') trapFocus(e, '.notes-panel');
+    return;
+  }
+});
+window.addEventListener('resize', () => { if (document.getElementById('mapGrid')) requestAnimationFrame(() => drawMapEdges()); });
+
+/* ---------- boot ---------- */
+function init() {
+  try {
+    const saved = localStorage.getItem('lantern-atlas-theme');
+    if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved;
+  } catch (e) {}
+  document.querySelectorAll('[data-icon]').forEach(el => {
+    el.innerHTML = icon(el.dataset.icon, Number(el.dataset.size || 14));
+  });
+  updateThemeIcon();
+  render();
+}
+init();
+</script>
+</body>
+</html>

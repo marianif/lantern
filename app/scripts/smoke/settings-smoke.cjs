@@ -197,7 +197,7 @@ async function main() {
       await quickOpen();
       const text = await page.locator('.quick-settings').innerText();
       assert(text.includes('Quick settings'), 'quick settings title missing');
-      for (const label of ['Theme', 'Reduce motion', 'Show support folders', 'Coverage dashboard on open']) {
+      for (const label of ['Theme', 'Reduce motion', 'Show support folders', 'Open Syllabus on open']) {
         assert(text.includes(label), 'quick settings missing "' + label + '"');
       }
       assert(!/System reading|Check agent|Refresh now|Open Plugins/.test(text), 'quick settings still contains status/action blocks');

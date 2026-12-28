@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReadingDigestManifest, ReadingRecord, RepoSnapshot, WiringEdge, WiringGraph, WiringNode } from '../types';
 import { buildSystemAreas, type AreaLink, type SystemArea, type SystemAreasModel } from './areas';
-import { buildSyllabusProgram, deriveSyllabusOverview, type SyllabusOverview } from './syllabus';
+import { areaChapterId, buildSyllabusProgram, deriveSyllabusOverview, markSyllabusStepSeen, type SyllabusOverview } from './syllabus';
 import { deriveFlowProposals, type FlowProposal } from './flow';
 import { deriveTerritory } from './territory';
 import { parseReadingResult } from './reading';
@@ -606,8 +606,42 @@ describe('area card model', () => {
     expect(card.chapter).toMatchObject({ id: 'chapter:area:web', num: 2, order: '02', status: 'not_started', seenCount: 0, total: 2 });
     expect(card.chapter?.objective.length).toBeGreaterThan(0);
     expect(card.concepts.map((concept) => concept.title)).toEqual(['Start at the studio home', 'Open the film desk']);
-    expect(card.concepts[0]).toMatchObject({ chapterId: 'chapter:area:web', chapterOrder: '02', position: 1, total: 2 });
+    expect(card.concepts[0]).toMatchObject({ chapterId: 'chapter:area:web', chapterOrder: '02', stepIndex: 0, position: 1, total: 2, seen: false });
+    expect(card.chapter?.derived).toBe(false);
     expect(card.conceptsTotal).toBe(2);
+  });
+
+  it('reflects the real chapter status and per-step seen flags in the area card', () => {
+    const base = fixture();
+    const web = base.area('web');
+    const program = buildSyllabusProgram({ repoPath: '/repo', graphStamp: 'stamp', repoFiles: REPO_FILES, territory: base.territory, graph, areas: base.model, reading: base.record.reading, readingFresh: true, readingStale: false });
+    const chapter = program.chapters.find((item) => item.id === areaChapterId('web'))!;
+    const store = markSyllabusStepSeen({}, '/repo', chapter, 0, 100);
+    const overview = deriveSyllabusOverview(program, store);
+    const card = buildAreaCardModel({
+      area: web,
+      model: base.model,
+      readingRecord: base.record,
+      readingFresh: true,
+      proposals: base.proposals,
+      syllabus: overview,
+    });
+    expect(card.chapter).toMatchObject({ status: 'in_progress', seenCount: 1, total: 2 });
+    expect(card.concepts.map((concept) => concept.seen)).toEqual([true, false]);
+    expect(card.concepts.map((concept) => concept.stepIndex)).toEqual([0, 1]);
+    // Derived programmes report it on the chapter too.
+    const derivedProgram = buildSyllabusProgram({ repoPath: '/repo', graphStamp: 'stamp', repoFiles: REPO_FILES, territory: base.territory, graph, areas: base.model, reading: null, readingFresh: false, readingStale: false });
+    const derivedCard = buildAreaCardModel({
+      area: web,
+      model: base.model,
+      readingRecord: null,
+      readingFresh: false,
+      proposals: base.proposals,
+      syllabus: deriveSyllabusOverview(derivedProgram, {}),
+    });
+    expect(derivedCard.chapter?.derived).toBe(true);
+    expect(derivedCard.concepts.every((concept) => !concept.seen)).toBe(true);
+    expect(derivedCard.concepts.length).toBe(derivedCard.chapter?.total);
   });
 
   it('derived areas have no invented brief and put entry files first without reading notes', () => {
@@ -660,7 +694,7 @@ describe('area card model', () => {
     expect(card.connects).toBe('It connects Web app with Composition binder and Image looks.');
   });
 
-  it('caps flows and concepts at four and reports totals', () => {
+  it('caps flows at four and reports totals; the chapter steps stay complete on the area card', () => {
     const base = fixture();
     const api = base.area('api');
     const template = base.proposals[0];

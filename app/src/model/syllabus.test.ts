@@ -14,6 +14,7 @@ import {
   markSyllabusStepSeen,
   narratedSyllabusStats,
   tourLabel,
+  tourStartStep,
   type SyllabusChapter,
 } from './syllabus';
 
@@ -278,6 +279,12 @@ describe('syllabus progress and staleness', () => {
     expect(tourLabel('read')).toBe('Replay tour');
     expect(tourLabel('needs_look')).toBe('Read it again');
     expect(tourLabel('not_started')).toBe('Start tour');
+    // Tours start on the first unseen step; a fully seen chapter replays from the first step.
+    const webOverview = (storeArg: typeof store) =>
+      deriveSyllabusOverview(program, storeArg).chapters.find((item) => item.chapter.id === web.id)!;
+    expect(tourStartStep(webOverview({}))).toBe(0);
+    expect(tourStartStep(webOverview(markSyllabusStepSeen({}, '/repo', web, 0, 10)))).toBe(1);
+    expect(tourStartStep(webOverview(markSyllabusChapterRead({}, '/repo', web, 10)))).toBe(0);
   });
 
   it('marks a chapter read directly and keeps it read across a programme change only when anchors are unchanged', () => {

@@ -183,12 +183,12 @@ export function SettingsStage({
                   />
                 </SettingsRow>
                 <SettingsRow
-                  title="Coverage dashboard on open"
-                  description="Open repositories on the Coverage dashboard instead of the plain Overview."
+                  title="Open Syllabus on open"
+                  description="Open repositories on the Syllabus index instead of the plain Overview."
                 >
                   <Switch
                     checked={appState.coverageOverlayOnOpen}
-                    label="Coverage dashboard on open"
+                    label="Open Syllabus on open"
                     onChange={(next) => onPatch({ coverageOverlayOnOpen: next })}
                   />
                 </SettingsRow>

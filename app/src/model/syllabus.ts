@@ -519,6 +519,12 @@ export function tourLabel(status: ChapterStatus): string {
   return 'Start tour';
 }
 
+/** Step a tour starts on: the first unseen step, or the first step when everything is already seen. */
+export function tourStartStep(item: SyllabusChapterProgress): number {
+  const index = item.steps.findIndex((entry) => !entry.seen);
+  return index >= 0 ? index : 0;
+}
+
 function filterSeen(chapter: SyllabusChapter, record: SyllabusChapterRecord | null | undefined): string[] {
   if (!record || record.key !== chapter.key) return [];
   return record.seen.filter((id) => chapter.steps.some((step) => step.id === id));

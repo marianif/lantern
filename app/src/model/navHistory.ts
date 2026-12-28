@@ -41,8 +41,16 @@ export type NavLocationFields = Omit<NavLocation, 'label'>;
  * step, lens or tour position stays inside the snapshot and does not push a new
  * history entry; changing view or its subject does.
  */
+/**
+ * Coverage was absorbed into Syllabus (Itinerario): the legacy Coverage view is an
+ * alias of the Syllabus index, so it never becomes a separate place in history.
+ */
+export function canonicalView(view: WorkbenchView): WorkbenchView {
+  return view === 'coverage' ? 'syllabus' : view;
+}
+
 export function navKey(location: NavLocationFields | NavLocation): string {
-  switch (location.view) {
+  switch (canonicalView(location.view)) {
     case 'area':
       return ['area', location.selectedAreaId ?? ''].join('|');
     case 'flow':
@@ -70,7 +78,7 @@ export function navKey(location: NavLocationFields | NavLocation): string {
     case 'settings':
       return 'settings';
     default:
-      return location.view;
+      return canonicalView(location.view);
   }
 }
 
@@ -80,7 +88,7 @@ export type NavSection = 'system' | 'files' | 'git' | 'coverage' | 'plugins' | '
 export type NavStacks = Record<string, NavLocation[]>;
 
 export function navSection(location: Pick<NavLocationFields, 'view' | 'activePluginId'>): NavSection {
-  switch (location.view) {
+  switch (canonicalView(location.view)) {
     case 'overview':
     case 'area':
     case 'flow':
@@ -125,6 +133,41 @@ export function pushSectionNav(stacks: NavStacks, previous: NavLocation, next: N
   const nextStack = pushNavLocation(current, previous, navKey(next));
   if (nextStack === current) return stacks;
   return { ...stacks, [section]: nextStack };
+}
+
+export interface SectionTrailStep {
+  view: WorkbenchView;
+  activeChapterId?: string | null;
+}
+
+/**
+ * Roots inside the destination section when a link jumps there from another rail item.
+ * Coverage & syllabus is rooted at Syllabus (Itinerario); a chapter sits directly on it
+ * and a tour on its chapter. The legacy coverage view redirects to the Syllabus root.
+ */
+export function sectionRootSteps(
+  target: Pick<NavLocationFields, 'view' | 'activeFilePath' | 'activeChapterId' | 'pluginTab' | 'pluginDetail'>,
+): SectionTrailStep[] {
+  const view = canonicalView(target.view);
+  const section = navSection({ view, activePluginId: null });
+  if (section === 'system') return view === 'overview' ? [] : [{ view: 'overview' }];
+  if (section === 'files') return target.activeFilePath ? [{ view: 'files' }] : [];
+  if (section === 'git') return view === 'changes' ? [] : [{ view: 'changes' }];
+  if (section === 'coverage') {
+    if (view === 'syllabus') return [];
+    if (view === 'chapter') return [{ view: 'syllabus' }];
+    if (view === 'tour') {
+      return [
+        { view: 'syllabus' },
+        { view: 'chapter', activeChapterId: target.activeChapterId ?? null },
+      ];
+    }
+    return [];
+  }
+  if (section === 'plugins') {
+    return target.pluginDetail || target.pluginTab !== 'discover' ? [{ view: 'plugins' }] : [];
+  }
+  return [];
 }
 
 /** Entering a section from another rail item starts from its section roots, never from the origin section. */

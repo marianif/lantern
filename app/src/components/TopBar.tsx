@@ -155,8 +155,7 @@ export function TopBar({
         <>
           <button type="button" className="crumb link" onClick={onCoverage}>Coverage &amp; syllabus</button>
           {sep}
-          {view === 'coverage' && <span className="crumb current">Coverage</span>}
-          {view === 'syllabus' && <span className="crumb current">Syllabus</span>}
+          {(view === 'coverage' || view === 'syllabus') && <span className="crumb current">Syllabus</span>}
           {view === 'chapter' && (
             <>
               <button type="button" className="crumb link" onClick={onOpenSyllabus}>Syllabus</button>

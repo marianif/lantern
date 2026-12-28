@@ -21,6 +21,8 @@
     "smoke:settings": "node scripts/smoke/settings-smoke.cjs",
     "smoke:provider": "node scripts/smoke/provider-choice-smoke.cjs",
     "smoke:workspace": "node scripts/smoke/workspace-smoke.cjs",
+    "smoke:syllabus": "node scripts/smoke/syllabus-smoke.cjs",
+    "smoke:map": "node scripts/smoke/map-smoke.cjs",
     "tauri:release": "tauri build --bundles app"
   },
   "dependencies": {
