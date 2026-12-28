@@ -1,13 +1,13 @@
 # 0092 — Lume smoke content-driven harness
 
-- **Status:** doing
+- **Status:** verified
 - **Milestone:** Lume — curated content harness
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (verification gates), `plugins/lume/README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** allowed
-- **Next step:** ready for independent verification; run the local Playwright merge gate `smoke:lume` where available, then continue with 0093
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -65,3 +65,4 @@ Local merge gate (not runnable in the Auto queue runner): from `app/`, `NODE_PAT
 ## Runs
 
 - 2026-12-28 · agent · done · derived Lume smoke library expectations from `plugins/lume/content/tracks/*.json`, replaced fixed counts/titles/positions, updated `docs/05-build.md` smoke wording; `node --check` and `lumePlugin.test.ts` (29/29) pass; local Playwright `smoke:lume` merge gate remains for a machine with Playwright.
+- 2026-12-28 · agent · done · verification passed · branch feature/0092-lume-smoke-content-driven-harness · run https://github.com/marianif/lantern/actions/runs/52204896202
