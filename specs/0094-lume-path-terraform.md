@@ -49,7 +49,7 @@ Curated track catalogue gains `terraform-for-developers` (5 lessons, 120 min, do
 ## Tasks
 
 - [x] T1 Author `plugins/lume/content/tracks/terraform-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
 - [ ] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
@@ -66,6 +66,7 @@ grep -qF "terraform-for-developers" docs/06-plugins.md && grep -qF "Infrastructu
 Append-only while `doing`.
 
 - The new curated track has 5 lessons of 24 minutes (20 blocks total: one theory plus three labs per lesson), covering all seven non-interactive lab kinds with no pushback or guided labs; the module-call build lab's starter fails four of five static checks while the solution passes all five.
+- `plugins/lume/plugin.json` keeps version 0.1.0, its five skills, permissions and three adds cards; only the description and the Curated paths card text mention the new path.
 
 ## Open questions
 
