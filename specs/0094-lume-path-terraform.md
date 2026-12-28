@@ -1,13 +1,13 @@
 # 0094 — Lume curated path: Infrastructure as Code with Terraform
 
-- **Status:** approved
+- **Status:** verified
 - **Milestone:** Lume — curated path: Terraform
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready in the Auto queue; waits for the curated content harness (0091–0092)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -48,9 +48,9 @@ Curated track catalogue gains `terraform-for-developers` (5 lessons, 120 min, do
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/terraform-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
-- [ ] T3 Run the verification block and confirm no out-of-scope files changed.
+- [x] T1 Author `plugins/lume/content/tracks/terraform-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
 
@@ -65,6 +65,13 @@ grep -qF "terraform-for-developers" docs/06-plugins.md && grep -qF "Infrastructu
 
 Append-only while `doing`.
 
+- The new curated track has 5 lessons of 24 minutes (20 blocks total: one theory plus three labs per lesson), covering all seven non-interactive lab kinds with no pushback or guided labs; the module-call build lab's starter fails four of five static checks while the solution passes all five.
+- `plugins/lume/plugin.json` keeps version 0.1.0, its five skills, permissions and three adds cards; only the description and the Curated paths card text mention the new path.
+- Verification passed: content check with 4 curated tracks, `node --check`, and `lumePlugin.test.ts` 29/29. Only the track JSON, generated content, listed docs, plugin manifest and this spec changed; no `app/`, schema, skill, packaging, smoke or verified-spec files changed.
+
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · Added `terraform-for-developers` (5 lessons, 120 min, domain `devops`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
+- 2026-12-28 · agent · done · verification passed · branch feature/0094-lume-path-terraform · run https://github.com/marianif/lantern/actions/runs/52204896202

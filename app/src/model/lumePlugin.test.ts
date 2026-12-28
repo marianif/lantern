@@ -117,11 +117,36 @@ const lumeCss = readPluginFile('ui', 'lume.css');
 const contentJs = readPluginFile('ui', 'content.js');
 const buildScriptPath = path.join(PLUGIN_DIR, 'scripts', 'build-content.mjs');
 
-const devopsRaw = JSON.parse(readPluginFile('content', 'tracks', 'devops-for-developers.json')) as Json;
-const rustRaw = JSON.parse(readPluginFile('content', 'tracks', 'rust-for-typescript-developers.json')) as Json;
+interface CuratedTrackEntry {
+  file: string;
+  raw: Json;
+  errors: string[];
+  track: Json;
+}
+function loadCuratedTracks(): CuratedTrackEntry[] {
+  const tracksDir = path.join(PLUGIN_DIR, 'content', 'tracks');
+  return readdirSync(tracksDir)
+    .filter((file) => file.endsWith('.json'))
+    .sort()
+    .map((file) => {
+      const raw = JSON.parse(readFileSync(path.join(tracksDir, file), 'utf8')) as Json;
+      const result = schema.normalizeTrack(raw, { source: 'curated' });
+      return { file, raw, errors: result.errors, track: result.track as Json };
+    });
+}
+const curatedTracks = loadCuratedTracks();
+function curatedTrack(file: string): CuratedTrackEntry {
+  const entry = curatedTracks.find((candidate) => candidate.file === file);
+  if (!entry) throw new Error('Missing curated track ' + file);
+  return entry;
+}
+const devopsEntry = curatedTrack('devops-for-developers.json');
+const rustEntry = curatedTrack('rust-for-typescript-developers.json');
+const devopsRaw = devopsEntry.raw;
+const rustRaw = rustEntry.raw;
 const calibrationRaw = JSON.parse(readPluginFile('content', 'calibration.json')) as Json;
-const devops = schema.normalizeTrack(devopsRaw, { source: 'curated' }).track as Json;
-const rust = schema.normalizeTrack(rustRaw, { source: 'curated' }).track as Json;
+const devops = devopsEntry.track;
+const rust = rustEntry.track;
 const calibration = schema.validateCalibration(calibrationRaw).calibration as Json;
 
 function errorList(track: unknown, source: 'curated' | 'generated' = 'curated'): string[] {
@@ -474,9 +499,42 @@ describe('lume content schema (schema.js)', () => {
     expect(schema.evaluateCheck({ kind: 'regex', pattern: '(', flags: '' }, 'x')).toBe(false);
   });
 
-  it('validates both curated tracks with unique ids, minutes that add up, and the expected shape', () => {
-    expect(errorList(devopsRaw)).toEqual([]);
-    expect(errorList(rustRaw)).toEqual([]);
+  it('validates every curated track: unique ids, minutes that add up, and the expected shape', () => {
+    const trackIds: string[] = [];
+    for (const entry of curatedTracks) {
+      expect(entry.errors, entry.file).toEqual([]);
+      const { raw, track } = entry;
+      expect(track.source, entry.file).toBe('curated');
+      expect(track.id, entry.file).toBe(raw.id);
+      trackIds.push(track.id);
+      expect(track.minutes, entry.file).toBe(raw.minutes);
+
+      const lessons = allLessons(track);
+      expect(lessons.length, entry.file).toBeGreaterThan(0);
+      expect(lessons.map((lesson) => lesson.minutes).reduce((a, b) => a + b, 0), entry.file).toBe(track.minutes);
+      const lessonIds = lessons.map((lesson) => lesson.id);
+      expect(new Set(lessonIds).size, entry.file).toBe(lessonIds.length);
+
+      const cardIds: string[] = [];
+      const blockIds: string[] = [];
+      for (const lesson of lessons) {
+        const label = entry.file + '::' + lesson.id;
+        const ids = (lesson.blocks as Json[]).map((block) => block.id);
+        expect(new Set(ids).size, label).toBe(ids.length);
+        blockIds.push(...ids.map((id) => track.id + '::' + lesson.id + '::' + id));
+        const cards = lesson.reviewCards as Json[];
+        expect(cards.length, label).toBeGreaterThan(0);
+        cardIds.push(...cards.map((card) => card.id));
+        expect((lesson.pitfalls as Json[]).length, label).toBeGreaterThan(0);
+        expect((lesson.concepts as string[]).length, label).toBeGreaterThan(0);
+        expect(lesson.done.body.length, label).toBeGreaterThan(0);
+      }
+      expect(new Set(cardIds).size, entry.file).toBe(cardIds.length);
+      expect(new Set(blockIds).size, entry.file).toBe(blockIds.length);
+    }
+    expect(new Set(trackIds).size).toBe(trackIds.length);
+
+    // Explicit regressions for the original two curated tracks.
     expect(devops.id).toBe('devops-for-developers');
     expect(devops.source).toBe('curated');
     expect(devops.minutes).toBe(123);
@@ -492,22 +550,6 @@ describe('lume content schema (schema.js)', () => {
     expect(rust.minutes).toBe(120);
     expect(allLessons(rust).map((lesson) => lesson.minutes).reduce((a, b) => a + b, 0)).toBe(120);
     expect(allLessons(rust)).toHaveLength(5);
-
-    const cardIds: string[] = [];
-    const blockIds: string[] = [];
-    for (const track of [devops, rust]) {
-      for (const lesson of allLessons(track)) {
-        const ids = (lesson.blocks as Json[]).map((block) => block.id);
-        expect(new Set(ids).size).toBe(ids.length);
-        blockIds.push(...ids.map((id) => track.id + '::' + lesson.id + '::' + id));
-        cardIds.push(...(lesson.reviewCards as Json[]).map((card) => card.id));
-        expect((lesson.pitfalls as Json[]).length).toBeGreaterThan(0);
-        expect((lesson.concepts as string[]).length).toBeGreaterThan(0);
-        expect(lesson.done.body.length).toBeGreaterThan(0);
-      }
-    }
-    expect(new Set(cardIds).size).toBe(cardIds.length);
-    expect(new Set(blockIds).size).toBe(blockIds.length);
   });
 
   it('keeps content markdown-lite only: no HTML, links, headings or table syntax in any string', () => {
@@ -527,7 +569,7 @@ describe('lume content schema (schema.js)', () => {
       const ticks = (text.match(/`/g) ?? []).length;
       if (ticks % 2 !== 0) problems.push(keyPath + ': odd backticks');
     });
-    scan([devopsRaw, rustRaw, calibrationRaw]);
+    scan([...curatedTracks.map((entry) => entry.raw), calibrationRaw]);
     expect(problems).toEqual([]);
   });
 
@@ -641,9 +683,29 @@ describe('lume content schema (schema.js)', () => {
     expect(schema.evaluateChecks(normalizedChecks, sourceFirst).filter(Boolean)).toHaveLength(5);
   });
 
+  it('keeps every build lab honest: worked example passes every check and starter fails at least one', () => {
+    let buildCount = 0;
+    for (const entry of curatedTracks) {
+      expect(entry.errors, entry.file).toEqual([]);
+      for (const block of allBlocks(entry.track)) {
+        if (block.kind !== 'build') continue;
+        buildCount += 1;
+        const label = entry.file + '::' + block.id;
+        const checks = block.checks as Json[];
+        expect(checks.length, label).toBeGreaterThan(0);
+        expect(typeof block.solution, label).toBe('string');
+        const onSolution = schema.evaluateChecks(checks, String(block.solution));
+        expect(onSolution.every(Boolean), label + ' solution passes every check').toBe(true);
+        const onStarter = schema.evaluateChecks(checks, String(block.starter));
+        expect(onStarter.some((passed) => !passed), label + ' starter fails at least one check').toBe(true);
+      }
+    }
+    expect(buildCount).toBeGreaterThan(0);
+  });
+
   it('keeps order and fill labs consistent: permutations are valid and placeholders match blanks', () => {
-    for (const track of [devopsRaw, rustRaw]) {
-      for (const block of allBlocks(track)) {
+    for (const entry of curatedTracks) {
+      for (const block of allBlocks(entry.raw)) {
         if (block.kind === 'order') {
           const lineIds = (block.lines as Json[]).map((line) => line.id);
           expect([...block.correct].sort()).toEqual([...lineIds].sort());
@@ -671,12 +733,12 @@ describe('lume content schema (schema.js)', () => {
 
   it('keeps ui/content.js generated and in sync with the JSON sources (build-content --check)', () => {
     const check = execFileSync(process.execPath, [buildScriptPath, '--check'], { encoding: 'utf8' });
-    expect(check).toContain('content OK: 2 curated tracks + calibration');
+    expect(check).toContain('content OK: ' + curatedTracks.length + ' curated tracks + calibration');
     const prefix = '/* Generated by scripts/build-content.mjs from content/tracks/*.json and content/calibration.json. Do not edit directly. */\nwindow.LUME_CONTENT = ';
     expect(contentJs.startsWith(prefix)).toBe(true);
     const payload = JSON.parse(contentJs.slice(prefix.length).replace(/;\s*$/, '')) as { tracks: Json[]; calibration: Json };
-    expect(payload.tracks.map((track) => track.id)).toEqual(['devops-for-developers', 'rust-for-typescript-developers']);
-    expect(payload.tracks.map((track) => track.minutes)).toEqual([123, 120]);
+    expect(payload.tracks.map((track) => track.id)).toEqual(curatedTracks.map((entry) => entry.raw.id));
+    expect(payload.tracks.map((track) => track.minutes)).toEqual(curatedTracks.map((entry) => entry.raw.minutes));
     expect(payload.calibration.probe.correct).toBe('assumed-permissions');
     expect(payload.calibration.bridgeLesson.blocks.some((block: Json) => block.kind === 'pushback')).toBe(true);
   });

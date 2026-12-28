@@ -1237,6 +1237,2015 @@ window.LUME_CONTENT = {
   },
   {
    "schemaVersion": 1,
+   "id": "kubernetes-debug-a-workload",
+   "title": "Kubernetes: debug a workload",
+   "summary": "Learn to read and debug a Kubernetes workload: how Pods, Deployments, Services, labels and ports fit together, how requests and limits drive scheduling and runtime behavior, how probes and rolling updates gate traffic, how to use describe, logs, events and exit codes to fix a CrashLoopBackOff, and when a managed container service or platform service is the better default.",
+   "domain": "devops",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Explain how Pods, Deployments, ReplicaSets, labels and Services connect, and map a Service port to the container port it reaches",
+    "Read requests and limits to predict scheduling failures, CPU throttling and OOMKilled containers",
+    "Configure liveness, readiness and startup probes and recognize why a rolling update stalls on readiness",
+    "Diagnose a CrashLoopBackOff from describe, events, previous logs and exit codes instead of guessing",
+    "Decide when a small team should use managed containers or a platform service instead of Kubernetes, and what to fix first"
+   ],
+   "why": {
+    "summary": "Kubernetes is where many teams meet their workloads for the first time, usually when something is broken: a Pod stays Pending, a Service has no endpoints, a rollout never finishes or a container restarts in a loop. Most of these failures are readable if you know which object owns which and which command shows the cause. Just as important is knowing when orchestration is not the answer: a small team with one application and a managed database often needs deploy and health practices more than a cluster.",
+    "useCases": [
+     "You are on call for a workload on Kubernetes and need a systematic way to trace a failing Pod or Service",
+     "You are writing a Deployment, Service or probe configuration and want it to schedule, serve traffic and roll out safely",
+     "You are reviewing whether a team should adopt Kubernetes or choose managed containers and platform services first"
+    ],
+    "whenNot": [
+     "You are administering a large multi-tenant cluster, designing network plugins or tuning the control plane — that is platform engineering beyond debugging your own workloads",
+     "You want a guide to one cloud vendor's CLI or proprietary extensions — this path uses standard Kubernetes objects and commands that work across clusters"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "pods-deployments-services",
+     "title": "Pods, deployments, services",
+     "objective": "Explain how Pods, ReplicaSets, Deployments and Services relate through labels and selectors, and trace how a Service maps ports to a healthy Pod.",
+     "minutes": 24,
+     "why": {
+      "summary": "A Kubernetes workload is not one object but a small chain: a Deployment manages ReplicaSets, ReplicaSets create Pods, and a Service gives those Pods a stable address. Each link relies on labels matching and ports lining up, and a single mismatch produces a Service with no endpoints or a port that reaches nothing. Understanding the chain is the basis for reading every other Kubernetes failure.",
+      "useCases": [
+       "A Service refuses connections even though its Deployment shows running Pods and you need to find the broken link",
+       "You are writing a Deployment and Service pair and want labels and ports to line up the first time",
+       "You need to explain why replacing a Pod does not change the Service address clients use"
+      ],
+      "whenNot": [
+       "You are designing custom controllers or operators — this lesson covers the built-in Deployment and Service objects, not writing controllers",
+       "You need a complete guide to every Service type and ingress controller — start with the standard ClusterIP Service model and add ingress routing as a separate layer"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Editing Pods instead of the Deployment",
+       "detail": "A Pod created by a Deployment is managed by a ReplicaSet. If you edit or delete it, the controller replaces it from the template, so your change disappears. Change the Deployment spec so the change becomes a new revision that can roll out and roll back."
+      },
+      {
+       "title": "A selector typo silently disconnects objects",
+       "detail": "Deployment selectors and Service selectors match labels by value, not by name. A missing or misspelled label leaves the Deployment unable to adopt its Pods or the Service with zero endpoints; the client gets a connection failure, not a message naming the wrong label."
+      },
+      {
+       "title": "Confusing Service port with containerPort",
+       "detail": "Clients connect to the Service `port`, which forwards to the Pod's `targetPort`. The container must listen on `targetPort`; the Service port does not need to match `containerPort`. Mapping port 80 to targetPort 80 when the process listens on 8080 makes every request fail."
+      }
+     ],
+     "concepts": [
+      "pods",
+      "deployments",
+      "labels-and-selectors",
+      "service-endpoints",
+      "port-mapping"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-kubernetes-objects",
+       "title": "Pods are temporary; controllers and Services give them stability",
+       "body": "Kubernetes does not run containers directly. The smallest unit it schedules is a **Pod**: one or more containers that share a network namespace, so they reach each other over `localhost`, plus shared volumes. Pods are disposable. A Pod gets a name and an IP address, but when it is replaced it gets a new identity and IP, so nothing should depend on a specific Pod lasting.\n\nControllers keep Pods at the desired state. A **ReplicaSet** ensures a number of identical Pods match a selector, creating or deleting Pods as needed. A **Deployment** owns ReplicaSets and adds controlled changes: when you edit its pod template, it creates a new ReplicaSet and gradually moves replicas from the old one to the new one. You normally change a Deployment, not its Pods, because editing a Pod directly is lost when the Pod is replaced and changing a Deployment creates a new revision you can roll back.\n\nObjects find each other with **labels and selectors**. A label is a key-value pair in `metadata.labels`, such as `app: web`. A selector is a query against those labels: the Deployment's `spec.selector.matchLabels` must match its `spec.template.metadata.labels`, and a Service's `spec.selector` picks the Pods it sends traffic to. Labels are loose coupling: the objects do not reference each other by name, so a typo or a missing label silently disconnects them.\n\nA **Service** gives a stable virtual IP and DNS name in front of a changing set of Pods. It selects Pods by label and maintains endpoints for the Pods that are Ready. Ports are mapped at each layer. The container declares `containerPort`, for example 8080, which documents the port the process listens on; the Service declares `port`, the port clients connect to, such as 80, and `targetPort`, the port on the Pod, such as 8080. A Service with no matching Ready Pods has no endpoints and connections to it fail, even though the Deployment may be running fine.",
+       "label": "Mental model",
+       "example": {
+        "title": "A Deployment labeled app: web behind a Service",
+        "file": "web.yaml",
+        "language": "yaml",
+        "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 8080",
+        "explanation": "The Deployment's selector matches its Pod template label `app: web`, and the Service selects the same label. Clients connect to the Service on port 80 and the Service forwards to port 8080 on the Pods, which is the port the container listens on."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-service-selector-ports",
+       "kind": "fill",
+       "prompt": "Fill the label and port gaps so the Service selects the Deployment's Pods and maps Service port 80 to the container port 8080. The container image listens on 8080 and the application label is `web`.",
+       "explanation": "The same `app: web` label appears in the Deployment selector, the Pod template and the Service selector; if one differs the Service has no endpoints. `containerPort: 8080` documents the port the process listens on and matches `targetPort: 8080`, so traffic arriving on Service port 80 reaches the container on 8080.",
+       "required": true,
+       "title": "Connect a Service selector and port mapping",
+       "label": "Fill in",
+       "filename": "web.yaml",
+       "language": "yaml",
+       "template": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: {{app-label}}\n  template:\n    metadata:\n      labels:\n        app: {{app-label}}\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: {{container-port}}\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: {{app-label}}\n  ports:\n    - port: 80\n      targetPort: {{container-port}}",
+       "blanks": [
+        {
+         "id": "app-label",
+         "answers": [
+          "web"
+         ],
+         "size": 8,
+         "placeholder": "label value"
+        },
+        {
+         "id": "container-port",
+         "answers": [
+          "8080"
+         ],
+         "size": 6,
+         "placeholder": "port"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "predict-service-no-endpoints",
+       "kind": "predict",
+       "prompt": "The Deployment is healthy and both Pods are Running and Ready. A client calls the Service at `http://web:80` and the connection fails. What will the Service's endpoints show, and why?",
+       "explanation": "The Service selector `app: web-app` does not match the Pod label `app: web`, so the Service has no endpoints and connections to `web:80` fail. Compare the selector with the Pod labels, fix the Service selector, and check that the target Pods are Ready.",
+       "required": true,
+       "title": "Why does this Service refuse connections?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "empty-endpoints-selector-mismatch",
+         "text": "The Service has no endpoints because its selector `app: web-app` matches no Pod labels, which are `app: web`; make the Service selector match the Pod labels",
+         "reason": "Right. A Service selects Pods by label value. The Deployment's Pods carry `app: web`, so the selector `app: web-app` selects nothing and traffic has nowhere to go."
+        },
+        {
+         "id": "pods-failing-readiness",
+         "text": "The Pods are failing their readiness probe, so the Service removes them from its endpoints; fix the readiness probe",
+         "reason": "No. The Pods are already Running and Ready. Even if readiness were failing, the first mismatch here is that the Service selector does not match any Pod labels."
+        },
+        {
+         "id": "target-port-mismatch",
+         "text": "The Service targetPort 8080 does not match the containerPort 8080, so the port mapping is rejected",
+         "reason": "No. `targetPort: 8080` matches `containerPort: 8080` and the process port; a Service port may differ from the container port without being rejected."
+        },
+        {
+         "id": "ports-must-be-identical",
+         "text": "Kubernetes requires the Service port and container port to be the same number, so port 80 cannot forward to 8080",
+         "reason": "No. Mapping Service port 80 to targetPort 8080 is the normal way to expose a non-privileged container port on a standard service port."
+        }
+       ],
+       "correct": "empty-endpoints-selector-mismatch",
+       "code": {
+        "file": "web.yaml",
+        "language": "yaml",
+        "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web-app\n  ports:\n    - port: 80\n      targetPort: 8080"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "build-deployment-service",
+       "kind": "build",
+       "prompt": "Write a YAML manifest for an app called `web`. Include an apps/v1 Deployment named `web` with 2 replicas, a pod template labeled `app: web`, and one container named `web` using image `registry.example.com/web:1.0` with containerPort 8080. Add a v1 Service named `web` that selects the same label, listens on port 80 and forwards to targetPort 8080. Use standard fields only.",
+       "explanation": "The Deployment declares 2 replicas and labels its Pods `app: web`, and the Service selects the same label. The Service listens on port 80 and forwards to targetPort 8080, matching the container's `containerPort: 8080`. The starter fails the replica count and uses inconsistent `app: frontend` Pod labels that the Service selector does not match.",
+       "required": true,
+       "title": "Write a Deployment and Service pair",
+       "label": "Write",
+       "filename": "web.yaml",
+       "language": "yaml",
+       "starter": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app: frontend\n  template:\n    metadata:\n      labels:\n        app: frontend\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 8080\n",
+       "solution": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 8080\n",
+       "checks": [
+        {
+         "id": "deployment-block",
+         "label": "Defines an apps/v1 Deployment",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "deployment-api",
+           "label": "Uses apps/v1",
+           "kind": "regex",
+           "pattern": "apiVersion\\s*:\\s*[\"']?apps/v1[\"']?(?=\\s|$)",
+           "flags": "i"
+          },
+          {
+           "id": "deployment-kind",
+           "label": "Sets kind to Deployment",
+           "kind": "regex",
+           "pattern": "kind\\s*:\\s*[\"']?Deployment[\"']?(?=\\s|$)",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "deployment-named-web",
+         "label": "Names the Deployment web",
+         "kind": "regex",
+         "pattern": "kind\\s*:\\s*[\"']?Deployment[\\s\\S]{0,120}?\\bname\\s*:\\s*[\"']?web[\"']?(?=\\s|$)",
+         "flags": "i"
+        },
+        {
+         "id": "replicas-two",
+         "label": "Runs two replicas",
+         "kind": "regex",
+         "pattern": "replicas\\s*:\\s*2\\b",
+         "flags": ""
+        },
+        {
+         "id": "matching-app-label",
+         "label": "Uses app: web in the selector, Pod template and Service",
+         "kind": "count",
+         "pattern": "app\\s*:\\s*[\"']?web[\"']?(?=\\s|$)",
+         "flags": "i",
+         "min": 3,
+         "max": 6
+        },
+        {
+         "id": "container-image",
+         "label": "Uses the registry.example.com/web:1.0 image",
+         "kind": "regex",
+         "pattern": "image\\s*:\\s*[\"']?registry\\.example\\.com/web:1\\.0[\"']?(?=\\s|$)",
+         "flags": "i"
+        },
+        {
+         "id": "container-port",
+         "label": "Declares containerPort 8080",
+         "kind": "regex",
+         "pattern": "containerPort\\s*:\\s*8080\\b",
+         "flags": ""
+        },
+        {
+         "id": "service-block",
+         "label": "Defines a v1 Service named web",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "service-api",
+           "label": "Uses v1 for the Service",
+           "kind": "regex",
+           "pattern": "apiVersion\\s*:\\s*[\"']?v1[\"']?(?=\\s|$)",
+           "flags": "i"
+          },
+          {
+           "id": "service-kind",
+           "label": "Sets kind to Service",
+           "kind": "regex",
+           "pattern": "kind\\s*:\\s*[\"']?Service[\"']?(?=\\s|$)",
+           "flags": "i"
+          },
+          {
+           "id": "service-name",
+           "label": "Names the Service web",
+           "kind": "regex",
+           "pattern": "kind\\s*:\\s*[\"']?Service[\\s\\S]{0,120}?\\bname\\s*:\\s*[\"']?web[\"']?(?=\\s|$)",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "service-port-mapping",
+         "label": "Maps Service port 80 to targetPort 8080",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "service-port",
+           "label": "Service listens on port 80",
+           "kind": "regex",
+           "pattern": "\\bport\\s*:\\s*80\\b",
+           "flags": ""
+          },
+          {
+           "id": "service-target-port",
+           "label": "Forwards to targetPort 8080",
+           "kind": "regex",
+           "pattern": "\\btargetPort\\s*:\\s*8080\\b",
+           "flags": ""
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "kubernetes-workload-chain",
+       "front": "How do a Deployment, a ReplicaSet, a Pod and a Service relate?",
+       "back": "A Deployment owns ReplicaSets and rolls out changes to their Pod templates; a ReplicaSet keeps the requested number of Pods matching a label selector; Pods run the containers; a Service selects Ready Pods by label and gives them a stable virtual IP and DNS name while mapping its port to a targetPort on the Pods."
+      },
+      {
+       "id": "kubernetes-service-ports",
+       "front": "How do labels, selectors and ports connect a Deployment to a Service?",
+       "back": "The Deployment selector must match its Pod template labels, and the Service selector must match the same Pod labels. Clients use the Service port; the Service forwards to targetPort on the Pod, which must match the port the container listens on so requests reach the process."
+      }
+     ],
+     "done": {
+      "title": "You can trace a workload from Deployment to Service",
+      "body": "You can explain how Deployments, ReplicaSets, Pods and Services connect, spot selector and label mismatches, and map Service ports to container ports on a healthy Pod.",
+      "takeaways": [
+       "Pods are disposable; Deployments own ReplicaSets that keep the desired Pods running",
+       "Labels and selectors link Deployments, Pods and Services by value, so a typo silently disconnects them",
+       "A Service selects Ready Pods by label and gives them a stable address",
+       "Service port is what clients call; targetPort is the container port that must match where the process listens",
+       "A Service with no endpoints fails even when its Deployment looks healthy, so compare selectors and Pod labels"
+      ]
+     }
+    },
+    {
+     "id": "requests-limits-and-scheduling",
+     "title": "Requests, limits and scheduling",
+     "objective": "Explain how resource requests drive scheduling and limits cap runtime, distinguish CPU throttling from OOMKilled, and diagnose a Pending Pod from its events.",
+     "minutes": 24,
+     "why": {
+      "summary": "A Pod that stays Pending or keeps getting killed is often a numbers problem, not a code problem. Requests tell the scheduler how much CPU and memory a container needs before it can be placed; limits set the ceiling at runtime. Confusing the two leads to oversized requests that never fit, CPU throttling that looks like slow code, or containers killed with OOMKilled under a memory ceiling that was set too low.",
+      "useCases": [
+       "A new Pod stays Pending and you need to tell whether the cluster has capacity, the request is too large or a placement rule blocks it",
+       "An API is slow during traffic spikes or gets OOMKilled and you need to adjust requests and limits from evidence",
+       "You are writing a Deployment and want reasonable resource settings before shipping it"
+      ],
+      "whenNot": [
+       "You are tuning cluster autoscaling or node pool capacity across a large platform — that belongs to the platform team and capacity planning",
+       "The problem is a memory leak in application code — raising a limit hides it briefly; the durable fix is profiling and fixing the leak"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "No requests at all",
+       "detail": "Without requests the scheduler treats the Pod as needing almost nothing, so it can pack it onto a full node where it competes for CPU and memory. Set requests close to normal usage so placement and eviction decisions use real numbers."
+      },
+      {
+       "title": "Treating limits as guarantees",
+       "detail": "A limit is a ceiling, not a reservation. A container may be throttled before it reaches its CPU limit when the node is busy, and if it uses memory above its limit the kernel kills it. Requests are what influence scheduling; limits only bound runtime."
+      },
+      {
+       "title": "Debugging Pending Pods from logs",
+       "detail": "A Pending Pod has never started a container, so there are no logs to read. Use `kubectl describe pod` and read the Events section: messages such as insufficient cpu or memory, taints or volume scheduling show why the scheduler could not place it."
+      }
+     ],
+     "concepts": [
+      "resource-requests",
+      "resource-limits",
+      "cpu-throttling",
+      "oomkilled",
+      "pending-pods"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-requests-limits",
+       "title": "Requests place the Pod; limits bound the container",
+       "body": "When you create a Pod, every container can declare two resource quantities for CPU and memory. **Requests** are the amount the scheduler reserves when choosing a node. The scheduler adds up the requests of all Pods already assigned to a node and only places a new Pod if each node has enough unallocated request capacity for every container. Requests do not cap usage; they tell the cluster how much to set aside so the workload can find a home.\n\n**Limits** are enforced after the Pod is running. For **CPU**, the container runtime uses a quota over short periods. If the container tries to use more CPU than its limit allows, the kernel throttles it: it pauses briefly and resumes, which shows up as slower responses and latency spikes under load rather than a crash. CPU is compressible, so exceeding the limit does not kill the container, but low CPU limits can make a healthy service look slow. For **memory**, there is no safe way to take memory back from a process; if a container allocates beyond its memory limit, the kernel kills it with an out-of-memory signal. Kubernetes records the container's termination as `OOMKilled` with exit code 137 (128 plus signal 9).\n\nThese differences shape how you read symptoms. A Pod stuck in `Pending` has not been scheduled. Run `kubectl describe pod <name>` and read the Events: `FailedScheduling` with a message about `Insufficient cpu` or `Insufficient memory` means the requests do not fit the available nodes, often because requests were copied from a different service or sized for peak load. Other events may mention taints, node selectors or unbound volumes. Because the container never started, there are no application logs to check yet. The fixes are to right-size requests from observed usage, add capacity or adjust placement — not to remove requests, which would hide the capacity mismatch and make packing unsafe.\n\nWhen a running container dies, check the container's last state and exit code in `kubectl describe pod`. `OOMKilled` or exit code 137 points to the memory limit being reached, unless a probe or an external kill sent the same signal; compare the reason field and Events. Raising the memory limit may be right for an under-provisioned service, or it may only postpone a leak. CPU throttling is harder to see in Pod status: the Pod looks healthy while latency rises under load. Give CPU requests that reflect steady usage and keep limits high enough to absorb bursts, then verify with metrics and latency rather than guessing.",
+       "label": "Mental model",
+       "example": {
+        "title": "Requests for scheduling and limits for runtime",
+        "file": "api.yaml",
+        "language": "yaml",
+        "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: api\n  template:\n    metadata:\n      labels:\n        app: api\n    spec:\n      containers:\n        - name: api\n          image: registry.example.com/api:1.0\n          resources:\n            requests:\n              cpu: 250m\n              memory: 256Mi\n            limits:\n              cpu: \"1\"\n              memory: 512Mi",
+        "explanation": "The scheduler reserves 250m CPU and 256Mi memory per Pod when choosing a node. At runtime the container may burst up to 1 CPU and is throttled beyond that; if it allocates more than 512Mi of memory, it is killed with OOMKilled."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-pending-insufficient-cpu",
+       "kind": "diagnose",
+       "prompt": "A newly deployed replica stays in Pending and the team finds no logs. The describe output below shows the container request and the Pod events. What is blocking the Pod, and what should the team check next?",
+       "explanation": "Pending with `FailedScheduling` and `Insufficient cpu` means the scheduler found no node with enough unallocated CPU for the requested 2 CPU per replica. Read node allocatable and existing requests, compare them with measured CPU usage, and either lower the request to a realistic value or add capacity.",
+       "required": true,
+       "title": "A new replica stays Pending",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "cpu-request-exceeds-nodes",
+         "text": "The Pod requests 2 CPU and no node has that much unallocated CPU; inspect node allocatable and current requests, then lower the request to match real usage or add capacity",
+         "reason": "Right. Pending with FailedScheduling Insufficient cpu means the scheduler could not place the Pod within its request budget. Limits and application logs are not involved because no container started."
+        },
+        {
+         "id": "memory-limit-oom",
+         "text": "The container exceeded its memory limit and was OOMKilled; raise the memory limit",
+         "reason": "No. OOMKilled happens after a container starts and shows a terminated state with exit code 137, not a Pending Pod whose scheduling failed."
+        },
+        {
+         "id": "image-pull-failure",
+         "text": "The image cannot be pulled, so the Pod has no logs; fix the image name and registry credentials",
+         "reason": "No. An image pull problem appears as ImagePullBackOff or ErrImagePull after the Pod is scheduled, not as FailedScheduling Insufficient cpu."
+        },
+        {
+         "id": "remove-requests",
+         "text": "Delete the requests and limits so the Pod can schedule on any node",
+         "reason": "No. Removing requests hides the shortage and lets the scheduler pack unsafe workloads together. Right-size the requests from measured usage or add capacity."
+        }
+       ],
+       "correct": "cpu-request-exceeds-nodes",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ kubectl describe pod api-7d9f8c5b6-q4x2m\nStatus:           Pending\nContainers:\n  api:\n    Image:      registry.example.com/api:1.0\n    Requests:\n      cpu:      2\n      memory:   512Mi\nEvents:\n  Type     Reason            Message\n  Warning  FailedScheduling  0/3 nodes are available: 3 Insufficient cpu."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-right-size-resources",
+       "kind": "scenario",
+       "prompt": "A team deploys an API with `requests: cpu 100m, memory 128Mi` and `limits: cpu 250m, memory 256Mi`. Metrics show steady usage around 400m CPU and 300Mi memory, peaking near 650m and 340Mi. Users report slow responses and one Pod was killed with OOMKilled. What should the team change?",
+       "explanation": "The memory limit sits below observed steady usage, so containers are killed with OOMKilled, and the CPU limit is below steady usage, causing throttling and slow responses. Requests that low also let the scheduler overpack nodes. Set requests near measured steady usage and limits above observed peaks, then confirm with metrics.",
+       "required": true,
+       "title": "Slow responses and an OOMKilled Pod",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "raise-requests-and-limits-from-metrics",
+         "text": "Raise requests to measured steady usage such as 400m CPU and 300Mi memory and raise limits above observed peaks such as 1 CPU and 512Mi, then watch throttling and memory in metrics",
+         "reason": "Right. The current limits cause CPU throttling and OOM kills, and requests far below real usage mislead scheduling. Size both from observed steady and peak values, then verify."
+        },
+        {
+         "id": "raise-limits-only",
+         "text": "Raise only the limits and leave requests at 100m and 128Mi so the Pod keeps scheduling easily",
+         "reason": "No. Requests stay far below real usage, so the scheduler packs Pods as if they were tiny and the node becomes oversubscribed. Raise requests as well."
+        },
+        {
+         "id": "remove-limits",
+         "text": "Remove CPU and memory limits so the service can use whatever it needs",
+         "reason": "No. Removing limits lets the workload starve its neighbours and removes a safety bound; set limits above observed peaks instead."
+        },
+        {
+         "id": "lower-requests-and-limits",
+         "text": "Lower the requests and limits further to reduce resource pressure",
+         "reason": "No. Requests affect placement rather than runtime throttling, and lower limits would make throttling and OOM kills worse."
+        }
+       ],
+       "correct": "raise-requests-and-limits-from-metrics"
+      },
+      {
+       "type": "lab",
+       "id": "fill-requests-limits",
+       "kind": "fill",
+       "prompt": "Fill the three resource values so the container requests 250m CPU and 256Mi memory and is limited to 512Mi memory. Keep the CPU limit at 1 as shown.",
+       "explanation": "`requests` reserve 250m CPU and 256Mi memory when the scheduler places the Pod. `limits` allow up to 1 CPU, beyond which the container is throttled, and 512Mi memory, beyond which it is killed with OOMKilled. Limits may be higher than requests because requests describe expected usage and limits describe the allowed ceiling.",
+       "required": true,
+       "title": "Set requests and a memory limit",
+       "label": "Fill in",
+       "filename": "api.yaml",
+       "language": "yaml",
+       "template": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: api\n  template:\n    metadata:\n      labels:\n        app: api\n    spec:\n      containers:\n        - name: api\n          image: registry.example.com/api:1.0\n          resources:\n            requests:\n              cpu: {{cpu-request}}\n              memory: {{memory-request}}\n            limits:\n              cpu: \"1\"\n              memory: {{memory-limit}}",
+       "blanks": [
+        {
+         "id": "cpu-request",
+         "answers": [
+          "250m"
+         ],
+         "size": 6,
+         "placeholder": "cpu request"
+        },
+        {
+         "id": "memory-request",
+         "answers": [
+          "256Mi"
+         ],
+         "size": 8,
+         "placeholder": "memory request"
+        },
+        {
+         "id": "memory-limit",
+         "answers": [
+          "512Mi"
+         ],
+         "size": 8,
+         "placeholder": "memory limit"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "kubernetes-requests-vs-limits",
+       "front": "What is the difference between a resource request and a resource limit in Kubernetes?",
+       "back": "Requests are what the scheduler reserves when placing a Pod and are used for placement and eviction decisions; they do not cap usage. Limits are enforced while the container runs: CPU above the limit is throttled, and memory above the limit makes the kernel kill the container with OOMKilled and exit code 137."
+      },
+      {
+       "id": "kubernetes-pending-pod",
+       "front": "A Pod is stuck Pending with FailedScheduling Insufficient cpu. What does it mean and where do you look?",
+       "back": "The scheduler found no node with enough unallocated CPU for the Pod's requests, so no container started and there are no logs. Read the Events in kubectl describe pod and check node allocatable and existing requests; right-size the request to measured usage or add capacity instead of removing requests."
+      }
+     ],
+     "done": {
+      "title": "You can read requests, limits and scheduling failures",
+      "body": "You can explain how requests drive scheduling and limits bound CPU and memory, tell throttling from OOMKilled, and diagnose a Pending Pod from its events and node capacity.",
+      "takeaways": [
+       "Requests reserve capacity for scheduling; limits enforce a ceiling at runtime",
+       "CPU above a limit is throttled and slows responses; memory above a limit kills the container with OOMKilled and exit 137",
+       "A Pending Pod has no logs; read FailedScheduling events to see whether requests, taints or volumes blocked it",
+       "Size requests from measured steady usage and limits above observed peaks, then verify with metrics",
+       "Removing requests or limits hides capacity problems and lets workloads interfere with each other"
+      ]
+     }
+    },
+    {
+     "id": "probes-and-rollouts",
+     "title": "Probes and rollouts",
+     "objective": "Explain how liveness, readiness and startup probes differ, how a rolling update uses readiness to shift traffic safely, and how to diagnose a rollout stalled by a readiness gate.",
+     "minutes": 24,
+     "why": {
+      "summary": "Kubernetes needs a signal that a container is alive, ready for traffic or still starting. Without probes a Pod is considered Ready as soon as its process starts, so traffic reaches an app that is still warming caches or cannot reach its database; with the wrong probe, Kubernetes restarts a healthy slow starter or sends traffic to a broken Pod. Probes and rolling updates are the mechanism that keeps a deployment available while changing it.",
+      "useCases": [
+       "You are adding health endpoints and probes to a new Deployment and need to choose which probe does what",
+       "A rolling update never finishes and old Pods stay around while new Pods report 0/1 Ready",
+       "A container restarts repeatedly right after deployment even though the application itself looks healthy"
+      ],
+      "whenNot": [
+       "You are designing detailed alerting SLOs on top of health signals — this lesson covers probe semantics and rollout diagnosis, not full reliability monitoring",
+       "Your app is a simple batch job with no way to report readiness — a Job or a probe-free container may be the right fit instead of forcing HTTP probes onto it"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Using liveness to check dependencies",
+       "detail": "A liveness probe should answer whether the process is alive, not whether a database or downstream API is reachable. If liveness fails whenever a dependency has a blip, Kubernetes restarts every replica at once and can make an outage worse; put dependency checks in readiness where traffic is removed without a restart."
+      },
+      {
+       "title": "Killing slow starters with liveness",
+       "detail": "A JVM or large cache can take a minute before it serves requests. A liveness probe with a short initial delay and low failure threshold restarts the container before it ever finishes starting, creating a loop. Use a startup probe or a generous startup window, then hand over to a tight liveness check."
+      },
+      {
+       "title": "Readiness gates with the wrong path or port",
+       "detail": "A readiness probe that calls a path returning 404 or a port nothing listens on never succeeds. The container stays Running but not Ready, the Service removes it from endpoints, and a Deployment rollout waits forever with new Pods at 0/1. Verify the probe path, port and expected status against the app."
+      }
+     ],
+     "concepts": [
+      "liveness-probe",
+      "readiness-probe",
+      "startup-probe",
+      "rolling-updates"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-probes-rollouts",
+       "title": "Three probes answer three different questions",
+       "body": "Kubernetes does not know what your process is doing unless you tell it how to ask. A **probe** is a check the kubelet runs against a container — an HTTP GET to a path and port, a TCP connection or a command executed inside the container. The three probe types answer different questions and have different consequences.\n\nA **liveness probe** asks whether the container is still alive and able to make progress. After it fails repeatedly, the kubelet kills the container and restarts it according to the Pod's restart policy. Use it for a process that can hang or deadlock while the container stays up; do not use it to test databases or other external services, because a dependency outage would then restart healthy copies of your app.\n\nA **readiness probe** asks whether the container should receive traffic right now. When it fails, the Pod is marked not Ready and is removed from the Service's endpoints, but the container is not restarted. When it passes again it rejoins. Use readiness for startup work such as loading caches, warming connection pools or waiting for a dependency that is required before serving requests. A Pod can be Running but not Ready.\n\nA **startup probe** asks whether a slow-starting container has finished starting. While a startup probe is in progress, liveness and readiness probes are disabled; once it succeeds, the other probes take over. It exists so you can give a slow application a long startup window without making the liveness probe so lenient that a real hang goes unnoticed. If there is no startup probe, tune the initial delay and failure threshold of liveness so the container is not killed before it starts.\n\nA **Deployment rolling update** replaces Pods gradually. When the pod template changes, the Deployment creates a new ReplicaSet, scales it up by at most `maxSurge` extra Pods, and waits for new Pods to become Ready before scaling the old ReplicaSet down by at most `maxUnavailable` at a time. Readiness is the gate that controls this: a new Pod that never becomes Ready keeps the rollout paused, with old Pods still serving and new Pods sitting at 0/1 Ready. `kubectl rollout status deployment/<name>` reports whether the rollout has finished, and `kubectl describe pod` shows the probe failure events.\n\nDiagnose a stalled rollout by checking the new Pods rather than guessing: `kubectl get pods` shows READY 0/1 and restarts, `kubectl describe pod` shows conditions and events such as readiness or liveness probe failures with the HTTP status or connection error, and `kubectl logs` shows whether the process is listening where the probe looks. Common causes are a wrong path, a port mismatch between the probe and the container, a dependency the readiness check correctly refuses to ignore, or a liveness probe restarting a slow starter. Fix the probe, the port, the startup window or the underlying dependency; once new Pods become Ready the rollout completes and `kubectl rollout undo deployment/<name>` can return to the previous revision if needed.",
+       "label": "Mental model",
+       "example": {
+        "title": "Startup, readiness and liveness probes on one container",
+        "file": "api.yaml",
+        "language": "yaml",
+        "code": "containers:\n  - name: api\n    image: registry.example.com/api:1.0\n    ports:\n      - containerPort: 8080\n    startupProbe:\n      httpGet:\n        path: /healthz\n        port: 8080\n      periodSeconds: 5\n      failureThreshold: 18\n    readinessProbe:\n      httpGet:\n        path: /ready\n        port: 8080\n      periodSeconds: 5\n    livenessProbe:\n      httpGet:\n        path: /healthz\n        port: 8080\n      periodSeconds: 10\n      failureThreshold: 3",
+        "explanation": "The startup probe allows up to about 90 seconds for a slow starter while pausing the other probes. Readiness checks whether the app can serve traffic, and liveness checks only whether the process is alive; all three target port 8080, where the container listens."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-rolling-update",
+       "kind": "order",
+       "prompt": "Put the stages of a healthy Deployment rolling update in the order they happen, from editing the template to retiring the old Pods.",
+       "explanation": "Changing the pod template creates a new ReplicaSet. The Deployment adds new Pods within maxSurge, waits until startup and readiness probes mark them Ready, adds them to Service endpoints, and only then removes old Pods within maxUnavailable. If readiness never passes, the old Pods stay and the rollout waits.",
+       "required": true,
+       "title": "Order the stages of a rolling update",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "template-change",
+         "text": "Edit the Deployment pod template, creating a new revision"
+        },
+        {
+         "id": "new-replicaset",
+         "text": "The Deployment creates a new ReplicaSet for the new template"
+        },
+        {
+         "id": "new-pods-start",
+         "text": "New Pods are created and scheduled alongside the old Pods up to maxSurge"
+        },
+        {
+         "id": "readiness-gate",
+         "text": "Startup and readiness probes must pass before each new Pod is marked Ready"
+        },
+        {
+         "id": "endpoints-shift",
+         "text": "Ready new Pods are added to the Service endpoints and begin receiving traffic"
+        },
+        {
+         "id": "old-pods-retire",
+         "text": "Old Pods are scaled down gradually up to maxUnavailable and removed"
+        }
+       ],
+       "correct": [
+        "template-change",
+        "new-replicaset",
+        "new-pods-start",
+        "readiness-gate",
+        "endpoints-shift",
+        "old-pods-retire"
+       ],
+       "initial": [
+        "new-pods-start",
+        "template-change",
+        "readiness-gate",
+        "new-replicaset",
+        "old-pods-retire",
+        "endpoints-shift"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-readiness-404",
+       "kind": "diagnose",
+       "prompt": "A Deployment update is stuck. Old Pods keep serving while new Pods are Running but never Ready. The application serves `/health` and `/orders` on port 8080 but has no `/healthz` route. The pod output and probe configuration are below. What is wrong and what should change?",
+       "explanation": "The readiness probe connected to port 8080 and the app answered 404, so the path is wrong or missing. Readiness failures keep the Pod Running but remove it from Service endpoints and block the rolling update. Fix the probe path or add the health route; once new Pods become Ready the rollout proceeds and old Pods are removed.",
+       "required": true,
+       "title": "A rollout is stuck with new Pods at 0/1 Ready",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "readiness-path-404",
+         "text": "The readiness probe calls `/healthz`, which the app does not serve, so it returns 404 and new Pods stay 0/1 Ready; point the probe at a real health route or add the route so the rollout can continue",
+         "reason": "Right. A readiness failure removes the Pod from endpoints without restarting it, so the new Pod stays Running 0/1 and the rollout waits while old Pods serve."
+        },
+        {
+         "id": "readiness-restarts",
+         "text": "The readiness probe is failing, so the kubelet keeps restarting the new container; raise the restart limit",
+         "reason": "No. Readiness failures do not restart containers; restarts would come from a liveness probe or the app exiting. The new Pod shows 0 restarts."
+        },
+        {
+         "id": "delete-old-pods",
+         "text": "Delete the old Pods manually so traffic moves to the new ones and the rollout finishes",
+         "reason": "No. The new Pods are not Ready, so deleting old Pods would remove healthy capacity and could cause an outage. Fix why new Pods cannot pass readiness."
+        },
+        {
+         "id": "port-mismatch",
+         "text": "The probe uses port 8080 but the app must listen on port 80, so change the containerPort to 80",
+         "reason": "No. The probe reached the app and received an HTTP 404, so port 8080 is listening and reachable; the path returns Not Found."
+        }
+       ],
+       "correct": "readiness-path-404",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ kubectl get pods\nNAME                   READY   STATUS    RESTARTS\nweb-6b9c8d7f5-abc12    0/1     Running   0\nweb-5f8d7c6b9-old99    1/1     Running   0\n\n$ kubectl describe pod web-6b9c8d7f5-abc12\nReadiness:  http-get http://:8080/healthz delay=5s period=10s\nEvents:\n  Type     Reason     Age   From     Message\n  Warning  Unhealthy  12s   kubelet  Readiness probe failed: HTTP probe failed with statuscode: 404"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-slow-start-liveness",
+       "kind": "predict",
+       "prompt": "A Java service takes about 45 seconds to start before it serves requests. The Deployment has the liveness probe below and no startup probe. What will happen after the Deployment is applied?",
+       "explanation": "Liveness starts after 5 seconds and fails at roughly 5, 10 and 15 seconds, so the kubelet restarts the container well before the 45-second startup completes. The restart resets the process and repeats the loop. Add a startup probe with a budget above 45 seconds, or raise the liveness initial delay and failure threshold to cover startup.",
+       "required": true,
+       "title": "What happens to a slow-starting service?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "restart-loop-before-ready",
+         "text": "The liveness probe fails while the process is still starting, so the kubelet kills and restarts the container around 20 seconds in, creating a restart loop; add a startup probe or a startup window long enough for the app",
+         "reason": "Right. The probe starts at 5 seconds and reaches three failures around 15 to 20 seconds, well before the 45-second startup finishes, so the container is restarted repeatedly."
+        },
+        {
+         "id": "wait-until-ready",
+         "text": "Kubernetes waits until the application is ready before running liveness probes, so the Pod starts normally after 45 seconds",
+         "reason": "No. Liveness probes run on their schedule after initialDelaySeconds; they are not gated by application readiness unless a startup probe is configured."
+        },
+        {
+         "id": "readiness-protects-process",
+         "text": "The liveness probe only marks the Pod not Ready and never restarts it, so the rollout waits safely",
+         "reason": "No. Readiness failures remove traffic without restarting; liveness failures restart the container after failureThreshold failures. The probe described here is a liveness probe."
+        },
+        {
+         "id": "fail-once-warning",
+         "text": "The probe fails once, logs a warning and retries forever without killing the container",
+         "reason": "No. A failing liveness probe is retried periodSeconds apart, and the kubelet restarts the container once failures reach failureThreshold."
+        }
+       ],
+       "correct": "restart-loop-before-ready",
+       "code": {
+        "file": "deployment-probe.yaml",
+        "language": "yaml",
+        "code": "livenessProbe:\n  httpGet:\n    path: /healthz\n    port: 8080\n  initialDelaySeconds: 5\n  periodSeconds: 5\n  failureThreshold: 3"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "kubernetes-probe-kinds",
+       "front": "What do liveness, readiness and startup probes each do when they fail or succeed?",
+       "back": "Liveness failure restarts the container; use it for a hung process, not external dependencies. Readiness failure removes the Pod from Service endpoints without restarting it; use it for startup work and dependency checks, and rolling updates wait on it. A startup probe gates the other probes during a slow startup and hands over once it succeeds."
+      },
+      {
+       "id": "kubernetes-stalled-rollout",
+       "front": "A rolling update is stuck with new Pods at 0/1 Ready. What do you check?",
+       "back": "Check the new Pods: kubectl get pods shows 0/1 Ready, kubectl describe pod shows readiness or liveness probe failure events with status codes or connection errors, and logs show where the app listens. Readiness failure keeps old Pods serving and blocks the rollout; fix the probe path, port, startup window or dependency so new Pods become Ready."
+      }
+     ],
+     "done": {
+      "title": "You can configure probes and read a stalled rollout",
+      "body": "You can explain what liveness, readiness and startup probes do, keep dependency checks in readiness, and diagnose a rolling update that never finishes because new Pods fail readiness.",
+      "takeaways": [
+       "Liveness failure restarts the container; readiness failure only removes it from traffic; startup probes gate the other two during slow startup",
+       "Keep liveness checks local to the process and put dependency checks in readiness",
+       "Readiness is the gate for rolling updates: new Pods must be Ready before old Pods are scaled down",
+       "Use describe events to see probe status codes or connection errors when new Pods stay 0/1 Ready",
+       "Match the probe path and port to what the application actually serves"
+      ]
+     }
+    },
+    {
+     "id": "logs-events-and-crashloops",
+     "title": "Logs, events and CrashLoops",
+     "objective": "Use describe, logs, events and exit codes to diagnose a CrashLoopBackOff, and tell whether the cause is application code, a failing probe, configuration or a resource limit.",
+     "minutes": 24,
+     "why": {
+      "summary": "When a Pod keeps restarting, the status CrashLoopBackOff tells you what Kubernetes is doing, not why the container stops. The cause is usually visible one layer down: an exit code and last state in describe, a startup error in the previous container's logs, or an event recording a failed probe, missing config or out-of-memory kill. Reading those three sources in order turns a vague restart loop into a specific fix.",
+      "useCases": [
+       "A freshly deployed Pod is in CrashLoopBackOff and you need to find the cause without guessing",
+       "You see exit code 137 or 1 and need to tell an out-of-memory kill from an application startup error",
+       "A healthy-looking app restarts every minute and you suspect a liveness probe is killing it"
+      ],
+      "whenNot": [
+       "The Pod is Pending and has never started — there are no container logs yet; use describe and events to solve scheduling problems",
+       "You need to aggregate logs from many Pods into a central search system — this lesson teaches reading one failing Pod, not log platform architecture"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Reading only the current container's logs",
+       "detail": "After a container crashes, its replacement may have produced no new output, so `kubectl logs` looks empty. Add `--previous` to read the logs from the last terminated instance, and use `-c` to choose the container in a multi-container Pod."
+      },
+      {
+       "title": "Treating CrashLoopBackOff as the error",
+       "detail": "CrashLoopBackOff is Kubernetes backing off restart attempts for a container that keeps exiting. It is a symptom; the cause is in the exit code, last state, events or previous logs. Deleting the Pod usually recreates the same crash; fix the cause instead."
+      },
+      {
+       "title": "Blindly raising limits or disabling probes",
+       "detail": "An OOMKilled container needs a memory investigation or a corrected limit, not just a bigger number forever; a probe failure needs the path, port or timing fixed, not the probe deleted. Match the change to the evidence from describe and logs."
+      }
+     ],
+     "concepts": [
+      "kubectl-describe",
+      "container-logs",
+      "events",
+      "crashloopbackoff",
+      "exit-codes"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-logs-events",
+       "title": "Read the last state, the previous logs and the events",
+       "body": "When a container exits, the kubelet restarts it according to the Pod's restart policy. If it keeps exiting, the restarts are spaced by an increasing backoff and the Pod shows `CrashLoopBackOff` as its status. The status means the container crashed and Kubernetes is waiting before trying again; it does not say why the container exited.\n\nThe first place to look is `kubectl describe pod <name>`. It shows the Pod phase, container states such as Waiting, Running or Terminated, the **last state** with the exit code and termination reason, and the Events list at the bottom. A terminated container usually carries one of a few signals. Exit code **1** is a generic application error such as a startup exception, a missing required environment variable or a failed database connection. Exit code **137** is 128 plus signal 9 (SIGKILL): the kernel or Kubernetes killed the process, often recorded with reason `OOMKilled` when the container exceeded its memory limit, or caused by a liveness probe failure or an explicit kill. Exit code **143** is 128 plus signal 15 (SIGTERM), which usually comes from a graceful termination such as a rolling update or eviction. A container can also exit 0 if its main process finishes and has nothing to keep it running.\n\nLogs show what the process printed. The current container may not have started yet or may have produced only a line or two, so `kubectl logs <pod> --previous` reads the logs from the previous terminated instance, and `kubectl logs <pod> -c <container>` picks a container by name in a Pod with more than one container. If the previous logs end cleanly with no error but the container was killed with exit code 137 and reason OOMKilled, the evidence points to memory rather than application logic; if the process was killed by SIGKILL while memory looks normal, check Events for a failing liveness probe.\n\n**Events** are the record of what the control plane and kubelet did around the Pod: scheduling decisions, image pulls, volume mounts, probe failures and restart backoff. They appear in `kubectl describe pod` and can be listed directly with `kubectl get events`. Events are kept for a limited time, so read them soon after the failure. A `BackOff` event for restarting a failed container is expected; the useful one is usually just before it, such as `Failed` pulling an image, `Unhealthy` from a probe or `OOMKilled` in the last state.\n\nPut the sources together in a fixed order: `kubectl get pod` for status and restart count, `kubectl describe pod` for last state, exit code and events, then `kubectl logs --previous` for the application output. From that evidence decide whether the container is failing in the application (exit 1 with a stack trace), being killed for memory (137 with OOMKilled), being restarted by a failing probe (Unhealthy events with a liveness probe) or missing configuration or a volume (events or logs naming the missing file or variable). Fix that cause and let the controller roll a new Pod; deleting the crashing Pod usually just repeats the same failure.",
+       "label": "Mental model",
+       "example": {
+        "title": "Read the last state, previous logs and events together",
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ kubectl describe pod api-6f7c8d9b5-x2k9p\nContainers:\n  api:\n    State:          Waiting\n      Reason:       CrashLoopBackOff\n    Last State:     Terminated\n      Reason:       Error\n      Exit Code:    1\nEvents:\n  Type     Reason   Message\n  Warning  BackOff  Back-off restarting failed container api\n\n$ kubectl logs api-6f7c8d9b5-x2k9p --previous\nError: DATABASE_URL is not set, exiting.",
+        "explanation": "The last state shows exit code 1, meaning the process ended with an application error, and the previous logs name the missing configuration. The CrashLoopBackOff status and BackOff event only describe the restart backoff that follows."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-crashloop-triage",
+       "kind": "order",
+       "prompt": "Put the steps in the order that isolates the cause of a CrashLoopBackOff, from noticing restarts to verifying the fix.",
+       "explanation": "Start from the observed restart loop, then use describe for last state, exit code and events before reading the terminated container's previous logs. Combine those signals to name the cause, change the Deployment or configuration, and verify that replacement Pods stay Ready without restarting.",
+       "required": true,
+       "title": "Order the CrashLoopBackOff triage",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "notice-restarts",
+         "text": "Notice repeated restarts in `kubectl get pods` and read the status and restart count"
+        },
+        {
+         "id": "describe-pod",
+         "text": "Run `kubectl describe pod` and read the last state, exit code and Events"
+        },
+        {
+         "id": "previous-logs",
+         "text": "Read the terminated container's output with `kubectl logs <pod> --previous`"
+        },
+        {
+         "id": "map-cause",
+         "text": "Map the evidence to a cause: application error, OOMKilled, failing liveness probe or missing configuration"
+        },
+        {
+         "id": "fix-and-verify",
+         "text": "Fix that cause in the Deployment or its configuration and watch the new Pods stay Running and Ready"
+        }
+       ],
+       "correct": [
+        "notice-restarts",
+        "describe-pod",
+        "previous-logs",
+        "map-cause",
+        "fix-and-verify"
+       ],
+       "initial": [
+        "previous-logs",
+        "notice-restarts",
+        "map-cause",
+        "describe-pod",
+        "fix-and-verify"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "scenario-liveness-kills-healthy-app",
+       "kind": "scenario",
+       "prompt": "After a deploy, a Pod starts, serves traffic for about 20 seconds, then restarts and repeats. `kubectl describe pod` shows Last State Terminated with Exit Code 137 (Reason: Error), 4 restarts, and an event 'Liveness probe failed: HTTP probe failed with statuscode: 404'. Application logs show normal request handling and no crash. The container listens on port 8080 and serves `/` and `/orders`, but has no `/healthz` route; the liveness probe points at `/healthz`. What is the right next step?",
+       "explanation": "Exit code 137 can come from an out-of-memory kill, but the reason here is Error and Events show a liveness probe 404. Liveness failures restart a container even when the app is healthy because the probe asks for a path that does not exist. Fix the probe path or add the endpoint, and keep readiness checks focused on whether the app can serve traffic.",
+       "required": true,
+       "title": "A healthy app restarts every 20 seconds",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "fix-liveness-path",
+         "text": "The liveness probe requests a route the app does not serve, so Kubernetes kills a healthy container after the failure threshold; point the probe at a route that reports process health or add `/healthz`, keeping readiness separate for traffic",
+         "reason": "Right. Exit 137 with Unhealthy liveness events and no application crash means the probe killed the container. The fix is the probe path or adding the route, not ignoring the signal."
+        },
+        {
+         "id": "raise-memory-limit",
+         "text": "Exit code 137 always means OOMKilled, so raise the memory limit",
+         "reason": "No. 137 means SIGKILL; OOMKilled is one cause, but here the termination reason is Error and Events show a failing liveness probe. Confirm the reason field before changing memory."
+        },
+        {
+         "id": "increase-backoff",
+         "text": "Increase the CrashLoopBackOff delay or disable restarts so the Pod stops flapping",
+         "reason": "No. Backoff only spaces out restarts, and removing restarts would leave an unmanaged container; the probe failure is the cause to fix."
+        },
+        {
+         "id": "delete-pod",
+         "text": "Delete the Pod so it is recreated without the bad probe",
+         "reason": "No. The Deployment recreates the Pod from the same template with the same liveness probe, so the loop returns. Change the Deployment probe configuration."
+        }
+       ],
+       "correct": "fix-liveness-path"
+      },
+      {
+       "type": "lab",
+       "id": "explain-diagnose-crashloop",
+       "kind": "explain",
+       "prompt": "In your own words: how do you diagnose a CrashLoopBackOff, and how do you decide whether the cause is the application, memory, a probe or configuration?",
+       "explanation": "A strong answer follows the evidence: describe for last state, exit code and events, previous logs for the application output, then a cause-based fix. CrashLoopBackOff itself is only the restart backoff.",
+       "required": true,
+       "title": "How do you diagnose a CrashLoopBackOff?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "CrashLoopBackOff means the container keeps exiting and Kubernetes is backing off restarts; it is a symptom, not the root cause",
+        "Use kubectl describe pod to read the last state, exit code and Events, then kubectl logs with --previous to see output from the terminated container",
+        "Map the evidence: exit 1 with an error trace points to the app or missing configuration, 137 with OOMKilled points to memory, 137 with Unhealthy liveness events points to a failing probe, and 143 usually means graceful termination",
+        "Fix the specific cause in the Deployment, configuration, resources or probe and verify new Pods stay Running and Ready instead of deleting Pods or disabling probes"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "kubernetes-crashloop-evidence",
+       "front": "Where do you look to find why a container is in CrashLoopBackOff?",
+       "back": "Read kubectl describe pod for last state, exit code and Events, then `kubectl logs <pod> --previous` for the terminated container's output. CrashLoopBackOff only says the container keeps exiting and restarts are backing off; the cause is in those details: an app error with exit 1, OOMKilled with exit 137, a failing liveness probe in events, or missing configuration."
+      },
+      {
+       "id": "kubernetes-exit-codes",
+       "front": "What do exit codes 1, 137 and 143 usually indicate in a Kubernetes container?",
+       "back": "1 is a generic application error such as a startup exception or missing configuration. 137 is 128 plus SIGKILL, often OOMKilled when memory exceeds the limit or a liveness probe failure; check the termination reason and events. 143 is 128 plus SIGTERM, usually a graceful shutdown from a rollout, eviction or explicit termination."
+      }
+     ],
+     "done": {
+      "title": "You can diagnose a CrashLoopBackOff from evidence",
+      "body": "You can use get, describe, events, previous logs and exit codes to find why a container keeps restarting and distinguish an application error from memory pressure, a failing probe or missing configuration.",
+      "takeaways": [
+       "CrashLoopBackOff is a restart backoff symptom; the cause is in last state, exit code, events and previous logs",
+       "kubectl describe pod shows last state, exit code and events; kubectl logs --previous shows the terminated container output",
+       "Exit 1 usually means an application or configuration error; exit 137 is SIGKILL, often OOMKilled or a liveness kill; exit 143 is SIGTERM",
+       "Read Events for Unhealthy probe failures, OOMKilled reasons, image or mount errors and BackOff messages",
+       "Fix the cause in the Deployment, configuration, resources or probe and verify replacement Pods stay Ready"
+      ]
+     }
+    },
+    {
+     "id": "when-kubernetes-is-wrong",
+     "title": "When Kubernetes is the wrong default",
+     "objective": "Recognize when a small team or simple workload should use managed containers or a platform service instead of Kubernetes, and name the delivery basics to fix before adopting orchestration.",
+     "minutes": 24,
+     "why": {
+      "summary": "Kubernetes solves scheduling, self-healing, service discovery and rolling updates at scale, but it brings a cluster to operate, networking and storage layers to configure, and a new set of failure modes to learn. For a small team running one or two applications, a managed container service, a platform-as-a-service or managed databases and queues deliver most of the benefit with far less operational surface. Choosing the simpler option is an engineering decision, not a lack of ambition.",
+      "useCases": [
+       "An engineer proposes adopting Kubernetes for a small application and you need to weigh the real benefit against the operational cost",
+       "You are deciding whether a database, queue or scheduled job should run inside a cluster or as a managed platform service",
+       "Your team's deploys are unreliable and someone suggests Kubernetes will fix it, so you need to name the basics to fix first"
+      ],
+      "whenNot": [
+       "Your organisation already operates a Kubernetes platform with dedicated engineers and guardrails — using the existing paved road can be simpler than standing up a separate runtime",
+       "You have concrete requirements for portability, scheduling or many services across teams that managed containers cannot meet — then Kubernetes or managed Kubernetes may be the right tool"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Adopting Kubernetes for the resume",
+       "detail": "A cluster adds control-plane upgrades, ingress, certificate management, storage classes, identity policies and monitoring to every on-call rotation. Adopt it for a workload or organisation need you can state, not because it looks more senior or future-proof."
+      },
+      {
+       "title": "Running stateful databases in a cluster you are still learning",
+       "detail": "Stateful workloads need backups, restores, replication and patching more than they need orchestration. A managed database service usually handles those better; keep Kubernetes for stateless services unless you have database operations expertise and a clear reason."
+      },
+      {
+       "title": "Expecting orchestration to fix delivery basics",
+       "detail": "Kubernetes does not create health endpoints, structured logs, environment-based config, migrations or a rollback process. Without those, it just runs the same fragile release in more moving parts; fix the delivery basics first or alongside a simpler runtime."
+      }
+     ],
+     "concepts": [
+      "managed-containers",
+      "platform-services",
+      "operational-cost",
+      "delivery-basics"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-when-not-kubernetes",
+       "title": "Choose the smallest runtime that meets the need",
+       "body": "Kubernetes is a container orchestrator. Its core promise is that you declare the desired state of workloads — how many replicas, which image, which resources, which Service — and controllers continuously reconcile the cluster toward it. That gives scheduling across many machines, self-healing when a Pod or node fails, stable Service discovery, rolling updates and rollbacks, and a shared platform for many services and teams. Those are real benefits at the scale where manually placing and restarting processes becomes the bottleneck.\n\nThe cost is a distributed system you now operate. A cluster needs a control plane (managed or self-hosted), nodes that scale and upgrade, a container network and ingress for external traffic, certificate management, storage classes for persistent volumes, identity and role policies, resource policies and observability. Developers must learn Deployments, Services, probes, resource requests, events and logs just to debug one workload; platform engineers must run upgrades and keep the cluster healthy. That cost is justified when many services and teams share the platform, but it is still real when a few people carry the pager.\n\nSimpler runtimes cover most small systems. A **managed container service** or **platform-as-a-service** takes a container image or repository and provides rolling deploys, health checks, scaling, logs and often a built-in URL without exposing the cluster. **Serverless functions or managed batch jobs** fit event-driven or scheduled tasks where you do not want a long-running service. **Managed platform services** — databases, queues, caches and object storage — handle persistence, backups, patching and replication better than running them yourself in a cluster you are learning. Combining a managed container service for the app with managed data services often gives small teams most of Kubernetes' operational benefits with a fraction of the surface.\n\nBefore reaching for orchestration, fix the delivery basics. Every service should build into one immutable artifact, read configuration from environment variables or mounted config rather than code, expose a health endpoint, log to stdout or a collected stream, shut down gracefully on SIGTERM, run database migrations deliberately and deploy through an automated, repeatable pipeline with a rollback path. Have basic metrics, alerting and backups. These practices are what make a service operable; Kubernetes can amplify them, but it cannot invent them.\n\nWhen is Kubernetes a reasonable default? When you have enough services or teams that scheduling and isolation across shared machines matter, when you need declarative self-healing and service discovery beyond a single runtime, when you can use a managed control plane or have platform engineers to operate it, or when portability across clouds is a real requirement. Prefer managed Kubernetes over self-managed if you go that route, and keep a small team from rebuilding a platform before it has a product. The goal is not to avoid Kubernetes forever; it is to adopt it when it solves a problem you actually have.",
+       "label": "Mental model",
+       "example": {
+        "title": "The delivery basics every runtime still needs",
+        "file": "delivery-checklist.txt",
+        "language": "text",
+        "code": "build: one immutable image tagged with the commit\nconfig: configuration and secrets from the environment, not the image\nhealth: GET /healthz returns 200 when the process is ready\nlogs: structured lines written to stdout\nshutdown: handle SIGTERM and finish in-flight requests\ndeploy: automated rollout with a tested rollback path\ndata: managed database with backups and restore drills",
+        "explanation": "These basics make a service operable on any runtime. Kubernetes can use a readiness probe on /healthz and roll out a new image, but it cannot add the endpoint, externalize config, collect logs, handle shutdown or run backups for you."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-kubernetes-first-startup",
+       "kind": "scenario",
+       "prompt": "A five-person startup runs one HTTP API, one background worker and a managed PostgreSQL database on two small servers, deploying a few times a week. An engineer proposes migrating everything to a self-managed Kubernetes cluster on three nodes so the company is ready to scale and looks more professional to investors. The team has no platform engineer and is on call for the product. What is the best recommendation?",
+       "explanation": "Match the runtime to the workload and the team. Two stateless workloads plus a managed database do not need a cluster that nobody can operate full time. A managed container service covers rolling deploys, health checks, logs and scaling; write down what would trigger revisiting Kubernetes, such as many services needing shared scheduling or a dedicated platform owner.",
+       "required": true,
+       "title": "A five-person startup proposes Kubernetes",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "managed-containers-and-managed-db",
+         "text": "Keep the managed database, move the API and worker to a managed container service or platform service if it simplifies deploys, and revisit Kubernetes when there are concrete needs such as many services, a platform owner or scheduling requirements",
+         "reason": "Right. Two stateless workloads and a managed database fit a managed container runtime. The team keeps deploys and logs without taking on cluster operations for a need it does not have yet."
+        },
+        {
+         "id": "self-managed-kubernetes-now",
+         "text": "Adopt the self-managed three-node Kubernetes cluster now so the team learns it before growing",
+         "reason": "No. A self-managed cluster adds upgrades, networking, storage and certificate operations to a five-person on-call rotation before there is a workload requirement that justifies it."
+        },
+        {
+         "id": "single-server-no-backups",
+         "text": "Move the database and both workloads onto one larger server and skip managed services to save cost",
+         "reason": "No. Consolidating the stateful database with everything else increases blast radius and loses managed backups and failover; the managed database is already a good choice."
+        },
+        {
+         "id": "managed-kubernetes-removes-cost",
+         "text": "Choose managed Kubernetes with three worker nodes because the hosted control plane removes the operational cost",
+         "reason": "No. A managed control plane reduces some work, but the team still owns workloads, ingress, certificates, storage, resource policies, upgrades and debugging the cluster model without a current need."
+        }
+       ],
+       "correct": "managed-containers-and-managed-db"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-fix-basics-before-orchestration",
+       "kind": "scenario",
+       "prompt": "A small team says releases are flaky and users see errors after deploys. The service has no health endpoint, reads its database URL from a hard-coded constant in code, writes logs to local files inside the container, deploys by copying a build over SSH and has no rollback plan. A teammate proposes moving to Kubernetes because it handles rollouts and health checks. What should the team do first?",
+       "explanation": "The failures come from missing delivery practices, not from lacking an orchestrator. Externalize config and secrets, add a health endpoint and structured logs, build one artifact, and automate deploys with a rollback path. Then a simpler runtime such as a managed container service can roll out safely, and a later move to Kubernetes starts from a working release process.",
+       "required": true,
+       "title": "Will Kubernetes fix flaky releases?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "fix-delivery-basics-first",
+         "text": "Fix the delivery basics first: externalize config, expose a health endpoint, log to stdout, build one artifact, automate deploys with a rollback path, then pick the simplest runtime such as a managed container service that uses those basics",
+         "reason": "Right. Kubernetes can use a health endpoint and roll out an image, but it will not remove hard-coded config, local-file logs or copy-over-SSH releases. Fixing the release process solves the reported failures and makes any later migration easier."
+        },
+        {
+         "id": "kubernetes-fixes-all",
+         "text": "Move to Kubernetes now; its readiness probes and rolling updates will fix the flaky releases automatically",
+         "reason": "No. Without a health endpoint and externalized config the probes cannot reflect readiness, and manual builds and local logs stay broken inside the cluster."
+        },
+        {
+         "id": "health-endpoint-only",
+         "text": "Only add a health endpoint and deploy to Kubernetes, keeping the current build and config approach",
+         "reason": "No. One health endpoint is not enough; hard-coded config and manual builds still make releases fragile, and the team would add cluster operations on top."
+        },
+        {
+         "id": "add-second-server-ssh",
+         "text": "Add a second server and keep deploying by SSH to both",
+         "reason": "No. That doubles the manual steps and does not create health checks, externalized config, logs or a rollback path; automated delivery basics solve the root problem."
+        }
+       ],
+       "correct": "fix-delivery-basics-first"
+      },
+      {
+       "type": "lab",
+       "id": "explain-when-not-kubernetes",
+       "kind": "explain",
+       "prompt": "In your own words: when is Kubernetes the wrong default for a small team, what would you use instead, and what should the team fix before adopting orchestration?",
+       "explanation": "A strong answer matches runtime to the team and workload, names the operational cost of Kubernetes, prefers managed containers or platform services when they fit, and lists the delivery basics that must exist before any orchestrator can help. It also names concrete triggers that would justify adopting Kubernetes later.",
+       "required": true,
+       "title": "When is Kubernetes the wrong default?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "Kubernetes fits many services or teams that need scheduling, self-healing and rolling updates, but it brings real costs: a cluster and control plane to operate plus networking, storage, identity, observability and new debugging skills",
+        "For a small team with one or a few simple workloads, a managed container service or platform service, serverless jobs and managed databases or queues usually deliver needed deploys, health checks and scaling with less operational surface",
+        "Fix delivery basics first: one immutable artifact, configuration and secrets outside the image, a health endpoint, structured logs, graceful shutdown, automated deploys, a rollback path, metrics and backups",
+        "Adopt Kubernetes or managed Kubernetes when a concrete requirement such as many services, scheduling or portability justifies it, and use a platform you can operate rather than self-managing a cluster without the team"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "kubernetes-when-not",
+       "front": "When is Kubernetes the wrong default, and what are reasonable alternatives?",
+       "back": "It is the wrong default for a small team running a few simple workloads without a platform owner, because the cluster adds control-plane, networking, storage, identity and observability work. Managed container services or a platform service, serverless jobs and managed databases or queues cover the common needs with less operational surface."
+      },
+      {
+       "id": "kubernetes-delivery-basics",
+       "front": "What should a team fix before adopting Kubernetes?",
+       "back": "Make one immutable artifact per service; move configuration and secrets out of the image into the environment or a secret store; add a health endpoint, structured logs to stdout and graceful shutdown; automate deploys with a rollback path; and have metrics, alerting and tested backups. An orchestrator uses these signals but does not create them."
+      }
+     ],
+     "done": {
+      "title": "You can decide when Kubernetes is the wrong default",
+      "body": "You can weigh what Kubernetes provides against its operational cost, choose managed containers or platform services for small systems, and name the delivery basics a team should fix before adopting orchestration.",
+      "takeaways": [
+       "Kubernetes provides scheduling, self-healing, service discovery and rolling updates at the cost of operating a cluster and its surrounding platform",
+       "Small teams with a few simple workloads often do better with managed container services, platform services and managed databases or queues",
+       "Fix delivery basics first: immutable artifact, externalized config, health endpoint, stdout logs, graceful shutdown, automated deploys, rollback and backups",
+       "Managed databases and queues handle stateful operations such as backups and patching better than a cluster you are still learning",
+       "Adopt Kubernetes or managed Kubernetes for a concrete need and with the team or platform capacity to operate it"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "networking-for-developers",
+   "title": "Networking for developers",
+   "summary": "Learn the network path behind every request: how curl moves through DNS, TCP, TLS and HTTP, how certificates and proxies work, how to set timeouts and retries without causing storms, and when a service mesh is more complexity than your system needs.",
+   "domain": "networking",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Trace a request through DNS, TCP, TLS and HTTP and identify which stage failed from real command output",
+    "Explain how TLS verifies a certificate chain, SNI and hostname, and diagnose expiry, chain and hostname errors",
+    "Choose between a reverse proxy and a load balancer, check health endpoints and pass forwarding headers safely",
+    "Set client timeouts, exponential backoff with jitter and bounded retries, and protect non-idempotent requests with idempotency keys",
+    "Recognize what a service mesh adds (mTLS, traffic policy, observability) and when a proxy or load balancer is enough"
+   ],
+   "why": {
+    "summary": "Most production incidents are network incidents wearing an application costume: a timeout that was never set, a certificate that expired at midnight, a proxy that hides the real client address or a retry loop that turns a brief slowdown into an outage. Developers do not need to become network engineers, but they need to read the path of a request and reason about the layers that carry it.",
+    "useCases": [
+     "You are debugging a failed request and want to know whether DNS, TCP, TLS, a proxy or the application stopped it",
+     "You are configuring a service behind a reverse proxy or load balancer and need health checks, headers and timeouts to line up",
+     "You are reviewing a client that calls a flaky dependency and need safe timeouts, backoff and idempotency"
+    ],
+    "whenNot": [
+     "You are designing a large multi-cluster network with routing protocols or BGP — bring in a network engineer; this path builds developer judgment for everyday service traffic",
+     "You need formal security architecture or compliance sign-off for TLS and key management — use platform security specialists and your organisation's standards instead of ad hoc choices"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "what-happens-when-you-curl",
+     "title": "What happens when you curl",
+     "objective": "Trace an HTTPS request through DNS resolution, the TCP handshake, the TLS handshake and HTTP, and use verbose output to find the exact stage where a failed request stopped.",
+     "minutes": 24,
+     "why": {
+      "summary": "A command such as `curl` looks like a single operation, but it depends on several layers in a fixed order. When a request fails, the error message only helps if you can place it on that chain: a DNS failure happens before any server is contacted, a refused connection happens before TLS, and an HTTP status means the whole transport path worked.",
+      "useCases": [
+       "You are debugging why an API call fails in one environment but works in another",
+       "A teammate reports that a service is down and you need to tell whether the problem is DNS, the network, TLS or the app",
+       "You are writing a health check or a runbook and want the failure stages to be clear"
+      ],
+      "whenNot": [
+       "You are profiling the performance of an application handler after the request has arrived — that happens above HTTP, not in the connection path",
+       "The client and server are in the same process or use an in-memory transport — there is no DNS, TCP or TLS path to trace"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Calling every timeout an application bug",
+       "detail": "A connect timeout happens before any HTTP request is sent. If the client cannot reach the address and port, the handler logs will show nothing; check routing, firewall rules, the listening port and DNS first."
+      },
+      {
+       "title": "Guessing from the status code alone",
+       "detail": "A 502 or 504 usually comes from a proxy or gateway that could not get a valid answer from the upstream, not from the browser. Read the verbose connection stages and the proxy logs before changing application code."
+      },
+      {
+       "title": "Assuming a cached DNS answer is the live answer",
+       "detail": "Resolvers and clients cache records until their time to live expires. A recent change may not be visible yet, or an old address may still be cached; check the resolved address and the record's TTL instead of assuming the server is broken."
+      }
+     ],
+     "concepts": [
+      "dns-resolution",
+      "tcp-handshake",
+      "tls-handshake",
+      "http-request"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-curl-journey",
+       "title": "A request travels through four layers in order",
+       "body": "Running `curl https://api.example.com/health` looks like one action, but the client completes several independent stages before it sees a response. Each stage can fail on its own, and the first stage that fails is the one to investigate.\n\n**1. Name resolution (DNS).** The client asks a resolver to turn `api.example.com` into an IP address. The resolver checks its cache, then queries the DNS hierarchy from the root and the top-level domain down to the authoritative name server. If the name does not exist, the record is wrong or the resolver cannot be reached, the request stops here with an error such as `Could not resolve host`.\n\n**2. Transport connection (TCP).** The client opens a TCP connection to the resolved address and port, usually port 443 for HTTPS. The TCP handshake exchanges SYN and ACK packets so both sides agree on sequence numbers and confirm they can reach each other. A connection refused, a dropped SYN or a timeout happens at this stage, before any TLS or HTTP bytes are sent.\n\n**3. Encryption setup (TLS).** For HTTPS, the client and server run the TLS handshake. The server presents its certificate, the client checks that it chains to a trusted certificate authority, is still valid and matches the requested hostname, and both sides derive session keys. Certificate and handshake errors stop here.\n\n**4. HTTP exchange.** Only after the secure connection exists does the client send the HTTP method, path, headers and optional body, and then read the status line, response headers and body. A 404 or 500 means the network path worked and the application answered; a 502 or 504 usually comes from a proxy that failed to get an answer from its upstream.\n\nNetwork tools print these stages in order when verbose mode is enabled. Read the last completed stage: `Trying` and `Connected to` belong to TCP, `TLS handshake` lines belong to TLS, and the `> GET` line means HTTP began. That single habit turns a vague connectivity problem into a specific layer to check.",
+       "label": "Mental model",
+       "example": {
+        "title": "Read the connection stages in curl verbose output",
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl -v https://api.example.com/health\n* Host api.example.com:443 was resolved.\n*   Trying 203.0.113.10:443...\n* Connected to api.example.com (203.0.113.10) port 443\n* TLS handshake completed\n> GET /health HTTP/1.1\n> Host: api.example.com\n< HTTP/1.1 200 OK\n< content-type: application/json",
+        "explanation": "Each asterisk line marks a completed stage: DNS resolved the name to an address, TCP connected, TLS finished, and then the HTTP request and response were exchanged. The first stage that stops printing is where the failure happened."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-curl-stages",
+       "kind": "order",
+       "prompt": "Put the stages of a typical HTTPS request in the order the client performs them, from the first step to the last.",
+       "explanation": "The client must resolve the name before it has an address to connect to, open TCP before it can run TLS, and finish TLS before it can send HTTP. The response is read last. A failure at any stage prevents all later stages from running.",
+       "required": true,
+       "title": "Put the stages of an HTTPS request in order",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "dns-resolve",
+         "text": "Resolve the hostname to an IP address with DNS"
+        },
+        {
+         "id": "tcp-connect",
+         "text": "Open a TCP connection to the server address and port"
+        },
+        {
+         "id": "tls-handshake",
+         "text": "Verify the server certificate and negotiate encryption with TLS"
+        },
+        {
+         "id": "http-request",
+         "text": "Send the HTTP request over the encrypted connection"
+        },
+        {
+         "id": "http-response",
+         "text": "Receive the HTTP status line, headers and body"
+        }
+       ],
+       "correct": [
+        "dns-resolve",
+        "tcp-connect",
+        "tls-handshake",
+        "http-request",
+        "http-response"
+       ],
+       "initial": [
+        "tcp-connect",
+        "dns-resolve",
+        "http-request",
+        "tls-handshake",
+        "http-response"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "predict-failed-dns",
+       "kind": "predict",
+       "prompt": "A developer runs the command below and gets only this error. Which stage failed, and what should they check first?",
+       "explanation": "`Could not resolve host` is a DNS-stage error. Check the exact hostname, whether the record exists and whether this machine can reach its configured resolver. Nothing was sent to the target server.",
+       "required": true,
+       "title": "Where did this request fail?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "dns-failed",
+         "text": "DNS resolution failed before any network connection; check the hostname spelling, the DNS record and the resolver in this environment",
+         "reason": "Right. The client never got an IP address, so there was no TCP connection, TLS handshake or HTTP request to fail."
+        },
+        {
+         "id": "tcp-refused",
+         "text": "The server refused the TCP connection on port 443; check that the service is running and listening",
+         "reason": "No. A refused connection happens after the name is resolved, and curl would show a resolved address and a failed connect attempt."
+        },
+        {
+         "id": "tls-rejected",
+         "text": "The TLS certificate was rejected; renew the certificate on the server",
+         "reason": "No. TLS only starts after TCP connects, and a certificate error mentions the certificate or handshake, not name resolution."
+        },
+        {
+         "id": "http-502",
+         "text": "The proxy returned a 502 because the upstream app is unhealthy",
+         "reason": "No. No HTTP response was received at all; a 502 comes after a successful connection and HTTP exchange with the proxy."
+        }
+       ],
+       "correct": "dns-failed",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl -v https://api.example.com/health\n* Could not resolve host: api.example.com"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-connection-refused",
+       "kind": "diagnose",
+       "prompt": "A teammate says the payments API is down. The verbose curl output from one developer machine is below. Where did the request stop, and what should they check next?",
+       "explanation": "The DNS step produced an address and the client attempted a TCP connection, but the host refused port 8080. Check whether the process is listening on the expected interface and port, and whether a firewall, security group or local proxy is rejecting the connection. If the service is only bound to localhost, other machines will see connection refused.",
+       "required": true,
+       "title": "The payments API is not down everywhere",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "tcp-refused-check-listener",
+         "text": "The name resolved and the client tried to connect, but port 8080 refused the TCP connection; check that the service is listening on that address and port and that a firewall or proxy is not blocking it",
+         "reason": "Right. DNS worked because an address is shown, and connection refused means the packet reached a host that answered with a reset because nothing was accepting on that port."
+        },
+        {
+         "id": "dns-record-missing",
+         "text": "DNS resolution failed, so the service name has no address; add or fix the DNS record",
+         "reason": "No. The output shows the resolved address 10.0.4.21, so name resolution succeeded."
+        },
+        {
+         "id": "tls-certificate-expired",
+         "text": "The TLS certificate expired and the server rejected the handshake; renew the certificate",
+         "reason": "No. This is a plain HTTP request and the failure occurs during TCP connect, before any TLS handshake."
+        },
+        {
+         "id": "http-500-from-app",
+         "text": "The application returned a 500 response, so check the server error logs",
+         "reason": "No. No HTTP request was sent or answered; the connection itself could not be established."
+        }
+       ],
+       "correct": "tcp-refused-check-listener",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl -v http://payments.internal:8080/health\n*   Trying 10.0.4.21:8080...\n* connect to 10.0.4.21 port 8080 failed: Connection refused\ncurl: (7) Failed to connect to payments.internal port 8080"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-curl-order",
+       "front": "In what order do DNS, TCP, TLS and HTTP happen for an HTTPS curl request?",
+       "back": "First DNS resolves the hostname to an IP address, then TCP opens a connection to the address and port, then TLS verifies the certificate and negotiates encryption, then HTTP sends the request and reads the status, headers and body."
+      },
+      {
+       "id": "networking-failed-stage",
+       "front": "How do you tell which stage failed from curl verbose output?",
+       "back": "Find the last completed line: `Could not resolve host` is DNS, a failed connect or refused connection is TCP, certificate or handshake errors are TLS, and once the `> GET` line appears the HTTP exchange started. A 502 or 504 usually points to a proxy or gateway upstream failure."
+      }
+     ],
+     "done": {
+      "title": "You can trace a request through its four stages",
+      "body": "You can explain the order of DNS, TCP, TLS and HTTP and use verbose output to identify the first stage that failed instead of guessing from an error message.",
+      "takeaways": [
+       "DNS resolves the name, TCP connects to the address and port, TLS secures the connection and HTTP exchanges the request and response",
+       "A refused connection or connect timeout stops before TLS and HTTP, so the app logs stay empty",
+       "Read the last completed stage in verbose output to find where a failed request stopped",
+       "A 502 or 504 usually comes from a proxy that could not get a valid answer from its upstream"
+      ]
+     }
+    },
+    {
+     "id": "tls-and-certificates",
+     "title": "TLS and certificates",
+     "objective": "Explain the TLS handshake, how a certificate chain and trust store work, what SNI selects, and how to diagnose expiry, chain and hostname verification errors without disabling verification.",
+     "minutes": 24,
+     "why": {
+      "summary": "TLS is what makes HTTPS confidential and confirms that the server really is the host you asked for. Most TLS failures developers see are not cryptographic mysteries: they are an expired certificate, a missing intermediate certificate, a hostname mismatch or a client that does not trust the issuing authority. Reading those errors correctly avoids risky shortcuts such as turning verification off.",
+      "useCases": [
+       "A request fails with a certificate error and you need to identify whether it is expiry, a chain problem or a hostname mismatch",
+       "You are provisioning a host behind a load balancer and need TLS to terminate correctly with SNI",
+       "A service starts calling a new internal endpoint over HTTPS and the client must trust a private authority"
+      ],
+      "whenNot": [
+       "You are selecting cryptographic algorithms or designing a certificate authority policy — use the platform or security team's approved standards instead of hand-picking ciphers",
+       "You are working with local development on localhost — self-signed certificates and a local trust store are fine for development as long as you never disable verification in production"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Disabling verification to make an error go away",
+       "detail": "Flags such as curl's `-k` or an HTTP client's insecure option accept any certificate. That turns encryption into ceremony without identity: an attacker on the network can present a fake certificate for the host. Fix the certificate, chain or trust store instead, and keep insecure settings out of production config."
+      },
+      {
+       "title": "Serving only the leaf certificate",
+       "detail": "Clients often need the full chain including intermediate certificates. Some browsers cache intermediates and hide the problem while command-line clients fail with an unknown authority error. Serve the leaf plus intermediates in the correct order, keeping the root out of the served bundle."
+      },
+      {
+       "title": "Renewing a certificate for the wrong name",
+       "detail": "A valid certificate is still rejected if none of its subject alternative names match the hostname the client requested. When you add or rename a host, include every DNS name and check the SAN list, not only the common name."
+      }
+     ],
+     "concepts": [
+      "tls-handshake",
+      "certificate-chain",
+      "sni",
+      "hostname-verification"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-tls",
+       "title": "TLS proves identity, then encrypts the connection",
+       "body": "TLS sits between TCP and HTTP. After TCP connects, the client and server run a **handshake** that agrees on protocol versions and cryptographic keys and lets the client authenticate the server. The result is an encrypted channel where the HTTP request can travel without being read or altered in transit.\n\nThe server proves its identity with a **certificate**. A certificate binds a public key to a hostname and is signed by a certificate authority. Clients do not trust every individual certificate; they trust a set of **root authorities** in their trust store. To verify a server certificate, the client builds a **chain of trust** from the server's leaf certificate through intermediate certificates to a trusted root, checking signatures and validity dates at every step. Servers should send the leaf and the intermediate certificates; missing intermediates are a common cause of `unable to get local issuer certificate` on command-line clients even when a browser works.\n\nTwo checks happen during verification. The certificate must be within its validity period, so an expired or not-yet-valid certificate fails. The requested hostname must also match one of the certificate's **subject alternative names**; modern clients ignore the old common name field for hostname checks. A certificate issued for `internal.example.com` presented for `api.example.com` fails hostname verification even if the chain is valid.\n\n**SNI** (Server Name Indication) is how a client tells a server which hostname it wants during the handshake, before the server picks a certificate. That lets one IP address and port serve many sites with different certificates. When you test a specific site on a shared address, pass the hostname explicitly, for example `openssl s_client -connect host:443 -servername api.example.com`, so the server returns the right certificate.\n\nWhen TLS fails, read the specific error and map it to one of four causes: expiry, missing or untrusted chain, hostname mismatch or protocol/SNI mismatch. The fix is always a correct certificate, a complete chain or a trusted CA in the client store, never disabling verification in production.",
+       "label": "Mental model",
+       "example": {
+        "title": "Inspect the certificate a server presents for a hostname",
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ openssl s_client -connect api.example.com:443 -servername api.example.com -showcerts </dev/null\n* Certificate chain\n 0 s:CN = api.example.com\n   i:C=US, O = Example CA, CN = Example Intermediate CA\n 1 s:C=US, O = Example CA, CN = Example Intermediate CA\n   i:C=US, O = Example CA, CN = Example Root CA\n* Verify return code: 0 (ok)",
+        "explanation": "The `-servername` flag sends SNI for the requested host. The output shows the leaf certificate issued for api.example.com and the intermediate that links it to the trusted root, and the verify return code confirms the client could build a valid chain."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-tls-expiry-hostname",
+       "kind": "diagnose",
+       "prompt": "A newly deployed API fails every HTTPS call with the error below. The certificate was renewed yesterday for `api.example.com`. What is the problem and the correct fix?",
+       "explanation": "The error names a subject name mismatch: the server presented a certificate that does not cover `api.example.com`. Check the SAN list of the certificate actually served at that endpoint, make sure the right certificate is mounted behind the load balancer or SNI route, and reissue with the hostname included if it is missing. Never solve it by disabling verification.",
+       "required": true,
+       "title": "A certificate error on a newly deployed service",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "hostname-mismatch-reissue-san",
+         "text": "The TLS handshake reached a valid certificate, but its subject alternative names do not include api.example.com; serve the certificate issued for this hostname or reissue it with api.example.com in the SAN list",
+         "reason": "Right. The chain may be trusted and unexpired, but hostname verification failed. The server is likely presenting a default or old certificate whose SAN list lacks the requested name."
+        },
+        {
+         "id": "disable-verification",
+         "text": "Pass curl's `-k` flag in the service client so it skips the hostname check",
+         "reason": "No. Disabling verification removes identity checking for every host the client calls and hides real attacks. Fix the certificate the server presents instead."
+        },
+        {
+         "id": "renew-expired-cert",
+         "text": "Renew the certificate again because the new one must be expired already",
+         "reason": "No. An expired certificate produces a different error mentioning expiry or `certificate has expired`; this error specifically says the subject name does not match."
+        },
+        {
+         "id": "open-port-443",
+         "text": "The firewall is blocking port 443, so the TLS handshake never reached the certificate",
+         "reason": "No. The client received and evaluated a certificate, so the TCP connection and TLS handshake did happen."
+        }
+       ],
+       "correct": "hostname-mismatch-reissue-san",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl https://api.example.com/health\ncurl: (60) SSL: no alternative certificate subject name matches target host name 'api.example.com'\nMore details here: https://curl.se/docs/sslcerts.html"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-untrusted-certificate",
+       "kind": "predict",
+       "prompt": "An internal service presents a valid, unexpired certificate issued by a private company CA. The client is a fresh container that does not have that CA in its system trust store. What will the HTTPS client do?",
+       "explanation": "The client checks whether the presented chain ends at a root in its trust store. A fresh container does not know the private CA, so verification fails with an unknown authority or unable-to-get-local-issuer error. Add the company root CA to the client image or configuration through the approved mechanism, and keep verification enabled.",
+       "required": true,
+       "title": "What happens with an unknown certificate authority?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "reject-untrusted-chain",
+         "text": "Reject the connection because it cannot build a chain to a trusted root; install the company root CA in the container's trust store as a deliberate configuration step",
+         "reason": "Right. TLS verifies the chain against the client's trust store. A private CA is legitimate only when the client has been configured to trust it."
+        },
+        {
+         "id": "encrypt-anyway",
+         "text": "Accept the certificate and encrypt traffic because the certificate is valid and not expired",
+         "reason": "No. Expiry and validity are only part of verification; without a trusted chain the client cannot know who owns the key."
+        },
+        {
+         "id": "downgrade-http",
+         "text": "Automatically retry over plain HTTP when TLS verification fails",
+         "reason": "No. Clients do not downgrade from HTTPS to HTTP on a certificate failure, and doing so would expose traffic."
+        },
+        {
+         "id": "fail-only-on-expiry",
+         "text": "Fail only after the certificate expires, because unknown authorities are trusted until then",
+         "reason": "No. An unknown authority fails immediately during handshake verification, regardless of the certificate's validity dates."
+        }
+       ],
+       "correct": "reject-untrusted-chain",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl https://orders.internal/health"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-inspect-tls",
+       "kind": "fill",
+       "prompt": "Fill the two gaps in the commands: one selects the hostname sent with SNI to `api.example.com`, and the other prints the certificate's expiry date field with `openssl x509`.",
+       "explanation": "`-servername api.example.com` sends SNI so a shared address returns the certificate for the right site. Piping the handshake output to `openssl x509 -noout -enddate` prints only the certificate's expiry time, which is the first thing to check when a certificate suddenly stops validating.",
+       "required": true,
+       "title": "Inspect a certificate with SNI and read its expiry",
+       "label": "Fill in",
+       "filename": "terminal",
+       "language": "sh",
+       "template": "# Show the certificate chain the server presents for api.example.com\nopenssl s_client -connect api.example.com:443 -servername {{server-name}} -showcerts </dev/null\n\n# Read only the expiry date of the presented leaf certificate\nopenssl s_client -connect api.example.com:443 -servername {{server-name}} </dev/null | openssl x509 -noout -{{date-field}}",
+       "blanks": [
+        {
+         "id": "server-name",
+         "answers": [
+          "api.example.com"
+         ],
+         "size": 16,
+         "placeholder": "hostname"
+        },
+        {
+         "id": "date-field",
+         "answers": [
+          "enddate"
+         ],
+         "size": 9,
+         "placeholder": "date option"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-tls-chain",
+       "front": "How does a client verify a TLS certificate, and what is SNI for?",
+       "back": "The client builds a chain from the server's leaf certificate through intermediates to a trusted root, checks signatures and validity dates, and verifies that a subject alternative name matches the requested hostname. SNI tells the server which hostname the client wants during the handshake so one address can serve multiple certificates."
+      },
+      {
+       "id": "networking-tls-errors",
+       "front": "How do you diagnose expiry, chain and hostname errors without disabling verification?",
+       "back": "Read the exact error: expiry mentions the validity period, chain errors say the issuer is unknown or missing, and hostname errors say no alternative name matches. Inspect the served chain with `openssl s_client -servername`, check the SAN list and dates, serve the full intermediate chain and trust the private CA on the client when appropriate. Never use insecure flags in production."
+      }
+     ],
+     "done": {
+      "title": "You can diagnose TLS and certificate errors safely",
+      "body": "You can explain the TLS handshake, chain of trust, SNI and hostname verification, and fix expiry, chain and hostname errors by correcting the certificate or trust store instead of disabling verification.",
+      "takeaways": [
+       "TLS verifies the certificate chain against the client's trust store and then encrypts the connection",
+       "Servers should send the leaf and intermediate certificates; clients keep trusted roots locally",
+       "A certificate must be unexpired and include the requested hostname in its subject alternative names",
+       "SNI selects the certificate for a hostname on a shared address; pass it explicitly when testing",
+       "Never disable certificate verification in production; fix the certificate, chain or trust store"
+      ]
+     }
+    },
+    {
+     "id": "proxies-and-load-balancers",
+     "title": "Proxies and load balancers",
+     "objective": "Explain what a reverse proxy and load balancer do, compare L4 and L7 routing, configure health checks and forwarding headers, and set proxy timeouts that match the backend.",
+     "minutes": 24,
+     "why": {
+      "summary": "Most production traffic does not go straight from a client to an application process. It passes through a reverse proxy or load balancer that terminates TLS, spreads requests across instances, hides unhealthy backends and adds headers about the original client. When those settings are wrong, applications see the wrong client address, redirects go to internal hostnames, or requests fail with confusing 502 and 504 errors.",
+      "useCases": [
+       "You are putting an HTTP API behind an ingress or reverse proxy and need paths, headers and timeouts to work",
+       "Your application logs show the proxy's IP address for every request or builds callback URLs with the wrong scheme",
+       "A load balancer keeps sending traffic to an instance that is still starting or shutting down"
+      ],
+      "whenNot": [
+       "A single process on a single machine with no TLS termination or scaling requirement — adding a proxy only adds a hop and configuration to maintain",
+       "You are solving application-level authorization or request validation — proxies can filter coarse rules, but authorization belongs in the application or gateway with explicit policy"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Trusting forwarding headers from anyone",
+       "detail": "Clients can send their own X-Forwarded-For header. If the proxy appends the real peer address instead of overwriting, or the application trusts arbitrary values, attackers can spoof client IPs for logs, rate limits or access rules. Trust these headers only from your own proxy, and configure it to set or sanitize them."
+      },
+      {
+       "title": "Proxy timeout shorter than the backend",
+       "detail": "If the proxy's read timeout fires before the backend finishes a slow but valid request, clients receive a 504 while the backend keeps working and may write side effects. Make the proxy timeout slightly longer than the backend's own deadline, and make retries safe."
+      },
+      {
+       "title": "Checking only that the port is open",
+       "detail": "A TCP health check can mark an instance healthy while its database connection is broken or its migrations are incomplete. Use an application health endpoint that verifies the dependencies needed to serve traffic, and distinguish liveness from readiness during rollouts."
+      }
+     ],
+     "concepts": [
+      "reverse-proxy",
+      "l4-vs-l7",
+      "health-checks",
+      "forwarded-headers"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-proxies",
+       "title": "A proxy is a new hop with its own rules",
+       "body": "A **forward proxy** sits in front of clients and makes outbound requests on their behalf. A **reverse proxy** sits in front of servers: clients connect to the proxy, and the proxy forwards requests to one or more backend applications. A **load balancer** distributes connections or requests across healthy backend instances. In practice the terms overlap: an ingress controller or API gateway is usually both a reverse proxy and a load balancer.\n\nThe main split is **L4 versus L7**. An L4 load balancer works with TCP or UDP, balancing connections by address and port without reading the application payload. It is fast and protocol-agnostic, which suits databases, raw TCP services and TLS passthrough. An L7 load balancer or reverse proxy understands HTTP: it routes by host and path, terminates TLS, adds or rewrites headers, applies per-route timeouts, rate limits and retries and can do canary routing. Choose L4 when you only need to spread connections, and L7 when routing decisions depend on HTTP semantics.\n\nA reverse proxy terminates the client connection and opens a new connection to the backend. That means the backend sees the proxy as the peer. To preserve the original request information, the proxy sends **forwarding headers** such as `X-Forwarded-For` for the client chain, `X-Forwarded-Proto` for the original scheme and `X-Forwarded-Host` or the standard `Forwarded` header for the original host. Applications should trust these only when the direct peer is a known proxy, and proxies should overwrite rather than blindly append client-supplied values for security-sensitive use.\n\n**Health checks** decide which backends receive traffic. An active HTTP check calls a dedicated path on each instance; a passive check observes real request failures. Separate readiness from liveness: a not-ready instance should be removed from the load balancer without being constantly restarted. Health endpoints should avoid heavy work and should report whether the instance can serve requests, not just whether the process is alive.\n\nEvery hop has **timeouts**: connect, read and idle. Coordinate them. If a backend request has a 10 second deadline, the proxy read timeout should be a little higher so the backend can return a clean timeout response instead of the proxy cutting it off early. Too-generous proxy timeouts hold connections and threads during a failure; too-short ones turn slow successes into 504s. Keep retries at one layer with a small budget so a proxy retry policy does not multiply with client or application retries.",
+       "label": "Mental model",
+       "example": {
+        "title": "Pass forwarding headers and align timeouts at the proxy",
+        "file": "nginx.conf",
+        "language": "nginx",
+        "code": "location /api/ {\n  proxy_pass http://api_backend;\n  proxy_set_header Host $host;\n  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n  proxy_set_header X-Forwarded-Proto $scheme;\n  proxy_connect_timeout 2s;\n  proxy_read_timeout 12s;\n}\n\nupstream api_backend {\n  server 10.0.0.11:8080 max_fails=3 fail_timeout=10s;\n  server 10.0.0.12:8080 max_fails=3 fail_timeout=10s;\n}",
+        "explanation": "The proxy forwards the original host and scheme so the application can build correct absolute URLs and logs. `$proxy_add_x_forwarded_for` appends the real client address to the incoming header, so the app trusts this header only because it comes from this controlled proxy. The read timeout is slightly above the backend's target deadline, and the upstream marks failing instances out of rotation temporarily."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-proxy-choice",
+       "kind": "scenario",
+       "prompt": "A team runs an HTTP API with three instances. They need TLS termination, routing `/api` and `/admin` to different services, and an HTTP health check per instance. A second team runs a plain TCP replication service that only needs connections spread across three hosts. What is the right split?",
+       "explanation": "L7 proxies understand HTTP and provide path routing, TLS termination, header forwarding and HTTP health checks. L4 balancers work at the connection level for protocols that are not HTTP. Match the layer to what the routing decision actually needs.",
+       "required": true,
+       "title": "Which proxy layer does this service need?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "l7-for-http-l4-for-tcp",
+         "text": "Use an L7 reverse proxy or load balancer for the HTTP API because it needs path routing, TLS termination and HTTP health checks, and an L4 load balancer for the TCP service because it only needs to distribute connections",
+         "reason": "Right. The HTTP service benefits from L7 features that read requests, while the TCP service does not need HTTP awareness and stays simpler and protocol-agnostic on L4."
+        },
+        {
+         "id": "l4-for-both",
+         "text": "Use L4 for both so no proxy ever reads application data, and route HTTP paths in the application",
+         "reason": "No. L4 cannot route by HTTP path or terminate TLS with HTTP health checks without delegating all of that to the app, which adds work the L7 proxy already provides."
+        },
+        {
+         "id": "l7-for-both",
+         "text": "Use an HTTP-aware L7 proxy for both, treating TCP traffic as an HTTP backend",
+         "reason": "No. An L7 HTTP proxy cannot handle an arbitrary TCP replication protocol; the TCP service needs L4 balancing or passthrough."
+        },
+        {
+         "id": "no-proxy",
+         "text": "Expose every backend directly with public addresses and let clients choose an instance",
+         "reason": "No. That loses health-based failover, central TLS termination and a stable entry point, and pushes instance discovery onto clients."
+        }
+       ],
+       "correct": "l7-for-http-l4-for-tcp"
+      },
+      {
+       "type": "lab",
+       "id": "fill-forwarded-headers",
+       "kind": "fill",
+       "prompt": "Fill the two gaps so the reverse proxy passes the original request host and original scheme to the backend. Use the standard nginx variables `$host` and `$scheme`.",
+       "explanation": "`Host $host` preserves the hostname the client used instead of the upstream address, and `X-Forwarded-Proto $scheme` tells the backend whether the original request was HTTP or HTTPS. Without these, redirects and generated URLs point at internal names or the wrong scheme.",
+       "required": true,
+       "title": "Forward the host and scheme to the backend",
+       "label": "Fill in",
+       "filename": "nginx.conf",
+       "language": "nginx",
+       "template": "location /api/ {\n  proxy_pass http://api_backend;\n  proxy_set_header Host {{host-variable}};\n  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n  proxy_set_header X-Forwarded-Proto {{scheme-variable}};\n  proxy_read_timeout 12s;\n}",
+       "blanks": [
+        {
+         "id": "host-variable",
+         "answers": [
+          "$host"
+         ],
+         "size": 7,
+         "placeholder": "variable"
+        },
+        {
+         "id": "scheme-variable",
+         "answers": [
+          "$scheme"
+         ],
+         "size": 9,
+         "placeholder": "variable"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-wrong-client-ip",
+       "kind": "diagnose",
+       "prompt": "After moving an application behind a reverse proxy, rate limiting blocks everyone together and audit logs show the proxy's address as the client. The proxy config only contains the line below. What is wrong and what should change?",
+       "explanation": "The backend only knows the proxy's address unless the proxy adds forwarding headers. Set `X-Forwarded-For` to include the client address and `X-Forwarded-Proto` for the original scheme, then configure the application to trust those headers only when the direct peer is the known proxy. Check that untrusted client-supplied values are overwritten or ignored.",
+       "required": true,
+       "title": "Every user has the proxy's IP address",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "set-forwarded-headers-and-trust",
+         "text": "The proxy forwards a new connection without adding client forwarding headers, so the app sees the proxy as the peer; configure `X-Forwarded-For` and `X-Forwarded-Proto` at the proxy and make the app trust them only from that proxy",
+         "reason": "Right. A reverse proxy replaces the peer address on the backend connection. Forwarding headers restore the original client and scheme, and trust must be limited to the proxy so clients cannot spoof them."
+        },
+        {
+         "id": "enable-proxy-protocol-everywhere",
+         "text": "Enable PROXY protocol on the proxy and accept it from any source in the application",
+         "reason": "No. PROXY protocol changes the wire format and must be supported by both ends and restricted to trusted proxies; accepting it from anywhere allows spoofing, and forwarding headers are the normal HTTP solution here."
+        },
+        {
+         "id": "read-client-ip-from-body",
+         "text": "Ask clients to send their IP address in a custom request body field and trust it",
+         "reason": "No. Clients can put anything in a body field. The proxy knows the real peer address and should communicate it through forwarding headers the app can verify by source."
+        },
+        {
+         "id": "disable-rate-limiting",
+         "text": "Remove rate limiting because the application cannot see individual clients",
+         "reason": "No. Removing rate limiting loses protection. Fix the forwarding and trust configuration so the app can distinguish clients correctly."
+        }
+       ],
+       "correct": "set-forwarded-headers-and-trust",
+       "code": {
+        "file": "nginx.conf",
+        "language": "nginx",
+        "code": "location /api/ {\n  proxy_pass http://api_backend;\n}"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-l4-l7",
+       "front": "What is the difference between an L4 and an L7 load balancer, and when do you pick each?",
+       "back": "L4 balances TCP or UDP connections by address and port without reading the payload, which suits raw TCP services, databases and TLS passthrough. L7 understands HTTP and can route by host and path, terminate TLS, rewrite headers and apply HTTP health checks and timeouts. Pick L4 for connection spreading and L7 when routing depends on HTTP semantics."
+      },
+      {
+       "id": "networking-proxy-headers",
+       "front": "Why does a backend behind a reverse proxy need X-Forwarded headers, and how should they be trusted?",
+       "back": "The proxy opens a new connection, so the backend sees the proxy as the peer. X-Forwarded-For carries the client chain and X-Forwarded-Proto the original scheme so logs, rate limits and absolute URLs are right. Trust them only from the controlled proxy, and have the proxy set or sanitize values rather than trusting arbitrary client input."
+      }
+     ],
+     "done": {
+      "title": "You can configure proxies, health checks and forwarded headers",
+      "body": "You can choose L4 or L7 for a service, pass original host, scheme and client address with forwarding headers, write meaningful health checks and align proxy timeouts with the backend.",
+      "takeaways": [
+       "A reverse proxy terminates the client connection and opens a new one to the backend",
+       "L4 balances connections without reading the payload; L7 understands HTTP for routing, TLS and per-route policy",
+       "Forward original host, scheme and client IP with X-Forwarded headers and trust them only from your proxy",
+       "Health checks should test readiness to serve requests, not just that the port is open",
+       "Set the proxy read timeout slightly above the backend deadline to avoid premature 504s"
+      ]
+     }
+    },
+    {
+     "id": "timeouts-retries-and-backoff",
+     "title": "Timeouts, retries and backoff",
+     "objective": "Give network calls explicit deadlines, add a bounded retry loop with exponential backoff and jitter for retryable failures, and protect non-idempotent requests with idempotency keys.",
+     "minutes": 24,
+     "why": {
+      "summary": "Without a timeout a client can wait forever and its own threads or connection pool fill with requests that never finish. Retrying every failure makes it worse: many clients retrying at the same moment turn a brief slowdown into a retry storm that keeps the dependency down. Deadlines, bounded retries, jittered backoff and idempotency keys are the basic tools that keep failures small and recoverable.",
+      "useCases": [
+       "You are writing an HTTP client that calls a payment, email or inventory API and need it to fail predictably",
+       "A dependency becomes briefly slow and you want to avoid an outage from synchronised retries",
+       "A request timed out but you are not sure whether the server processed it, so retrying could duplicate a side effect"
+      ],
+      "whenNot": [
+       "The operation is not idempotent and has no idempotency key or deduplication support — do not retry a write automatically; surface the uncertain outcome or add a safe way to check it",
+       "The error is clearly permanent, such as a 400 validation error or a 401 unauthorized response — retrying wastes time and traffic, so return or handle it immediately"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "No timeout or only a connect timeout",
+       "detail": "A connect timeout covers only opening the socket. A server can accept the connection and then stall while reading the request or sending the body. Set a total request deadline with an abort mechanism so a slow response cannot hold resources indefinitely."
+      },
+      {
+       "title": "Retrying every status code",
+       "detail": "Retries help with transient failures such as timeouts, connection resets, 429 and 502, 503 or 504 responses. Retrying 400, 401, 403 or 404 just repeats a request that will fail again. Check the status and error type before trying another attempt."
+      },
+      {
+       "title": "Retrying a POST without idempotency",
+       "detail": "If a request times out after the server processed it, retrying a non-idempotent POST can charge a card twice or create duplicate orders. Use an idempotency key generated by the client so the server can recognise a repeated attempt and return the original result."
+      }
+     ],
+     "concepts": [
+      "client-timeouts",
+      "retry-storms",
+      "exponential-backoff",
+      "idempotency-keys"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-timeouts-retries",
+       "title": "Bound every wait, limit retries and make repeats safe",
+       "body": "Every network call can hang. A **timeout** turns an unbounded wait into a failure the caller can handle. Set a deadline for the whole request, not only for connecting: the server may accept the socket and then stall while reading or writing. In modern JavaScript HTTP clients, create an `AbortController`, schedule `controller.abort()` with `setTimeout`, pass `controller.signal` to `fetch`, and always clear the timer when the request finishes so the timer does not fire later or keep the process alive.\n\nNot every failure deserves a retry. Timeouts, connection resets, DNS blips, `429 Too Many Requests` and gateway errors such as `502`, `503` and `504` may be transient. Validation errors, authentication failures and `404` usually are not. Retry a small bounded number of times, for example two or three attempts total, and decide whether you can retry within the remaining time budget. If the caller has a deadline, give each attempt a share of it and stop when the budget is gone.\n\nRetries must be spaced out. If every client retries immediately, a brief slowdown becomes a **retry storm** where load multiplies and the dependency cannot recover. Use **exponential backoff** so each wait grows: roughly a base delay times two to the attempt number. Add **jitter**, a random variation, so clients that failed together do not retry in lockstep. Cap the delay at a maximum and respect a `Retry-After` header when the server sends one. Keep retries at one layer: if the client, the proxy and the service all retry, the attempts multiply.\n\nFinally, retries are only safe when repeating the request has the same effect as doing it once, or when the server can deduplicate. Safe methods such as `GET`, `HEAD` and `PUT` are naturally idempotent; `POST` often is not. For writes, generate an **idempotency key** per logical operation, send it as a header such as `Idempotency-Key`, and have the server store the result for that key so a retried request returns the original outcome instead of creating a second charge or order. If the API does not support keys, do not blindly retry non-idempotent writes.",
+       "label": "Mental model",
+       "example": {
+        "title": "Exponential backoff with jitter and a cap",
+        "file": "retry.js",
+        "language": "js",
+        "code": "function retryDelay(attempt, baseMs = 200, maxMs = 5000) {\n  const exponential = baseMs * 2 ** attempt;\n  const jitter = Math.floor(Math.random() * baseMs);\n  return Math.min(exponential + jitter, maxMs);\n}\n\n// attempt 0: about 200 ms, attempt 1: about 400 ms, attempt 2: about 800 ms\n// jitter spreads clients that failed at the same time so they do not retry together",
+        "explanation": "Each attempt waits roughly twice as long as the previous one plus a small random offset, and the delay never exceeds the cap. Jitter breaks synchronised retry waves, while the cap keeps a long outage from turning into very long sleeps."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-bounded-retry",
+       "kind": "order",
+       "prompt": "Put the steps in order for a single attempt inside a bounded retry loop that sets an abort timeout and backs off between attempts.",
+       "explanation": "Create the controller and timer before sending so the request can be aborted, attach the signal, always clear the timer once the attempt settles, then decide whether a retry is allowed and wait with jittered backoff before the next attempt. Clearing the timer in a finally block covers both success and failure.",
+       "required": true,
+       "title": "Order the steps of one bounded, timed attempt",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "set-deadline",
+         "text": "Create an AbortController and schedule a timeout that aborts the request after the deadline"
+        },
+        {
+         "id": "send-with-signal",
+         "text": "Send the request with the abort signal attached"
+        },
+        {
+         "id": "clear-timer",
+         "text": "Clear the timeout timer when the request succeeds or fails so it does not leak or fire later"
+        },
+        {
+         "id": "check-retryable",
+         "text": "Check whether the failure is retryable and whether another attempt remains within the budget"
+        },
+        {
+         "id": "wait-backoff",
+         "text": "Wait for an exponential backoff delay with jitter before starting the next attempt"
+        }
+       ],
+       "correct": [
+        "set-deadline",
+        "send-with-signal",
+        "clear-timer",
+        "check-retryable",
+        "wait-backoff"
+       ],
+       "initial": [
+        "send-with-signal",
+        "set-deadline",
+        "wait-backoff",
+        "check-retryable",
+        "clear-timer"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-retry-storm",
+       "kind": "diagnose",
+       "prompt": "When the inventory service slows down, the checkout API retries 3 times, the gateway in front of it retries 3 times and the client SDK retries 3 times, all immediately with no jitter. The checkout call is a POST that charges a card and has no idempotency key. What are the two problems and the right fixes?",
+       "explanation": "Each layer multiplies attempts, so 3 × 3 × 3 is up to 27 tries, and doing that immediately with no jitter synchronises clients and keeps the dependency overloaded. Choose one layer to own retries with a small budget, exponential backoff, jitter and respect for Retry-After. For the non-idempotent charge, send an idempotency key that the server stores, or stop automatic retries and verify the outcome first.",
+       "required": true,
+       "title": "A brief slowdown became an outage",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "multiplied-retries-and-duplicate-charges",
+         "text": "Layered immediate retries multiply attempts up to 27 times with no jitter, and retrying a POST after a timeout can charge twice; keep retries at one layer with jittered backoff, and send an idempotency key or do not auto-retry the charge",
+         "reason": "Right. Three retry layers multiply their attempts and synchronised immediate retries amplify load. A timed-out POST may already have succeeded on the server, so safe retries need an idempotency key or manual recovery."
+        },
+        {
+         "id": "increase-timeouts-and-retries",
+         "text": "Increase every timeout and allow more retries so a slow service has time to recover",
+         "reason": "No. More retries and longer timeouts multiply load and hold connections even longer during a slowdown; they make the storm worse."
+        },
+        {
+         "id": "add-jitter-only",
+         "text": "Add random jitter only and keep three immediate retry layers and the POST without a key",
+         "reason": "No. Jitter helps synchronisation but does not stop attempts from multiplying across layers or duplicated charges from non-idempotent retries."
+        },
+        {
+         "id": "remove-all-retries-forever",
+         "text": "Never retry anything and fail on the first transient timeout",
+         "reason": "No. Bounded, backed-off retries are appropriate for transient failures and safe requests. The goal is one controlled retry budget and idempotency, not zero resilience."
+        }
+       ],
+       "correct": "multiplied-retries-and-duplicate-charges",
+       "code": {
+        "file": "checkout.js",
+        "language": "js",
+        "code": "async function charge(amount) {\n  for (let attempt = 0; attempt < 3; attempt += 1) {\n    try {\n      return await fetch('/payments/charge', {\n        method: 'POST',\n        headers: { 'Content-Type': 'application/json' },\n        body: JSON.stringify({ amount }),\n      });\n    } catch (error) {\n      // retry immediately, no delay and no idempotency key\n    }\n  }\n  throw new Error('charge failed');\n}"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "build-fetch-timeout-retries",
+       "kind": "build",
+       "prompt": "Rewrite the starter `fetchJson` function so each attempt creates an `AbortController`, sets a timeout that aborts the request, passes `signal: controller.signal` to `fetch`, and clears the timer when the attempt finishes. Wrap attempts in a bounded loop of at most three tries and wait with a short backoff between retries. Keep the exported function signature and return the parsed JSON. Use `maxAttempts` or `attempts` as the loop bound.",
+       "explanation": "The solution creates a fresh AbortController per attempt and aborts it through a timeout, passes its signal to fetch, clears the timer in a finally block and wraps attempts in a for loop bounded by `attempts`. The starter has no abort timeout, no signal, no cleared timer and no retry loop, so it fails most checks; it only passes the check that rejects an unbounded `while (true)` loop.",
+       "required": true,
+       "title": "Add an abort timeout and bounded retries to fetch",
+       "label": "Write",
+       "filename": "fetch-json.ts",
+       "language": "ts",
+       "starter": "export async function fetchJson<T>(url: string): Promise<T> {\n  const response = await fetch(url);\n  if (!response.ok) {\n    throw new Error('Request failed with status ' + response.status);\n  }\n  return (await response.json()) as T;\n}\n",
+       "solution": "export async function fetchJson<T>(url: string, maxAttempts = 3): Promise<T> {\n  const attempts = Math.max(1, maxAttempts);\n  let lastError: unknown;\n  for (let attempt = 0; attempt < attempts; attempt += 1) {\n    const controller = new AbortController();\n    const timer = setTimeout(() => controller.abort(), 2000);\n    try {\n      const response = await fetch(url, { signal: controller.signal });\n      if (!response.ok) {\n        throw new Error('Request failed with status ' + response.status);\n      }\n      return (await response.json()) as T;\n    } catch (error) {\n      lastError = error;\n      if (attempt < attempts - 1) {\n        const delay = 200 * 2 ** attempt + Math.floor(Math.random() * 100);\n        await new Promise((resolve) => setTimeout(resolve, delay));\n      }\n    } finally {\n      clearTimeout(timer);\n    }\n  }\n  throw lastError instanceof Error ? lastError : new Error('Request failed');\n}\n",
+       "checks": [
+        {
+         "id": "abort-controller",
+         "label": "Creates an AbortController for the request",
+         "kind": "regex",
+         "pattern": "new\\s+AbortController\\s*\\(\\s*\\)",
+         "flags": "i"
+        },
+        {
+         "id": "abort-timeout",
+         "label": "Schedules a timeout that calls abort on the controller",
+         "kind": "regex",
+         "pattern": "setTimeout\\s*\\(\\s*\\(\\s*\\)\\s*=>\\s*[A-Za-z_$][\\w$]*\\.abort\\s*\\(",
+         "flags": "i"
+        },
+        {
+         "id": "signal-passed",
+         "label": "Passes controller.signal to fetch",
+         "kind": "regex",
+         "pattern": "signal\\s*:\\s*[A-Za-z_$][\\w$]*\\.signal\\b",
+         "flags": "i"
+        },
+        {
+         "id": "timer-cleared",
+         "label": "Clears the timeout timer when the attempt settles",
+         "kind": "regex",
+         "pattern": "clearTimeout\\s*\\(",
+         "flags": "i"
+        },
+        {
+         "id": "bounded-retry-loop",
+         "label": "Retries in a bounded for loop over a limited attempt count",
+         "kind": "regex",
+         "pattern": "for\\s*\\(\\s*(?:let|const|var)\\s+[A-Za-z_$][\\w$]*\\s*=\\s*0\\s*;\\s*[A-Za-z_$][\\w$]*\\s*<\\s*(?:attempts|maxAttempts|maxRetries|retries)\\b",
+         "flags": "i"
+        },
+        {
+         "id": "no-unbounded-loop",
+         "label": "Does not retry in an unbounded while true loop",
+         "kind": "absent",
+         "pattern": "while\\s*\\(\\s*true\\s*\\)",
+         "flags": "i"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-backoff-jitter",
+       "front": "Why do retries need exponential backoff and jitter, and which failures should be retried?",
+       "back": "Immediate retries from many clients synchronise into a retry storm that keeps a struggling dependency down. Exponential backoff grows the wait per attempt, and jitter randomises it so clients do not retry in lockstep; cap the delay and respect Retry-After. Retry only transient failures such as timeouts, resets, 429 and 502/503/504, with a small total attempt budget."
+      },
+      {
+       "id": "networking-idempotency-retry",
+       "front": "Why is retrying a timed-out POST dangerous, and how do idempotency keys fix it?",
+       "back": "A timeout does not mean the server did not process the request; retrying a non-idempotent POST can create duplicate charges or orders. The client generates an idempotency key per logical operation and the server records the result for that key, returning the original outcome when the same request is retried. Without key support, do not automatically retry unsafe writes."
+      }
+     ],
+     "done": {
+      "title": "You can set safe timeouts, retries and backoff",
+      "body": "You can give every network call a total deadline with an abort timer, retry transient failures a bounded number of times with exponential backoff and jitter, and protect non-idempotent writes with idempotency keys.",
+      "takeaways": [
+       "Set a total request timeout with an abort signal and clear the timer when the request settles",
+       "Retry only transient failures and cap attempts and total time; stop on permanent errors",
+       "Use exponential backoff with jitter and respect Retry-After to avoid retry storms",
+       "Keep retries at one layer so attempts do not multiply across client, proxy and service",
+       "Retry a non-idempotent write only with an idempotency key or server-side deduplication"
+      ]
+     }
+    },
+    {
+     "id": "when-a-mesh-is-overkill",
+     "title": "When a service mesh is overkill",
+     "objective": "Describe what a service mesh adds (mTLS, traffic policy and observability), weigh its operational cost and recognize when a reverse proxy or load balancer is enough.",
+     "minutes": 24,
+     "why": {
+      "summary": "A service mesh moves service-to-service security, traffic control and telemetry into a shared infrastructure layer, usually a proxy alongside every workload. That can be valuable at scale, but it also adds moving parts, resource overhead and a new place for requests to fail or be misconfigured. Teams often adopt one before they have the clear boundaries, observability and traffic volume that justify it.",
+      "useCases": [
+       "A platform team proposes adopting a service mesh and you need to judge the benefits against the cost for your current system",
+       "You need mutual TLS, retries or traffic splitting between a handful of internal services and are comparing a mesh with a gateway or library approach",
+       "You are reviewing a mesh configuration where retries, timeouts or sidecars are causing confusing production behaviour"
+      ],
+      "whenNot": [
+       "You have a small number of services, one cluster or a few hosts and an ingress proxy already handles TLS, routing and health checks — a gateway or load balancer is usually enough",
+       "You are looking for a mesh to fix unclear service boundaries, missing logs or an unstable application — a mesh amplifies telemetry and policy but does not design your domains or repair application bugs"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Adopting a mesh before basic observability",
+       "detail": "A mesh generates metrics and traces, but if you do not already collect and read service logs, latency and error rates, the extra dashboards may go unused while sidecars add latency and failure modes. Make structured logs, request IDs and basic metrics work first."
+      },
+      {
+       "title": "Two retry and timeout policies in one call path",
+       "detail": "When both the application HTTP client and the mesh traffic policy retry and time out, attempts multiply and timeouts can fire at unexpected layers. Decide which layer owns retries and deadlines for each route and keep the other passive."
+      },
+      {
+       "title": "Assuming a mesh secures everything",
+       "detail": "A mesh can provide mutual TLS between enrolled workloads, but traffic entering from outside, services outside the mesh and application authorization still need explicit protection. Network policy, ingress TLS and authorization in the application remain part of the design."
+      }
+     ],
+     "concepts": [
+      "service-mesh",
+      "mutual-tls",
+      "traffic-policy",
+      "observability"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-service-mesh",
+       "title": "A mesh is shared plumbing with a real operating cost",
+       "body": "A **service mesh** is an infrastructure layer that handles communication between services. It typically has a control plane that distributes configuration and a data plane of proxies, often sidecars or node-level proxies, that intercept service traffic. The application talks to its own local proxy, and the two proxies on either side of a call apply identity, policy and telemetry without every service reimplementing them.\n\nWhat a mesh adds usually falls into three groups. **Mutual TLS (mTLS)** gives each workload a cryptographic identity, such as a certificate issued by the mesh, so both client and server authenticate each other and traffic between workloads is encrypted. **Traffic policy** lets platform teams configure timeouts, retries, circuit breaking, traffic splitting for canaries and routing rules centrally per service or route. **Observability** comes from proxies that record consistent request metrics, access logs and trace spans across services, including calls you did not instrument further.\n\nThe cost is operational and cognitive. Every request now passes through extra proxies that consume memory and CPU and add a small latency hop. Sidecar injection, certificate rotation and control-plane upgrades become part of the platform. Debugging is less direct because a failure may come from the application, the client proxy, the server proxy, the policy or the certificate authority. Traffic policy is powerful and easy to misconfigure: mesh retries on top of application retries can multiply attempts, and a timeout at the wrong layer can cancel a request the other layer considered healthy.\n\nA **reverse proxy or load balancer** also adds a hop, but it is usually a small number of centrally managed entry points. It handles TLS termination, host and path routing, health checks and basic timeouts for inbound traffic. Application HTTP clients can handle their own deadlines, retries and backoff; shared client libraries or a gateway can add consistent policy. Network policies and application-level authorization cover many threat models without per-workload proxies.\n\nUse the smallest layer that solves the actual problem. If you have a handful of services, an ingress controller or load balancer provides TLS and routing, and your clients already set timeouts and structured logs, a mesh is likely extra complexity. Reconsider when you have many services across teams that need uniform workload identity, traffic policy and telemetry enforced without touching each app, and when you have the platform capacity to operate the mesh safely. Even then, start with a clear success criterion such as automatic mTLS between specific services or consistent canary routing, and measure the overhead.",
+       "label": "Mental model",
+       "example": {
+        "title": "TLS termination, balancing and timeouts from one reverse proxy",
+        "file": "nginx.conf",
+        "language": "nginx",
+        "code": "upstream api {\n  server 10.0.0.11:8080 max_fails=3 fail_timeout=10s;\n  server 10.0.0.12:8080 max_fails=3 fail_timeout=10s;\n}\n\nserver {\n  listen 443 ssl;\n  server_name shop.example.com;\n  location /api/ {\n    proxy_pass http://api/;\n    proxy_read_timeout 12s;\n  }\n}",
+        "explanation": "One managed reverse proxy terminates external TLS, balances two API instances and bounds request time to the backend. For a small service estate this covers the common needs without a per-workload proxy data plane; add client-side timeouts and metrics in the services for the rest."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-mesh-vendor-pitch",
+       "kind": "scenario",
+       "prompt": "A 12-person team runs four services in one cluster. An ingress controller terminates external TLS, application clients set timeouts and retries, every service emits structured logs with request IDs and metrics, and network policies restrict which services can talk to each other. A vendor pitch says a service mesh is required for security and observability. What is the best next step?",
+       "explanation": "Match infrastructure to a real need. Four services behind an ingress proxy with network policies, timeouts and observability do not need a mesh by default. Write down the trigger that would change the decision, such as many services needing automatic workload identity and central traffic policy, then evaluate the cost with a small pilot.",
+       "required": true,
+       "title": "A vendor says you need a mesh now",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "start-without-mesh-revisit-on-need",
+         "text": "Stay with the ingress proxy, network policies and application timeouts and telemetry for now, document the specific gap that would justify a mesh such as uniform workload mTLS or central traffic policy, and revisit when that need is real",
+         "reason": "Right. The team already covers external TLS, routing, basic security and observability for four services. A mesh is worth evaluating against a concrete unmet need and with capacity to operate it."
+        },
+        {
+         "id": "adopt-mesh-immediately",
+         "text": "Adopt the mesh on every service immediately so the platform is ready for future scale",
+         "reason": "No. Adopting the data plane before a concrete need adds sidecars, certificate rotation and a new debugging layer to a small system without a clear success measure."
+        },
+        {
+         "id": "replace-all-observability-with-mesh",
+         "text": "Adopt the mesh and remove structured logs and request IDs from the services because proxies will collect everything",
+         "reason": "No. Proxy telemetry shows network-level calls but cannot replace application logs, business context or errors inside handlers."
+        },
+        {
+         "id": "mesh-only-for-external-tls",
+         "text": "Use a service mesh just to terminate external TLS at the edge and drop the ingress controller",
+         "reason": "No. Edge ingress is a normal reverse-proxy job; a mesh is aimed at service-to-service traffic and would add complexity outside its main value."
+        }
+       ],
+       "correct": "start-without-mesh-revisit-on-need"
+      },
+      {
+       "type": "lab",
+       "id": "explain-mesh-tradeoff",
+       "kind": "explain",
+       "prompt": "In your own words: what does a service mesh add, what does it cost, and how would you decide whether a reverse proxy or load balancer is enough?",
+       "explanation": "A strong answer balances the three mesh benefits against their operational cost and chooses the smallest layer that meets a concrete requirement. A small estate behind a reverse proxy with good client timeouts and logs does not need a mesh; many teams needing uniform workload identity and policy may.",
+       "required": true,
+       "title": "When is a mesh worth the overhead?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "A mesh adds workload-to-workload mutual TLS and identity, central traffic policy such as timeouts, retries and routing, and consistent observability across services",
+        "It costs extra proxy hops and resource overhead, certificate and control-plane operations, and a more indirect debugging path where policy can conflict with application retries or timeouts",
+        "A reverse proxy or load balancer is enough for external TLS termination, host and path routing, health checks and a small number of services with client-side timeouts and telemetry",
+        "Reconsider a mesh when many services across teams need uniform identity, policy and telemetry enforced without changing each application, with a concrete success criterion and platform capacity"
+       ],
+       "placeholder": "In my own words…"
+      },
+      {
+       "type": "lab",
+       "id": "predict-mesh-retry-multiplication",
+       "kind": "predict",
+       "prompt": "A service's HTTP client already retries a failed request up to 3 times. The platform team then enables a mesh retry policy with 3 attempts on every route. What is the likely outcome?",
+       "explanation": "Traffic policy is another retry layer. With both the application and mesh retrying, total attempts multiply and a slowdown can amplify load and tail latency. Assign retry and timeout ownership to one layer per route, and add jitter and a request budget so each layer does not fight the other.",
+       "required": true,
+       "title": "What happens with retries in both layers?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "attempts-multiply-coordinate",
+         "text": "Attempts can multiply across the application and mesh layers, increasing load and tail latency during a slowdown; let one layer own retries and deadlines and keep the other passive",
+         "reason": "Right. Layered retries multiply attempts and distort the caller's time budget. Decide whether the mesh or the application client owns retries per route and align timeouts with that choice."
+        },
+        {
+         "id": "mesh-auto-disables-client-retries",
+         "text": "The mesh detects the client retries and disables them automatically, so the total stays at three attempts",
+         "reason": "No. A mesh applies its policy to traffic at its proxy; it does not introspect and disable retry loops inside application code."
+        },
+        {
+         "id": "no-effect-because-http",
+         "text": "A mesh retry policy has no effect on ordinary HTTP requests, so nothing changes",
+         "reason": "No. The traffic policy is specifically applied to HTTP requests passing through the mesh proxies."
+        },
+        {
+         "id": "safer-because-two-verifications",
+         "text": "The duplicate retries are safer because two layers both verify whether the request succeeded",
+         "reason": "No. Extra attempts increase pressure on a struggling dependency and do not add safety for non-idempotent requests; they increase duplicate side effects."
+        }
+       ],
+       "correct": "attempts-multiply-coordinate",
+       "code": {
+        "file": "mesh-policy.yaml",
+        "language": "yaml",
+        "code": "retryPolicy:\n  attempts: 3\n  perTryTimeout: 2s\n  retryOn: gateway-error,connect-failure,reset"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-mesh-adds",
+       "front": "What three groups of capability does a service mesh add, and what does it cost?",
+       "back": "It adds mutual TLS with workload identity, central traffic policy such as timeouts, retries and canary routing, and consistent observability from proxies. The cost is extra proxy hops with resource and latency overhead, certificate and control-plane operations, and harder debugging where policy can conflict with application behaviour."
+      },
+      {
+       "id": "networking-mesh-decision",
+       "front": "When is a reverse proxy or load balancer enough instead of a service mesh?",
+       "back": "A reverse proxy or load balancer is enough for external TLS termination, host and path routing, health checks and a small number of services where clients already set timeouts and emit telemetry. Choose a mesh only for a concrete need such as uniform workload mTLS, central traffic policy or consistent cross-service observability across many teams, and only with capacity to operate it."
+      }
+     ],
+     "done": {
+      "title": "You can judge when a service mesh is worth it",
+      "body": "You can explain what a mesh adds for mTLS, traffic policy and observability, name its operational costs and pick a reverse proxy or load balancer when the system does not yet need a mesh.",
+      "takeaways": [
+       "A mesh centralises workload mTLS, traffic policy and observability through per-workload proxies",
+       "It adds proxy overhead, certificate and control-plane operations and a harder debugging path",
+       "A reverse proxy or load balancer plus client timeouts and telemetry covers many small systems",
+       "Keep retries and deadlines owned by one layer so mesh and application policies do not multiply",
+       "Adopt a mesh for a concrete unmet need with a success criterion, not by default"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
    "id": "rust-for-typescript-developers",
    "title": "Rust for TypeScript developers",
    "summary": "Skip the syntax tour. Learn the four ideas that make Rust feel different, starting from the TypeScript you already write.",
@@ -2041,6 +4050,4047 @@ window.LUME_CONTENT = {
        "Reach for it when failure is expensive or timing and distribution are the feature",
        "Keep CRUD, admin panels and discovery work in a managed stack until a profile says otherwise",
        "Prefer a Rust CLI, module or single service behind a stable boundary over a big-bang rewrite"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "security-for-developers",
+   "title": "Security for developers",
+   "summary": "Learn the everyday security habits application developers need: keep secrets out of code and logs, separate authentication from authorization, manage sessions and tokens safely, treat input as untrusted, and keep dependencies and cryptography boring.",
+   "domain": "security",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Keep secrets out of source control, environment dumps and logs, and respond to a leak by rotating the credential",
+    "Separate who a caller is from what they may do and enforce every permission on the server with default deny",
+    "Configure session cookies and token lifetimes safely, store tokens where scripts cannot read them and revoke sessions when needed",
+    "Treat input as untrusted: parameterize queries, encode output for its context, validate with allow-lists and limit server-side fetches",
+    "Reduce supply-chain risk with lockfiles and pinned dependencies, use least-privilege tokens and avoid rolling your own cryptography"
+   ],
+   "why": {
+    "summary": "Most application security incidents start with ordinary engineering shortcuts: a secret committed to git, an endpoint that checks login but not ownership, a token in local storage, a query built by string concatenation or a copy-pasted crypto helper. This path builds the habits and mental models that prevent those common classes without turning every developer into a cryptographer.",
+    "useCases": [
+     "You are reviewing a pull request and need to spot security mistakes before they ship",
+     "You are building a feature that handles login, file access or user-supplied URLs",
+     "You need to rotate a leaked credential or reduce an over-privileged CI token quickly"
+    ],
+    "whenNot": [
+     "You are doing formal penetration testing or red-team work — use a specialist with explicit authorization and scope instead of learning techniques on your own systems",
+     "You need a compliance certification or a threat model for a regulated high-risk system — bring in security specialists; this path teaches everyday judgment, not an audit"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "secrets-are-not-config",
+     "title": "Secrets are not config",
+     "objective": "Keep secrets out of source control, logs and plain environment dumps, use a secret manager when one exists and rotate a credential as soon as it leaks.",
+     "minutes": 24,
+     "why": {
+      "summary": "A committed .env file or a startup config dump can expose database passwords, API keys and signing secrets to everyone with repository or log access. Secrets need a dedicated store, limited access, audit and a rotation plan so a leak is recoverable instead of permanent.",
+      "useCases": [
+       "A new service needs database and third-party API credentials in development and production",
+       "A secret scanner flags a credential in a pull request or an old commit",
+       "You discover a token or password in application logs shared with the whole team"
+      ],
+      "whenNot": [
+       "A local development placeholder that cannot reach production data — keep it clearly fake, never reuse a real production value as a default",
+       "A public configuration value such as a feature flag or API base URL — it is ordinary config and does not need a secret manager"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Deleting a committed .env file in a later commit",
+       "detail": "Git keeps history, and every existing clone, CI cache and fork may still contain the old file. Removing the file in a new commit does not remove the credential itself, so rotate it first and then clean history if appropriate."
+      },
+      {
+       "title": "Treating environment variables as a vault",
+       "detail": "Environment variables are a convenient delivery mechanism, not an access-controlled store. They are visible to child processes, crash reports and debug endpoints, and changing one usually needs a redeploy. Store production secrets in a secret manager and inject them at runtime."
+      },
+      {
+       "title": "Logging configuration to debug a connection problem",
+       "detail": "Dumping all environment variables or request headers writes tokens and passwords to log aggregation where many people and systems can read them. Log only non-sensitive fields and redact known secret keys explicitly."
+      }
+     ],
+     "concepts": [
+      "secret-management",
+      "credential-rotation",
+      "env-files"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-secrets",
+       "title": "A secret is a credential with a blast radius",
+       "body": "A **secret** is any value that grants access or proves identity: passwords, API keys, database connection strings, signing keys and private tokens. Treat it as a credential with a blast radius, not as ordinary configuration. Anyone who reads it can act as the service until it is revoked.\n\nFor local development, a `.env` file can be convenient, but it must be ignored by git from the first commit and contain fake or local-only values. Production secrets belong in a **secret manager** such as a cloud secret service or vault. A secret manager gives you access control, audit trails, versioning and a way to rotate a value without editing a repository. A production app fetches the current secret at runtime using its own workload identity, and only the code that needs the secret can read it.\n\n**Environment variables are not a vault.** They are fine as a delivery channel from a secret manager or orchestrator, but an environment dump exposes all of them at once, child processes inherit them and rotating one often means rebuilding the deployment. Avoid returning them in diagnostics, error pages or health endpoints, and never log whole environment objects or request headers.\n\nPlan for **rotation and leaks**. Assume a leaked secret is already compromised: revoke or rotate it first, then remove it from code, logs or history and check how it was exposed. Use short-lived credentials or per-environment, least-privilege secrets where possible so one leak has a small blast radius.",
+       "label": "Mental model",
+       "example": {
+        "title": "Read the secret at runtime and log only safe fields",
+        "file": "database.js",
+        "language": "js",
+        "code": "const password = await secretManager.read('apps/api/database');\n\nlogger.info('database pool starting', {\n  host: config.dbHost,\n  user: config.dbUser,\n  password: '[REDACTED]',\n});\n\nconst pool = createPool({\n  host: config.dbHost,\n  user: config.dbUser,\n  password,\n});",
+        "explanation": "The password comes from the secret manager at runtime and is never written to disk or logs. The log line keeps the fields needed to debug connectivity and replaces the password with a fixed label."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-committed-env",
+       "kind": "scenario",
+       "prompt": "Last week a `.env` file with a production database password and an API key was committed to a private repository. A later commit deleted the file, and the team assumes the problem is solved because the file is no longer in the latest tree. What is the best response?",
+       "explanation": "Deleting a file in a later commit leaves the secret in git history and in every existing clone. The priority is to revoke or rotate the exposed credentials, then move production secrets into a secret manager and stop tracking real values. History rewriting is cleanup, not remediation.",
+       "required": true,
+       "title": "A committed .env file was deleted later",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "rotate-and-remove-history",
+         "text": "Treat both credentials as compromised, rotate them immediately, stop committing real secrets and purge them from history if needed while moving production values to a secret manager",
+         "reason": "Right. The values still exist in history and in clones, so deletion alone does not undo exposure. Rotation removes the attacker's access, and a secret manager prevents the next commit."
+        },
+        {
+         "id": "later-commit-is-enough",
+         "text": "Nothing else is needed because the latest commit no longer contains the file and the repository is private",
+         "reason": "No. Git history keeps the old file, and anyone with a clone or CI cache may still have it. Private repositories are shared with many accounts and integrations."
+        },
+        {
+         "id": "add-to-gitignore",
+         "text": "Add `.env` to `.gitignore`, commit the ignore file and keep using the same credentials",
+         "reason": "No. An ignore rule only stops future untracked files from being added; it does not revoke a credential that is already exposed."
+        },
+        {
+         "id": "rewrite-history-only",
+         "text": "Rewrite git history to remove the file and stop there without changing the credentials",
+         "reason": "No. History cleanup may reduce future exposure, but copies, caches and forks may already hold the values. Rotate first, then clean history."
+        }
+       ],
+       "correct": "rotate-and-remove-history"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-secret-in-logs",
+       "kind": "diagnose",
+       "prompt": "To debug a connection timeout, an engineer temporarily added this code at startup. The service now prints this line on every boot, and logs are shipped to a central dashboard the whole company can search. What is the diagnosis and the right fix?",
+       "explanation": "Logging an entire environment object or request headers captures passwords, cookies and Authorization values. Log explicit non-sensitive fields and redact anything sensitive. Because the log shipped to a shared dashboard, treat the exposed credentials as compromised and rotate them.",
+       "required": true,
+       "title": "The startup debug log leaked the database password",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "stop-logging-and-rotate",
+         "text": "The log dumps secret environment variables and request headers; remove the dump, log only named non-sensitive fields with explicit redaction and rotate any credentials that were written",
+         "reason": "Right. `process.env` contains passwords and tokens, and headers can contain cookies or authorization values. Delete the broad log, restrict fields and rotate what was exposed because central logs are already readable."
+        },
+        {
+         "id": "restrict-dashboard",
+         "text": "Keep the log line and restrict the central dashboard to a smaller group of administrators",
+         "reason": "No. The secret is still written in plain text to log storage where many systems and people may access it. Reducing readers does not remove the exposure."
+        },
+        {
+         "id": "disable-all-logging",
+         "text": "Turn off all application logging so errors can never leak secrets",
+         "reason": "No. Losing all logs harms debugging and incident response. Log only the fields you need and redact sensitive keys deliberately."
+        },
+        {
+         "id": "change-password-only",
+         "text": "Rotate the database password but leave the log line in place",
+         "reason": "No. The next rotation or another environment variable would leak again. Remove the unsafe log and rotate the credentials that were already exposed."
+        }
+       ],
+       "correct": "stop-logging-and-rotate",
+       "code": {
+        "file": "server.js",
+        "language": "js",
+        "code": "logger.info('starting with env', {\n  env: process.env,\n  headers: req.headers,\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-secret-manager",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the service reads the database password from the secret manager at runtime, passes it to the connection pool and redacts it in the startup log. The secret is named `apps/api/database`, the client method is `secrets.read`, and the log should show the literal text `[REDACTED]`.",
+       "explanation": "The secret manager returns the current secret value at runtime, so rotating it does not require a code change. Passing `dbPassword` into the pool keeps it out of source and logs. The log line uses a fixed `[REDACTED]` label so the password is never written to shared logging.",
+       "required": true,
+       "title": "Load a database password from the secret manager",
+       "label": "Fill in",
+       "filename": "database.js",
+       "language": "js",
+       "template": "const dbPassword = await {{read-call}};\n\nconst pool = createPool({\n  host: config.dbHost,\n  user: config.dbUser,\n  password: {{password-binding}},\n});\n\nlogger.info('database pool ready', {\n  host: config.dbHost,\n  password: '{{redacted-label}}',\n});",
+       "blanks": [
+        {
+         "id": "read-call",
+         "answers": [
+          "secrets.read('apps/api/database')",
+          "secrets.read(\"apps/api/database\")"
+         ],
+         "size": 30,
+         "placeholder": "read secret"
+        },
+        {
+         "id": "password-binding",
+         "answers": [
+          "dbPassword"
+         ],
+         "size": 12,
+         "placeholder": "variable"
+        },
+        {
+         "id": "redacted-label",
+         "answers": [
+          "[REDACTED]"
+         ],
+         "size": 12,
+         "placeholder": "label"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-secret-storage",
+       "front": "Where should production secrets live, and why are environment variables not a vault?",
+       "back": "Keep production secrets in a secret manager with access control, audit and rotation. Environment variables are a delivery mechanism: whole-environment dumps expose every value at once, child processes inherit them and rotation usually needs a redeploy. Never commit real values; only fake local placeholders belong in ignored .env files."
+      },
+      {
+       "id": "security-secret-leak",
+       "front": "What do you do first when a secret is committed, logged or otherwise exposed?",
+       "back": "Treat it as compromised and rotate or revoke it immediately, then remove the unsafe code or log, check who could read it and move production secrets to a secret manager. Deleting a file in a later commit or rewriting history does not undo exposure that already happened."
+      }
+     ],
+     "done": {
+      "title": "You can keep secrets out of code and logs",
+      "body": "You can explain why committed env files, environment dumps and broad logs leak credentials, load secrets from a secret manager at runtime and respond to a leak by rotating first.",
+      "takeaways": [
+       "A secret is a credential with a blast radius, not ordinary configuration",
+       "A deleted .env file still lives in git history, so rotate exposed values",
+       "Environment variables deliver secrets; a secret manager stores, audits and rotates them",
+       "Log only named, non-sensitive fields and redact secrets explicitly"
+      ]
+     }
+    },
+    {
+     "id": "authentication-is-not-authorization",
+     "title": "Authentication is not authorization",
+     "objective": "Distinguish who a caller is from what they may do, enforce every permission on the server and deny by default, including object-level checks that prevent insecure direct object references.",
+     "minutes": 24,
+     "why": {
+      "summary": "Logging a user in only proves who they are. Authorization decides whether that user may read, change or delete this particular resource. Confusing the two produces the most common API bugs, such as any logged-in user reading another tenant's invoice by changing an id in the URL.",
+      "useCases": [
+       "An API endpoint loads a record by id and returns it to any authenticated caller",
+       "A frontend hides an admin menu and the team assumes the action is protected",
+       "You are designing roles, permissions or tenant isolation for a new service"
+      ],
+      "whenNot": [
+       "A single-user personal tool with no shared data or multiple tenants — still authenticate access if it is reachable on a network, but heavy role policy may be unnecessary",
+       "A static public page with no private data or actions — there is nothing to authorize, though you still validate any forms it submits"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Hiding the button as the security control",
+       "detail": "Hiding a menu item or disabling a button is user experience, not enforcement. Anyone can call the API directly with a script or client, so the server must check the permission for every request."
+      },
+      {
+       "title": "Checking login but not ownership",
+       "detail": "A handler that loads a record by id after verifying a session still leaks data when it never checks that the caller owns the record or belongs to the same tenant. Fetch by caller scope or run an explicit policy check."
+      },
+      {
+       "title": "Default allow",
+       "detail": "Code that checks known roles and lets everything else continue fails open when a new role or missing field appears. Write deny-by-default logic: start denied and allow only explicit, tested grants."
+      }
+     ],
+     "concepts": [
+      "authentication",
+      "authorization",
+      "idor",
+      "default-deny"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-authn-authz",
+       "title": "Identity says who; authorization says what they may do",
+       "body": "**Authentication** verifies identity: a password, passkey, one-time code or an SSO login tells you which account is making the request. **Authorization** decides whether that identity may perform a specific action on a specific resource. A valid session is only the starting point; every protected action still needs its own authorization decision.\n\nChecks belong on the **server**, close to the data. A frontend can hide controls for usability, but an attacker can call the endpoint directly. For each request, resolve the caller, load the target resource without assuming ownership, check a policy for this action and resource, and allow only if a rule grants it. When in doubt, **deny by default**: return `403` for a forbidden action or `404` when revealing existence would leak information.\n\nThe most common authorization bug is the **insecure direct object reference** (IDOR): the endpoint authenticates the caller, then loads `/invoices/42` or `/projects/42/files/9` purely by id. Changing the id reveals another customer's data. Fix it by scoping the lookup to the caller or tenant, such as finding the record by both id and owner, or by calling a policy function that checks ownership and permission.\n\nRoles and scopes are useful, but coarse roles often hide object-level rules. Keep authorization decisions explicit and testable, centralize them in a policy helper or middleware, and write tests for the negative cases: wrong tenant, missing permission, unknown role and missing session. Log authorization failures for sensitive operations without logging secrets.",
+       "label": "Mental model",
+       "example": {
+        "title": "Scope the lookup to the caller and fail closed",
+        "file": "invoices.route.js",
+        "language": "js",
+        "code": "app.get('/invoices/:id', requireUser, async (req, res) => {\n  const invoice = await invoices.findForUser(req.params.id, req.user.id);\n  if (!invoice) {\n    return res.sendStatus(404);\n  }\n  res.json(invoice);\n});",
+        "explanation": "The query includes the authenticated user's id, so changing the invoice id cannot return someone else's record. A missing record and a record owned by another user both look like not found."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-hide-the-button",
+       "kind": "scenario",
+       "prompt": "A team hides the Delete project button in the UI for non-admin members. The `DELETE /projects/:id` endpoint checks only that the caller is logged in and then deletes the project. A contractor using the API deleted several projects. What is the best fix?",
+       "explanation": "Hiding the button is a usability choice, not a security boundary. The DELETE endpoint must check both the action permission and the caller's right to that project on the server. Default deny plus negative tests ensure members, other tenants and unknown roles cannot delete.",
+       "required": true,
+       "title": "Members cannot see Delete, but they called the API",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "enforce-server-permission",
+         "text": "Check on the server that this caller has permission to delete this specific project, deny by default and add tests for members, other tenants and unauthenticated callers",
+         "reason": "Right. The UI is not an enforcement point. The endpoint must authorize the action and the target resource for the authenticated caller, and negative tests keep it that way."
+        },
+        {
+         "id": "hide-button-better",
+         "text": "Also hide the button in the mobile app and remove the endpoint URL from public documentation",
+         "reason": "No. Obscuring controls or URLs does not stop a directly constructed request. The server still accepts the delete from an authorized session without checking permission."
+        },
+        {
+         "id": "log-deletions",
+         "text": "Keep the endpoint as it is and add detailed logging of who deletes projects",
+         "reason": "No. Logging helps investigation after damage but does not prevent unauthorized deletion. Enforce the permission before acting."
+        },
+        {
+         "id": "warning-dialog",
+         "text": "Add a confirmation dialog that warns the user the action requires admin rights",
+         "reason": "No. A client-side warning is advice only; any script can skip it and call the endpoint directly."
+        }
+       ],
+       "correct": "enforce-server-permission"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-idor-invoice",
+       "kind": "diagnose",
+       "prompt": "A penetration test finds that an authenticated customer can read another customer's invoice by changing the id in the URL. What is the cause and the right fix?",
+       "explanation": "Authentication only proved which customer was calling; the query fetched the invoice solely by id. Fix it by finding the invoice for the authenticated account or by checking a policy that verifies ownership and action. Return 404 or 403 when access is not granted and test cross-account access.",
+       "required": true,
+       "title": "Changing the invoice id returns another customer's invoice",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "authorize-object",
+         "text": "The handler checks authentication but never ownership or permission for this invoice; load it scoped to the caller's account or run a policy check and return 404 or 403 when not allowed",
+         "reason": "Right. This is an IDOR: authentication succeeds for any valid customer. The lookup or policy must tie the invoice to the caller's account or granted permission."
+        },
+        {
+         "id": "stronger-login",
+         "text": "Require a stronger password and multi-factor authentication at login so attackers cannot obtain a session",
+         "reason": "No. The attacker is using a valid authenticated session as a normal customer. Stronger login does not stop one customer from reading another customer's invoice."
+        },
+        {
+         "id": "opaque-ids",
+         "text": "Replace sequential ids with random ids and keep the lookup unchanged",
+         "reason": "No. Random ids make guessing harder but are not authorization; leaked or observed ids still allow access. Enforce ownership on every request."
+        },
+        {
+         "id": "shorter-sessions",
+         "text": "Reduce session lifetime so a session is valid for only a few minutes",
+         "reason": "No. A short-lived session can still read any invoice during its lifetime. The missing object-level authorization remains."
+        }
+       ],
+       "correct": "authorize-object",
+       "code": {
+        "file": "invoices.route.js",
+        "language": "js",
+        "code": "app.get('/invoices/:id', requireUser, async (req, res) => {\n  const invoice = await db.invoices.findById(req.params.id);\n  if (!invoice) return res.sendStatus(404);\n  res.json(invoice);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-permission-flow",
+       "kind": "order",
+       "prompt": "Put the steps in order for handling a request that changes a project.",
+       "explanation": "Resolve who is calling, load the resource, then make an explicit server-side decision that denies unless a rule allows this caller and action. Only after the check passes should the change run, with an audit trail for sensitive operations.",
+       "required": true,
+       "title": "Authorize a request step by step",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "identify-caller",
+         "text": "Authenticate the request and resolve the caller's identity"
+        },
+        {
+         "id": "load-resource",
+         "text": "Load the target project by id without assuming the caller owns it"
+        },
+        {
+         "id": "check-policy",
+         "text": "Check a server-side policy for this caller, action and project"
+        },
+        {
+         "id": "default-deny",
+         "text": "Deny the request by default when no rule grants the action"
+        },
+        {
+         "id": "perform-action",
+         "text": "Perform the change only after authorization succeeds"
+        },
+        {
+         "id": "audit-decision",
+         "text": "Record the actor, decision and outcome for sensitive changes"
+        }
+       ],
+       "correct": [
+        "identify-caller",
+        "load-resource",
+        "check-policy",
+        "default-deny",
+        "perform-action",
+        "audit-decision"
+       ],
+       "initial": [
+        "perform-action",
+        "default-deny",
+        "identify-caller",
+        "audit-decision",
+        "load-resource",
+        "check-policy"
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-authn-vs-authz",
+       "front": "What is the difference between authentication and authorization, and where must authorization run?",
+       "back": "Authentication proves who the caller is; authorization decides whether that identity may perform this action on this resource. It must run on the server close to the data for every protected request, deny by default, because hidden UI controls can be bypassed."
+      },
+      {
+       "id": "security-idor",
+       "front": "What is an IDOR and how do you prevent it?",
+       "back": "An insecure direct object reference is an endpoint that authenticates the caller but fetches a record only by a client-supplied id, letting one user read or change another's data. Prevent it by scoping lookups to the caller or tenant or by running an object-level policy check, and return 403 or 404 when access is denied."
+      }
+     ],
+     "done": {
+      "title": "You can enforce who may do what on every request",
+      "body": "You can separate authentication from authorization, reject hidden-button logic and unchecked id lookups, and apply server-side default-deny checks with tests for the negative cases.",
+      "takeaways": [
+       "Authentication identifies the caller; authorization decides the action on the resource",
+       "Every protected request needs a server-side check; UI hiding is not security",
+       "Check ownership or tenant scope to prevent insecure direct object references",
+       "Start denied and allow only explicit grants, with tests for unauthorized callers"
+      ]
+     }
+    },
+    {
+     "id": "sessions-tokens-and-expiry",
+     "title": "Sessions, tokens and expiry",
+     "objective": "Configure session cookies and token lifetimes safely, store tokens where scripts cannot read them, revoke sessions reliably and keep credentials out of URLs and browser storage.",
+     "minutes": 24,
+     "why": {
+      "summary": "After login, a session cookie or token becomes the credential for every request. Weak cookie flags, long-lived tokens, script-readable storage and missing revocation turn a small cross-site scripting bug or stolen laptop into a lasting account takeover. Good expiry and storage choices limit the damage.",
+      "useCases": [
+       "You are setting the session cookie for a new web application",
+       "A security review asks where the frontend keeps access tokens and how logout works",
+       "You need to invalidate sessions after a password change or lost device"
+      ],
+      "whenNot": [
+       "Server-to-server calls with no browser — use short-lived workload credentials or signed tokens with narrow scope, not cookie flags",
+       "A local development session against a trusted local machine — keep the same cookie attributes where possible, but do not add production cookies to plain HTTP on a shared network"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Storing long-lived tokens in localStorage",
+       "detail": "Any script on the page, including injected code from a third-party widget or an XSS bug, can read localStorage and exfiltrate the token. Prefer an HttpOnly session cookie or a short-lived in-memory access token with a protected refresh flow."
+      },
+      {
+       "title": "A session cookie with no flags",
+       "detail": "Without HttpOnly, scripts can read the cookie; without Secure, it can travel over plain HTTP; without SameSite, other sites can trigger cross-site requests with it. Set all three and serve the site over HTTPS."
+      },
+      {
+       "title": "Tokens that never expire or cannot be revoked",
+       "detail": "A long-lived bearer token remains valid after logout, password change or device loss unless there is server-side revocation. Use short lifetimes, a session store or deny list and revoke on logout and credential change."
+      }
+     ],
+     "concepts": [
+      "sessions",
+      "cookies",
+      "token-expiry",
+      "revocation"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-sessions-tokens",
+       "title": "Sessions are state with an expiry you control",
+       "body": "After a user authenticates, the application usually issues a **session cookie** or a **token** so later requests do not repeat the password. A cookie session references server-side state; a token may carry signed claims. Both are bearer credentials: whoever holds one can act as the user, so their lifetime and storage matter as much as their generation.\n\nFor browser cookies, set protective attributes. **HttpOnly** stops JavaScript from reading the cookie, **Secure** sends it only over HTTPS and **SameSite=Lax or Strict** limits cross-site requests that carry it, reducing cross-site request forgery. Scope the cookie with `Path` and `Domain` no wider than necessary, use a random unguessable value and rotate the session identifier at login and privilege changes. Never put session tokens in URLs or query strings, because they leak through browser history, logs and referrer headers.\n\n**Tokens need short lifetimes.** A short-lived access token limits how long a stolen token works; a refresh token or server-side session supports renewal. Keep browser tokens out of `localStorage` and `sessionStorage` when they are long-lived, because any script on the page can read them. Prefer an HttpOnly cookie for browser sessions, or keep access tokens in memory and pair them with a protected refresh flow and strict Content Security Policy.\n\nDesign for **revocation**. Logout, password change, role change and lost-device reports should invalidate sessions: delete server-side session records or maintain a revocation list until tokens expire. Invalidate refresh tokens on reuse. Expiry is a backstop, not a replacement for revocation.",
+       "label": "Mental model",
+       "example": {
+        "title": "A session cookie with protective attributes",
+        "file": "auth.route.js",
+        "language": "js",
+        "code": "res.setHeader(\n  'Set-Cookie',\n  'session=' + sessionId + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=1800'\n);",
+        "explanation": "HttpOnly keeps scripts from reading the cookie, Secure requires HTTPS, SameSite limits cross-site requests and Max-Age expires the cookie after 30 minutes. The server stores the session so logout can revoke it immediately."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-cookie-flags",
+       "kind": "predict",
+       "prompt": "A site sets its session cookie with the header below and is also reachable over plain HTTP. A script injection bug is later found on one page. Which outcome is possible?",
+       "explanation": "A bare session cookie has none of the protective attributes. HttpOnly stops document.cookie access, Secure keeps it on HTTPS and SameSite limits cross-site sends. Serve the whole site over HTTPS and keep the session short-lived and revocable.",
+       "required": true,
+       "title": "What can happen with this session cookie?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "script-reads-and-http",
+         "text": "Injected JavaScript can read the cookie with document.cookie, the cookie can be sent over plain HTTP, and cross-site requests may include it; add HttpOnly, Secure and SameSite and serve over HTTPS",
+         "reason": "Right. Without HttpOnly any page script can read the session value, without Secure it can travel unencrypted, and without SameSite other sites can trigger requests with it. Fix all three attributes."
+        },
+        {
+         "id": "random-value-is-safe",
+         "text": "Nothing can happen because the session id is random and hard to guess",
+         "reason": "No. Randomness prevents guessing but does not stop a script from reading the cookie or an attacker from observing it over plain HTTP."
+        },
+        {
+         "id": "httponly-alone-enough",
+         "text": "Adding HttpOnly alone protects it completely from theft and cross-site requests",
+         "reason": "No. HttpOnly blocks script reads but does not stop plain HTTP transmission or cross-site requests; Secure and SameSite are still needed."
+        },
+        {
+         "id": "expiry-not-relevant",
+         "text": "Cookie attributes only affect styling and caching, not session security",
+         "reason": "No. HttpOnly, Secure and SameSite directly control script access, transport and cross-site sending of the session credential."
+        }
+       ],
+       "correct": "script-reads-and-http",
+       "code": {
+        "file": "auth.route.js",
+        "language": "js",
+        "code": "res.setHeader('Set-Cookie', 'session=' + sessionId + '; Path=/');"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-cookie-flags",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the session cookie cannot be read by JavaScript, is only sent over HTTPS and is not sent with most cross-site requests. Use `HttpOnly`, `Secure` and `SameSite=Lax` (or `Strict`).",
+       "explanation": "The assembled header includes HttpOnly so page scripts cannot read the cookie, Secure so it is sent only over HTTPS and SameSite=Lax or Strict to limit cross-site requests. A short Max-Age and server-side session store make expiry and revocation manageable.",
+       "required": true,
+       "title": "Set safe session cookie attributes",
+       "label": "Fill in",
+       "filename": "auth.route.js",
+       "language": "js",
+       "template": "const cookie = [\n  'session=' + sessionId,\n  'Path=/',\n  'Max-Age=1800',\n  '{{http-only}}',\n  '{{secure}}',\n  'SameSite={{same-site}}',\n].join('; ');\n\nres.setHeader('Set-Cookie', cookie);",
+       "blanks": [
+        {
+         "id": "http-only",
+         "answers": [
+          "HttpOnly"
+         ],
+         "size": 10,
+         "placeholder": "attribute"
+        },
+        {
+         "id": "secure",
+         "answers": [
+          "Secure"
+         ],
+         "size": 8,
+         "placeholder": "attribute"
+        },
+        {
+         "id": "same-site",
+         "answers": [
+          "Lax",
+          "Strict"
+         ],
+         "size": 7,
+         "placeholder": "policy"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-token-localstorage",
+       "kind": "diagnose",
+       "prompt": "A single-page app stores a long-lived bearer token in localStorage and sends it with every API call. A cross-site scripting bug is later found on a less important support page. Why is this dangerous and what is the better design?",
+       "explanation": "localStorage is readable by any script in the origin, so XSS turns into token theft for the token's full lifetime. Browser sessions should use an HttpOnly Secure SameSite cookie, or short-lived access tokens kept in memory with a protected refresh flow, plus server-side revocation and a strict Content Security Policy.",
+       "required": true,
+       "title": "A long-lived access token sits in localStorage",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "httponly-session-short-lived",
+         "text": "Any script can read localStorage, so one XSS bug steals the long-lived token; use an HttpOnly Secure SameSite session cookie or short-lived in-memory access tokens with a protected refresh flow and server-side revocation",
+         "reason": "Right. Script-injected code has the same access as the app, so localStorage cannot protect a long-lived bearer token. HttpOnly cookies keep it away from scripts, and short lifetimes plus revocation limit damage."
+        },
+        {
+         "id": "encrypt-localstorage",
+         "text": "Encrypt the token before writing it to localStorage and decrypt it in the app",
+         "reason": "No. The app must run the decryption in JavaScript, so injected script can call the same logic or intercept the decrypted value. Client-side encryption does not protect script-readable storage."
+        },
+        {
+         "id": "shorter-only",
+         "text": "Reduce the token lifetime but keep storing it in localStorage",
+         "reason": "No. A shorter lifetime narrows the window slightly, but injected script can still steal the token while the page is open. Move long-lived credentials out of script-readable storage."
+        },
+        {
+         "id": "delete-support-page",
+         "text": "Remove the support page and assume no other XSS bugs will exist",
+         "reason": "No. XSS can appear through user content, dependencies or future code. Design storage and lifetimes so one script bug does not hand over a long-lived credential."
+        }
+       ],
+       "correct": "httponly-session-short-lived",
+       "code": {
+        "file": "api-client.js",
+        "language": "js",
+        "code": "localStorage.setItem('access_token', response.access_token);\n\nfetch('/api/profile', {\n  headers: {\n    Authorization: 'Bearer ' + localStorage.getItem('access_token'),\n  },\n});"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-cookie-flags",
+       "front": "What do HttpOnly, Secure and SameSite each protect on a session cookie?",
+       "back": "HttpOnly stops JavaScript such as injected XSS code from reading the cookie, Secure sends it only over HTTPS, and SameSite=Lax or Strict limits cross-site requests that carry it. Scope path and domain narrowly, use random ids, rotate at login and serve over HTTPS."
+      },
+      {
+       "id": "security-token-storage",
+       "front": "Why not keep long-lived access tokens in localStorage, and how should sessions expire and be revoked?",
+       "back": "Any script in the origin can read localStorage, so one XSS bug steals the token. Use an HttpOnly Secure cookie or short-lived in-memory access tokens with a protected refresh flow. Expire tokens quickly, revoke on logout, password change or device loss, and keep a server-side session store or deny list."
+      }
+     ],
+     "done": {
+      "title": "You can set sessions and tokens that expire safely",
+      "body": "You can configure HttpOnly, Secure and SameSite cookies, keep long-lived tokens out of script-readable storage, limit token lifetimes and revoke sessions on logout or credential change.",
+      "takeaways": [
+       "A session cookie or token is a bearer credential and needs protective flags and HTTPS",
+       "HttpOnly blocks script reads, Secure requires HTTPS and SameSite limits cross-site sends",
+       "Keep long-lived tokens out of localStorage; prefer HttpOnly cookies or short-lived in-memory tokens",
+       "Use short expiry, rotate sessions at login and support server-side revocation"
+      ]
+     }
+    },
+    {
+     "id": "untrusted-input",
+     "title": "Untrusted input",
+     "objective": "Treat input as untrusted: use parameterized queries, encode output for its context, validate with allow-lists and restrict server-side fetches to prevent SSRF.",
+     "minutes": 24,
+     "why": {
+      "summary": "Input from users, files, APIs and headers is data until the moment it reaches SQL, HTML, a shell or a server-side HTTP client. Concatenating it into commands causes injection; fetching a user-supplied URL without limits causes server-side request forgery. Parameterize, encode and allow-list instead of trusting formatting tricks.",
+      "useCases": [
+       "You are building a search, upload or webhook feature that reads user-supplied values",
+       "A code review finds SQL built with string concatenation or raw HTML templates",
+       "The backend needs to fetch a URL or avatar supplied by a user"
+      ],
+      "whenNot": [
+       "Values that are generated by your own code from a closed allow-list — still use parameters and safe rendering, but full validation ceremony is unnecessary",
+       "Output that never leaves a trusted internal boundary — do not decode and re-encode blindly, but keep the boundary documented if data later becomes user-visible"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "String-built SQL with manual escaping",
+       "detail": "Adding quotes or removing suspicious words from user input is fragile and misses encodings, comment syntax and new databases. Parameterized queries send SQL and values separately so input is always data."
+      },
+      {
+       "title": "Encoding for the wrong context",
+       "detail": "HTML entity encoding is not safe for a JavaScript string, URL or shell argument, and encoding once then editing can break it. Encode at output time for the exact context, and prefer auto-escaping templates and DOM text APIs over string concatenation."
+      },
+      {
+       "title": "Server fetches any URL from a user",
+       "detail": "A fetch to a user-supplied URL can reach internal admin panels, cloud metadata endpoints or localhost. Use an allow-list of hosts and schemes, resolve and block private and link-local addresses, revalidate redirects and limit response size and time."
+      }
+     ],
+     "concepts": [
+      "injection",
+      "parameterized-queries",
+      "output-encoding",
+      "ssrf"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-untrusted-input",
+       "title": "Input is data until you decide where it goes",
+       "body": "Every value that crosses a trust boundary is **untrusted**: query parameters, request bodies, headers, cookies, uploaded files, third-party API responses and even database rows written earlier from user input. The risk depends on the destination: SQL parser, HTML page, shell command, URL or file path.\n\nValidation with **allow-lists** is a good first filter: accept the expected type, length and format, reject anything else and never rely on a blocklist of known bad characters. But validation alone does not make output safe. For database access, use **parameterized queries** or prepared statements so the SQL text and the values are sent separately; never concatenate user input into the query string. The placeholder syntax varies by database, but the principle is always the same.\n\nFor the browser, **encode output for its context** at render time. HTML content needs HTML escaping, attributes need attribute-safe escaping, URLs need URL encoding and JavaScript or CSS contexts have their own rules. Prefer templating engines with auto-escaping and DOM APIs such as `textContent` over manually building HTML with `innerHTML`. Do not pass user input to `eval`, dynamic code, shell commands or unsafe template sinks.\n\nA server-side fetch of a user-supplied URL needs **SSRF protection**. Start with an allow-list of approved schemes and hosts when possible. Resolve the hostname and reject loopback, private, link-local and cloud metadata addresses, then connect to the verified address; revalidate or disable redirects so a public URL cannot bounce to an internal one. Apply network egress limits and run the fetcher with an identity that cannot reach internal services. Limit response size and timeouts so the feature cannot tie up the server.",
+       "label": "Mental model",
+       "example": {
+        "title": "Bind the value and encode the output",
+        "file": "search.route.ts",
+        "language": "ts",
+        "code": "import { escapeHtml } from './html';\n\napp.get('/search', async (req, res) => {\n  const term = String(req.query.q ?? '').slice(0, 100);\n  const rows = await db.query(\n    'SELECT id, name FROM products WHERE name ILIKE $1',\n    ['%' + term + '%']\n  );\n  const items = rows.map((row) => '<li>' + escapeHtml(row.name) + '</li>').join('');\n  res.send('<h1>Results for ' + escapeHtml(term) + '</h1><ul>' + items + '</ul>');\n});",
+        "explanation": "The search term is bound as a query parameter, so SQL syntax inside it stays data. Length is limited as a small guard, and both the echoed term and database values are HTML-escaped before they are placed in the response."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-injection-query",
+       "kind": "diagnose",
+       "prompt": "A code review finds this search handler. Identify the security problems and the right fixes.",
+       "explanation": "Treat the two destinations separately. Pass the term as a bound query parameter instead of concatenating it into SQL, and encode values for HTML at render time, including the echoed search term and database fields. Prefer auto-escaping templates over manual string building.",
+       "required": true,
+       "title": "A search handler builds SQL and HTML from the query",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "parameterize-and-encode",
+         "text": "The query concatenates untrusted input into SQL and the response concatenates it into HTML; use a parameterized query for the search term and encode both echoed and stored values for HTML output",
+         "reason": "Right. Two separate sinks are unsafe. Parameter binding keeps SQL syntax out of data, while HTML encoding stops injected markup in the echoed term or product names."
+        },
+        {
+         "id": "escape-sql-only",
+         "text": "Escape single quotes in the search term before building the SQL string and keep the HTML response as it is",
+         "reason": "No. Manual SQL escaping is error-prone across syntax and encodings, and the HTML response still injects the raw search term and data values."
+        },
+        {
+         "id": "html-encode-only",
+         "text": "HTML-encode the term and keep concatenating it into the SQL query",
+         "reason": "No. HTML encoding does nothing for SQL syntax; the database query remains injectable."
+        },
+        {
+         "id": "limit-length",
+         "text": "Limit the search term to 20 characters and leave both sinks unchanged",
+         "reason": "No. Short payloads can still change SQL or inject HTML. Length limits help as defense in depth but do not replace parameterization and output encoding."
+        }
+       ],
+       "correct": "parameterize-and-encode",
+       "code": {
+        "file": "search.route.js",
+        "language": "js",
+        "code": "app.get('/search', async (req, res) => {\n  const term = req.query.q;\n  const rows = await db.query(\n    \"SELECT id, name FROM products WHERE name LIKE '%\" + term + \"%'\"\n  );\n  res.send('<h1>Results for ' + term + '</h1>' + renderRows(rows));\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-ssrf-hardening",
+       "kind": "order",
+       "prompt": "Put the steps in order for making a server-side fetch of a user-supplied URL safe against SSRF.",
+       "explanation": "Start by restricting where the fetcher may go, then resolve and verify the address before connecting. Revalidate redirects, cap size and time, and keep network egress limited so a mistake cannot reach internal services. Tests keep the guardrails honest.",
+       "required": true,
+       "title": "Harden a server-side URL fetch against SSRF",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "validate-scheme-host",
+         "text": "Validate the URL scheme and host against an explicit allow-list of approved destinations"
+        },
+        {
+         "id": "resolve-block-private",
+         "text": "Resolve the hostname and reject loopback, private, link-local and metadata addresses"
+        },
+        {
+         "id": "connect-verified",
+         "text": "Connect to the verified address while holding that result so DNS cannot change underneath"
+        },
+        {
+         "id": "revalidate-redirects",
+         "text": "Disable or revalidate every redirect, and cap response size and timeout"
+        },
+        {
+         "id": "limit-egress",
+         "text": "Run the fetcher with a least-privilege identity and network rules that cannot reach internal services"
+        },
+        {
+         "id": "test-blocked",
+         "text": "Test that blocked hosts, alternate IP encodings and redirects to internal targets are refused"
+        }
+       ],
+       "correct": [
+        "validate-scheme-host",
+        "resolve-block-private",
+        "connect-verified",
+        "revalidate-redirects",
+        "limit-egress",
+        "test-blocked"
+       ],
+       "initial": [
+        "connect-verified",
+        "limit-egress",
+        "validate-scheme-host",
+        "test-blocked",
+        "resolve-block-private",
+        "revalidate-redirects"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-parameterized-and-encoded",
+       "kind": "build",
+       "prompt": "Rewrite the starter function so `db.query` receives the email as a bound parameter instead of concatenating it into SQL, and the user's name is escaped with `escapeHtml` before it is placed in the HTML string. Keep the same exported function and return value. Do not concatenate the email into the SQL text or interpolate the raw user name into HTML.",
+       "explanation": "The solution binds email as a separate query parameter with a placeholder, so SQL stays fixed, and wraps the stored user name in `escapeHtml` before concatenating it into HTML. The starter fails because it concatenates the email into the SQL string and inserts raw user.name into the response.",
+       "required": true,
+       "title": "Parameterize the query and escape the HTML output",
+       "label": "Write",
+       "filename": "user-card.ts",
+       "language": "ts",
+       "starter": "import { db } from './db';\n\nexport async function findUserCard(email: string): Promise<string> {\n  const result = await db.query(\n    \"SELECT id, name FROM users WHERE email = '\" + email + \"'\"\n  );\n  const user = result.rows[0];\n  if (!user) {\n    return '<p>No user found</p>';\n  }\n  return '<article><h2>' + user.name + '</h2></article>';\n}\n",
+       "solution": "import { db } from './db';\nimport { escapeHtml } from './html';\n\nexport async function findUserCard(email: string): Promise<string> {\n  const result = await db.query(\n    'SELECT id, name FROM users WHERE email = $1',\n    [email]\n  );\n  const user = result.rows[0];\n  if (!user) {\n    return '<p>No user found</p>';\n  }\n  return '<article><h2>' + escapeHtml(user.name) + '</h2></article>';\n}\n",
+       "checks": [
+        {
+         "id": "parameter-placeholder",
+         "label": "Uses a bound placeholder and passes email as a parameter",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "query-placeholder",
+           "label": "SQL query uses a positional placeholder in the WHERE clause",
+           "kind": "regex",
+           "pattern": "db\\.query\\s*\\(\\s*['\"][^'\"]*\\bWHERE\\b[^'\"]*\\$1\\b",
+           "flags": "i"
+          },
+          {
+           "id": "bound-email-array",
+           "label": "Passes email in the parameter array to db.query",
+           "kind": "regex",
+           "pattern": "db\\.query\\s*\\(\\s*['\"][^'\"]*['\"]\\s*,\\s*\\[\\s*email\\s*\\]\\s*\\)",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "no-query-concatenation",
+         "label": "Does not concatenate the email into a string",
+         "kind": "absent",
+         "pattern": "['\"]\\s*\\+\\s*email\\b",
+         "flags": "i"
+        },
+        {
+         "id": "escapes-name",
+         "label": "Escapes user.name with escapeHtml before building HTML",
+         "kind": "regex",
+         "pattern": "escapeHtml\\s*\\(\\s*user\\.name\\s*\\)",
+         "flags": "i"
+        },
+        {
+         "id": "no-raw-name-concatenation",
+         "label": "Does not concatenate raw user.name into HTML",
+         "kind": "absent",
+         "pattern": "\\+\\s*user\\.name\\s*\\+",
+         "flags": "i"
+        },
+        {
+         "id": "no-name-interpolation",
+         "label": "Does not interpolate raw user.name in a template literal",
+         "kind": "absent",
+         "pattern": "\\$\\{\\s*user\\.name\\s*\\}",
+         "flags": "i"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-parameterized-queries",
+       "front": "Why do parameterized queries stop SQL injection better than escaping input?",
+       "back": "Parameterized queries send SQL text and values separately so the database treats input as data regardless of quotes, comments or encoding tricks. Manual escaping is easy to get wrong and does not fit every database. Validate with allow-lists and bind values in the query."
+      },
+      {
+       "id": "security-ssrf",
+       "front": "What is SSRF and how do you constrain a server-side fetch?",
+       "back": "SSRF tricks the server into requesting an internal or sensitive URL, such as localhost, private ranges or cloud metadata. Use an allow-list of schemes and hosts, resolve and reject private and link-local addresses, revalidate redirects, cap size and time, and limit network egress and identity."
+      }
+     ],
+     "done": {
+      "title": "You can treat input as untrusted on the way in and out",
+      "body": "You can spot string-built SQL and unsafe HTML output, use parameterized queries and context-appropriate encoding, validate with allow-lists and harden server-side fetches against SSRF.",
+      "takeaways": [
+       "Every input crossing a trust boundary is untrusted until proven otherwise",
+       "Bind values in parameterized queries; never concatenate input into SQL",
+       "Validate with allow-lists and encode output at render time for its context",
+       "Constrain server-side fetches with allow-lists, private-address blocks, redirect checks and egress limits"
+      ]
+     }
+    },
+    {
+     "id": "supply-chain-and-crypto",
+     "title": "Supply chain and DIY crypto",
+     "objective": "Reduce supply-chain risk with lockfiles and pinned dependencies, use least-privilege tokens, avoid inventing cryptography and recognize when a managed identity provider is the right boundary.",
+     "minutes": 24,
+     "why": {
+      "summary": "Your application includes more code than you wrote: transitive dependencies, CI actions, base images and build tokens. Unpinned installs and over-privileged CI credentials turn one compromised package or action into a breach, while homegrown cryptography turns ordinary bugs into credential leaks. Pinning, least privilege and delegation reduce both risks.",
+      "useCases": [
+       "You are setting up CI, dependency updates or a release pipeline for a service",
+       "A teammate proposes writing custom token encryption or password hashing to avoid a library",
+       "You need to decide whether to build login yourself or use a managed identity provider"
+      ],
+      "whenNot": [
+       "A throwaway prototype on a laptop with fake data — still commit the lockfile when it becomes real, but a full release pipeline can wait",
+       "A specialized cryptographic or product requirement with in-house security engineers and review — delegation is the default, yet an expert team may evaluate vetted libraries directly"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Unpinned dependencies and actions",
+       "detail": "Installing latest versions without a committed lockfile, or referencing a CI action by a moving branch, lets an unexpected release change what runs in your build. Commit lockfiles, install from them in CI and pin third-party actions to a reviewed commit."
+      },
+      {
+       "title": "Over-privileged CI tokens",
+       "detail": "A repository-wide write token or long-lived personal token available to every job lets one compromised dependency or pull-request workflow modify releases or other repositories. Grant per-job least privilege, prefer short-lived workload identity and avoid exposing secrets to untrusted pull requests."
+      },
+      {
+       "title": "Rolling your own cryptography",
+       "detail": "Custom encryption, password hashing, random token generation or signature checks often look correct and fail under real attackers. Use established, reviewed libraries and managed identity providers instead of inventing primitives or protocols."
+      }
+     ],
+     "concepts": [
+      "supply-chain",
+      "least-privilege",
+      "cryptography"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-supply-chain-crypto",
+       "title": "Prefer boring, pinned and delegated security",
+       "body": "Your software supply chain includes every package, container base image, CI action and build tool you depend on, plus the credentials those tools hold. A compromised release or a malicious transitive dependency runs with whatever access your build or application has. Reduce that blast radius with **lockfiles and pinning**: commit the lockfile, install from it in CI, pin third-party actions and container images to reviewed immutable versions and review dependency updates through automated pull requests with tests.\n\nTreat build credentials as production secrets. Grant **least privilege** per job: read-only permissions by default, short-lived workload tokens instead of long-lived personal tokens, environment protection for deployment jobs and no secrets available to untrusted fork pull requests. Rotate credentials and avoid printing them in build logs. A compromised dependency can read whatever the job can read, so give it as little as possible.\n\nFor cryptography, **do not invent your own primitives or protocols**. Use well-reviewed libraries for password hashing with a slow salted algorithm, authenticated encryption, secure random tokens and signature verification, and let TLS handle transport. Keys need a safe store and rotation plan. Even experienced developers should not design a custom cipher, token format or hashing scheme; subtle mistakes become full breaks.\n\nWhen authentication grows beyond a tiny experiment, a **managed identity provider** is often the right boundary. It handles login, multi-factor authentication, password reset, token issuance and session protections using standard protocols such as OIDC. Your application verifies the provider's tokens and still enforces its own authorization and data rules. Build custom login only with a clear constraint and a standard library, not with hand-rolled crypto.",
+       "label": "Mental model",
+       "example": {
+        "title": "Pinned dependencies and least-privilege CI",
+        "file": "ci.yml",
+        "language": "yaml",
+        "code": "permissions:\n  contents: read\n\nsteps:\n  # Pin third-party actions to a full reviewed commit, not a moving branch.\n  - uses: actions/checkout@full-commit-sha\n  # Install exactly the versions recorded in the committed lockfile.\n  - run: npm ci\n  - run: npm test",
+        "explanation": "The workflow requests only read access, pins the external action to an exact commit and installs from the lockfile. A compromised dependency gets no write token and cannot silently change which version runs."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-pin-or-latest",
+       "kind": "scenario",
+       "prompt": "A CI workflow runs `npm install` without a committed lockfile, uses a third-party action referenced as `@main` and exposes a write token for all repositories to every job. A dependency publishes a malicious patch release. Which change set best reduces supply-chain risk?",
+       "explanation": "Commit the lockfile and install from it with `npm ci`, pin CI actions and images to reviewed immutable versions, and give each job the narrowest short-lived permissions it needs. Update dependencies through reviewed pull requests rather than unpredictable floating installs.",
+       "required": true,
+       "title": "A workflow installs unpinned code with a write token",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "lock-pin-least-privilege",
+         "text": "Commit the lockfile and use `npm ci` in CI, pin third-party actions to a reviewed commit and grant each job least-privilege short-lived tokens instead of a broad write token",
+         "reason": "Right. Lockfiles and pinned actions make the executed code predictable and reviewable, while per-job least privilege limits what a compromised dependency can do."
+        },
+        {
+         "id": "auto-update-more",
+         "text": "Keep `npm install` but enable daily automatic updates to receive security patches faster",
+         "reason": "No. Faster updates help only after a fix exists; unpinned installs still run whatever version is published, including a malicious one. Pin and review updates instead."
+        },
+        {
+         "id": "private-registry-only",
+         "text": "Also reference third-party actions by `@main` but restrict the registry to a private mirror",
+         "reason": "No. A private mirror may delay or filter packages, but it does not pin versions or stop an action on a moving branch from changing, and the broad write token remains exposed."
+        },
+        {
+         "id": "disable-tests",
+         "text": "Remove dependency tests and code review from updates so patches reach production sooner",
+         "reason": "No. Skipping review and tests makes a compromised or breaking release harder to catch before it ships."
+        }
+       ],
+       "correct": "lock-pin-least-privilege"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-build-login",
+       "kind": "scenario",
+       "prompt": "A small product team with no security specialists plans to implement password hashing, its own token format, multi-factor authentication and password reset from scratch to avoid a vendor. What is the best boundary?",
+       "explanation": "A managed identity provider is the right boundary for login, multi-factor authentication, recovery and token issuance when the team lacks security specialists. Integrate through OIDC, verify provider tokens in the app and keep authorization and data access rules local.",
+       "required": true,
+       "title": "Should the team build login from scratch?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "managed-identity-provider",
+         "text": "Use a managed identity provider with standard OIDC integration for login, multi-factor authentication, password reset and token issuance, while keeping application authorization in the app",
+         "reason": "Right. Authentication and MFA are high-risk and well-served by a managed provider. Standard OIDC keeps the integration portable, and the app still owns its own permission checks."
+        },
+        {
+         "id": "custom-crypto-fast",
+         "text": "Build the token format and password hash with common hashing functions and ship quickly, planning to review it later",
+         "reason": "No. Homegrown hashing or token schemes usually contain subtle flaws, and authentication is hard to fix after launch without breaking every account."
+        },
+        {
+         "id": "plaintext-local",
+         "text": "Store passwords and reset codes in the database with reversible encryption chosen by the team",
+         "reason": "No. Passwords should be hashed with a slow salted algorithm and never made reversible; reset codes must be random, single-use and short-lived."
+        },
+        {
+         "id": "no-mfa-needed",
+         "text": "Skip multi-factor authentication and password reset because the team is small and the product is new",
+         "reason": "No. Small teams and new products are common targets, and account recovery is a frequent takeover path. Delegating login to a provider covers these features without building them."
+        }
+       ],
+       "correct": "managed-identity-provider"
+      },
+      {
+       "type": "lab",
+       "id": "explain-managed-idp",
+       "kind": "explain",
+       "prompt": "In your own words: when is a managed identity provider the right boundary for authentication, and what should you never build yourself?",
+       "explanation": "Delegate authentication when it involves security-sensitive flows the team is not equipped to build and maintain, and integrate through a standard protocol. Never design your own crypto or password hash; use reviewed libraries. Keep authorization local, and reduce supply-chain exposure with pinned dependencies and least-privilege tokens.",
+       "required": true,
+       "title": "When should authentication be delegated?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "Use a managed identity provider when login, multi-factor authentication, password reset, token issuance or session management would otherwise be built in-house without specialist security ownership",
+        "Never invent cryptographic primitives, password hashing or custom token schemes; use vetted libraries and standard protocols such as OIDC",
+        "The identity provider proves who the user is, while the application still enforces its own authorization and data-level permissions",
+        "Pin dependencies with lockfiles and reviewed versions, and give CI jobs least-privilege short-lived tokens to limit supply-chain damage"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "security-supply-chain",
+       "front": "How do lockfiles, pinned versions and least-privilege tokens reduce supply-chain risk?",
+       "back": "Commit lockfiles and install from them in CI so builds run reviewed versions, pin third-party actions and images to immutable commits or digests, and review updates through pull requests with tests. Give each CI job short-lived least-privilege permissions so a compromised dependency or action cannot write broadly."
+      },
+      {
+       "id": "security-diy-crypto",
+       "front": "Why should you not invent cryptography, and when is a managed identity provider the right boundary?",
+       "back": "Homegrown encryption, hashing or token schemes usually hide subtle flaws that become full breaks; use reviewed libraries for hashing, authenticated encryption and random tokens. Delegate login, MFA, recovery and token issuance to a managed identity provider through standard OIDC when you lack specialist security ownership, while keeping application authorization local."
+      }
+     ],
+     "done": {
+      "title": "You can keep the supply chain small and crypto boring",
+      "body": "You can pin dependencies and CI actions, use least-privilege short-lived tokens, refuse to invent cryptography and choose a managed identity provider when authentication should be delegated.",
+      "takeaways": [
+       "Commit lockfiles, install from them in CI and pin third-party actions to reviewed commits",
+       "Give each job short-lived least-privilege permissions; never expose broad write tokens to untrusted builds",
+       "Never invent encryption, password hashing or token formats; use reviewed libraries",
+       "A managed identity provider handles login, MFA and token issuance while the app keeps its own authorization"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "sql-for-backend-developers",
+   "title": "SQL & databases for backend developers",
+   "summary": "Learn to make SQL and PostgreSQL decisions you can defend: indexes, query plans, isolation, safe migrations, and when one database is enough.",
+   "domain": "data",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Choose and explain indexes by selectivity, column order and write cost",
+    "Read EXPLAIN and EXPLAIN ANALYZE output to find why a query is slow",
+    "Handle concurrent transactions, locks, deadlocks and retries safely",
+    "Ship schema migrations in expand and contract steps, and judge when PostgreSQL is enough"
+   ],
+   "why": {
+    "summary": "Backend systems usually start with PostgreSQL, yet most bugs and slow pages come from a handful of SQL decisions: an index that does not match the query, a plan nobody read, a race between two transactions, or a migration that locks the busiest table. This path builds those decisions from first principles and keeps each one grounded in PostgreSQL behavior.",
+    "useCases": [
+     "You are tuning a slow endpoint and need to read its query plan",
+     "You maintain a service whose schema and data change while it is running",
+     "You are deciding whether PostgreSQL covers search, documents or jobs before adding another system"
+    ],
+    "whenNot": [
+     "You do not write SQL or own a database yet — learn basic SELECT and JOIN first",
+     "You only use a managed database through an ORM and cannot inspect queries or migrations — start with the ORM query and migration tools, then return here"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "indexes-are-a-trade",
+     "title": "Indexes are a trade",
+     "objective": "Explain what a B-tree index speeds up, choose composite column order and selectivity, and weigh the write and storage cost of every index.",
+     "minutes": 24,
+     "why": {
+      "summary": "An index is a lookup structure with a write tax. Knowing when the planner will use it, why column order matters and when it will be ignored keeps you from adding indexes blindly and wondering why queries did not get faster.",
+      "useCases": [
+       "A query filters on several columns and you are choosing one composite index",
+       "A teammate proposes an index for every reported slow query",
+       "A query on a low-cardinality flag is still slow despite an index"
+      ],
+      "whenNot": [
+       "The table is tiny — a sequential scan is already cheap and an index adds maintenance for no gain",
+       "You want to speed up a query without looking at its predicate or plan — measure the query first"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "More indexes are not free",
+       "detail": "Every insert, update and delete maintains each affected index, and every index consumes disk and cache. Add an index for a measured workload, not as a default for every column."
+      },
+      {
+       "title": "Leading column matters",
+       "detail": "A composite B-tree index on `(tenant_id, status, created_at)` is ordered left to right. It helps filters on `tenant_id`, or `tenant_id` and `status`, but a query filtering only on `status` cannot skip the leading column efficiently."
+      },
+      {
+       "title": "The planner may decline",
+       "detail": "An index on a column where most rows match is usually slower than a sequential scan because it adds random heap reads. Selectivity determines whether the index narrows the search enough."
+      }
+     ],
+     "concepts": [
+      "btree-index",
+      "selectivity",
+      "composite-index"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-indexes-trade",
+       "title": "An index is a lookup structure with a write tax",
+       "body": "An **index** is a second data structure that points into a table, usually a **B-tree** in PostgreSQL. It turns a search for a value or range into a short tree walk instead of reading every row. The planner uses it when the expected cost is lower than scanning the table; an index is never free.\n\nEvery index pays a **write and storage tax**. Inserting, updating or deleting a row maintains each affected index, and each index occupies disk and memory. A table with eight indexes writes eight extra structures on every change. More indexes make reads faster only when they match real workloads.\n\n**Selectivity** decides how much an index can narrow the search. A unique email matches one row and is highly selective. A boolean flag that is true for 95% of rows is not: reading the index plus most of the table costs more than a sequential scan, so the planner may ignore it.\n\n**Composite indexes** are ordered left to right. An index on `(tenant_id, status, created_at)` can serve queries that filter on `tenant_id`, on `tenant_id` and `status`, or on all three, and can supply that order for sorting. A query that filters only on `status` cannot use the index efficiently because `tenant_id` is the leading column. Put equality columns first, then range or sort columns, and keep the order aligned with your query pattern.",
+       "label": "Mental model",
+       "example": {
+        "title": "One index for a tenant's open tickets",
+        "file": "0005_tickets_index.sql",
+        "language": "sql",
+        "code": "CREATE INDEX tickets_tenant_status_created_idx\n  ON tickets (tenant_id, status, created_at);\n\nEXPLAIN SELECT id\nFROM tickets\nWHERE tenant_id = 42 AND status = 'open'\nORDER BY created_at DESC\nLIMIT 20;",
+        "explanation": "The leading equality columns narrow the tree walk to one tenant and status; created_at is already in order, so PostgreSQL can scan the index backward for the newest tickets first. A separate index on status alone would be far less selective."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-composite-index",
+       "kind": "predict",
+       "prompt": "The table `tickets` has an index on `(tenant_id, created_at)` and many columns, including `status`. Most tickets for a tenant are closed, but some are open. Can PostgreSQL use this index for the query below?",
+       "explanation": "A composite B-tree can use a leading prefix and then filter on columns it does not store. Here `tenant_id = 42` matches the leading column and `created_at` is already ordered, so the index can avoid a sort and scan backward for newest first; the planner compares that cost with a partial index or a full scan.",
+       "required": true,
+       "title": "Will this composite index help?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "scan-and-filter",
+         "text": "Yes: it can walk this tenant's rows in created_at order and filter status after reading rows, though the planner may prefer another index if most rows are closed",
+         "reason": "Right. The leading tenant_id matches and created_at supplies the requested order. status is not in the index, so it is checked as a filter on fetched rows; selectivity decides whether that is cheaper than another plan."
+        },
+        {
+         "id": "status-missing",
+         "text": "No: status is not in the index, so the index cannot be used at all",
+         "reason": "No. A missing column can be checked as a filter after the index finds candidate rows. It affects cost, not whether the index is syntactically usable."
+        },
+        {
+         "id": "order-blocks-index",
+         "text": "No: an index cannot provide ORDER BY when there is also a filter on another column",
+         "reason": "No. The index stores (tenant_id, created_at) in order, so it can supply ordering for one tenant; status filtering happens on the rows it visits."
+        },
+        {
+         "id": "only-open",
+         "text": "Yes, and it reads only open tickets because the index knows about status",
+         "reason": "No. status is not part of this index, so closed rows are read and discarded. That extra work is why a partial index or a different composite index may be better."
+        }
+       ],
+       "correct": "scan-and-filter",
+       "code": {
+        "file": "tickets_query.sql",
+        "language": "sql",
+        "code": "CREATE INDEX tickets_tenant_created_idx\n  ON tickets (tenant_id, created_at);\n\nSELECT id, subject\nFROM tickets\nWHERE tenant_id = 42\n  AND status = 'open'\nORDER BY created_at DESC\nLIMIT 20;"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-indexes",
+       "kind": "fill",
+       "prompt": "Three queries shape this schema: look up an order by primary key, list one tenant's open orders newest first, and find the few unpaid orders older than a date. Fill the four gaps so each index matches its query.",
+       "explanation": "The primary key index is on `id`. The composite index puts the equality columns `tenant_id` and `status` first and the sort column `created_at` last; PostgreSQL can scan a B-tree backward for DESC order. The partial index stores only rows matching `paid_at IS NULL`, so a small unpaid subset stays cheap to find.",
+       "required": true,
+       "title": "Write indexes for three query patterns",
+       "label": "Fill in",
+       "filename": "0006_orders_indexes.sql",
+       "language": "sql",
+       "template": "CREATE UNIQUE INDEX orders_pkey ON orders ({{pk}});\n\nCREATE INDEX orders_tenant_status_created_idx\n  ON orders (tenant_id, {{status-col}}, {{sort-col}});\n\nCREATE INDEX orders_unpaid_created_idx\n  ON orders (created_at)\n  WHERE {{unpaid-filter}};",
+       "blanks": [
+        {
+         "id": "pk",
+         "answers": [
+          "id"
+         ],
+         "size": 6,
+         "placeholder": "column"
+        },
+        {
+         "id": "status-col",
+         "answers": [
+          "status"
+         ],
+         "size": 8,
+         "placeholder": "column"
+        },
+        {
+         "id": "sort-col",
+         "answers": [
+          "created_at"
+         ],
+         "size": 12,
+         "placeholder": "column"
+        },
+        {
+         "id": "unpaid-filter",
+         "answers": [
+          "paid_at IS NULL"
+         ],
+         "size": 16,
+         "placeholder": "predicate"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-low-selectivity",
+       "kind": "diagnose",
+       "prompt": "A query on a 40-million-row events table filters on `kind`, and 92% of rows have `kind = 'click'`. The index exists and is valid, but the plan shows a sequential scan. What explains it?",
+       "explanation": "An index helps when it discards most rows quickly. For a value present in 92% of a large table, the planner estimates that reading the index plus most of the heap costs more than a sequential scan. A partial index for a rare subset or a composite index matching other filters could help; a plain index on the low-cardinality column will not.",
+       "required": true,
+       "title": "Why does the index not help?",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "low-selectivity",
+         "text": "The predicate matches most of the table, so an index scan would add random heap reads without narrowing the search much",
+         "reason": "Right. When almost every row matches, walking the index and fetching nearly the whole heap costs more than reading the table sequentially, so the planner keeps the sequential scan."
+        },
+        {
+         "id": "missing-vacuum",
+         "text": "The index is ignored until VACUUM finishes rebuilding it",
+         "reason": "No. VACUUM maintains visibility information and statistics; it does not turn a low-selectivity index into a fast choice for a predicate matching most rows."
+        },
+        {
+         "id": "text-index",
+         "text": "B-tree indexes cannot index text columns, so the index is never usable",
+         "reason": "No. B-tree indexes index text columns. The issue is the fraction of rows matched, not the column type."
+        },
+        {
+         "id": "explain-no-analyze",
+         "text": "EXPLAIN without ANALYZE never shows index scans",
+         "reason": "No. Plain EXPLAIN prints the planner's estimated plan, including index scans when it expects them to be cheaper."
+        }
+       ],
+       "correct": "low-selectivity",
+       "code": {
+        "file": "events_plan.sql",
+        "language": "sql",
+        "code": "CREATE TABLE events (\n  id bigint PRIMARY KEY,\n  kind text NOT NULL,\n  payload jsonb\n);\n\nCREATE INDEX events_kind_idx ON events (kind);\n\n-- 92% of rows have kind = 'click'\nEXPLAIN SELECT id FROM events WHERE kind = 'click';\n\n-- Seq Scan on events  (cost=0.00..1250000.00 rows=36800000 width=8)"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-index-trade",
+       "front": "What does an index cost on every write?",
+       "back": "Each insert, update or delete must maintain every affected index. Indexes also use disk and cache, so add them for measured query patterns rather than every column."
+      },
+      {
+       "id": "sql-index-composite",
+       "front": "How should columns be ordered in a composite B-tree index?",
+       "back": "Left to right by how queries filter: equality columns first, then range or sort columns. The index serves a leading prefix, so a query that skips the leading column usually cannot use it efficiently."
+      }
+     ],
+     "done": {
+      "title": "You can choose an index on purpose",
+      "body": "You can explain what a B-tree speeds up, match composite column order to a query, and recognize when an index will not help because the predicate is not selective.",
+      "takeaways": [
+       "Indexes trade faster lookups for write maintenance, disk and memory",
+       "Selectivity decides whether an index narrows the search enough to beat a sequential scan",
+       "Composite indexes serve a leading prefix; put equality columns first and sort or range columns last",
+       "The planner may ignore an index when most rows match the filter"
+      ]
+     }
+    },
+    {
+     "id": "read-the-query-plan",
+     "title": "Read the query plan",
+     "objective": "Read EXPLAIN and EXPLAIN ANALYZE output: distinguish sequential and index scans, compare estimated with actual rows, and recognize basic join strategies.",
+     "minutes": 24,
+     "why": {
+      "summary": "Slow SQL is usually a wrong estimate or a strategy that fits the wrong input size. Reading a plan turns a vague report that the endpoint is slow into a specific node, row count or loop count you can fix.",
+      "useCases": [
+       "A query is fast in staging and slow in production with the same SQL",
+       "You want to know whether an index was used and why the planner chose a join order",
+       "A colleague asks you to review a query plan pasted from a slow request"
+      ],
+      "whenNot": [
+       "The endpoint is slow before it reaches the database — profile the whole request first",
+       "The table has a few hundred rows and the query is already fast — a plan reading session can wait for a real slow query"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "EXPLAIN is an estimate",
+       "detail": "Plain EXPLAIN does not run the query. It shows what the planner expects from statistics. A plan without actual rows cannot tell you the true row counts or where time went."
+      },
+      {
+       "title": "Estimated and actual rows are the clue",
+       "detail": "When the planner expects 1 row and gets 50,000, it may pick a nested loop that looks cheap on paper and then repeats the inner scan 50,000 times. Inspect the worst ratio before changing indexes blindly."
+      },
+      {
+       "title": "Sequential scan is not a bug",
+       "detail": "A sequential scan can be optimal for a small table, a broad filter or a query that needs most columns. Judge the node by rows read and time, not by whether the word Index appears."
+      }
+     ],
+     "concepts": [
+      "explain",
+      "query-plan",
+      "join-strategy"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-query-plan",
+       "title": "A plan is a tree of estimated costs",
+       "body": "`EXPLAIN` shows the plan PostgreSQL **estimates** it will run: a tree of nodes with startup and total costs and expected row counts. It does not execute the query. `EXPLAIN ANALYZE` executes it, wrapping writes in a transaction you roll back, and adds **actual** rows, time and loops per node so estimates and reality sit side by side.\n\nRead plans from the costs and row counts, not from a single node name. A **sequential scan** reads the whole table and is often right for small tables or broad filters. An **index scan** walks an index and fetches matching rows; an **index-only scan** can answer from the index when visibility information allows.\n\nWhen estimates and actual rows diverge by orders of magnitude, the planner chose a strategy for the wrong size: stale statistics, correlated columns or a function on the column can do this. Run `ANALYZE`, check for missing indexes, or rewrite the predicate. A `rows=1` estimate that produces 50,000 rows can make a nested loop look cheap and then run 50,000 inner probes.\n\nThe common join strategies reflect input sizes. A **nested loop** is good when the outer side is small and the inner side has an index. A **hash join** builds a hash table for equality joins on larger inputs and needs memory. A **merge join** walks two sorted inputs, often from indexes or explicit sorts. The planner picks a strategy from estimates; the plan shows what it chose and whether reality matched.",
+       "label": "Mental model",
+       "example": {
+        "title": "Estimate versus actual in one plan",
+        "file": "plan.sql",
+        "language": "sql",
+        "code": "EXPLAIN (ANALYZE, BUFFERS)\nSELECT o.id, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.status = 'open';\n\n-- Nested Loop  (cost=0.85..145.20 rows=10) (actual time=0.05..820.40 rows=48000 loops=1)\n--   ->  Index Scan using orders_status_idx on orders o\n--         (actual rows=48000 loops=1)\n--   ->  Index Scan using customers_pkey on customers c\n--         (actual rows=1 loops=48000)",
+        "explanation": "The planner expected 10 open orders and chose a nested loop. There were 48,000, so the inner index scan ran 48,000 times and the actual time exploded; the row estimate is the first thing to inspect."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-row-estimate",
+       "kind": "diagnose",
+       "prompt": "This plan takes more than 800 ms on a query that should return a modest page. The join is on an indexed primary key. What is the most likely cause of the bad choice?",
+       "explanation": "The planner chose a nested loop because it estimated only 10 qualifying orders; with 48,000 actual rows, the inner index lookup repeats 48,000 times. Refresh statistics with `ANALYZE`, check whether the predicate or column correlation makes the estimate wrong, and re-run `EXPLAIN ANALYZE` to confirm the fix.",
+       "required": true,
+       "title": "Why did the planner choose a nested loop?",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "bad-estimate",
+         "text": "The estimate of 10 rows is far below the actual 48,000, so the nested loop's inner scan runs 48,000 times; refresh statistics and find why the estimate is off",
+         "reason": "Right. Nested loops are cheap when the outer side is tiny. The optimizer believed it had 10 rows, so it did not choose a hash join; actual rows and loops reveal the gap."
+        },
+        {
+         "id": "nested-no-index",
+         "text": "Nested loops cannot use indexes, so the inner scan is always a sequential scan",
+         "reason": "No. The inner node is an index scan and nested loops often rely on an index on the inner side. The problem is how many times it runs."
+        },
+        {
+         "id": "hash-needs-sort",
+         "text": "The planner wanted a hash join but hash joins require sorted input, which this query lacks",
+         "reason": "No. Hash joins build a hash table and do not require sorted input; merge joins work on sorted input. The issue here is the bad row estimate."
+        },
+        {
+         "id": "buffers-full",
+         "text": "The BUFFERS option means the server is out of shared memory and fell back to nested loops",
+         "reason": "No. BUFFERS reports cache reads and hits per node. It does not force a join strategy."
+        }
+       ],
+       "correct": "bad-estimate",
+       "code": {
+        "file": "slow_plan.txt",
+        "language": "text",
+        "code": "EXPLAIN (ANALYZE, BUFFERS)\nSELECT o.id, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.status = 'open';\n\nNested Loop  (cost=0.85..145.20 rows=10)\n             (actual time=0.05..820.40 rows=48000 loops=1)\n  ->  Index Scan using orders_status_idx on orders o\n        (actual rows=48000 loops=1)\n  ->  Index Scan using customers_pkey on customers c\n        (actual rows=1 loops=48000)"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-plan-investigation",
+       "kind": "order",
+       "prompt": "A colleague reports a slow endpoint. Put the investigation steps in order, from first measurement to verified change.",
+       "explanation": "Start from the real SQL and parameters because a plan for a different parameter value can tell the wrong story. Read the actual plan to locate the expensive node and compare estimated against actual rows, then change one variable and re-measure so you know what helped.",
+       "required": true,
+       "title": "Investigate a slow query",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "measure",
+         "text": "Measure the endpoint and capture the slow SQL together with its real parameters"
+        },
+        {
+         "id": "explain",
+         "text": "Run EXPLAIN (ANALYZE, BUFFERS) on that exact SQL and its parameters"
+        },
+        {
+         "id": "slow-node",
+         "text": "Find the node with the largest actual time or the worst estimate-versus-actual row gap"
+        },
+        {
+         "id": "hypothesis",
+         "text": "Form one hypothesis: missing index, bad estimate, extra loops or an unsuitable join strategy"
+        },
+        {
+         "id": "change",
+         "text": "Change one thing, such as refreshing statistics, adding an index or rewriting a predicate"
+        },
+        {
+         "id": "compare",
+         "text": "Re-run EXPLAIN (ANALYZE, BUFFERS) and compare actual rows, loops and time with the baseline"
+        }
+       ],
+       "correct": [
+        "measure",
+        "explain",
+        "slow-node",
+        "hypothesis",
+        "change",
+        "compare"
+       ],
+       "initial": [
+        "hypothesis",
+        "measure",
+        "change",
+        "explain",
+        "compare",
+        "slow-node"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "explain-explain-analyze",
+       "kind": "explain",
+       "prompt": "In your own words: a teammate runs plain `EXPLAIN`, sees an index scan and declares the query healthy. Explain what plain `EXPLAIN` shows, what `EXPLAIN ANALYZE` adds, and why a mismatch between estimated and actual rows matters.",
+       "explanation": "A healthy-looking estimated plan can hide a costly mismatch. Plain `EXPLAIN` is a prediction; `EXPLAIN ANALYZE` runs the statement and shows what actually happened, including repeated inner loops. Compare estimates to actual rows at each node to find the assumption that sent the planner down the wrong strategy.",
+       "required": true,
+       "title": "Why run EXPLAIN ANALYZE?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "EXPLAIN shows the planner's estimated plan and costs without executing the query",
+        "EXPLAIN ANALYZE executes the query and adds actual rows, loops and timing per node",
+        "Large gaps between estimated and actual rows reveal stale statistics or a wrong assumption behind the chosen strategy",
+        "Because it executes the query, wrap writes in a transaction you roll back and be careful about load"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-plan-estimate",
+       "front": "What does plain EXPLAIN show, and what does EXPLAIN ANALYZE add?",
+       "back": "Plain EXPLAIN shows the estimated plan, costs and expected rows without running the query. EXPLAIN ANALYZE runs it and adds actual rows, loops and timing per node, which is where estimate-versus-reality mismatches appear."
+      },
+      {
+       "id": "sql-plan-join",
+       "front": "When is a nested loop join a good choice?",
+       "back": "When the outer input is small and the inner side can be looked up efficiently, usually through an index. Large outer inputs make the repeated inner probes expensive, and a bad row estimate can trick the planner into choosing one."
+      }
+     ],
+     "done": {
+      "title": "You can read a query plan",
+      "body": "You can tell estimated from actual rows, spot the node where time goes, recognize when an estimate sent the planner toward the wrong join strategy, and verify a fix with a second measurement.",
+      "takeaways": [
+       "EXPLAIN estimates; EXPLAIN ANALYZE executes and reports actual rows, loops and time",
+       "Compare estimated and actual rows to find stale statistics or wrong assumptions",
+       "Sequential scans and nested loops are tools, not bugs; judge them by cost and input size",
+       "Change one thing at a time and compare plans with the same parameters"
+      ]
+     }
+    },
+    {
+     "id": "transactions-and-isolation",
+     "title": "Transactions and isolation",
+     "objective": "Choose between read committed and repeatable read, prevent lost updates with locks or atomic statements, and recover from deadlocks with a bounded retry.",
+     "minutes": 24,
+     "why": {
+      "summary": "Concurrency bugs appear only when two requests overlap, so they survive tests and show up as impossible balances or intermittent errors. Isolation levels, row locks and retry loops are the three levers that make concurrent writes predictable.",
+      "useCases": [
+       "Two requests read the same counter or seat count and overwrite each other",
+       "You are choosing an isolation level for a payment or inventory transaction",
+       "Production intermittently logs deadlock or serialization failures and you need a safe retry policy"
+      ],
+      "whenNot": [
+       "The data is append-only and nothing reads then rewrites the same row — extra locking just adds contention",
+       "You can express the change as one guarded UPDATE — start there before adding explicit locks"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Read committed does not prevent lost updates",
+       "detail": "Under read committed each statement sees a fresh snapshot. Two transactions can read the same value, decide independently and overwrite each other. Lock the row before the read-check-write pair or use one guarded statement."
+      },
+      {
+       "title": "Retry the whole transaction",
+       "detail": "A deadlock or serialization failure aborts the transaction. Catch it outside the transaction block, roll back, wait with a small backoff and rerun from the beginning; continuing midway leaves partial work behind."
+      },
+      {
+       "title": "Locks last until commit",
+       "detail": "Row locks and the snapshot of a long transaction live until it ends. Keep transactions short and lock rows in a consistent order to reduce blocking and deadlocks."
+      }
+     ],
+     "concepts": [
+      "transaction-isolation",
+      "row-locks",
+      "deadlock-retry"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-transactions-isolation",
+       "title": "Isolation levels are promises about concurrent reads and writes",
+       "body": "A transaction groups statements so they commit or roll back together. Isolation controls what concurrent transactions may see while they overlap. PostgreSQL defaults to **read committed**: each statement takes a fresh snapshot, so a row can change between two reads in the same transaction. **Repeatable read** gives the transaction one snapshot for the whole run, which stops non-repeatable reads, but a conflicting write can be rejected with a serialization failure that the caller must retry. **Serializable** adds checks for predicate-level anomalies and can also abort conflicting transactions.\n\nA classic **lost update** happens under read committed: two sessions read a balance of 10, both decide to subtract 1 and write 9, so one update disappears. Isolation alone did not serialize the read-then-write pair. Fix it by locking the row with `SELECT ... FOR UPDATE` inside the transaction, using a single guarded `UPDATE` such as `SET seats = seats - 1 WHERE seats > 0`, or handling serialization failures with a retry loop.\n\nRow locks live until the transaction ends, so keep transactions short and lock rows in a consistent order. A **deadlock** occurs when two transactions each hold a lock the other needs: the database detects the cycle, aborts one transaction and leaves the other to continue. Treat deadlock and serialization errors as expected outcomes: roll back the whole transaction, wait with bounded backoff and retry from the beginning.",
+       "label": "Mental model",
+       "example": {
+        "title": "Claim a row before changing it",
+        "file": "reserve_seat.sql",
+        "language": "sql",
+        "code": "BEGIN;\n\nSELECT seats\nFROM events\nWHERE id = $1\nFOR UPDATE;\n\n-- Application checks seats > 0 here.\nUPDATE events\nSET seats = seats - 1\nWHERE id = $1 AND seats > 0;\n\nCOMMIT;",
+        "explanation": "FOR UPDATE takes a row lock and blocks another transaction that tries to lock the same event, so the read and the update act as one ordered step. The transaction is short and the guard in the UPDATE is a second line of defence."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-stock-race",
+       "kind": "scenario",
+       "prompt": "Two API workers run this transaction for the last seat of an event: begin a transaction, read `seats`, check that it is greater than 0, run `UPDATE events SET seats = seats - 1 WHERE id = $1`, then commit. Both read 1 and both commit, leaving the event oversold. Which change fixes the race while keeping the transaction small?",
+       "explanation": "The read-check-write sequence must be serialized for that row. `FOR UPDATE` makes the second transaction wait, or an atomic guarded update such as `UPDATE ... SET seats = seats - 1 WHERE seats > 0` achieves the same protection for this simple case. Changing isolation also requires a retry path for serialization failures.",
+       "required": true,
+       "title": "Prevent overselling the last seat",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "lock-row",
+         "text": "Lock the row with `SELECT ... FOR UPDATE` before reading seats, then check, update and commit",
+         "reason": "Right. The second worker waits for the row lock, reads the updated value after the first commits and sees that no seat remains. The lock lasts only for the short transaction."
+        },
+        {
+         "id": "repeatable-only",
+         "text": "Switch to repeatable read and keep the code unchanged",
+         "reason": "Not enough by itself. Repeatable read can prevent the lost update by aborting one transaction with a serialization failure, but the code must retry the whole transaction; unchanged code treats that error as a failure."
+        },
+        {
+         "id": "update-lock",
+         "text": "Rely on the UPDATE row lock, because UPDATE blocks other updates",
+         "reason": "No. Both workers already read the stale value before either update takes a lock. The second update simply overwrites from the same stale read, so the lost update remains."
+        },
+        {
+         "id": "add-index",
+         "text": "Add an index on seats so each worker reads a fresh value",
+         "reason": "No. An index changes lookup cost, not isolation or lock order. Both reads still happen before either write."
+        }
+       ],
+       "correct": "lock-row"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-deadlock",
+       "kind": "diagnose",
+       "prompt": "Two transfer workers lock the same pair of account rows in opposite order and the database logs this error. What is the correct fix?",
+       "explanation": "Deadlocks come from lock cycles. Sort the account ids before locking, for example with `SELECT ... FOR UPDATE ... ORDER BY id`, so every worker acquires locks in the same order. Keep a bounded retry loop around the whole transaction for deadlock and serialization errors, because one worker will still be aborted when a cycle occurs.",
+       "required": true,
+       "title": "Two transfers keep deadlocking",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "lock-order",
+         "text": "The sessions lock the same rows in opposite order; lock rows in a consistent order and retry the aborted transaction",
+         "reason": "Right. A consistent order removes the cycle. One transaction can still fail, so roll back the whole transaction, back off briefly and retry with a bound on attempts."
+        },
+        {
+         "id": "lower-isolation",
+         "text": "Deadlocks only happen in serializable isolation, so switch to read committed",
+         "reason": "No. Read committed is the default and still has row locks, so these opposite-order updates deadlock there too."
+        },
+        {
+         "id": "index-account",
+         "text": "Add an index on the account id so the rows are updated without locks",
+         "reason": "No. Updating a primary key row still takes row locks; an index does not remove lock conflicts."
+        },
+        {
+         "id": "retry-update",
+         "text": "Retry only the failed UPDATE statement inside the same transaction",
+         "reason": "No. A deadlock aborts the transaction. After an error the transaction cannot simply continue; roll it back and retry the whole logical unit of work."
+        }
+       ],
+       "correct": "lock-order",
+       "code": {
+        "file": "postgres.log",
+        "language": "text",
+        "code": "ERROR: deadlock detected\nDETAIL: Process 100 waits for ShareLock on transaction 200; blocked by process 200.\n        Process 200 waits for ShareLock on transaction 100; blocked by process 100.\nHINT: See server log for query details.\nCONTEXT: while updating tuple (0,4) in relation \"accounts\"\n\n-- Worker A: UPDATE accounts SET balance = ... WHERE id = 1;\n--           UPDATE accounts SET balance = ... WHERE id = 2;\n-- Worker B: UPDATE accounts SET balance = ... WHERE id = 2;\n--           UPDATE accounts SET balance = ... WHERE id = 1;"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-retry-transaction",
+       "kind": "order",
+       "prompt": "Put the steps in order for a payment transfer that runs safely under concurrency and retries when the database aborts it.",
+       "explanation": "A transaction begins, locks rows in a stable order, checks and writes, then commits. If the database aborts it because of a deadlock or serialization conflict, the error is caught outside the transaction, the transaction is rolled back and the whole unit is retried after backoff. A retry limit prevents a persistent bug from spinning forever.",
+       "required": true,
+       "title": "Order the retryable transaction flow",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "begin",
+         "text": "Start a fresh transaction"
+        },
+        {
+         "id": "lock-order",
+         "text": "Lock the account rows in a consistent order, such as by ascending id"
+        },
+        {
+         "id": "check-write",
+         "text": "Read balances, check the business rule and write the transfer"
+        },
+        {
+         "id": "commit",
+         "text": "Commit the transaction and stop when it succeeds"
+        },
+        {
+         "id": "handle-abort",
+         "text": "On deadlock or serialization failure, roll back the whole transaction"
+        },
+        {
+         "id": "backoff-retry",
+         "text": "Wait a short randomized backoff, retry from the start and stop after a fixed attempt limit"
+        }
+       ],
+       "correct": [
+        "begin",
+        "lock-order",
+        "check-write",
+        "commit",
+        "handle-abort",
+        "backoff-retry"
+       ],
+       "initial": [
+        "handle-abort",
+        "check-write",
+        "begin",
+        "backoff-retry",
+        "commit",
+        "lock-order"
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-isolation-lost-update",
+       "front": "How do you prevent a lost update under read committed?",
+       "back": "Serialize the read-check-write pair: lock the row with SELECT ... FOR UPDATE inside the transaction, use one guarded atomic UPDATE, or use a stricter isolation level with a retry loop for serialization failures."
+      },
+      {
+       "id": "sql-deadlock-retry",
+       "front": "What should a transaction do when PostgreSQL reports a deadlock or serialization failure?",
+       "back": "Roll back the whole transaction, wait with bounded randomized backoff and retry from the beginning, up to a fixed attempt limit. Do not continue midway in the failed transaction."
+      }
+     ],
+     "done": {
+      "title": "You can keep concurrent transactions honest",
+      "body": "You can explain why two transactions overwrite each other, choose a lock or isolation level that fits the job, and build a bounded retry around deadlocks and serialization failures.",
+      "takeaways": [
+       "Read committed takes a fresh snapshot per statement and does not stop lost updates",
+       "Lock the row with FOR UPDATE or use a guarded atomic UPDATE for read-check-write",
+       "Deadlocks come from lock cycles; use a consistent lock order and keep transactions short",
+       "Retry the whole transaction with backoff and a bounded attempt count"
+      ]
+     }
+    },
+    {
+     "id": "migrations-without-fear",
+     "title": "Migrations without fear",
+     "objective": "Plan schema changes as expand and contract steps: avoid long locks, backfill in batches, add NOT NULL only after data is complete, and keep a rollback plan.",
+     "minutes": 24,
+     "why": {
+      "summary": "A migration is a change to a system that is serving traffic. Splitting it into small, compatible steps keeps locks short, lets old and new application versions coexist and gives you a way back when a deploy goes wrong.",
+      "useCases": [
+       "You need to add a required column to a table with millions of rows",
+       "You are renaming or replacing a column without downtime",
+       "A migration works on a small test database but locks production when it runs"
+      ],
+      "whenNot": [
+       "A personal prototype with no live traffic can often take a simpler one-step migration",
+       "You are changing data in a one-off local script that nobody else runs — still back it up, but deploy choreography is overhead"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "One big migration locks writes",
+       "detail": "Adding a strict constraint, rewriting a column or building an index normally can hold a lock for the whole operation. Split schema changes from backfills and use concurrent index builds where PostgreSQL supports them."
+      },
+      {
+       "title": "Backfill in one UPDATE",
+       "detail": "A single update over millions of rows holds row locks, creates a huge transaction and can lag replicas. Update small batches by a stable key and pause between batches."
+      },
+      {
+       "title": "NOT NULL before the data is ready",
+       "detail": "Adding NOT NULL before existing rows have values fails or forces a default. Add the column nullable, backfill it, validate a CHECK constraint separately and only then set NOT NULL."
+      }
+     ],
+     "concepts": [
+      "expand-contract",
+      "locking-ddl",
+      "batched-backfill"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-migrations",
+       "title": "Expand, backfill, switch, contract",
+       "body": "A production migration changes a running system, so success depends on lock duration and deploy compatibility, not just on the final schema. Use **expand and contract**: first add new structures in a backward-compatible way, deploy code that can work with both old and new shapes, backfill and verify data, switch reads, and only later remove the old structures after a rollback window.\n\nSome DDL takes locks that block writes or reads. Adding a nullable column is usually cheap, but filling every row, adding a strict constraint or building an index normally can hold a lock for the whole operation. Prefer nullable additions, create indexes with `CREATE INDEX CONCURRENTLY` outside a transaction block, and use `NOT VALID` plus a separate `VALIDATE CONSTRAINT` so validation does not block normal writes for the full scan. Test the exact statements on a production-sized copy and set lock and statement timeouts.\n\nBackfill existing rows in **batches** with a stable key range and a small sleep between batches. One huge `UPDATE` holds locks, grows a large transaction and can lag replicas; batches keep each transaction short and movable. Add `NOT NULL` only after the backfill is complete and verified: add a nullable column, backfill it, add a `CHECK (column IS NOT NULL)` as `NOT VALID`, validate it, then set `NOT NULL` so the final step can use the already validated constraint.\n\nEvery migration needs a **rollback plan**. Expanding is easy to leave in place; dropping a column or rewriting data is not. Keep old columns and dual writes until the new path is proven, and prefer forward fixes over destructive down migrations when rollback would lose writes.",
+       "label": "Mental model",
+       "example": {
+        "title": "Add a required column without a long lock",
+        "file": "0009_add_country_code.sql",
+        "language": "sql",
+        "code": "-- 1. Expand with a nullable column\nALTER TABLE customers ADD COLUMN country_code text;\n\n-- 2. Backfill in batches (run repeatedly until zero rows)\nUPDATE customers\nSET country_code = 'US'\nWHERE id IN (\n  SELECT id FROM customers\n  WHERE country_code IS NULL\n  ORDER BY id\n  LIMIT 1000\n);\n\n-- 3. Validate the rule, then make it NOT NULL\nALTER TABLE customers\n  ADD CONSTRAINT customers_country_code_present\n  CHECK (country_code IS NOT NULL) NOT VALID;\nALTER TABLE customers VALIDATE CONSTRAINT customers_country_code_present;\nALTER TABLE customers ALTER COLUMN country_code SET NOT NULL;",
+        "explanation": "The column is added nullable, old rows are filled in small transactions, and the constraint is validated separately before NOT NULL is set. The backfill loop and application dual writes run outside this file."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-expand-contract",
+       "kind": "order",
+       "prompt": "You are replacing `customers.name` with `first_name` and `last_name` in a running service. Put the expand-and-contract steps in order so old and new code can coexist and rollback stays possible.",
+       "explanation": "Expand first so both old and new application versions have columns to use. Dual writes keep the old column valid for rollback while the new columns are filled. Switch reads only after the backfill, keep writing the old column through the rollback window, then stop writing and finally drop it in a separate change.",
+       "required": true,
+       "title": "Rename a column without downtime",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "expand",
+         "text": "Add nullable first_name and last_name columns"
+        },
+        {
+         "id": "dual-write",
+         "text": "Deploy code that writes name, first_name and last_name"
+        },
+        {
+         "id": "backfill",
+         "text": "Backfill first_name and last_name from name in small batches"
+        },
+        {
+         "id": "switch-reads",
+         "text": "Deploy code that reads the new columns while still writing name for rollback"
+        },
+        {
+         "id": "stop-old-write",
+         "text": "After the rollback window, stop writing name"
+        },
+        {
+         "id": "contract",
+         "text": "Drop name in a later migration once no code or report reads it"
+        }
+       ],
+       "correct": [
+        "expand",
+        "dual-write",
+        "backfill",
+        "switch-reads",
+        "stop-old-write",
+        "contract"
+       ],
+       "initial": [
+        "switch-reads",
+        "expand",
+        "contract",
+        "backfill",
+        "dual-write",
+        "stop-old-write"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "fill-safe-not-null",
+       "kind": "fill",
+       "prompt": "This migration adds an invoice timestamp, prepares an index without blocking writes and enforces NOT NULL in low-risk steps. Fill the three gaps with the PostgreSQL keywords that keep the lock short.",
+       "explanation": "`CREATE INDEX CONCURRENTLY` builds the index while normal writes continue, and it must run outside a transaction block. `NOT VALID` adds the check for new rows without scanning old ones, and `VALIDATE CONSTRAINT` checks existing rows in a separate step that takes a weaker lock. Once validated, `SET NOT NULL` can use the constraint instead of scanning from scratch.",
+       "required": true,
+       "title": "Finish the safe NOT NULL migration",
+       "label": "Fill in",
+       "filename": "0010_invoices_paid_at.sql",
+       "language": "sql",
+       "template": "-- 1. Add the column nullable first.\nALTER TABLE invoices ADD COLUMN paid_at timestamptz;\n\n-- 2. Backfill existing rows in batches outside this migration.\n--    UPDATE invoices SET paid_at = created_at WHERE id IN (... LIMIT 1000);\n\n-- 3. Build an index without blocking writes (run outside a transaction).\nCREATE INDEX {{concurrent-kw}} invoices_paid_at_idx ON invoices (paid_at);\n\n-- 4. Enforce NOT NULL in two low-risk steps.\nALTER TABLE invoices\n  ADD CONSTRAINT invoices_paid_at_not_null CHECK (paid_at IS NOT NULL) {{not-valid-kw}};\n\nALTER TABLE invoices {{validate-kw}} CONSTRAINT invoices_paid_at_not_null;",
+       "blanks": [
+        {
+         "id": "concurrent-kw",
+         "answers": [
+          "CONCURRENTLY"
+         ],
+         "size": 12,
+         "placeholder": "keyword"
+        },
+        {
+         "id": "not-valid-kw",
+         "answers": [
+          "NOT VALID"
+         ],
+         "size": 10,
+         "placeholder": "keywords"
+        },
+        {
+         "id": "validate-kw",
+         "answers": [
+          "VALIDATE"
+         ],
+         "size": 9,
+         "placeholder": "keyword"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-safe-migration",
+       "kind": "build",
+       "prompt": "Write a migration for the `customers` table that adds a required `email` column without a long lock. The table already has millions of rows. The file must add `email text` as nullable, backfill `email` from `profiles.email` in batches using `LIMIT` and only rows where `email IS NULL`, create a unique index on `email` concurrently, and only after the backfill set `email` to `NOT NULL` with `ALTER TABLE ... ALTER COLUMN ... SET NOT NULL`. Assume the backfill statement will be run repeatedly until no rows remain.",
+       "explanation": "The safe path adds the column nullable, backfills in small transactions that stop when no null rows remain, builds the unique index with `CONCURRENTLY` outside a transaction, and only then sets `NOT NULL`. If duplicate emails exist, resolve them before the concurrent unique index; if the index build fails, drop the invalid index and retry.",
+       "required": true,
+       "title": "Write a safe migration for a required email",
+       "label": "Write",
+       "filename": "migrations/0010_add_customer_email.sql",
+       "language": "sql",
+       "starter": "-- Unsafe starter: locks the table and builds the index normally.\nALTER TABLE customers ADD COLUMN email text NOT NULL DEFAULT '';\n\nCREATE UNIQUE INDEX customers_email_uidx ON customers (email);\n\nUPDATE customers\nSET email = profiles.email\nFROM profiles\nWHERE profiles.customer_id = customers.id;\n",
+       "solution": "-- Expand: add the column as nullable so existing rows stay valid.\nALTER TABLE customers ADD COLUMN email text;\n\n-- Backfill in small batches; run this statement until no rows remain.\nUPDATE customers\nSET email = profiles.email\nFROM profiles\nWHERE profiles.customer_id = customers.id\n  AND customers.email IS NULL\n  AND customers.id IN (\n    SELECT id FROM customers\n    WHERE email IS NULL\n    ORDER BY id\n    LIMIT 1000\n  );\n\n-- Build the unique index without blocking reads or writes (outside a transaction).\nCREATE UNIQUE INDEX CONCURRENTLY customers_email_uidx ON customers (email);\n\n-- Contract: enforce the rule once every row has a value.\nALTER TABLE customers ALTER COLUMN email SET NOT NULL;\n",
+       "checks": [
+        {
+         "id": "add-nullable-column",
+         "label": "Adds email as a nullable column",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "add-email-regex",
+           "label": "Adds the email text column",
+           "kind": "regex",
+           "pattern": "ALTER\\s+TABLE\\s+customers\\s+ADD\\s+(?:COLUMN\\s+)?email\\s+text\\b",
+           "flags": "i"
+          },
+          {
+           "id": "add-email-not-null-absent",
+           "label": "Does not set NOT NULL inside ADD COLUMN",
+           "kind": "absent",
+           "pattern": "ADD\\s+(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?email\\s+text\\s+NOT\\s+NULL",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "batched-backfill",
+         "label": "Backfills customers.email from profiles in batches with LIMIT",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "update-customers",
+           "label": "Updates customers",
+           "kind": "regex",
+           "pattern": "UPDATE\\s+customers\\b",
+           "flags": "i"
+          },
+          {
+           "id": "from-profiles",
+           "label": "Reads the value from profiles",
+           "kind": "regex",
+           "pattern": "FROM\\s+profiles\\b",
+           "flags": "i"
+          },
+          {
+           "id": "only-null-rows",
+           "label": "Skips rows that already have email",
+           "kind": "regex",
+           "pattern": "email\\s+IS\\s+NULL",
+           "flags": "i"
+          },
+          {
+           "id": "batch-limit",
+           "label": "Limits each backfill batch",
+           "kind": "regex",
+           "pattern": "LIMIT\\s+\\d+",
+           "flags": "i"
+          }
+         ]
+        },
+        {
+         "id": "concurrent-index",
+         "label": "Builds the unique email index concurrently",
+         "kind": "regex",
+         "pattern": "CREATE\\s+UNIQUE\\s+INDEX\\s+CONCURRENTLY\\s+[A-Za-z0-9_]+\\s+ON\\s+customers\\s*\\(\\s*email\\s*\\)",
+         "flags": "i"
+        },
+        {
+         "id": "not-null-last",
+         "label": "Sets email NOT NULL only after the backfill",
+         "kind": "order",
+         "patterns": [
+          {
+           "pattern": "ALTER\\s+TABLE\\s+customers\\s+ADD\\s+(?:COLUMN\\s+)?email\\s+text\\b",
+           "flags": "i"
+          },
+          {
+           "pattern": "UPDATE\\s+customers\\b",
+           "flags": "i"
+          },
+          {
+           "pattern": "ALTER\\s+TABLE\\s+customers\\s+ALTER\\s+(?:COLUMN\\s+)?email\\s+SET\\s+NOT\\s+NULL",
+           "flags": "i"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-expand-contract",
+       "front": "What are the expand and contract phases of a zero-downtime column change?",
+       "back": "Expand adds backward-compatible columns or structures; deploy code that dual-writes while keeping the old shape; backfill and verify; switch reads; stop writing the old shape after the rollback window; contract by removing old structures in a later migration."
+      },
+      {
+       "id": "sql-not-null-steps",
+       "front": "How do you safely add NOT NULL to a large existing table?",
+       "back": "Add the column nullable, backfill it in batches, add a CHECK (column IS NOT NULL) constraint as NOT VALID, VALIDATE CONSTRAINT in a separate step, and then set NOT NULL using the validated constraint."
+      }
+     ],
+     "done": {
+      "title": "You can ship a schema change while traffic runs",
+      "body": "You can split a migration into expand and contract steps, avoid long locks with concurrent index builds and separate validation, backfill in batches and explain the rollback path.",
+      "takeaways": [
+       "Expand first, dual-write and backfill, switch reads, then contract after a rollback window",
+       "Keep locks short: nullable columns, CONCURRENTLY indexes and NOT VALID plus VALIDATE",
+       "Backfill in small batches by a stable key and pause between batches",
+       "Set NOT NULL only after the backfill is complete and validated"
+      ]
+     }
+    },
+    {
+     "id": "when-postgres-is-enough",
+     "title": "When Postgres is enough",
+     "objective": "Use JSONB, PostgreSQL full-text search and SKIP LOCKED job queues where they fit, and recognize when a dedicated store or search engine is justified.",
+     "minutes": 24,
+     "why": {
+      "summary": "Every new datastore adds operations, backups and consistency questions. PostgreSQL already handles flexible documents, text search and transactional job queues well for many products; knowing the boundaries tells you when adding a second system is genuinely justified.",
+      "useCases": [
+       "A feature needs sparse attributes that differ by tenant or category",
+       "You need keyword search over a modest document or product catalog",
+       "Background jobs must stay consistent with the business rows they update"
+      ],
+      "whenNot": [
+       "You need global-scale full-text relevance, typo tolerance or complex faceting — a dedicated search engine earns its cost there",
+       "You need high-throughput fan-out, complex routing or long delayed queues — a dedicated message broker is a better fit"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "JSONB is not a schema escape",
+       "detail": "JSONB is useful for sparse attributes, but unbounded documents lose type checks, drift in shape and rewrite the whole value on update. Keep core fields as normal columns and index the JSON paths you query."
+      },
+      {
+       "title": "SKIP LOCKED is not a full broker",
+       "detail": "A job table with `FOR UPDATE SKIP LOCKED` works for transactional work claimed by competing workers. It does not give you multi-consumer fan-out, complex routing or long retention by itself; add a dedicated broker when those become requirements."
+      },
+      {
+       "title": "Full-text search is not a search engine",
+       "detail": "PostgreSQL text search handles stemming, stop words and ranking with a GIN index. Dedicated search becomes justified when you need typo tolerance, sophisticated relevance tuning, large facet aggregations or a corpus bigger than one database should serve."
+      }
+     ],
+     "concepts": [
+      "jsonb",
+      "full-text-search",
+      "skip-locked"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-postgres-toolbox",
+       "title": "PostgreSQL is a toolbox, not a single trick",
+       "body": "PostgreSQL already covers many needs that teams reach for another system to solve, as long as you know the limits.\n\n**JSONB** stores flexible JSON documents with binary storage and indexing. Use it for sparse or per-tenant attributes while keeping stable fields that every query filters on as normal typed columns. A `GIN` index supports containment operators such as `@>`, so query by keys you actually index instead of parsing JSON in application code. JSONB does not remove the need for validation or migrations: unbounded shapes drift, and deep updates rewrite the whole document.\n\n**Full-text search** turns text into normalized tokens using a text search configuration. Store a `tsvector` in a generated column, index it with `GIN`, and query with `tsquery` and `ts_rank` to order matches. It handles stemming, stop words and ranking for ordinary product or document search. Reach for a dedicated search engine when you need typo tolerance, sophisticated relevance tuning, large faceted aggregation or a corpus and query volume beyond what one database should serve.\n\nA transactional **job queue** can live in a table. Workers claim work with `SELECT ... FOR UPDATE SKIP LOCKED` inside a short transaction: each worker locks a row, skips rows already locked by others and updates the job state before committing. If a worker crashes, the transaction rolls back and the job becomes visible again. This is a good fit when jobs belong to the same database and volume is moderate. A dedicated broker or queue becomes justified when you need fan-out to many consumers, complex routing, long delays, high throughput or independent scaling from the database.",
+       "label": "Mental model",
+       "example": {
+        "title": "Claim one job without blocking other workers",
+        "file": "claim_job.sql",
+        "language": "sql",
+        "code": "BEGIN;\n\nUPDATE jobs\nSET status = 'running', started_at = now()\nWHERE id = (\n  SELECT id\n  FROM jobs\n  WHERE status = 'queued'\n  ORDER BY created_at\n  FOR UPDATE SKIP LOCKED\n  LIMIT 1\n)\nRETURNING id, payload;\n\nCOMMIT;",
+        "explanation": "FOR UPDATE locks the selected queued row; SKIP LOCKED lets another worker move past it and claim a different row. The transaction is short so the lock is released as soon as the claim commits."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-jsonb-document",
+       "kind": "scenario",
+       "prompt": "A team runs its product and orders data in PostgreSQL. Products need sparse attributes that differ by category and tenant, the team queries a handful of those keys, data is moderate, and product rows must stay consistent with orders in the same transaction. What is the best choice today?",
+       "explanation": "Use JSONB for the flexible edge, not for everything: stable fields queried everywhere remain columns, and the JSON keys that filters use get a GIN index. A dedicated document store becomes worth considering when document access patterns, volume or independent scaling outweigh the cost of a second system.",
+       "required": true,
+       "title": "Flexible attributes for a small catalog",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "jsonb-column",
+         "text": "Keep core fields as relational columns, store sparse attributes in a JSONB column and add a GIN index for the keys queried most",
+         "reason": "Right. JSONB handles variable attributes without a new system, keeps transactional consistency and can be indexed for the keys that matter. Core fields stay typed and queryable as columns."
+        },
+        {
+         "id": "document-store",
+         "text": "Add a dedicated document database and dual-write products to it now",
+         "reason": "No. That introduces a second source of truth and distributed consistency work before a real scaling or query limit exists."
+        },
+        {
+         "id": "json-text",
+         "text": "Store the attributes as JSON text and parse them in application code for every query",
+         "reason": "No. Text has no JSONB operators or GIN index support, so filtering requires reading and parsing every candidate row in the application."
+        },
+        {
+         "id": "null-columns",
+         "text": "Create a nullable relational column for every possible attribute",
+         "reason": "No. Sparse categories turn into a wide table that every migration and insert must maintain, with mostly empty columns."
+        }
+       ],
+       "correct": "jsonb-column"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-search-fit",
+       "kind": "scenario",
+       "prompt": "A team has 20,000 internal documents stored in PostgreSQL. Users need English keyword search ordered by relevance, with filters on owner and date; typo tolerance is nice to have but not required yet. The team is small and wants to avoid another service. What is the best next step?",
+       "explanation": "A `tsvector` generated column with a GIN index gives stemming, stop-word handling and `ts_rank` ordering; ordinary columns still handle owner and date filters. A dedicated search engine is justified by needs such as typo tolerance, complex relevance tuning, large faceted analytics or a corpus and traffic PostgreSQL should not carry.",
+       "required": true,
+       "title": "Search when Postgres is enough — or not",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "postgres-fts",
+         "text": "Add a generated tsvector column with a GIN index and use tsquery plus ts_rank for keyword search and ranking",
+         "reason": "Right. At this size, PostgreSQL full-text search covers stemming, relevance order and filters without a new service. Revisit a dedicated engine if typo tolerance, complex relevance tuning or much larger scale becomes a real requirement."
+        },
+        {
+         "id": "search-engine-now",
+         "text": "Deploy a dedicated search engine now and sync every document change into it",
+         "reason": "No. That adds a service to operate and a synchronization pipeline before the current requirements need it. Postgres full-text search handles this corpus and query shape."
+        },
+        {
+         "id": "like-scan",
+         "text": "Use LIKE with a leading wildcard over the document text and sort in the application",
+         "reason": "No. A leading wildcard cannot use an ordinary B-tree index, does not provide stemming or ranking and scans the table for every query."
+        },
+        {
+         "id": "document-store-search",
+         "text": "Move all documents to a document database because JSON document stores are built for search",
+         "reason": "No. Moving storage does not by itself give relevance search or filters, and it adds a migration and a second datastore without a demonstrated limit."
+        }
+       ],
+       "correct": "postgres-fts"
+      },
+      {
+       "type": "lab",
+       "id": "explain-skip-locked",
+       "kind": "explain",
+       "prompt": "In your own words: explain to a colleague how a job queue in PostgreSQL uses `FOR UPDATE SKIP LOCKED`, why several workers can claim jobs without blocking each other, and one sign that a dedicated broker may be justified instead.",
+       "explanation": "The lock is the claim. A short transaction holds the row lock while updating the job to running and committing; other workers skip locked rows rather than queue behind them. Because the job lives beside the business data, the claim and related writes can commit together. When you need fan-out, routing, long delays or independent scale, that is when a dedicated broker earns its cost.",
+       "required": true,
+       "title": "Why does SKIP LOCKED scale workers?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "A worker selects a queued row with FOR UPDATE inside a short transaction, which locks that row so another worker cannot claim it",
+        "SKIP LOCKED makes other workers step past locked rows and take the next available job instead of waiting",
+        "The job update commits with the business work, and a crashed worker rolls back so the job becomes visible again",
+        "A dedicated broker is justified when requirements grow beyond competing workers, such as fan-out, complex routing, long delays or very high throughput"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "sql-jsonb-fit",
+       "front": "When is JSONB a good fit in PostgreSQL, and how do you query it efficiently?",
+       "back": "For sparse or variable attributes alongside normal typed columns. Add a GIN index for the JSON keys you filter on and use containment operators instead of parsing every row in the application; validate shapes because JSONB still drifts."
+      },
+      {
+       "id": "sql-skip-locked",
+       "front": "How does a PostgreSQL job queue claim a job without blocking other workers?",
+       "back": "Inside a short transaction, select one queued job with FOR UPDATE SKIP LOCKED, update it to running and commit. The row lock claims it, other workers skip locked rows, and a crash rolls back so the job is claimable again."
+      }
+     ],
+     "done": {
+      "title": "You can tell when PostgreSQL is enough",
+      "body": "You can use JSONB for sparse attributes, PostgreSQL full-text search for ordinary keyword search and SKIP LOCKED for a transactional job queue, and name the conditions that justify a dedicated store, search engine or broker.",
+      "takeaways": [
+       "Store stable fields as columns and sparse attributes as indexed JSONB",
+       "PostgreSQL full-text search covers stemming, ranking and filters for modest catalogs; dedicated engines need a concrete limit",
+       "A job table with FOR UPDATE SKIP LOCKED gives transactional claims for competing workers",
+       "Fan-out, complex routing, long delays and independent scaling are signals for a dedicated broker"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "terraform-for-developers",
+   "title": "Infrastructure as Code with Terraform",
+   "summary": "Learn to read Terraform plans, respect state, use modules safely and know when infrastructure as code with Terraform is the wrong tool.",
+   "domain": "devops",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Explain declared desired state, providers and the init, plan and apply workflow",
+    "Protect and share state, lock concurrent applies and import existing resources",
+    "Read plans for replace, update and destroy risk before applying anything",
+    "Use modules, variables and version pins without copy-pasting environments",
+    "Spot drift, keep secrets out of state and judge when Terraform is overkill"
+   ],
+   "why": {
+    "summary": "Terraform turns infrastructure into configuration you can review, version and repeat. Most painful incidents do not come from HCL syntax: they come from state that nobody protected, a plan nobody read, a module copy that drifted, or a tool adopted where a managed platform was already enough. This path builds the judgment to read the plan, respect state and use modules safely before touching real infrastructure.",
+    "useCases": [
+     "You are new to a team that manages cloud infrastructure with Terraform and need to review changes safely",
+     "You are choosing between Terraform, a managed platform and shell scripts for a new project",
+     "You maintain shared modules and want environments that stay consistent without copy-paste"
+    ],
+    "whenNot": [
+     "You only click around a managed platform and have no repeating infrastructure to version — learn the platform's own declarative configuration first",
+     "You want a tool to run application migrations or configure software inside a server after provisioning — those belong to deployment and configuration management tools"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "declared-not-clicked",
+     "title": "Declared, not clicked",
+     "objective": "Explain how Terraform declares desired state, how providers turn configuration into API calls, and what init, plan and apply each do.",
+     "minutes": 24,
+     "why": {
+      "summary": "Console clicks and ad-hoc scripts record what someone did once, not what the system should always look like. Terraform lets you declare the destination, compare it with reality and apply the difference in a reviewable order.",
+      "useCases": [
+       "You inherited resources created by hand in a console and want them managed from a repository",
+       "A deployment script fails halfway and rerunning it creates duplicates",
+       "You need to explain to teammates why a Terraform change is safe before it runs"
+      ],
+      "whenNot": [
+       "You only need a single one-off resource that will be deleted tomorrow — a console or CLI command is faster than writing configuration",
+       "You want Terraform to configure the inside of a running server — use a configuration management or deployment tool for that"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Configuration is not a script",
+       "detail": "Terraform is declarative: you describe the desired result and it derives the order from dependencies. Do not translate a list of click steps one by one; describe the resources and their relationships instead."
+      },
+      {
+       "title": "Providers are versioned dependencies",
+       "detail": "Providers are plugins that translate configuration into provider API calls. `terraform init` downloads them, so pin provider versions and commit the dependency lock file to keep runs repeatable."
+      },
+      {
+       "title": "Plan is the preview",
+       "detail": "`terraform plan` compares desired configuration with recorded and observed state and shows the proposed actions without changing infrastructure. Apply changes infrastructure; read the plan before you run it."
+      }
+     ],
+     "concepts": [
+      "desired-state",
+      "providers",
+      "init-plan-apply"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-declared-state",
+       "title": "Declare the destination and let Terraform plan the route",
+       "body": "An **imperative** approach clicks in a console or runs commands that say what to do next. Running the same steps twice can create duplicates, and a failure halfway leaves you guessing what exists. Terraform takes a **declarative** approach: your configuration states the **desired state** of resources, such as a service with a name and a size, and Terraform works out what to create, update or delete to reach it.\n\nTerraform core does not know your cloud API directly. **Providers** are plugins that map configuration blocks to real API calls and read existing resources back. They are versioned dependencies: `terraform init` downloads the providers declared by the configuration and initializes any backend, and the dependency lock file records exact versions for repeatable runs.\n\nThe everyday loop has three commands. `terraform init` prepares the working directory. `terraform plan` builds an execution plan by comparing desired configuration with state and with the provider's refreshed view of real resources; it shows every proposed action without applying it. `terraform apply` executes a plan to create, update or delete resources. Because the configuration describes the target rather than the steps, applying it again after nothing changed should report no changes.\n\nThis loop is why Terraform changes are reviewable: configuration can live in version control, and the plan turns a diff of text into an explicit list of infrastructure actions before anything happens.",
+       "label": "Mental model",
+       "example": {
+        "title": "One small declared service",
+        "file": "main.tf",
+        "language": "hcl",
+        "code": "terraform {\n  required_providers {\n    example = {\n      source  = \"example.com/acme/example\"\n      version = \"~> 1.0\"\n    }\n  }\n}\n\nresource \"example_service\" \"web\" {\n  name    = \"web\"\n  enabled = true\n}",
+        "explanation": "The provider is pinned to a minor line and the resource declares the desired name and state. After `terraform init`, `terraform plan` shows one resource to create, and `terraform apply` creates it; a second plan should show no changes."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-clicks-to-config",
+       "kind": "scenario",
+       "prompt": "A small team provisions its services by clicking in a console and occasionally running a shell script that calls the provider CLI. A failed run leaves half-created resources, and running the script again creates duplicates. What is the best first step toward a safer workflow?",
+       "explanation": "Move the desired result into configuration under version control, then let the plan show what would change before an apply executes it. Adopt existing resources with state import rather than deleting them. Providers and `terraform init` keep the tools repeatable, and a second apply with no configuration change becomes a no-op.",
+       "required": true,
+       "title": "Scripts that cannot be replayed safely",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "declarative-config",
+         "text": "Describe the desired resources in version-controlled configuration, run plan, review it and apply so Terraform reconciles the difference",
+         "reason": "Right. Declarative configuration plus plan and apply gives a reviewable, repeatable path; existing resources can be imported into state as part of the migration."
+        },
+        {
+         "id": "longer-script",
+         "text": "Keep the shell script and add retry logic plus existence checks before every create call",
+         "reason": "No. More script logic treats symptoms of an imperative approach: you still maintain custom detection for every resource and cannot see a full diff before running."
+        },
+        {
+         "id": "manual-runbook",
+         "text": "Keep clicking in the console but write a runbook so everyone performs the same clicks",
+         "reason": "No. A runbook documents steps but still depends on memory and manual order, and it cannot detect drift or preview a batch of changes."
+        },
+        {
+         "id": "apply-twice",
+         "text": "Run the apply command twice every time so any failed first run is completed by the second",
+         "reason": "No. Running an imperative script twice does not make it idempotent; it may duplicate resources or fail on resources that already exist."
+        }
+       ],
+       "correct": "declarative-config"
+      },
+      {
+       "type": "lab",
+       "id": "predict-idempotent-apply",
+       "kind": "predict",
+       "prompt": "The configuration below was applied once and created one service. Nobody changed the configuration or the real service afterwards. What will the next `terraform apply` report?",
+       "explanation": "Terraform is declarative and tracks what it manages in state. When the declared name and enabled flag still match the real service, the plan reports no changes and apply does nothing. That convergence is what makes repeated runs safe.",
+       "required": true,
+       "title": "What does the second apply report?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "no-changes",
+         "text": "No changes: desired state already matches recorded and observed state, so the plan has nothing to apply",
+         "reason": "Right. Terraform compares configuration with state and refreshed real resources. When they match, the plan is empty and apply makes no changes."
+        },
+        {
+         "id": "duplicate-service",
+         "text": "One service added: every apply creates a fresh copy because configuration has no identity",
+         "reason": "No. The resource address in configuration identifies the managed resource, and state records its real identity, so apply does not create duplicates on every run."
+        },
+        {
+         "id": "replace-service",
+         "text": "One service destroyed and recreated to prove the configuration still works",
+         "reason": "No. Terraform only replaces a resource when the plan shows a replacement trigger, such as a changed immutable attribute, not on every apply."
+        },
+        {
+         "id": "apply-refused",
+         "text": "The command fails because apply can only run once per configuration version",
+         "reason": "No. Apply can run as many times as you like; it executes whatever plan the current configuration and state produce."
+        }
+       ],
+       "correct": "no-changes",
+       "code": {
+        "file": "main.tf",
+        "language": "hcl",
+        "code": "resource \"example_service\" \"web\" {\n  name    = \"web\"\n  enabled = true\n}"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-plan-before-apply",
+       "kind": "explain",
+       "prompt": "In your own words: a teammate says the pull request was already reviewed, so running `terraform plan` before `terraform apply` is redundant. Explain what the plan adds and why a saved plan file is useful.",
+       "explanation": "A configuration review checks intent; a plan checks intent against current state and the real provider view. It is where an accidental replacement, a deletion or a manual console change becomes visible before anything changes. Saving the plan and applying that exact file keeps the executed actions tied to what was reviewed.",
+       "required": true,
+       "title": "Why review a plan if the configuration was reviewed?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "The plan compares desired configuration with recorded state and refreshed real infrastructure, which the pull request cannot show",
+        "It lists the exact resources to create, update, replace or destroy and can reveal unexpected replacements or manual drift",
+        "The provider and current attributes can change outcomes even when the configuration diff looks small",
+        "Saving the plan with -out lets apply execute the reviewed actions instead of planning again later"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-desired-state",
+       "front": "What is the difference between declarative Terraform configuration and an imperative click or script?",
+       "back": "Imperative steps say what to do next and can duplicate or half-apply when repeated. Declarative configuration states the desired result, and Terraform derives the actions needed to reach it, so an unchanged configuration converges to no changes."
+      },
+      {
+       "id": "tf-init-plan-apply",
+       "front": "What do terraform init, plan and apply each do?",
+       "back": "init prepares the directory and downloads declared providers and backend plugins; plan compares configuration with state and refreshed real resources to show proposed actions without applying them; apply executes a plan to create, update or delete resources."
+      }
+     ],
+     "done": {
+      "title": "You can work from declared state",
+      "body": "You can explain why declarative configuration beats click sequences and shell scripts, describe the role of providers, and walk through init, plan and apply with a reviewable plan before touching real infrastructure.",
+      "takeaways": [
+       "Configuration declares desired state; Terraform derives the order and actions from dependencies",
+       "Providers are versioned plugins that translate configuration to provider APIs",
+       "init prepares providers and the backend, plan previews actions, apply executes them",
+       "Review the plan before apply because it reflects real state, not just the configuration diff"
+      ]
+     }
+    },
+    {
+     "id": "state-is-the-map",
+     "title": "State is the map",
+     "objective": "Explain how state maps configuration to real resources, why remote backends and locking matter, how imports adopt existing resources, and why state is sensitive.",
+     "minutes": 24,
+     "why": {
+      "summary": "State is how Terraform remembers which real resource belongs to each configuration block. Treat it as a shared, locked, sensitive map: lose it and Terraform may create duplicates; expose it and you expose the attributes inside it.",
+      "useCases": [
+       "Two engineers or CI pipelines run applies against the same configuration",
+       "A plan wants to create a resource that already exists in the provider",
+       "You need to decide where state lives and who can read it"
+      ],
+      "whenNot": [
+       "You only run a throwaway experiment in a temporary workspace with no shared resources — a local state file is fine as long as it is cleaned up",
+       "You have no resources that Terraform creates or reads — there is no mapping worth keeping"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "State is not source code",
+       "detail": "State files change on almost every apply and contain resource IDs and attributes. Never commit them to shared version control or copy them between machines as a way to share ownership; use a configured remote backend."
+      },
+      {
+       "title": "Two applies at once corrupt the map",
+       "detail": "Concurrent runs can read the same old state and write conflicting updates. Use a remote backend with state locking so only one apply changes state at a time, and let the second wait or fail cleanly."
+      },
+      {
+       "title": "Import is only half the job",
+       "detail": "`terraform import` records an existing resource in state, but it does not write configuration. After importing, write the matching resource block and run plan until no unexpected changes remain."
+      }
+     ],
+     "concepts": [
+      "state-file",
+      "remote-backend",
+      "import"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-state-map",
+       "title": "State binds configuration addresses to real resources",
+       "body": "Terraform state maps each **resource address** in configuration, such as `example_service.api`, to the real object in the provider and remembers its recorded attributes and dependencies. On a plan, Terraform compares desired configuration with that state and with a refreshed view of real resources to decide what to add, change or remove.\n\nThis is why losing state is dangerous. Without the mapping, Terraform sees the configured resource as unmanaged and plans to create it, which can collide with an object that already exists or leave the old object orphaned. When a resource exists but is not in state, adoption uses **import**: `terraform import <address> <id>` writes the resource into state. You still write the matching configuration block, then plan until differences are understood.\n\nTeams share state through a **remote backend**, which stores state in a shared location with access control and usually versioning. A backend with **state locking** takes a lock during an apply so a second run cannot write over the same state at once; without a lock, concurrent applies can race and corrupt the map. Moving state to a backend is initialized with `terraform init`, and `-migrate-state` copies an existing local state when changing backends.\n\nState is also **sensitive**. It stores attributes returned by the provider, including passwords, tokens and keys in plain text. Protect backend access, encrypt storage where supported, avoid committing state, and treat any leaked state as a secret exposure.",
+       "label": "Mental model",
+       "example": {
+        "title": "Shared state and an adopted resource",
+        "file": "backend.tf",
+        "language": "hcl",
+        "code": "terraform {\n  backend \"remote\" {\n    organization = \"acme\"\n\n    workspaces {\n      name = \"prod\"\n    }\n  }\n}\n\n# Adopt a service that already exists instead of creating a duplicate.\n# terraform import example_service.api svc-123",
+        "explanation": "The remote backend stores shared state for the prod workspace and supports locking. The import command adds the existing service to state under its configuration address; the resource block still has to describe it accurately."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-duplicate-create",
+       "kind": "diagnose",
+       "prompt": "A developer plans a previously applied configuration from a fresh machine after the local state file was deleted. The plan proposes creating a service that is already running, and apply fails with an already exists error. What is the right fix?",
+       "explanation": "Terraform decides create or update from state. When state is missing, restore shared state if it exists; otherwise import the existing service into state, write the matching configuration and plan again. Prevent the cause by keeping shared state in a remote backend instead of a workstation file.",
+       "required": true,
+       "title": "Plan wants to create a service that already exists",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "import-and-verify",
+         "text": "Restore or configure the shared remote state, import the existing service under its resource address, align the configuration and run plan again",
+         "reason": "Right. State lost the mapping, so Terraform tried to create a duplicate. Importing records the real resource under the configured address, and a follow-up plan verifies the configuration matches."
+        },
+        {
+         "id": "delete-and-recreate",
+         "text": "Delete the running service in the provider and apply again so state and reality match",
+         "reason": "No. Deleting a live service to fix a bookkeeping gap causes avoidable downtime and data loss; import exists precisely to adopt existing resources."
+        },
+        {
+         "id": "rename-resource",
+         "text": "Rename the resource block to a new address and apply so the name conflict disappears",
+         "reason": "No. A new address is still absent from state, so Terraform plans another create and may make duplicates or fail again."
+        },
+        {
+         "id": "ignore-error",
+         "text": "Add an ignore_changes lifecycle rule and apply until the plan is empty",
+         "reason": "No. ignore_changes hides attribute differences on a managed resource; it does not create the missing state mapping for an unmanaged resource."
+        }
+       ],
+       "correct": "import-and-verify",
+       "code": {
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "$ terraform plan\n  # example_service.api will be created\n  + resource \"example_service\" \"api\" {\n      + name = \"api\"\n    }\nPlan: 1 to add, 0 to change, 0 to destroy.\n\n$ terraform apply\nError: service already exists"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-concurrent-lock",
+       "kind": "predict",
+       "prompt": "Two CI pipelines run `terraform apply` simultaneously against the same configuration and the same remote backend, and state locking is enabled. What should happen?",
+       "explanation": "State locking makes one apply hold the lock while it reads and writes state. The second run is blocked from modifying the same state, so pipelines should fail honestly or retry after the first completes instead of forcing a stale write.",
+       "required": true,
+       "title": "Two pipelines apply at the same time",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "one-waits-or-fails",
+         "text": "One run takes the state lock and proceeds; the other waits or fails with a lock error instead of writing state at the same time",
+         "reason": "Right. Locking serializes applies that share state. The blocked run must wait, retry or stop; it cannot safely continue against stale state."
+        },
+        {
+         "id": "both-merge",
+         "text": "Both runs proceed and the backend automatically merges their state updates",
+         "reason": "No. State is not merged like source control. Two writers racing on the same state can lose or corrupt records, which is why a lock blocks the second run."
+        },
+        {
+         "id": "second-ignores-lock",
+         "text": "Both runs proceed because locking only applies when state is stored locally",
+         "reason": "No. Locking exists specifically to protect shared remote state from concurrent applies."
+        },
+        {
+         "id": "lock-deletes-state",
+         "text": "The backend deletes the state file so both runs start from an empty map",
+         "reason": "No. A lock prevents concurrent modification; it never discards state."
+        }
+       ],
+       "correct": "one-waits-or-fails",
+       "code": {
+        "file": "backend.tf",
+        "language": "hcl",
+        "code": "terraform {\n  backend \"remote\" {\n    organization = \"acme\"\n\n    workspaces {\n      name = \"prod\"\n    }\n  }\n}"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-backend-import",
+       "kind": "fill",
+       "prompt": "Fill the four gaps so the configuration uses a remote backend for the `prod` workspace and adopts the existing service with id `svc-123` instead of creating a duplicate.",
+       "explanation": "The `backend` block selects the shared remote state backend for the `prod` workspace. `terraform import example_service.api svc-123` records the existing service under the configured address in state. The resource block must still match the real service so the next plan shows no unexpected changes.",
+       "required": true,
+       "title": "Configure shared state and adopt an existing service",
+       "label": "Fill in",
+       "filename": "backend_import.tf",
+       "language": "hcl",
+       "template": "terraform {\n  {{backend-keyword}} \"remote\" {\n    organization = \"acme\"\n\n    workspaces {\n      name = \"{{workspace-name}}\"\n    }\n  }\n}\n\n# Adopt the existing service instead of creating a duplicate.\nterraform {{import-command}} example_service.api {{resource-id}}",
+       "blanks": [
+        {
+         "id": "backend-keyword",
+         "answers": [
+          "backend"
+         ],
+         "size": 8,
+         "placeholder": "keyword"
+        },
+        {
+         "id": "workspace-name",
+         "answers": [
+          "prod"
+         ],
+         "size": 6,
+         "placeholder": "workspace"
+        },
+        {
+         "id": "import-command",
+         "answers": [
+          "import"
+         ],
+         "size": 8,
+         "placeholder": "subcommand"
+        },
+        {
+         "id": "resource-id",
+         "answers": [
+          "svc-123"
+         ],
+         "size": 8,
+         "placeholder": "id"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-state-map",
+       "front": "Why does losing Terraform state cause duplicate resource creation?",
+       "back": "State maps each configured resource address to its real provider object and attributes. Without that mapping Terraform treats the configured resource as unmanaged and plans to create it, which can collide with the existing object or orphan it. Restore shared state or import the resource and align the configuration."
+      },
+      {
+       "id": "tf-state-locking",
+       "front": "Why put Terraform state in a remote backend with locking?",
+       "back": "A remote backend shares one controlled copy of state with access control and versioning. Locking lets only one apply modify state at a time, so concurrent engineers or pipelines cannot race and corrupt it. State is still sensitive because it stores provider attributes including secrets."
+      }
+     ],
+     "done": {
+      "title": "You can protect the map",
+      "body": "You can explain how state connects configuration to real resources, why shared remote state needs locking, how imports adopt existing resources and why state must be protected like a secret.",
+      "takeaways": [
+       "State maps configuration addresses to real resource IDs and attributes",
+       "Losing state leads to duplicate creates or orphaned resources; import adopts existing ones",
+       "A remote backend shares state and its lock serializes concurrent applies",
+       "State stores sensitive attributes in plain text and needs restricted encrypted storage"
+      ]
+     }
+    },
+    {
+     "id": "read-the-plan",
+     "title": "Read the plan before apply",
+     "objective": "Read the plan symbols for create, update, replace and destroy, spot replacement risk, and explain why -target is a debugging tool rather than a workflow.",
+     "minutes": 24,
+     "why": {
+      "summary": "A plan is the last checkpoint before infrastructure changes. Knowing what the symbols mean, when a resource will be replaced rather than updated and where destruction can happen turns apply from a hopeful command into a deliberate one.",
+      "useCases": [
+       "A plan shows a resource marked for replacement and you need to know what that will destroy",
+       "You are tempted to speed up a release by applying only a target module",
+       "You review a teammate's plan output before approving a production change"
+      ],
+      "whenNot": [
+       "Configuration and provider versions are unchanged and you only want to confirm nothing drifted — you still run plan, but a full apply is not planned",
+       "You are exploring provider behavior in a disposable sandbox — reading every plan line is less critical, though destruction still needs attention"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Update in place is not replacement",
+       "detail": "A `~` update changes attributes on the same resource. A `-/+` or `+/-` replacement destroys the existing resource and creates a new one, possibly with a new identity. Read the `forces replacement` note to see which attribute caused it."
+      },
+      {
+       "title": "Renaming can destroy",
+       "detail": "Changing a resource block name or a key in `count` or `for_each` changes its address, so Terraform plans to destroy the old resource and create a new one. Use a state move operation when you intend to rename without recreating."
+      },
+      {
+       "title": "-target is not a workflow",
+       "detail": "`-target` restricts a run to selected resources, which is useful for debugging or emergency recovery but bypasses parts of the dependency graph. Repeated targeted applies leave the rest out of date and hide drift; normal changes should plan and apply the whole configuration."
+      }
+     ],
+     "concepts": [
+      "plan-symbols",
+      "replace-vs-update",
+      "target-flag"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-read-plan",
+       "title": "Plan symbols are promises about what apply will do",
+       "body": "A plan lists every action Terraform intends to take. The symbols carry the meaning: `+` means **create**, `-` means **destroy**, `~` means **update in place**, and `-/+` means **replace by destroying first then creating** (while `+/-` creates the replacement first when supported). An attribute line ending in `forces replacement` explains which change triggered a replacement.\n\nRead the summary counts and then the risky lines. An **update in place** keeps the resource identity and changes attributes. A **replacement** destroys the existing resource and creates a new one, which can change IDs, drop locally stored data, break references or cause downtime. A standalone destroy removes a resource that is no longer in configuration or is removed by a count change. Renaming a resource block or changing a `for_each` key changes the address and therefore plans a destroy and create unless you move the state address intentionally.\n\n`terraform plan -out=tfplan` saves the exact plan, and `terraform apply tfplan` executes that saved file instead of planning again. That keeps the applied actions identical to the reviewed ones, which matters when time passes between review and apply.\n\n**`-target`** narrows a run to selected resources. It is valuable for debugging a broken resource or recovering from an incident when the full graph cannot run. It is not a normal workflow: a targeted apply skips unrelated parts of the configuration, can leave dependencies inconsistent and makes later full plans surprising. Use the whole configuration for routine changes and keep the target flag for exceptional situations you can explain.",
+       "label": "Mental model",
+       "example": {
+        "title": "One replace, one update and one destroy",
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "Terraform will perform the following actions:\n\n  # example_service.api must be replaced\n-/+ resource \"example_service\" \"api\" {\n      ~ name = \"api-v1\" -> \"api-v2\" # forces replacement\n    }\n\n  # example_service.worker will be updated in place\n  ~ resource \"example_service\" \"worker\" {\n      ~ replicas = 2 -> 4\n    }\n\n  # example_service.old_queue will be destroyed\n  - resource \"example_service\" \"old_queue\" {\n      - name = \"old-queue\" -> null\n    }\n\nPlan: 1 to add, 1 to change, 2 to destroy.",
+        "explanation": "The api resource is replaced because name forces replacement, so its old identity and any data tied to it will be destroyed. worker changes in place, while old_queue is removed entirely. The summary reflects the replacement as one add and one destroy plus the standalone destroy."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-review-apply",
+       "kind": "order",
+       "prompt": "Put the steps in order for a production change that should be reviewed and applied exactly as inspected.",
+       "explanation": "Saving the plan ties what you inspect to what apply executes. Read the actions and summary first, then dig into replacements and destruction because those are the changes that can lose identity or data. Apply the saved file only after confirming risk, and verify afterwards.",
+       "required": true,
+       "title": "Review and apply a change safely",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "plan-save",
+         "text": "Write the configuration change and run terraform plan -out=tfplan"
+        },
+        {
+         "id": "read-actions",
+         "text": "Read every action in the plan, including create, update and destroy counts"
+        },
+        {
+         "id": "investigate-replace",
+         "text": "Investigate any resource marked must be replaced or forces replacement"
+        },
+        {
+         "id": "confirm-risk",
+         "text": "Confirm that replacement and destruction are intended and that affected data is safe"
+        },
+        {
+         "id": "apply-saved",
+         "text": "Apply the reviewed plan with terraform apply tfplan"
+        },
+        {
+         "id": "verify",
+         "text": "Verify the resulting resources and keep the plan output with the change record"
+        }
+       ],
+       "correct": [
+        "plan-save",
+        "read-actions",
+        "investigate-replace",
+        "confirm-risk",
+        "apply-saved",
+        "verify"
+       ],
+       "initial": [
+        "apply-saved",
+        "read-actions",
+        "plan-save",
+        "verify",
+        "confirm-risk",
+        "investigate-replace"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "predict-replace-or-update",
+       "kind": "predict",
+       "prompt": "The plan below is for a service that stores customer uploads on its local disk. What will `terraform apply` do?",
+       "explanation": "The `-/+` symbol means the old resource is destroyed before the new one is created. Because `name` forces replacement, this is not a harmless rename: the old instance and any data tied to it are removed. Back up or migrate the data, or change the design so the attribute can be updated or replaced safely before applying.",
+       "required": true,
+       "title": "What will apply do to this service?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "destroy-then-create",
+         "text": "Destroy the existing service and create a replacement with a new identity, so data stored only on the old disk can be lost",
+         "reason": "Right. The -/+ symbol and forces replacement note mean destroy then create. The replacement may have a new identity and lose anything not recreated from configuration or backed up."
+        },
+        {
+         "id": "update-in-place",
+         "text": "Rename the existing service in place and keep its identity and local disk",
+         "reason": "No. In-place updates use the ~ symbol. The -/+ symbol and the forces replacement note mean the attribute cannot be changed in place."
+        },
+        {
+         "id": "no-change",
+         "text": "Change only a label shown in the plan without modifying the real service",
+         "reason": "No. The plan shows a real replacement action; applying it changes real infrastructure."
+        },
+        {
+         "id": "create-before-destroy",
+         "text": "Create a second copy and keep the old one running until someone removes it manually",
+         "reason": "No. Destroy then create is shown by -/+ without create_before_destroy. Unless that lifecycle setting is present, the old resource is destroyed first."
+        }
+       ],
+       "correct": "destroy-then-create",
+       "code": {
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "  # example_service.api must be replaced\n-/+ resource \"example_service\" \"api\" {\n      ~ name = \"api-v1\" -> \"api-v2\" # forces replacement\n    }\n\nPlan: 1 to add, 0 to change, 1 to destroy."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-target-workflow",
+       "kind": "diagnose",
+       "prompt": "A team's release workflow runs `terraform apply -target=module.app` on every deploy to save time. A shared queue resource outside that module was added weeks ago, is never created by the workflow, and full plans now show a growing list of unrelated differences. What is the best diagnosis and fix?",
+       "explanation": "`-target` limits the graph to selected resources, which is useful for recovering a single broken resource but unsafe as a routine deploy strategy: unrelated resources never get created and changes outside the target keep accumulating. Run a full plan, review it and apply the whole configuration; use targeted operations only deliberately during debugging or incident recovery.",
+       "required": true,
+       "title": "The release script only runs a targeted apply",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "target-not-workflow",
+         "text": "The target flag is a debugging tool that skips the rest of the graph; stop using it for routine releases and plan and apply the whole configuration",
+         "reason": "Right. -target leaves everything outside the target untouched and can bypass dependency context, so routine targeted applies accumulate missing and drifted resources. Use a full plan and apply, keeping -target for exceptional recovery."
+        },
+        {
+         "id": "add-more-targets",
+         "text": "Keep the targeted workflow and add another -target flag for every new resource as it is created",
+         "reason": "No. That turns the pipeline into a hand-maintained list that will miss the next resource and still bypasses the full dependency graph."
+        },
+        {
+         "id": "delete-state",
+         "text": "Delete state and re-import the app resources so the targeted apply can recreate everything",
+         "reason": "No. Deleting state removes ownership of all resources and risks duplicates or destruction; it does not fix the incomplete apply pattern."
+        },
+        {
+         "id": "double-target",
+         "text": "Run the same targeted apply twice on every deploy so skipped resources eventually appear",
+         "reason": "No. A resource outside the target is skipped every time regardless of how often the command runs."
+        }
+       ],
+       "correct": "target-not-workflow",
+       "noCode": true
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-plan-symbols",
+       "front": "What do the plan symbols +, ~, - and -/+ mean?",
+       "back": "+ creates a resource, ~ updates it in place while keeping identity, - destroys it, and -/+ replaces it by destroying then creating. A forces replacement note names the attribute that cannot be updated in place."
+      },
+      {
+       "id": "tf-target-not-workflow",
+       "front": "Why is terraform apply -target not a normal workflow?",
+       "back": "-target narrows a run to selected resources for debugging or recovery, bypassing the rest of the configuration and parts of the dependency graph. Routine targeted applies leave resources missing or drifted; normal releases should plan and apply the full configuration."
+      }
+     ],
+     "done": {
+      "title": "You can read a plan before it reads you",
+      "body": "You can decode create, update, replace and destroy actions, recognize when a replacement risks data or downtime, explain why saved plans matter and keep -target out of routine workflows.",
+      "takeaways": [
+       "Read the plan summary and risky resource actions before every apply",
+       "Replacement destroys and recreates a resource, often with a new identity",
+       "Renaming blocks or count keys can plan destruction; move state addresses intentionally",
+       "Use saved plans for reviewed applies and reserve -target for debugging or recovery"
+      ]
+     }
+    },
+    {
+     "id": "modules-and-variables",
+     "title": "Modules and variables",
+     "objective": "Use module inputs and outputs, pin module and provider versions, avoid copy-paste across environments and choose between workspaces and one directory per environment.",
+     "minutes": 24,
+     "why": {
+      "summary": "Copying the same configuration into staging and production folders starts consistent and ends in drift. Modules with variables and outputs let one reviewed definition serve several environments, while version pins and clear directory structure keep changes predictable.",
+      "useCases": [
+       "Staging and production directories have diverged and fixes keep missing one of them",
+       "You want to share a service pattern between teams without copying HCL",
+       "You need to decide whether to use Terraform workspaces or separate environment directories"
+      ],
+      "whenNot": [
+       "A project has only one environment and a handful of resources with no reuse planned — a module can add indirection before there is repetition",
+       "Two environments need completely different architectures, providers or trust boundaries — forcing them through one module can be worse than separate root configurations"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Unpinned modules move under you",
+       "detail": "A module call without a version pin can pick up new releases and change plans without any change in your repository. Pin a version constraint for published modules and commit the dependency lock file."
+      },
+      {
+       "title": "Workspaces are not environment isolation",
+       "detail": "Terraform workspaces share one configuration and backend prefix with separate state. They are easy to mix up and do not isolate credentials or architecture differences; use one directory per environment when isolation or configuration differs."
+      },
+      {
+       "title": "Hard-coded values defeat reuse",
+       "detail": "A module that hard-codes environment names, sizes or credentials forces callers to edit its code. Expose inputs with types and sensible defaults, and return values callers need through outputs."
+      }
+     ],
+     "concepts": [
+      "modules",
+      "variables-outputs",
+      "version-pinning"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-modules",
+       "title": "One reviewed definition, many environment calls",
+       "body": "A **module** is a folder of Terraform configuration that can be called from another configuration. The caller is the root module; it invokes a child module with a `module` block containing `source`, an optional `version` for published modules and values for the module's **input variables**. The child exposes results through **outputs**, which the caller reads as `module.<name>.<output>`.\n\nVariables make a module reusable: declare their types, descriptions and safe defaults, and pass environment-specific values at the call site. Outputs are the module's contract; avoid reaching into its internal resource attributes from outside because refactoring becomes a breaking change.\n\n**Version pinning** keeps dependencies predictable. Published modules accept a `version` constraint, providers belong in `required_providers` with constraints, and the lock file records exact selections. Pin to a range that allows patch updates and commit the lock file so every environment resolves the same versions.\n\nTo avoid copy-paste, keep one versioned module for the shared pattern and call it once per environment with different inputs. There are two common ways to separate environments. **Workspaces** reuse one configuration and one backend with a separate state per workspace; they suit light variants of the same setup but are easy to confuse and share credentials and code paths. **One directory per environment** gives each environment its own root configuration and state, allowing different providers, credentials or architectures and clearer blast radius. Choose separate directories for production isolation and use workspaces only when the environments truly share the same configuration.",
+       "label": "Mental model",
+       "example": {
+        "title": "Calling a pinned service module",
+        "file": "main.tf",
+        "language": "hcl",
+        "code": "variable \"environment\" {\n  type = string\n}\n\nmodule \"service\" {\n  source  = \"example.com/acme/service\"\n  version = \"~> 1.2\"\n\n  name     = \"api-${var.environment}\"\n  replicas = var.environment == \"prod\" ? 3 : 1\n}\n\noutput \"service_endpoint\" {\n  value = module.service.endpoint\n}",
+        "explanation": "The caller passes environment-specific values into the pinned module and exposes the module output. The module hides the resources inside it, so callers reuse one reviewed implementation without copying HCL."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-module-call",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the variable is a string, the module is pinned to the 1.2 line with `~> 1.2`, and the module receives the environment variable as its name input.",
+       "explanation": "The variable is declared as a string with a safe default. The module call pins the 1.2 minor line so unexpected releases cannot silently change the plan, and `var.environment` passes the caller's value into the module input instead of hard-coding an environment name.",
+       "required": true,
+       "title": "Pin a module and pass an input variable",
+       "label": "Fill in",
+       "filename": "service_call.tf",
+       "language": "hcl",
+       "template": "variable \"environment\" {\n  type    = {{var-type}}\n  default = \"staging\"\n}\n\nmodule \"service\" {\n  source  = \"example.com/acme/service\"\n  version = \"{{version-pin}}\"\n  name    = var.{{env-input}}\n}",
+       "blanks": [
+        {
+         "id": "var-type",
+         "answers": [
+          "string"
+         ],
+         "size": 8,
+         "placeholder": "type"
+        },
+        {
+         "id": "version-pin",
+         "answers": [
+          "~> 1.2"
+         ],
+         "size": 8,
+         "placeholder": "constraint"
+        },
+        {
+         "id": "env-input",
+         "answers": [
+          "environment"
+         ],
+         "size": 12,
+         "placeholder": "variable"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "order-refactor-module",
+       "kind": "order",
+       "prompt": "Two environment folders contain nearly identical configuration that has started to drift. Put the refactoring steps in a safe order.",
+       "explanation": "Start by finding what differs so the module interface carries real inputs. Extract and pin the module, then call it from each environment and plan before applying: stable resource addresses show that the refactor will not destroy and recreate resources. Remove old copies only after each environment is applied and verified.",
+       "required": true,
+       "title": "Replace copied environments with one module",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "find-copies",
+         "text": "Identify the resources copied across the environment folders and the values that actually differ"
+        },
+        {
+         "id": "extract-module",
+         "text": "Extract the shared resources into a module with typed input variables and outputs"
+        },
+        {
+         "id": "pin-versions",
+         "text": "Pin the module version and the provider versions the module requires"
+        },
+        {
+         "id": "call-per-env",
+         "text": "Replace each copy with one module call that passes environment-specific values"
+        },
+        {
+         "id": "plan-each-env",
+         "text": "Run terraform plan for every environment and confirm the resource addresses stay stable"
+        },
+        {
+         "id": "remove-old",
+         "text": "Apply one environment at a time and delete the old duplicated configuration"
+        }
+       ],
+       "correct": [
+        "find-copies",
+        "extract-module",
+        "pin-versions",
+        "call-per-env",
+        "plan-each-env",
+        "remove-old"
+       ],
+       "initial": [
+        "call-per-env",
+        "pin-versions",
+        "find-copies",
+        "remove-old",
+        "extract-module",
+        "plan-each-env"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-module-call",
+       "kind": "build",
+       "prompt": "Write an HCL snippet that calls a module named `service` from `example.com/acme/service`, pinned to the 1.2 line with `~> 1.2`. Pass `name = var.service_name` and `replicas = var.replicas`, and expose the module's `endpoint` output through an output named `service_endpoint`. Do not hard-code an environment name.",
+       "explanation": "The module call pins `~> 1.2` so patch releases within 1.2 are allowed but 1.3 cannot surprise the plan. Inputs come from variables instead of hard-coded environment values, and the caller exposes only the module output it needs. The starter omits the version pin and output and hard-codes a prod name; the checks require all of them.",
+       "required": true,
+       "title": "Write a pinned module call with inputs and an output",
+       "label": "Write",
+       "filename": "module_call.tf",
+       "language": "hcl",
+       "starter": "module \"service\" {\n  source = \"example.com/acme/service\"\n\n  name     = \"prod-api\"\n  replicas = 3\n}\n",
+       "solution": "module \"service\" {\n  source  = \"example.com/acme/service\"\n  version = \"~> 1.2\"\n\n  name     = var.service_name\n  replicas = var.replicas\n}\n\noutput \"service_endpoint\" {\n  value = module.service.endpoint\n}\n",
+       "checks": [
+        {
+         "id": "module-block",
+         "label": "Calls the service module from example.com/acme/service",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "module-service-regex",
+           "label": "Declares module service",
+           "kind": "regex",
+           "pattern": "module\\s+\"service\"\\s*\\{",
+           "flags": ""
+          },
+          {
+           "id": "module-source-regex",
+           "label": "Uses the example.com/acme/service source",
+           "kind": "regex",
+           "pattern": "source\\s*=\\s*\"example\\.com/acme/service\"",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "version-pin",
+         "label": "Pins the module to the 1.2 line",
+         "kind": "regex",
+         "pattern": "version\\s*=\\s*\"~>\\s*1\\.2\"",
+         "flags": ""
+        },
+        {
+         "id": "variable-inputs",
+         "label": "Passes both inputs from variables",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "name-var-regex",
+           "label": "Passes var.service_name",
+           "kind": "regex",
+           "pattern": "name\\s*=\\s*var\\.service_name\\b",
+           "flags": ""
+          },
+          {
+           "id": "replicas-var-regex",
+           "label": "Passes var.replicas",
+           "kind": "regex",
+           "pattern": "replicas\\s*=\\s*var\\.replicas\\b",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "endpoint-output",
+         "label": "Exposes module.service.endpoint as service_endpoint",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "output-regex",
+           "label": "Declares output service_endpoint",
+           "kind": "regex",
+           "pattern": "output\\s+\"service_endpoint\"\\s*\\{",
+           "flags": ""
+          },
+          {
+           "id": "output-value-regex",
+           "label": "Reads module.service.endpoint",
+           "kind": "regex",
+           "pattern": "value\\s*=\\s*module\\.service\\.endpoint\\b",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "no-hardcoded-environment",
+         "label": "Does not hard-code a prod environment name",
+         "kind": "absent",
+         "pattern": "name\\s*=\\s*\"[^\"]*prod",
+         "flags": "i"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-module-inputs-outputs",
+       "front": "How do a module's variables and outputs work at the call site?",
+       "back": "The caller passes values for the module's input variables inside its module block and reads results through outputs as `module.<name>.<output>`. Keep interfaces typed and small instead of reaching into internal resource attributes."
+      },
+      {
+       "id": "tf-version-pinning",
+       "front": "Why pin module and provider versions and commit the lock file?",
+       "back": "An unpinned module or provider can change plans without any change in your repository. Version constraints keep releases predictable, and the lock file records exact selections so every environment resolves the same versions."
+      }
+     ],
+     "done": {
+      "title": "You can reuse infrastructure without copy-paste",
+      "body": "You can shape a module around inputs and outputs, pin versions, replace copied environment folders with one reviewed call per environment and choose between workspaces and separate environment directories.",
+      "takeaways": [
+       "Modules take typed inputs and expose outputs; callers should not depend on internal resources",
+       "Pin module and provider versions and commit the dependency lock file",
+       "Replace copy-paste with one module called per environment with different values",
+       "Prefer one directory per environment for isolation or different config; workspaces fit light same-config variants"
+      ]
+     }
+    },
+    {
+     "id": "drift-secrets-and-not-now",
+     "title": "Drift, secrets, and when not to",
+     "objective": "Detect drift between real infrastructure and configuration, handle secrets stored in state, and recognize when Terraform is overkill against a managed platform.",
+     "minutes": 24,
+     "why": {
+      "summary": "Terraform only keeps infrastructure aligned if changes flow through it, and its state can expose secrets if handled casually. Knowing how to spot drift, limit state exposure and walk away when a managed platform is enough keeps the tool an asset rather than a second source of truth.",
+      "useCases": [
+       "Someone changed production manually during an incident and the next plan shows unexpected updates",
+       "Security review asks where database passwords live because they were passed as Terraform variables",
+       "A small product team is deciding whether to adopt Terraform for a platform-hosted app"
+      ],
+      "whenNot": [
+       "Your whole stack fits a managed platform with its own declarative configuration and deployment pipeline — adding Terraform duplicates configuration for little gain",
+       "You need a one-off or never-repeated task in a disposable environment — direct console or CLI use is simpler and safer than maintaining state for it"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Drift hides in manual changes",
+       "detail": "Console edits and emergency scripts are invisible to configuration until a plan refreshes real resources. The next apply may undo them or show confusing changes. Make changes through configuration or reconcile drift deliberately."
+      },
+      {
+       "title": "Sensitive is not encrypted",
+       "detail": "Marking a variable or output sensitive only hides it in UI and logs. Values still land in state and plan files. Protect the backend with encryption and access control, and never commit state or plan files."
+      },
+      {
+       "title": "Not every problem needs Terraform",
+       "detail": "Terraform adds state, backends, provider management and a learning curve. When a managed platform already provides declarative configuration, backups and guarded deploys, a second layer can create more drift and operations than it removes."
+      }
+     ],
+     "concepts": [
+      "drift",
+      "secrets-in-state",
+      "when-not-terraform"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-drift-secrets-limits",
+       "title": "Keep reality through the config, protect the map and skip the tool when it is not needed",
+       "body": "**Drift** is any difference between real infrastructure and what configuration and state expect. It happens when someone clicks in a console, runs a script outside Terraform or restores a backup. During a plan Terraform refreshes real resources and shows unexpected updates or replacements; a refresh-only plan can surface drift without proposing configuration changes. Reconcile it deliberately: either update configuration to match the intended reality or apply configuration to return reality to the declared state, after checking that no replacement or destruction is involved.\n\n**Secrets in state** are a normal consequence of tracking resource attributes. State can contain database passwords, tokens, private keys and connection strings in plain text, whether they come from variables, generated by the provider or exposed in outputs. Marking something sensitive hides it from terminal output and UI, but does not encrypt state. Reduce exposure by storing state in an encrypted remote backend with restricted access and history controls, never committing state or plan files, feeding secrets from a secret manager at apply time, and rotating anything that leaks.\n\nFinally, **when not to use Terraform**: it pays off when many resources, providers or environments need one reviewed lifecycle. It is often overkill for a small application whose managed platform already offers declarative configuration, backups, scaling and safe deploys. A static site, a single platform-hosted database, one-off cleanup tasks or ephemeral scratch environments can cost more in state and backend upkeep than they save. Terraform is also a poor fit when nobody owns the shared state or when a platform abstracts provisioning so completely that Terraform would just wrap a handful of platform settings.",
+       "label": "Mental model",
+       "example": {
+        "title": "Drift and a sensitive output",
+        "file": "outputs.tf",
+        "language": "hcl",
+        "code": "# Plan after someone scaled the service manually in the console:\n#   ~ replicas = 4 -> 2\n\noutput \"database_endpoint\" {\n  value     = example_database.main.endpoint\n  sensitive = true\n}",
+        "explanation": "The plan shows drift: configuration expects two replicas while the console change left four. Decide whether four should become the declared value or the plan should undo the change. The sensitive output is hidden from display, but its value is still stored in state."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-static-site-platform",
+       "kind": "scenario",
+       "prompt": "A two-person startup runs a static marketing site and a managed database entirely on a platform-as-a-service. The platform has its own declarative configuration, git-based deploys and backups, and the team owns no other cloud resources. Should they adopt Terraform now?",
+       "explanation": "Terraform earns its state backend and module upkeep when there are multiple resources or providers sharing one reviewed lifecycle. A small platform-hosted app already gets declarative configuration and safe deploys natively. Reconsider when the team needs cross-provider infrastructure, many environments or shared networking and identity that the platform does not manage.",
+       "required": true,
+       "title": "Terraform for a small app on a managed platform",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "stay-native",
+         "text": "Stay with the platform's native configuration and deploy pipeline, and revisit Terraform only if cross-provider resources or shared infrastructure make it insufficient",
+         "reason": "Right. The platform already provides the declarative lifecycle, backups and guarded deploys. Terraform would add remote state and provider maintenance without removing a real limitation yet."
+        },
+        {
+         "id": "adopt-now-everything",
+         "text": "Adopt Terraform now and manage the site, database and every platform setting through it",
+         "reason": "No. Wrapping a platform that already declares its own configuration adds a second source of truth and a state backend before there is a need."
+        },
+        {
+         "id": "terraform-only-dns",
+         "text": "Adopt Terraform only for one DNS record and keep the rest on the platform",
+         "reason": "No. That still introduces state, providers and a backend for a single record the platform or registrar may configure directly."
+        },
+        {
+         "id": "replace-platform",
+         "text": "Move off the managed platform to self-hosted servers so Terraform has more resources to manage",
+         "reason": "No. Moving to self-hosted infrastructure increases operational burden to justify a tool; choose infrastructure from requirements, not to fit Terraform."
+        }
+       ],
+       "correct": "stay-native"
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-drift-console",
+       "kind": "diagnose",
+       "prompt": "Configuration declares two replicas for the api service. During an incident an engineer scaled it to four in the console. The next plan shows the change below. What is happening and what is the safe next step?",
+       "explanation": "Drift appears when a plan refreshes real resources and finds values that differ from configuration. Here the console scale left four replicas. The safe response is intentional reconciliation: update the declared value if four is now desired, or apply the single in-place change if two is still correct. Make urgent changes through configuration or record them immediately afterwards.",
+       "required": true,
+       "title": "Plan wants to shrink a manually scaled service",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "drift-reconcile-intent",
+         "text": "Drift: real infrastructure diverged from configuration. Decide whether four replicas is now the intended capacity, then either update configuration or apply the plan to return to two",
+         "reason": "Right. The console change created drift. Reconcile deliberately: if the extra capacity was a needed permanent change, declare it in configuration; if not, applying the plan restores two replicas."
+        },
+        {
+         "id": "state-corrupt",
+         "text": "State is corrupt because it shows four while configuration shows two, so delete state and re-import the service",
+         "reason": "No. State correctly recorded the real four replicas discovered on refresh. This is drift, not corruption."
+        },
+        {
+         "id": "ignore-drift",
+         "text": "Add ignore_changes for replicas so the plan stops reporting the difference",
+         "reason": "No. Ignoring the attribute hides the drift and leaves configuration and reality permanently inconsistent; future capacity changes through configuration will not apply either."
+        },
+        {
+         "id": "force-apply",
+         "text": "Apply immediately without checking why the count changed, since the plan only changes one number",
+         "reason": "No. The manual scale may have been a deliberate emergency mitigation. Check intent before undoing it, even when the plan looks small."
+        }
+       ],
+       "correct": "drift-reconcile-intent",
+       "code": {
+        "file": "plan-output.txt",
+        "language": "text",
+        "code": "$ terraform plan\n  ~ resource \"example_service\" \"api\" {\n      ~ replicas = 4 -> 2\n    }\n\nPlan: 0 to add, 1 to change, 0 to destroy."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-state-secrets",
+       "kind": "explain",
+       "prompt": "In your own words: explain why Terraform state must be protected even when secrets are passed as sensitive variables, and name two controls that reduce exposure.",
+       "explanation": "Sensitive only redacts display; the value still travels into state because Terraform needs the resource's attributes. Anyone with access to state or a plan file may read those secrets. Use an encrypted remote backend with tight access controls, keep state and plans out of version control, inject secrets from a secret manager and rotate anything that may have leaked.",
+       "required": true,
+       "title": "Why is state sensitive even with sensitive variables?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "State stores resource attributes such as passwords, tokens and keys in plain text as part of its mapping",
+        "A sensitive flag hides values in output and logs but does not encrypt or remove them from state or saved plan files",
+        "Protect state with an encrypted remote backend, restricted access and never committing state or plan files",
+        "Feed secrets from a secret manager at apply time, limit who can read state and rotate anything that was exposed"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "tf-drift",
+       "front": "What is Terraform drift and how do you reconcile it safely?",
+       "back": "Drift is a difference between real infrastructure and configuration/state, usually from manual console or script changes. A plan or refresh-only plan reveals it; decide whether configuration should be updated to the new intended state or the plan applied to restore declared state, checking for replacements or destruction first."
+      },
+      {
+       "id": "tf-when-not-terraform",
+       "front": "When is Terraform overkill compared with a managed platform?",
+       "back": "When a small stack fits a platform that already provides declarative configuration, backups and safe deploys, or for one-off tasks and disposable environments. Terraform pays off when multiple resources, providers or environments need one reviewed lifecycle with shared state."
+      }
+     ],
+     "done": {
+      "title": "You can keep Terraform honest and bounded",
+      "body": "You can detect and reconcile drift, explain why state and plan files hold secrets and how to limit exposure, and recognize when a managed platform is the better choice than adding Terraform.",
+      "takeaways": [
+       "Drift comes from changes outside configuration; refresh and plan expose it before applying",
+       "Sensitive variables and outputs are still stored in state and saved plans",
+       "Protect state with encryption, restricted access and no version control commits",
+       "Skip Terraform when a managed platform already covers a small stack or the task is one-off"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
+   "id": "testing-that-earns-its-keep",
+   "title": "Testing that earns its keep",
+   "summary": "Learn to write tests that earn their keep: what a test should catch, which boundary gives the best confidence for its cost, deterministic fixtures, diagnosing flaky tests, and reading coverage honestly.",
+   "domain": "testing",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Explain what a test is for and tell behavior tests apart from implementation-coupled tests",
+    "Choose unit, integration or end-to-end boundaries by confidence per cost and place contracts at seams",
+    "Write deterministic fixtures with factories, fake clocks, seeded randomness and isolated state",
+    "Diagnose flaky tests at the cause and treat coverage as a map rather than proof of correctness"
+   ],
+   "why": {
+    "summary": "Tests are supposed to make change safer, yet suites grow slow, brittle and full of sleeps. Most of that pain comes from a few choices: testing the wrong thing, testing at the wrong boundary, letting fixtures depend on time or shared state, and ignoring flakiness or chasing a coverage number. This path teaches the judgment behind a suite that stays fast and trustworthy.",
+    "useCases": [
+     "You inherit a slow test suite and need to decide what to keep, rewrite or delete",
+     "You are adding a feature and are unsure whether to test the unit, the API or the whole flow",
+     "A test fails only on CI and you want the real cause instead of adding a retry"
+    ],
+    "whenNot": [
+     "You are learning a language or framework for the first time — write a few simple tests to see how its runner works before perfecting strategy",
+     "A throwaway script or one-time migration will be deleted immediately — a full test harness earns nothing there"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "what-a-test-is-for",
+     "title": "What a test is for",
+     "objective": "Explain the jobs a test really does — regression safety, bug reproduction, design pressure — and spot tests coupled to implementation details instead of behavior.",
+     "minutes": 24,
+     "why": {
+      "summary": "A test is not there to prove the code works once; it is there to catch the next mistake. Knowing whether a test protects behavior or merely mirrors the current implementation helps you keep the ones that catch regressions and rewrite the ones that break on every harmless refactor.",
+      "useCases": [
+       "A refactor changes internal names and half the tests fail even though behavior is identical",
+       "You fix a bug and are deciding whether to write a failing test before the fix",
+       "A teammate wants to delete an old test and you need to judge what protection it adds"
+      ],
+      "whenNot": [
+       "The code is a prototype that will be thrown away within days — a quick smoke run is enough until behavior settles",
+       "The test would only restate a one-line getter with no logic — keep effort for places where mistakes are plausible"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Testing the implementation, not the behavior",
+       "detail": "A test that asserts private method calls, exact log lines or internal call order breaks when the code is reorganized even though users see no change. Assert observable results and contracts so refactors stay cheap; use mocks only at real seams."
+      },
+      {
+       "title": "A test that cannot fail proves nothing",
+       "detail": "Assertions that only check a function did not throw, compare a value with itself or store a snapshot nobody reads give false comfort. Make the test fail for the right reason first, then watch it pass."
+      },
+      {
+       "title": "Fixing a bug without a regression test",
+       "detail": "Fixing a bug without encoding the reproduction leaves the same mistake free to return. Write a small failing test that captures the bad case, then fix the code and keep the test."
+      }
+     ],
+     "concepts": [
+      "test-purpose",
+      "behavior-vs-implementation",
+      "regression-test"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-what-tests-are-for",
+       "title": "Tests protect future changes, not your confidence today",
+       "body": "A useful test earns its keep every time someone changes the code later. It does a few jobs: **regression safety** so a change that breaks intended behavior turns red, **bug reproduction** so a fixed defect stays fixed, **design pressure** because code that is hard to test is often too coupled, and **living documentation** of the contract other parts rely on.\n\nGood tests describe **behavior**: given an input or situation, the system returns this result or has this visible effect. Bad tests describe **implementation**: which private method was called, in what order, or how many times. Implementation tests fail when code is renamed or restructured even when nothing changed for users, so every refactor turns into test churn. Test through the public surface of the unit or service, and reserve mocks for boundaries you cannot or should not run.\n\nA test must also be able to fail. If removing the assertion, calling the function and ignoring its result, or comparing a value with itself would still pass, the test proves nothing. Write the assertion so it names the expected outcome, and when fixing a bug, make the test fail on the broken code first so you know it reproduces the defect.\n\nTests are not proof that no bugs exist, and they are not a checklist to maximize. Each test costs maintenance and runtime, so the question is always what failure it would catch and how likely and costly that failure is.",
+       "label": "Mental model",
+       "example": {
+        "title": "A test written as a sentence about behavior",
+        "file": "cart.test.ts",
+        "language": "ts",
+        "code": "test('applies the percentage discount to the subtotal', () => {\n  const cart = createCart([{ price: 25, quantity: 2 }]);\n  const total = priceCart(cart, { discountPercent: 10 });\n  expect(total).toBe(45);\n});",
+        "explanation": "The test states a behavior: two items at 25 total 50, and a 10 percent discount gives 45. It names no internal helper and checks no call order, so renaming or restructuring pricing code keeps it meaningful while a wrong discount rule fails it."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-refactor-breaks-tests",
+       "kind": "scenario",
+       "prompt": "A developer renames an internal helper and moves one file. Behavior is unchanged, but twenty tests fail because they assert that specific methods were called on mocks in a certain order. What is the best response?",
+       "explanation": "Tests that pin internal calls turn safe refactors into failures without catching user-visible regressions. Move the assertions to public results and contracts, use fakes only at boundaries, and delete mock verifications that only restate implementation.",
+       "required": true,
+       "title": "A harmless rename breaks twenty tests",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "rewrite-behavior",
+         "text": "Rewrite the failing tests to assert observable behavior and keep tests at public seams so internal refactors stop breaking them",
+         "reason": "Right. The tests were coupled to implementation details. Asserting results and contracts keeps the protection while allowing internal code to change."
+        },
+        {
+         "id": "revert-refactor",
+         "text": "Revert the rename and keep the tests as they are because passing tests matter more",
+         "reason": "No. Reverting is harmless once, but the tests will break again on the next refactor. They are testing structure instead of behavior."
+        },
+        {
+         "id": "delete-tests",
+         "text": "Delete the twenty tests because they caused churn during a refactor",
+         "reason": "No. Deleting removes real coverage along with the brittle assertions. Rewrite them around behavior so the failures become meaningful again."
+        },
+        {
+         "id": "update-mocks",
+         "text": "Update the mock expectations to the new method names and keep asserting call order",
+         "reason": "No. That fixes this rename only. The tests still mirror implementation and will fail on the next reorganization."
+        }
+       ],
+       "correct": "rewrite-behavior"
+      },
+      {
+       "type": "lab",
+       "id": "predict-test-will-fail",
+       "kind": "predict",
+       "prompt": "A developer changes `applyDiscount` so it returns the price unchanged and runs the test below. What happens?",
+       "explanation": "The test exercises the function but never states the expected result. It can only catch an exception. Adding `expect(applyDiscount(100, 20)).toBe(80)` makes it fail for the right reason when the arithmetic breaks.",
+       "required": true,
+       "title": "Will this test catch a wrong discount?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "passes-silently",
+         "text": "The test still passes because it calls the function without asserting the result, so it only fails if the function throws",
+         "reason": "Right. There is no expectation on the return value. Returning the price unchanged, a wrong formula or zero all pass silently."
+        },
+        {
+         "id": "fails-assertion",
+         "text": "The test fails because Jest checks the return value automatically",
+         "reason": "No. Test runners do not infer assertions from a called function. Without an expectation the test succeeds."
+        },
+        {
+         "id": "fails-type",
+         "text": "The test fails at compile time because the return value is unused",
+         "reason": "No. TypeScript allows calling a function and discarding its result, and the type is still number."
+        },
+        {
+         "id": "passes-only-first",
+         "text": "The test passes for 20 percent but fails for other discounts",
+         "reason": "No. No value is asserted for any percent, so every discount enters the same no-op test."
+        }
+       ],
+       "correct": "passes-silently",
+       "code": {
+        "file": "discount.test.ts",
+        "language": "ts",
+        "code": "function applyDiscount(price: number, percent: number): number {\n  return price - price * (percent / 100);\n}\n\ntest('applies a discount', () => {\n  applyDiscount(100, 20);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-bug-reproduction",
+       "kind": "explain",
+       "prompt": "In your own words: explain why reproducing a bug with a failing test before fixing it matters, and what the test does for you after the fix ships.",
+       "explanation": "Write a small test that captures the reported case and watch it fail: that proves the test reaches the defect. Then fix the cause and watch it pass. Keeping it in the suite means the same bug cannot silently return, and the next developer gets an executable description of the edge case.",
+       "required": true,
+       "title": "Why write a failing test before the fix?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "A failing test proves the reproduction actually reaches the bug and shows the current wrong behavior",
+        "It confirms the fix addresses the real cause instead of hiding symptoms",
+        "Keeping the test after the fix turns the bug report into a permanent regression guard",
+        "Running it red before green shows the test can fail for the expected reason"
+       ],
+       "placeholder": "In my own words…"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-behavior-vs-implementation",
+       "front": "What is the difference between a behavior test and an implementation-coupled test?",
+       "back": "A behavior test asserts observable results and contracts through a public surface, so internal refactors keep passing while real regressions fail. An implementation-coupled test asserts private calls, exact call order or internal structure, so harmless renames break it and it often misses real behavior bugs."
+      },
+      {
+       "id": "testing-regression-guard",
+       "front": "Why write a failing test before fixing a bug?",
+       "back": "It proves the reproduction reaches the defect and shows the wrong behavior, confirms the fix targets the cause, and stays in the suite as a regression guard so the same bug cannot return unnoticed."
+      }
+     ],
+     "done": {
+      "title": "You can tell a test that protects from one that churns",
+      "body": "You can explain the jobs of a test, write assertions on observable behavior, spot tests coupled to implementation and turn a fixed bug into a regression test.",
+      "takeaways": [
+       "Tests exist to make future changes safer, not to prove code once",
+       "Assert behavior and contracts; avoid asserting private calls or call order",
+       "A test without a meaningful expectation proves nothing",
+       "Reproduce bugs with a failing test before fixing the cause"
+      ]
+     }
+    },
+    {
+     "id": "choose-the-boundary",
+     "title": "Choose the boundary",
+     "objective": "Choose unit, integration or end-to-end tests by confidence per cost, and place contract tests at the seams where two parts meet.",
+     "minutes": 24,
+     "why": {
+      "summary": "Most teams either mock so much that nothing is verified together, or run everything end to end until the suite takes an hour. Choosing the boundary deliberately gives you the most confidence for the least cost and catches the failures that actually escape.",
+      "useCases": [
+       "You are deciding whether a new validation rule needs a unit test, an API test or a browser test",
+       "Bug fixes keep escaping because every test mocks out the part that was broken",
+       "Your end-to-end suite is slow and flaky and you need to push checks down a level"
+      ],
+      "whenNot": [
+       "A single pure function with clear inputs and outputs — a focused unit test already gives complete confidence without extra layers",
+       "Only a real deployed environment can reveal the risk, such as third-party configuration or DNS — keep a small end-to-end check there instead of simulating everything"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Pyramid as a rule instead of a guide",
+       "detail": "The old test pyramid says many unit, some integration and few end-to-end tests. Treat it as a cost heuristic, not a quota. Some services need mostly integration tests at the API seam; the right mix follows where failures happen."
+      },
+      {
+       "title": "Testing the same thing at every layer",
+       "detail": "Repeating every validation case as a unit, API and browser test triples the cost without adding confidence. Test the logic deeply once, then test that the seam wires it together at the boundary."
+      },
+      {
+       "title": "Mocking the thing you are verifying",
+       "detail": "If a test mocks the database while proving a query works, or mocks the HTTP client while proving a request is formed, it only checks the mock. Use the real component at the seam you are trying to trust."
+      }
+     ],
+     "concepts": [
+      "test-boundaries",
+      "contract-tests",
+      "test-pyramid"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-choose-boundary",
+       "title": "Test at the boundary that gives the most confidence per cost",
+       "body": "Tests differ by how much of the real system they run. A **unit test** calls a small piece, usually a function or class, with dependencies controlled. It is fast and precise for branching logic. An **integration test** runs real pieces together, such as an HTTP handler through routing and validation to a real database in a test container, so it catches wiring, serialization and schema mistakes that unit tests cannot see. An **end-to-end test** drives the deployed flow through the UI and services; it gives the highest confidence that a user path works, at the highest cost in runtime and flakiness.\n\nChoose by **confidence per cost**. Ask what could break and which boundary would actually see it. A pricing formula with many edge cases is cheapest to verify with unit tests. A column rename breaks SQL that a mocked repository would hide, so it needs an integration test against the real schema. A login path that crosses browser, API, session store and redirects may need one end-to-end smoke test, while its validation rules stay unit tested.\n\nPut **contract tests at the seams** between parts: the request and response shape of an API, the fields of an event, the schema of a database or the interface of a module another team calls. A contract test verifies both sides still agree, so you can change internals freely without breaking callers.\n\nAvoid duplicating the same assertion at every layer. Cover logic deeply where it lives, cover wiring at the seam, and keep only a small number of end-to-end paths for the flows that justify the cost. When one test is slow or brittle, ask whether its confidence could come from a lower boundary instead.",
+       "label": "Mental model",
+       "example": {
+        "title": "One integration test at the HTTP contract seam",
+        "file": "orders.route.test.ts",
+        "language": "ts",
+        "code": "test('rejects an order with no items', async () => {\n  const response = await request(app)\n    .post('/orders')\n    .send({ items: [] });\n  expect(response.status).toBe(400);\n  expect(response.body.error).toBe('items required');\n});",
+        "explanation": "This exercises routing, request parsing, validation and the response shape together. A unit test on the validator would not catch a missing route or the wrong status code at the HTTP seam."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-mocked-seam",
+       "kind": "diagnose",
+       "prompt": "A column was renamed in the database. The repository unit test still passes because it replaces the data access layer with a stub, but production fails with a missing column error. What is the best diagnosis and fix?",
+       "explanation": "The bug lived at the seam between repository code and the database schema. A unit test with a mocked query can only verify the code above the mock. Keep fast unit tests for logic and add an integration test that runs the real query against a real migrated database so column and type drift fails locally.",
+       "required": true,
+       "title": "The test mocks the very thing that broke",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "add-integration-test",
+         "text": "The unit test replaced the database seam with a mock, so the SQL never ran; add an integration test against the real schema at the repository seam",
+         "reason": "Right. The mock returns whatever shape the test chooses, hiding the renamed column. A repository integration test executes the real query against a migrated database and catches schema drift."
+        },
+        {
+         "id": "assert-mock-called",
+         "text": "The unit test is fine; add an assertion that the query function was called with the tenant id",
+         "reason": "No. Checking that the mock was called still never executes SQL, so the missing column stays invisible."
+        },
+        {
+         "id": "more-unit-cases",
+         "text": "Add more unit test cases for empty and large result arrays using the same mock",
+         "reason": "No. Those cases test the mock's return values, not the database query, so they add no confidence about the schema."
+        },
+        {
+         "id": "manual-check",
+         "text": "Keep only the unit test and rely on staging to catch any database issues before production",
+         "reason": "No. Relying on staging repeats the gap until release. A small integration test at the seam gives cheap, automated confidence."
+        }
+       ],
+       "correct": "add-integration-test",
+       "code": {
+        "file": "orders.repository.test.ts",
+        "language": "ts",
+        "code": "test('loads open orders for a tenant', async () => {\n  const repo = new OrderRepository({ query: vi.fn().mockResolvedValue([\n    { id: 'o1', status: 'open', tenant_id: 't1' },\n  ]) });\n  const rows = await repo.openForTenant('t1');\n  expect(rows).toHaveLength(1);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-wiring-bug-boundary",
+       "kind": "scenario",
+       "prompt": "A bug let requests without a tenant header reach handlers that assumed one was present, causing wrong data to be returned. The handler logic itself is already well tested. Where should the new regression test live?",
+       "explanation": "The bug sat between components, so the test belongs where those components truly meet. An HTTP integration test through the real router and middleware fails when the tenant check is missing or misordered, while staying faster and more precise than a browser flow.",
+       "required": true,
+       "title": "Which boundary should catch this tenant bug?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "http-integration",
+         "text": "At the HTTP integration seam: send a request through the real routing and middleware stack into the handler and assert the rejection",
+         "reason": "Right. The defect was wiring between middleware and handler, so the test must exercise that real chain. It would fail if the middleware were skipped or ordered incorrectly."
+        },
+        {
+         "id": "handler-unit",
+         "text": "Only in the handler unit test, by passing a missing tenant directly to the handler",
+         "reason": "No. The handler does reject missing tenants and is already tested; the bug was that the request path never enforced it before the handler ran."
+        },
+        {
+         "id": "browser-e2e",
+         "text": "Only in one slow browser end-to-end test that clicks through the UI",
+         "reason": "No. An end-to-end test might catch it, but a focused HTTP-level integration test is faster, runs every build and pinpoints the middleware seam directly."
+        },
+        {
+         "id": "logger-mock",
+         "text": "In a unit test that asserts the middleware was called",
+         "reason": "No. Asserting that a mock was called re-tests implementation wiring, not the real request rejection behavior."
+        }
+       ],
+       "correct": "http-integration"
+      },
+      {
+       "type": "lab",
+       "id": "order-test-layers",
+       "kind": "order",
+       "prompt": "Put the steps in order for deciding where a new feature's tests should live.",
+       "explanation": "Start from the failures you fear, not from a layer quota. Cover logic where it lives, then verify that real components agree at their seams. Add slow end-to-end tests only where journey confidence is worth it, and review the suite for overlapping tests that cost time without adding protection.",
+       "required": true,
+       "title": "Choose boundaries for a new feature",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "list-risks",
+         "text": "List the behaviors and failure modes that would matter if they broke"
+        },
+        {
+         "id": "find-logic",
+         "text": "Push pure logic into focused units and cover edge cases there"
+        },
+        {
+         "id": "name-seams",
+         "text": "Name the seams where components meet: HTTP contract, database schema, events"
+        },
+        {
+         "id": "seam-tests",
+         "text": "Add integration and contract tests at those seams with real serialization and storage"
+        },
+        {
+         "id": "critical-e2e",
+         "text": "Add one end-to-end path only for critical user journeys that justify the cost"
+        },
+        {
+         "id": "check-cost",
+         "text": "Review runtime and overlap, moving or removing tests that duplicate confidence"
+        }
+       ],
+       "correct": [
+        "list-risks",
+        "find-logic",
+        "name-seams",
+        "seam-tests",
+        "critical-e2e",
+        "check-cost"
+       ],
+       "initial": [
+        "critical-e2e",
+        "find-logic",
+        "check-cost",
+        "list-risks",
+        "seam-tests",
+        "name-seams"
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-boundary-choice",
+       "front": "How do you choose between unit, integration and end-to-end tests?",
+       "back": "Choose by confidence per cost: unit tests for branching logic, integration tests where real components meet (routing, serialization, schema) to catch wiring bugs, and a few end-to-end tests for critical user journeys. Test each risk at the boundary that can actually see it."
+      },
+      {
+       "id": "testing-contract-seam",
+       "front": "What is a contract test and where should it live?",
+       "back": "A contract test verifies the agreed shape at a seam — an API request and response, an event payload, a database schema or a module interface — so both sides know they still agree. Place it at the boundary between the producer and consumer or against the real seam."
+      }
+     ],
+     "done": {
+      "title": "You can place tests at the right boundary",
+      "body": "You can choose boundaries by confidence per cost, recognize when mocks hide the bug, put contract tests at seams and avoid duplicating the same check across every layer.",
+      "takeaways": [
+       "Unit tests cover logic, integration tests cover wiring at real seams, end-to-end tests cover critical journeys",
+       "A mocked dependency cannot catch bugs in the dependency it replaces",
+       "Contract tests protect the shape at seams between components",
+       "The test pyramid is a cost guide, not a quota"
+      ]
+     }
+    },
+    {
+     "id": "fixtures-that-do-not-lie",
+     "title": "Fixtures that do not lie",
+     "objective": "Build deterministic fixtures with factories, fixed clocks and seeded randomness, and isolate state so tests pass in any order and on any machine.",
+     "minutes": 24,
+     "why": {
+      "summary": "Tests that depend on the current clock, real sleeps, random values or leftover shared data can pass on your machine and fail on CI tomorrow. Deterministic fixtures give every test a small, explicit world that behaves the same every time and leaves nothing behind.",
+      "useCases": [
+       "You need to test code that expires tokens, schedules jobs or compares dates",
+       "A test passes alone but fails when the whole suite runs",
+       "A fixture has grown into a huge shared setup object nobody dares to change"
+      ],
+      "whenNot": [
+       "A dedicated end-to-end environment test intentionally checks real deploy behavior — use a small separate smoke suite with explicit timeouts instead of faking the world",
+       "You are testing the time library itself — one small test may exercise the real clock at a safe margin, rather than a fake clock"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Sleeping until time passes",
+       "detail": "A real sleep such as waiting one hour for a session to expire makes the test slow and still race-prone. Inject a clock and advance it explicitly so time passes instantly and deterministically."
+      },
+      {
+       "title": "Shared mutable fixtures between tests",
+       "detail": "A module-level list or one database seeded once leaks state from one test to the next and makes results order dependent. Build a fresh fixture per test or reset state in a reliable hook."
+      },
+      {
+       "title": "Random or wall-clock data",
+       "detail": "Unseeded random values and current dates produce tests that fail rarely and confusingly. Use a seeded generator or explicit fixed values in fixtures and pass them into the code under test."
+      }
+     ],
+     "concepts": [
+      "test-fixtures",
+      "fake-clock",
+      "test-isolation"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-fixtures",
+       "title": "A fixture should describe the one world a test needs",
+       "body": "A **fixture** is the data and environment a test runs against. Good fixtures are small, explicit and created per test. Use **factories** with sensible defaults and named overrides so a test reads like a sentence: create a user with four failed logins, create a session expiring in 500 milliseconds. Only the fields that matter should appear in the test.\n\nMake time and randomness **deterministic**. Code that needs the current time should receive a clock or a `now` function; tests pass a **fake clock** they can advance by an exact amount. Code that needs randomness should receive a seeded generator or a value from the fixture. Never wait in real time with `sleep` or `setTimeout` when a fake clock can move the clock forward instantly. Fixed dates also avoid surprises when tests run at midnight, month boundaries or in different time zones.\n\nKeep tests **isolated**. Each test should start from clean state it owns: a fresh in-memory object, a unique test schema or transaction rollback, a temporary directory, a reset mock. Shared module globals, one seeded database reused across tests and leftover files make tests depend on execution order, so a failure in one test breaks the next and random ordering exposes hidden coupling.\n\nA fixture that lies makes a test pass while production fails: for example, hard-coding a date string that differs from what the clock returns, or seeding only a valid user so the duplicate-email path is never exercised. Build fixtures from the same factory the system expects, override only the field the test is about, and make the test assert the behavior clearly.",
+       "label": "Mental model",
+       "example": {
+        "title": "A factory and a manual clock make the test readable",
+        "file": "account.test.ts",
+        "language": "ts",
+        "code": "test('locks the account after five failed logins', () => {\n  const clock = manualClock(1_700_000_000_000);\n  const user = makeUser({ failedLogins: 4, createdAt: clock.now() });\n\n  recordFailedLogin(user, { now: clock.now });\n  expect(user.locked).toBe(false);\n  recordFailedLogin(user, { now: clock.now });\n  expect(user.locked).toBe(true);\n});",
+        "explanation": "The factory supplies only the two fields this test cares about and the manual clock replaces wall time. The test runs instantly, never sleeps and produces the same result on every machine at any hour."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-real-sleep-expiry",
+       "kind": "diagnose",
+       "prompt": "This session test passes when it finishes, but it makes the suite slow and sometimes fails under CI load with a timeout. What is the best diagnosis and fix?",
+       "explanation": "The test mixes expiry logic with real waiting. Pass a clock into `createSession`, use a fake clock set to a fixed instant, advance it by exactly one hour and assert both just before and at the expiry point. The test becomes milliseconds fast and identical on every run.",
+       "required": true,
+       "title": "The expiry test sleeps for an hour",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "inject-clock",
+         "text": "The test waits on real wall time; inject a fake clock into the session, advance it by one hour and remove the sleep",
+         "reason": "Right. Expiry depends on time passing, not on real work. A fake clock makes the test instant and deterministic, and verifies the boundary precisely."
+        },
+        {
+         "id": "longer-timeout",
+         "text": "Raise the test timeout and keep the one-hour sleep so CI does not kill it",
+         "reason": "No. That makes the suite slower and still depends on real timers and machine load; nothing about the test becomes deterministic."
+        },
+        {
+         "id": "shorten-ttl",
+         "text": "Change production session lifetime to one second so the test runs faster",
+         "reason": "No. Production behavior must not be weakened to make a test convenient; control time in the test instead."
+        },
+        {
+         "id": "retry-test",
+         "text": "Keep the sleep and retry the test twice when CI times out",
+         "reason": "No. Retries add cost and hide the real problem: the test depends on wall time and real waiting."
+        }
+       ],
+       "correct": "inject-clock",
+       "code": {
+        "file": "session.test.ts",
+        "language": "ts",
+        "code": "test('session expires after one hour', async () => {\n  const session = createSession();\n  await sleep(60 * 60 * 1000);\n  expect(session.isExpired()).toBe(true);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-fake-clock-fixture",
+       "kind": "fill",
+       "prompt": "Fill the three gaps so the test passes a fake clock into the session, advances time by one minute and checks expiry without sleeping.",
+       "explanation": "Passing `clock.now` gives the session a fake time source. The test checks the midpoint at 30 seconds, then `clock.advance(30 * 1000)` moves the fake clock to one full minute and `isExpired()` becomes `true`. No real timer or sleep is involved.",
+       "required": true,
+       "title": "Use a manual clock instead of waiting",
+       "label": "Fill in",
+       "filename": "session_clock.test.ts",
+       "language": "ts",
+       "template": "const clock = manualClock(1_700_000_000_000);\nconst session = createSession({ now: {{now-binding}} });\n\ntest('session expires after one minute', () => {\n  clock.advance(30 * 1000);\n  expect(session.isExpired()).toBe(false);\n  {{advance-call}}(30 * 1000);\n  expect(session.isExpired()).toBe({{expired-expectation}});\n});",
+       "blanks": [
+        {
+         "id": "now-binding",
+         "answers": [
+          "clock.now"
+         ],
+         "size": 10,
+         "placeholder": "function"
+        },
+        {
+         "id": "advance-call",
+         "answers": [
+          "clock.advance"
+         ],
+         "size": 14,
+         "placeholder": "call"
+        },
+        {
+         "id": "expired-expectation",
+         "answers": [
+          "true"
+         ],
+         "size": 5,
+         "placeholder": "boolean"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "build-fake-clock-test",
+       "kind": "build",
+       "prompt": "Rewrite the starter test so it uses a manual clock instead of real sleep and timers. Define a small `manualClock(startMs)` whose `now` returns the current time and whose `advance(ms)` moves it forward. Create the session with `ttlMs: 500` and `now: clock.now`; assert it is not expired, advance 500 milliseconds and assert it is expired. Do not use `sleep`, `setTimeout`, `setInterval`, `Date.now` or `new Date`.",
+       "explanation": "The solution replaces real waiting with a tiny manual clock whose `advance` method changes the stored time. Passing `clock.now` injects the time source, and advancing by exactly 500 proves the boundary instantly. The starter fails because it sleeps, uses `setTimeout` and never injects a fake clock.",
+       "required": true,
+       "title": "Rewrite an expiry test to use a fake clock",
+       "label": "Write",
+       "filename": "session.test.ts",
+       "language": "ts",
+       "starter": "async function sleep(ms: number): Promise<void> {\n  return new Promise((resolve) => setTimeout(resolve, ms));\n}\n\ntest('session expires after its ttl', async () => {\n  const session = createSession({ ttlMs: 500 });\n  expect(session.isExpired()).toBe(false);\n  await sleep(500);\n  expect(session.isExpired()).toBe(true);\n});\n",
+       "solution": "function manualClock(startMs: number) {\n  let current = startMs;\n  return {\n    now: () => current,\n    advance: (ms: number) => {\n      current += ms;\n    },\n  };\n}\n\ntest('session expires after its ttl', () => {\n  const clock = manualClock(1_000);\n  const session = createSession({ ttlMs: 500, now: clock.now });\n  expect(session.isExpired()).toBe(false);\n  clock.advance(500);\n  expect(session.isExpired()).toBe(true);\n});\n",
+       "checks": [
+        {
+         "id": "manual-clock",
+         "label": "Defines a manualClock helper with now and advance",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "manual-clock-fn",
+           "label": "Defines manualClock",
+           "kind": "regex",
+           "pattern": "(?:function\\s+manualClock|(?:const|let)\\s+manualClock\\s*=)",
+           "flags": ""
+          },
+          {
+           "id": "clock-advance-fn",
+           "label": "Provides an advance method",
+           "kind": "regex",
+           "pattern": "advance\\s*[:(]",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "injects-clock",
+         "label": "Passes clock.now into createSession",
+         "kind": "regex",
+         "pattern": "createSession\\s*\\(\\s*\\{[^}]*\\bnow\\s*:\\s*clock\\.now\\b",
+         "flags": ""
+        },
+        {
+         "id": "advances-time",
+         "label": "Advances the fake clock by 500 milliseconds",
+         "kind": "regex",
+         "pattern": "clock\\.advance\\s*\\(\\s*500\\s*\\)",
+         "flags": ""
+        },
+        {
+         "id": "asserts-before-and-after",
+         "label": "Asserts not expired before and expired after advancing",
+         "kind": "all",
+         "checks": [
+          {
+           "id": "assert-before",
+           "label": "Asserts isExpired is false before",
+           "kind": "regex",
+           "pattern": "expect\\s*\\(\\s*session\\.isExpired\\s*\\(\\s*\\)\\s*\\)\\.toBe\\s*\\(\\s*false\\s*\\)",
+           "flags": ""
+          },
+          {
+           "id": "assert-after",
+           "label": "Asserts isExpired is true after",
+           "kind": "regex",
+           "pattern": "expect\\s*\\(\\s*session\\.isExpired\\s*\\(\\s*\\)\\s*\\)\\.toBe\\s*\\(\\s*true\\s*\\)",
+           "flags": ""
+          }
+         ]
+        },
+        {
+         "id": "no-real-timers",
+         "label": "Does not sleep or use real timers",
+         "kind": "absent",
+         "pattern": "\\b(?:sleep|setTimeout|setInterval)\\s*\\(",
+         "flags": ""
+        },
+        {
+         "id": "no-wall-clock",
+         "label": "Does not read the wall clock",
+         "kind": "absent",
+         "pattern": "\\b(?:Date\\.now\\s*\\(|new\\s+Date\\s*\\()",
+         "flags": ""
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-deterministic-fixtures",
+       "front": "How do you make time-dependent tests deterministic and fast?",
+       "back": "Inject a clock or now function instead of reading the wall clock, use a fake clock fixed at an explicit start time, and advance it by exact durations in the test. Remove real sleeps and timers so the test runs instantly and behaves the same on every machine."
+      },
+      {
+       "id": "testing-fixture-isolation",
+       "front": "Why build a fresh fixture per test instead of sharing one?",
+       "back": "Shared mutable fixtures leak state between tests, making results depend on execution order and turning one failure into many. A fresh factory or per-test reset gives each test a small explicit world and keeps tests independent and reorderable."
+      }
+     ],
+     "done": {
+      "title": "You can make fixtures deterministic and independent",
+      "body": "You can use factories with defaults, replace wall time and real sleeps with a fake clock, seed randomness and isolate state so tests pass alone, in any order and on any machine.",
+      "takeaways": [
+       "Build small explicit fixtures per test with overrides only for the fields that matter",
+       "Inject a fake clock and advance it instead of sleeping in real time",
+       "Seed randomness and avoid current dates in test data",
+       "Reset or own test state so tests stay independent of execution order"
+      ]
+     }
+    },
+    {
+     "id": "flaky-tests-are-broken-tests",
+     "title": "Flaky tests are broken tests",
+     "objective": "Recognize timing races, order dependence, shared state and live network as root causes of flakiness, and fix the cause instead of retrying or masking it.",
+     "minutes": 24,
+     "why": {
+      "summary": "A test that fails once in fifty runs destroys trust in the whole suite: people ignore red builds and stop believing failures. Flakiness is not random bad luck; it is a symptom of a real race, leaked state, order dependence or external dependency that will also hurt production if left alone.",
+      "useCases": [
+       "A test passes locally but fails intermittently in CI with no code change",
+       "The suite passes when run in file order and fails with a random order flag",
+       "Someone proposes automatic retries to get the build green again"
+      ],
+      "whenNot": [
+       "A one-time environment outage such as DNS down during a deploy — record the incident and rerun, but do not treat infrastructure failure as proof of a flaky test",
+       "A test depends on a third-party sandbox with no deterministic fake yet — isolate it in a separate scheduled suite with explicit owner and expiry, rather than disguising it as a unit test"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Retries as a fix",
+       "detail": "Automatic retries make the dashboard green while the race or leak remains. They hide real failures and waste CI time. Retry only as a temporary quarantine with a tracked owner and deadline while the cause is fixed."
+      },
+      {
+       "title": "Works on my machine",
+       "detail": "A test that depends on machine speed, timezone, port availability or cached data will fail elsewhere. Reproduce with random order, repeated runs or constrained resources to expose the dependency instead of dismissing it."
+      },
+      {
+       "title": "Deleting the flaky test",
+       "detail": "Deleting removes the noise but also loses the protection and leaves the underlying race in production code. Find the cause, isolate it, fix it and only remove a test when its coverage is genuinely replaced."
+      }
+     ],
+     "concepts": [
+      "flaky-tests",
+      "test-isolation",
+      "timing-races"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-flaky-tests",
+       "title": "A flaky test is a real defect with a cause to find",
+       "body": "A **flaky test** passes and fails on unchanged code. It is not a property of luck; it means something is nondeterministic. Common causes fall into a few groups.\n\n**Timing and async races:** a test waits with a fixed sleep, asserts before an async task finishes, or depends on a timeout that is tight on busy CI machines. The fix is to await the real condition or completion rather than guessing a duration, and to fake time where the behavior is about time. Polling with a bounded timeout is acceptable for external effects; fixed sleeps are not.\n\n**Order dependence and shared state:** one test creates a row, changes a global, mutates a fixture or leaves a file behind, and another test sees it. The suite passes in one order and fails in another. Give each test its own state, reset shared dependencies, and run with randomized order in CI to expose leaks.\n\n**Environment and external dependencies:** tests hit the live network, real third-party APIs, a shared staging database, the real clock or free ports. Responses vary and rate limits or outages appear at random. Replace external calls with fakes at the boundary, bind to an ephemeral port, use transaction-scoped databases and inject time.\n\n**Unseeded randomness or concurrency:** random identifiers, map ordering or parallel workers collide. Control randomness with seeds, avoid shared names and design tests to run in parallel.\n\nWhen a test flakes, first make it reproducible: run it many times, in random order, with controlled CPU or by injecting a seed. Capture the failing assertion. Then fix the cause in production or test code. If you must protect the main build immediately, **quarantine** the test to a separate job with an owner and expiry date, but do not let retries become the permanent answer.",
+       "label": "Mental model",
+       "example": {
+        "title": "Wait for the real operation instead of sleeping",
+        "file": "search.test.ts",
+        "language": "ts",
+        "code": "test('indexes a new user for search', async () => {\n  await userIndex.add({ id: 'u1', name: 'Ada' });\n  const results = await searchUsers('ada');\n  expect(results).toEqual([{ id: 'u1', name: 'Ada' }]);\n});",
+        "explanation": "Awaiting the add and search operations makes ordering explicit. If search is eventually consistent, await the completion signal or poll a condition with a bounded timeout instead of sleeping a guessed number of milliseconds."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-fix-flaky-test",
+       "kind": "order",
+       "prompt": "Put the steps in order for diagnosing and fixing a test that fails intermittently in CI.",
+       "explanation": "Reproduce under stress before guessing, then classify from the real failure. Turn it into a deterministic reproduction, fix the underlying cause and prove stability by running it repeatedly in random order. Only then remove quarantine or retries.",
+       "required": true,
+       "title": "Fix a flaky test systematically",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "reproduce",
+         "text": "Reproduce the failure by repeating the test and running the suite in random order"
+        },
+        {
+         "id": "read-failure",
+         "text": "Read the exact failing assertion and timing to classify the cause"
+        },
+        {
+         "id": "deterministic-repro",
+         "text": "Make the failure deterministic with a seed, fake clock or isolated state"
+        },
+        {
+         "id": "fix-cause",
+         "text": "Fix the race, leaked state or external dependency instead of adding a sleep"
+        },
+        {
+         "id": "verify-repeatedly",
+         "text": "Run the fixed test repeatedly and in random order to confirm stability"
+        },
+        {
+         "id": "remove-quarantine",
+         "text": "Remove any quarantine or retry and watch CI for recurrence"
+        }
+       ],
+       "correct": [
+        "reproduce",
+        "read-failure",
+        "deterministic-repro",
+        "fix-cause",
+        "verify-repeatedly",
+        "remove-quarantine"
+       ],
+       "initial": [
+        "fix-cause",
+        "verify-repeatedly",
+        "reproduce",
+        "remove-quarantine",
+        "read-failure",
+        "deterministic-repro"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-order-dependent-test",
+       "kind": "diagnose",
+       "prompt": "The list test passes alone but fails when the full file runs. What is the cause and the right fix?",
+       "explanation": "The tests share one mutable module-level array, so the result depends on order. Build a fresh array in each test or reset shared state in a hook, and run with randomized order to catch any other leaks.",
+       "required": true,
+       "title": "A test fails only after another test runs",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "shared-state-reset",
+         "text": "The module-level array is shared state left over from the first test; create a fresh list inside each test or reset it in a hook",
+         "reason": "Right. The first test mutates the shared array, so the second sees its leftover item. Per-test state or a reliable reset makes order irrelevant."
+        },
+        {
+         "id": "reverse-order",
+         "text": "Run the tests in reverse order so the empty check happens first",
+         "reason": "No. That hides the leak for this order but another test or random order will expose it again."
+        },
+        {
+         "id": "remove-empty-test",
+         "text": "Delete the second test because it depends on state from the first",
+         "reason": "No. The second test describes valid behavior; the leak is the defect in the fixture and should be fixed."
+        },
+        {
+         "id": "add-await",
+         "text": "Mark the add test async and await addTodo so it finishes before the next test",
+         "reason": "No. The add is synchronous; awaiting it does not reset the array between tests."
+        }
+       ],
+       "correct": "shared-state-reset",
+       "code": {
+        "file": "todos.test.ts",
+        "language": "ts",
+        "code": "const todos: string[] = [];\n\ntest('adds a todo', () => {\n  addTodo(todos, 'buy milk');\n  expect(todos).toEqual(['buy milk']);\n});\n\ntest('starts empty', () => {\n  expect(todos).toEqual([]);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-retry-mask",
+       "kind": "scenario",
+       "prompt": "A payment test fails roughly one in twenty CI runs. A teammate proposes enabling automatic retries three times for the whole pipeline so builds stay green. What is the best decision?",
+       "explanation": "A one in twenty failure is a real signal of nondeterminism, often a race or live dependency. Quarantine protects the main signal only as a temporary measure with ownership and a deadline. Reproduce, find the cause and fix it so the test can return without retries.",
+       "required": true,
+       "title": "Should we add retries to the pipeline?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "quarantine-and-fix",
+         "text": "Quarantine that test from the required build with an owner and deadline, reproduce and fix the underlying race or external call, then remove the quarantine",
+         "reason": "Right. Quarantine stops the noise without pretending the test is healthy, and fixing the cause removes the defect that could also affect production."
+        },
+        {
+         "id": "enable-retries",
+         "text": "Enable three automatic retries for all tests so flaky failures disappear from the dashboard",
+         "reason": "No. Retries hide the defect, slow the pipeline and mask genuine intermittent bugs in production code."
+        },
+        {
+         "id": "keep-rerunning",
+         "text": "Keep rerunning the job by hand until it passes and do nothing else",
+         "reason": "No. Manual reruns waste time and leave the underlying nondeterminism uninvestigated."
+        },
+        {
+         "id": "delete-payment-test",
+         "text": "Delete the payment test because it is unreliable",
+         "reason": "No. That removes confidence in a critical flow and leaves any race in the production path untouched."
+        }
+       ],
+       "correct": "quarantine-and-fix"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-flaky-causes",
+       "front": "What are common root causes of flaky tests?",
+       "back": "Timing and async races (fixed sleeps, unawaited work), order dependence and leaked shared state, live network or shared environments, wall-clock and timezone dependence, unseeded randomness, and port or parallel collisions. Each is a real nondeterminism that needs a cause-level fix."
+      },
+      {
+       "id": "testing-quarantine-vs-retry",
+       "front": "How should you handle a flaky test without weakening the suite?",
+       "back": "Reproduce it under repeated runs or random order, classify and fix the cause, and verify stability repeatedly. If it must leave the required build meanwhile, quarantine it to a separate tracked job with an owner and deadline. Retries alone only mask the defect."
+      }
+     ],
+     "done": {
+      "title": "You can find and fix flaky tests instead of tolerating them",
+      "body": "You can name the common causes of flakiness, reproduce failures systematically, distinguish a real fix from a sleep or retry and use quarantine only as a temporary, owned step.",
+      "takeaways": [
+       "Flakiness means real nondeterminism in timing, state, environment or randomness",
+       "Reproduce with repeated runs and random order before changing code",
+       "Fix the cause; fixed sleeps and retries only hide flakes",
+       "Quarantine temporarily with an owner and deadline, never permanently"
+      ]
+     }
+    },
+    {
+     "id": "coverage-is-not-confidence",
+     "title": "Coverage is not confidence",
+     "objective": "Read line coverage honestly, apply mutation thinking and assertion checks instead of chasing a number, and decide when a test is not worth writing.",
+     "minutes": 24,
+     "why": {
+      "summary": "A coverage report tells you which lines ran, not which behavior was checked. Teams that chase one hundred percent often have a large suite that misses the bugs that matter. Reading coverage alongside assertions and risk helps you invest test effort where failure would actually hurt.",
+      "useCases": [
+       "A manager sets a ninety percent coverage target and engineers start writing tests for trivial lines",
+       "Coverage is high but a production bug slipped through an untested edge case",
+       "You need to explain why some code should stay intentionally untested"
+      ],
+      "whenNot": [
+       "A regulatory or safety standard explicitly requires documented line or branch coverage for specific components — satisfy the requirement, but still judge tests by assertions and mutation thinking",
+       "Legacy code has no seams to test yet — use coverage as a map during refactoring rather than blocking all work on a target number"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Coverage target as a goal",
+       "detail": "When the number becomes the target, people test trivial getters and framework glue while leaving complex branches light. Coverage is a diagnostic signal about what did not run, not a score to maximize."
+      },
+      {
+       "title": "Executed is not checked",
+       "detail": "A line covered by a test that makes no assertion gives almost no protection. A wrong return value or an off-by-one can still pass. Look at what the test asserts, not only which lines run."
+      },
+      {
+       "title": "Skipping tests everywhere",
+       "detail": "The opposite mistake is testing only happy paths because they are easy to cover. Risk lives in boundaries, error paths and edge cases. New untested branches in core logic deserve attention regardless of the total percentage."
+      }
+     ],
+     "concepts": [
+      "line-coverage",
+      "mutation-testing",
+      "test-roi"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-coverage",
+       "title": "Coverage shows what ran, not what was checked",
+       "body": "**Coverage** counts which lines, branches or functions executed during the test run. **Line coverage** marks a line as covered if any test reached it. **Branch coverage** also tracks whether both sides of conditions such as `if` and ternaries ran. High coverage means you executed code; it does not mean you verified the result.\n\nConsider a function that returns a shipping cost. A test that calls it for one input without asserting the result covers every line it passes through and proves nothing. Even with assertions, coverage can miss edge cases: a branch covered only with one value may hide an off-by-one on the boundary or a wrong operator. This is where **mutation thinking** helps: ask whether a plausible small change would make a test fail. If flipping a comparison, removing a default or changing a return value still passes the suite, the tests around that logic need assertions for those cases.\n\nUse coverage as a **map of gaps**: look for important paths with no coverage, new branches in risky code or error handlers nobody exercised. Prefer assertions on observable outputs, edge cases and failure modes over mirroring each line. Branch coverage is more informative than line coverage because it reveals untested conditions.\n\nFinally, testing has a **return on investment**. Not every line deserves a test. Throwaway scripts, generated code, framework behavior and stable glue often cost more to test than the risk they carry. Spend effort where failures are likely and expensive: business rules, security checks, data transformations, integrations and tricky edge cases. A slightly lower coverage number in trivial code with strong assertions in core logic is healthier than one hundred percent coverage backed by weak, slow tests.",
+       "label": "Mental model",
+       "example": {
+        "title": "Every line runs, but nothing is asserted",
+        "file": "shipping.test.ts",
+        "language": "ts",
+        "code": "test('calculates shipping cost', () => {\n  shippingCost(2);\n});\n\n// Mutation thinking: if the rule changed to return 0 or 10\n// for 2 kg, would this test fail? No — there is no expectation.",
+        "explanation": "The test reaches shippingCost and adds coverage, yet it cannot fail if the cost is wrong. Mutation thinking exposes the missing assertion: add expectations for an edge case such as zero weight, an in-range weight and a heavier weight."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-coverage-trap",
+       "kind": "predict",
+       "prompt": "The test below gives complete line coverage of `canRefund`. A developer changes the condition to `order.paid || order.refunded`. Will the test catch the bug?",
+       "explanation": "One asserted input cannot tell `&&` from `||` when `paid` is true and `refunded` is false. Full line coverage simply means the return line ran. Add cases for unpaid and already refunded orders, and ask what small mutation each test would catch.",
+       "required": true,
+       "title": "Will one hundred percent line coverage catch this change?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "passes-despite-bug",
+         "text": "The test still passes: the one input was true before and after, so the other branches and the false cases were never checked",
+         "reason": "Right. Line coverage is high, but only one input is asserted. Reversing the logic still returns true for paid and not refunded, while refunded or unpaid orders are now wrong."
+        },
+        {
+         "id": "fails-because-operator",
+         "text": "The test fails because coverage detects that the boolean operator changed",
+         "reason": "No. Coverage records which lines executed, not what expression they evaluated. The line still runs and returns true for this input."
+        },
+        {
+         "id": "fails-because-branch",
+         "text": "The test fails because the condition now has a different branch count",
+         "reason": "No. The test result is based on the assertion only; branch coverage reports numbers but does not fail tests."
+        },
+        {
+         "id": "passes-but-zero-coverage",
+         "text": "The test passes and coverage drops to zero for that line",
+         "reason": "No. The line still executes, so line coverage remains high. The problem is missing assertions for other cases, not lost coverage."
+        }
+       ],
+       "correct": "passes-despite-bug",
+       "code": {
+        "file": "refund.test.ts",
+        "language": "ts",
+        "code": "function canRefund(order: { paid: boolean; refunded: boolean }): boolean {\n  return order.paid && !order.refunded;\n}\n\ntest('checks refund eligibility', () => {\n  expect(canRefund({ paid: true, refunded: false })).toBe(true);\n});"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "explain-mutation-thinking",
+       "kind": "explain",
+       "prompt": "In your own words: explain mutation thinking, why high line coverage can still hide bugs, and how you would use coverage alongside assertions.",
+       "explanation": "Mutation thinking tests the tests: imagine flipping a condition, changing a constant or removing a branch and ask which assertion would fail. If none would, coverage was misleading. High coverage still hides bugs when assertions are weak or edge cases absent. Read coverage to find risky untested paths, then strengthen assertions where failure would cost the most.",
+       "required": true,
+       "title": "What does mutation thinking tell you that coverage does not?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "Mutation thinking asks whether a small plausible change to the code would make a test fail",
+        "Line coverage only shows that code executed, not that its result or branches were checked",
+        "Tests need assertions on outcomes and edge cases, including false branches and boundaries",
+        "Use coverage as a map of untested risk rather than a target score to maximize"
+       ],
+       "placeholder": "In my own words…"
+      },
+      {
+       "type": "lab",
+       "id": "scenario-chasing-100-coverage",
+       "kind": "scenario",
+       "prompt": "A team sets a goal of one hundred percent coverage and starts writing snapshot tests for generated API types and trivial getters, spending review time on them while refund and permission rules still have only happy-path tests. What is the best response?",
+       "explanation": "Coverage is a map, not a score. Exclude generated and trivial code with a clear policy, and direct the saved effort toward assertions on edge cases and failure paths in core business rules where bugs are likely and costly.",
+       "required": true,
+       "title": "The team mandates one hundred percent coverage",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "risk-based-testing",
+         "text": "Set coverage as a diagnostic guide, exclude trivial generated code with clear reasons and invest in assertions for risky logic like refunds and permissions",
+         "reason": "Right. Test effort should follow risk and cost. Strong assertions on business rules catch more bugs than snapshots of generated getters or a target percentage."
+        },
+        {
+         "id": "push-100",
+         "text": "Keep the one hundred percent target and add tests for every remaining getter until the number is reached",
+         "reason": "No. Chasing the number spends effort on low-risk lines and still does not strengthen the refund and permission tests that matter."
+        },
+        {
+         "id": "stop-writing-tests",
+         "text": "Stop adding any tests because coverage is not confidence",
+         "reason": "No. Coverage being imperfect does not mean tests are worthless. Refund and permission logic need stronger assertions and edge cases."
+        },
+        {
+         "id": "only-e2e",
+         "text": "Delete all unit tests and rely on one long end-to-end test to cover everything",
+         "reason": "No. End-to-end coverage is slow, brittle and imprecise; focused tests for risky rules give faster and clearer failures."
+        }
+       ],
+       "correct": "risk-based-testing"
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "testing-coverage-vs-assertions",
+       "front": "Why can a test suite have high coverage and still miss bugs?",
+       "back": "Coverage only records that code executed. Tests without strong assertions, or tests that exercise only one input, can cover every line while a wrong result, reversed condition or untested branch passes. Coverage says nothing about what was checked."
+      },
+      {
+       "id": "testing-mutation-thinking",
+       "front": "What is mutation thinking and how does it guide tests?",
+       "back": "Ask whether a small plausible change to the code — flipping a condition, changing a constant, removing a branch — would make a test fail. If it would not, add assertions on the behavior and edge cases that mutant would break. It judges test strength where line coverage cannot."
+      }
+     ],
+     "done": {
+      "title": "You can read coverage without being ruled by it",
+      "body": "You can explain line and branch coverage, use mutation thinking and edge-case assertions to judge test strength, invest effort by risk and decide when not to write a test.",
+      "takeaways": [
+       "Coverage shows what ran; assertions show what was actually verified",
+       "Mutation thinking reveals tests that would not notice a broken change",
+       "Use coverage to find risky untested paths, not as a score to maximize",
+       "Skip tests where cost outweighs risk; spend heavily on core business rules"
       ]
      }
     }

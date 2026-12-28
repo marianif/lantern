@@ -1,13 +1,13 @@
 # 0097 — Lume curated path: Networking for developers
 
-- **Status:** approved
+- **Status:** verified
 - **Milestone:** Lume — curated path: networking
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready in the Auto queue; waits for the curated content harness (0091–0092)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -48,9 +48,9 @@ Curated track catalogue gains `networking-for-developers` (5 lessons, 120 min, d
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/networking-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
-- [ ] T3 Run the verification block and confirm no out-of-scope files changed.
+- [x] T1 Author `plugins/lume/content/tracks/networking-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
 
@@ -65,6 +65,13 @@ grep -qF "networking-for-developers" docs/06-plugins.md && grep -qF "Networking 
 
 Append-only while `doing`.
 
+- Added `networking-for-developers` as the seventh curated track: 5 lessons of 24 minutes (20 blocks: one theory plus three labs per lesson), covering all seven non-interactive lab kinds (`scenario`, `predict`, `diagnose`, `order`, `fill`, `build`, `explain`) with no `pushback` or `guided` labs and 10 unique review cards.
+- The lesson 4 build lab (`fetch-json.ts`) requires an `AbortController` timeout, `controller.signal` on `fetch`, `clearTimeout`, a bounded `for` loop and no unbounded `while (true)` loop; the solution passes all checks and the starter fails five of six.
+- Folded the path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, root `README.md` and the Lume manifest description plus first adds card; version 0.1.0, skills, permissions and the three adds cards are unchanged. Verification block passed (7 curated tracks, 29/29 scoped Vitest) and only the expected content, generated output, docs, manifest and spec files changed.
+
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · Added `networking-for-developers` (5 lessons, 120 min, domain `networking`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
+- 2026-12-28 · agent · done · verification passed · branch feature/0097-lume-path-networking · run https://github.com/marianif/lantern/actions/runs/52204896202

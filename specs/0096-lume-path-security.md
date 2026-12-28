@@ -1,13 +1,13 @@
 # 0096 — Lume curated path: Security for developers
 
-- **Status:** approved
+- **Status:** verified
 - **Milestone:** Lume — curated path: security
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready in the Auto queue; waits for the curated content harness (0091–0092)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -48,9 +48,9 @@ Curated track catalogue gains `security-for-developers` (5 lessons, 120 min, dom
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/security-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
-- [ ] T3 Run the verification block and confirm no out-of-scope files changed.
+- [x] T1 Author `plugins/lume/content/tracks/security-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
 
@@ -65,6 +65,14 @@ grep -qF "security-for-developers" docs/06-plugins.md && grep -qF "Security for 
 
 Append-only while `doing`.
 
+- Added `security-for-developers` as the sixth curated track: 5 lessons of 24 minutes (20 blocks: one theory plus three labs per lesson), covering all seven non-interactive lab kinds (`scenario`, `predict`, `diagnose`, `order`, `fill`, `build`, `explain`) with no `pushback` or `guided` labs and 10 unique review cards.
+- The untrusted-input build lab (`build-parameterized-and-encoded`) checks a `$1` placeholder with email passed in a parameter array, absence of email string concatenation, `escapeHtml(user.name)` output encoding and absence of raw name concatenation or template interpolation; the starter fails four of five checks while the solution passes all five.
+- `plugins/lume/plugin.json` keeps version 0.1.0, its five skills, permissions and the three adds cards; only the description and Curated paths card text mention the new path.
+- Verification passed: `build-content.mjs --check` reports 6 curated tracks + calibration, `node --check` passes, and `lumePlugin.test.ts` is 29/29. Only the new track JSON, generated `ui/content.js`, the four listed docs, `plugin.json` and this spec changed.
+
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · Added `security-for-developers` (5 lessons, 120 min, domain `security`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
+- 2026-12-28 · agent · done · verification passed · branch feature/0096-lume-path-security · run https://github.com/marianif/lantern/actions/runs/52204896202

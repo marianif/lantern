@@ -1,13 +1,13 @@
 # 0098 — Lume curated path: Kubernetes debug a workload
 
-- **Status:** approved
+- **Status:** verified
 - **Milestone:** Lume — curated path: Kubernetes
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready in the Auto queue; waits for the curated content harness (0091–0092)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -48,9 +48,9 @@ Curated track catalogue gains `kubernetes-debug-a-workload` (5 lessons, 120 min,
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/kubernetes-debug-a-workload.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
-- [ ] T3 Run the verification block and confirm no out-of-scope files changed.
+- [x] T1 Author `plugins/lume/content/tracks/kubernetes-debug-a-workload.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
 
@@ -65,6 +65,14 @@ grep -qF "kubernetes-debug-a-workload" docs/06-plugins.md && grep -qF "Kubernete
 
 Append-only while `doing`.
 
+- Added `kubernetes-debug-a-workload` as the eighth curated track: 5 lessons of 24 minutes (20 blocks: one theory plus three labs per lesson), covering all seven non-interactive lab kinds (`scenario`, `predict`, `diagnose`, `order`, `fill`, `build`, `explain`) with no `pushback` or `guided` labs and 10 unique review cards.
+- The lesson 1 build lab (`web.yaml`) requires an apps/v1 Deployment named `web` with 2 replicas, consistent `app: web` labels in the selector, Pod template and Service, the `registry.example.com/web:1.0` image, containerPort 8080, and a v1 Service named `web` mapping port 80 to targetPort 8080; the solution passes all eight checks, the starter fails the replica count and label-count checks, and quoted/extra-whitespace variants still pass.
+- Folded the path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, root `README.md` and the Lume manifest description plus first adds card; version 0.1.0, skills, permissions and the three adds cards are unchanged.
+- Verification block passed (8 curated tracks, 29/29 scoped Vitest) and only the expected content, generated output, docs, manifest and spec files changed.
+
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · Added `kubernetes-debug-a-workload` (5 lessons, 120 min, domain `devops`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
+- 2026-12-28 · agent · done · verification passed · branch feature/0098-lume-path-kubernetes · run https://github.com/marianif/lantern/actions/runs/52204896202

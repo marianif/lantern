@@ -1,13 +1,13 @@
 # 0091 — Lume curated content harness
 
-- **Status:** approved
+- **Status:** verified
 - **Milestone:** Lume — curated content harness
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (verification gates), `docs/06-plugins.md` (reference plugin), `plugins/lume/README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** allowed
-- **Next step:** ready in the Auto queue; runs before the first Lume track spec (0093)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -45,10 +45,10 @@ None (test-only slice). Durable fact for fold-back: `lumePlugin.test.ts` validat
 
 ## Tasks
 
-- [ ] T1 Derive curated tracks from `content/tracks/*.json` and apply the existing invariants to every track.
-- [ ] T2 Add the per-track build-lab invariant (solution passes all checks, starter fails at least one).
-- [ ] T3 Make the content sync test derive count, ids and minutes from the directory; keep devops/rust regressions.
-- [ ] T4 Fold back the harness fact if docs/README wording needs it and run verification.
+- [x] T1 Derive curated tracks from `content/tracks/*.json` and apply the existing invariants to every track.
+- [x] T2 Add the per-track build-lab invariant (solution passes all checks, starter fails at least one).
+- [x] T3 Make the content sync test derive count, ids and minutes from the directory; keep devops/rust regressions.
+- [x] T4 Fold back the harness fact if docs/README wording needs it and run verification.
 
 ## Verification
 
@@ -60,8 +60,12 @@ node plugins/lume/scripts/build-content.mjs --check
 
 ## Findings
 
-Append-only while `doing`.
+- `lumePlugin.test.ts` now loads and normalizes `content/tracks/*.json` in sorted filename order once; all track, markdown-lite, order/fill/guided, build-lab and bundle-sync assertions iterate that list. The devops/rust shape checks and the Dockerfile build-lab expectations stay as explicit regressions.
+- Added the per-track build-lab invariant (worked solution passes all normalized checks, starter fails at least one) and confirmed it runs on the existing Dockerfile lab.
+- Documented the discovery-based harness in `docs/06-plugins.md` (reference-plugin line).
 
 ## Open questions
 
 ## Runs
+- 2026-12-28 · agent · done · Curated-track tests and bundle sync now derive from `content/tracks/*.json`; build-lab invariant added; all verification commands passed (build-content --check OK, 29/29 vitest in `lumePlugin.test.ts`, `tsc --noEmit` clean).
+- 2026-12-28 · agent · done · verification passed · branch feature/0091-lume-curated-content-harness · run https://github.com/marianif/lantern/actions/runs/52204896202

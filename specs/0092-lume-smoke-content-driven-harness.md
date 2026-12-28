@@ -1,13 +1,13 @@
 # 0092 — Lume smoke content-driven harness
 
-- **Status:** approved
+- **Status:** verified
 - **Milestone:** Lume — curated content harness
 - **Date:** 2026-12-27
 - **Covers:** `docs/05-build.md` (verification gates), `plugins/lume/README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** allowed
-- **Next step:** ready in the Auto queue; runs after 0091 and before the first Lume track spec (0093)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -41,9 +41,9 @@ None (test-only slice).
 
 ## Tasks
 
-- [ ] T1 Derive curated card data from `plugins/lume/content/tracks/*.json`.
-- [ ] T2 Replace hardcoded card counts, index lookups and curated titles; keep devops/rust meta checks.
-- [ ] T3 Fold back doc wording if needed and run verification.
+- [x] T1 Derive curated card data from `plugins/lume/content/tracks/*.json`.
+- [x] T2 Replace hardcoded card counts, index lookups and curated titles; keep devops/rust meta checks.
+- [x] T3 Fold back doc wording if needed and run verification.
 
 ## Verification
 
@@ -56,8 +56,13 @@ Local merge gate (not runnable in the Auto queue runner): from `app/`, `NODE_PAT
 
 ## Findings
 
-Append-only while `doing`.
+- The library order is filename-sorted curated tracks (compiled in sorted order by `plugins/lume/scripts/build-content.mjs`) followed by custom tracks and then the Generate card, so a generated custom card is at index `curated count` and the base library count is `curated count + 1`.
+- The duration label mirrors `fmtMinutes` in `plugins/lume/ui/app.js` (`Xh YYm`, `Xh`, `Ym`); today's content yields `6 lessons / 2h 03m` for DevOps and `5 lessons / 2h` for Rust.
+- Folded the Lume smoke bullet in `docs/05-build.md` to describe the content-driven library checks instead of fixed curated meta; `plugins/lume/README.md` describes plugin content, not smoke counts, so it needed no smoke wording change.
 
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · derived Lume smoke library expectations from `plugins/lume/content/tracks/*.json`, replaced fixed counts/titles/positions, updated `docs/05-build.md` smoke wording; `node --check` and `lumePlugin.test.ts` (29/29) pass; local Playwright `smoke:lume` merge gate remains for a machine with Playwright.
+- 2026-12-28 · agent · done · verification passed · branch feature/0092-lume-smoke-content-driven-harness · run https://github.com/marianif/lantern/actions/runs/52204896202
