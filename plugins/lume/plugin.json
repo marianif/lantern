@@ -7,7 +7,7 @@
   "category": "Study",
   "icon": "book",
   "tagline": "Short paths that mix the why with hands-on practice.",
-  "description": "Learn a practice in 2–3 hour paths: curated DevOps, Rust, SQL & databases, Terraform and Testing tracks, a calibration that maps what you can explain, and At the table scenarios to rehearse the tough conversation. Built on the public plugin contract; no network access.",
+  "description": "Learn a practice in 2–3 hour paths: curated DevOps, Rust, SQL & databases, Terraform, Testing and Security tracks, a calibration that maps what you can explain, and At the table scenarios to rehearse the tough conversation. Built on the public plugin contract; no network access.",
   "permissions": { "repository": false, "storage": true, "network": [] },
   "capabilities": { "storage": true, "workspace": { "read": true, "write": true }, "agent": true },
   "ui": "ui/index.html",
@@ -19,7 +19,7 @@
     "skills/sparring/SKILL.md"
   ],
   "adds": [
-    { "icon": "book", "title": "Curated paths", "text": "DevOps for developers, Rust for TypeScript developers, SQL & databases for backend developers, Infrastructure as Code with Terraform and Testing that earns its keep: short theory, real practice, checks that run locally." },
+    { "icon": "book", "title": "Curated paths", "text": "DevOps for developers, Rust for TypeScript developers, SQL & databases for backend developers, Infrastructure as Code with Terraform, Testing that earns its keep and Security for developers: short theory, real practice, checks that run locally." },
     { "icon": "check", "title": "Calibration & At the table", "text": "Declare your profile, calibrate what you can explain, and rehearse a vendor call with Evidence and a debrief." },
     { "icon": "code", "title": "Practice without execution", "text": "Deterministic labs and static checks stay offline; guided labs put real files in this repository's Lume workspace for your own terminal." }
   ]
