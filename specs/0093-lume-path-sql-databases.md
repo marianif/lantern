@@ -1,13 +1,13 @@
 # 0093 — Lume curated path: SQL and databases for backend developers
 
-- **Status:** approved
+- **Status:** doing
 - **Milestone:** Lume — curated path: SQL & databases
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready in the Auto queue; waits for the curated content harness (0091–0092)
+- **Next step:** ready for independent verification of the SQL & databases path; rerun the verification block
 
 ## Goal
 
@@ -48,9 +48,9 @@ Curated track catalogue gains `sql-for-backend-developers` (5 lessons, 120 min, 
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/sql-for-backend-developers.json` and regenerate `plugins/lume/ui/content.js`.
-- [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
-- [ ] T3 Run the verification block and confirm no out-of-scope files changed.
+- [x] T1 Author `plugins/lume/content/tracks/sql-for-backend-developers.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
+- [x] T3 Run the verification block and confirm no out-of-scope files changed.
 
 ## Verification
 
@@ -65,6 +65,12 @@ grep -qF "sql-for-backend-developers" docs/06-plugins.md && grep -qF "SQL & data
 
 Append-only while `doing`.
 
+- The new curated track has 5 lessons of 24 minutes (20 blocks total: one theory plus three labs per lesson), covering all seven non-interactive lab kinds; the migration build lab's starter fails all four static checks while the solution passes all four.
+- `plugins/lume/plugin.json` keeps version 0.1.0, its five skills, permissions and three adds cards; only the description and the Curated paths card text mention the new path.
+- Verification passed: content check with 3 curated tracks, `node --check`, and `lumePlugin.test.ts` 29/29. No `app/`, schema, skill, packaging or verified-spec files changed.
+
 ## Open questions
 
 ## Runs
+
+- 2026-12-28 · agent · done · Added `sql-for-backend-developers` (5 lessons, 120 min, domain `data`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
