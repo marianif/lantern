@@ -1,13 +1,13 @@
 # 0095 — Lume curated path: Testing that earns its keep
 
-- **Status:** doing
+- **Status:** verified
 - **Milestone:** Lume — curated path: testing
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** independent Auto queue verification of `testing-that-earns-its-keep` (T3 done; verification block passed)
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -75,3 +75,4 @@ Append-only while `doing`.
 ## Runs
 
 - 2026-12-28 · agent · done · Added `testing-that-earns-its-keep` (5 lessons, 120 min, domain `testing`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
+- 2026-12-28 · agent · done · verification passed · branch feature/0095-lume-path-testing · run https://github.com/marianif/lantern/actions/runs/52204896202
