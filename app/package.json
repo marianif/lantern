@@ -20,6 +20,7 @@
     "smoke:agent": "node scripts/smoke/agent-build-smoke.cjs",
     "smoke:settings": "node scripts/smoke/settings-smoke.cjs",
     "smoke:provider": "node scripts/smoke/provider-choice-smoke.cjs",
+    "smoke:workspace": "node scripts/smoke/workspace-smoke.cjs",
     "tauri:release": "tauri build --bundles app"
   },
   "dependencies": {

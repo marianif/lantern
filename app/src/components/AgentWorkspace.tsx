@@ -1,121 +1,46 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import type { AgentConversationMeta } from '../types';
 import { Icon, type IconName } from './Icon';
 import {
-  AGENT_WORKSPACE_STORAGE_KEY,
-  UNDO_DELETE_MS,
-  emptyWorkspaceState,
   filterThreads,
-  moveByOffset,
-  moveInList,
-  parseWorkspaceStore,
+  folderDisplayName,
   pinnedThreads,
   recentThreads,
-  renameThread,
-  serializeWorkspaceStore,
-  setCustomOrder,
-  setPinned,
-  setPinnedOrder,
   threadDisplayTitle,
-  threadModelLabel,
   threadStamp,
   type AgentContextTab,
   type AgentThreadSort,
-  type AgentWorkspaceApi,
-  type AgentWorkspaceMeta,
-  type AgentWorkspaceSnapshot,
-  type AgentWorkspaceState,
-  type DeletedAgentConversation,
+  type AgentWorkspaceFilter,
+  type AgentWorkspaceFolder,
+  type AgentWorkspaceThread,
 } from '../model/agentWorkspace';
+import type { AgentWorkspaceController } from './useAgentWorkspace';
 
 /* ------------------------------------------------------------------ */
-/* localStorage-backed UI metadata (pins, order, custom titles, sort)  */
-/* ------------------------------------------------------------------ */
-
-function loadWorkspaceStore(): Record<string, AgentWorkspaceState> {
-  try {
-    return parseWorkspaceStore(window.localStorage.getItem(AGENT_WORKSPACE_STORAGE_KEY));
-  } catch {
-    return {};
-  }
-}
-
-function readWorkspaceState(metaKey: string | null): AgentWorkspaceState {
-  if (!metaKey) return emptyWorkspaceState();
-  return loadWorkspaceStore()[metaKey] ?? emptyWorkspaceState();
-}
-
-function persistWorkspaceState(metaKey: string | null, state: AgentWorkspaceState): void {
-  if (!metaKey) return;
-  try {
-    const store = loadWorkspaceStore();
-    store[metaKey] = state;
-    window.localStorage.setItem(AGENT_WORKSPACE_STORAGE_KEY, serializeWorkspaceStore(store));
-  } catch {
-    // localStorage may be unavailable (private mode / quota); the UI still works in memory.
-  }
-}
-
-export function useAgentWorkspaceState(metaKey: string | null): {
-  state: AgentWorkspaceState;
-  setSort: (sort: AgentThreadSort) => void;
-  setMeta: (meta: AgentWorkspaceMeta) => void;
-} {
-  const [slot, setSlot] = useState<{ key: string | null; state: AgentWorkspaceState }>(() => ({ key: metaKey, state: readWorkspaceState(metaKey) }));
-  const state = slot.key === metaKey ? slot.state : readWorkspaceState(metaKey);
-
-  useEffect(() => {
-    if (slot.key !== metaKey) {
-      setSlot({ key: metaKey, state: readWorkspaceState(metaKey) });
-    }
-  }, [metaKey, slot.key]);
-
-  const commit = (mutate: (previous: AgentWorkspaceState) => AgentWorkspaceState) => {
-    // Functional update so two metadata changes made in the same event (reorder + sort) merge instead of overwriting.
-    setSlot((previousSlot) => {
-      const base = previousSlot.key === metaKey ? previousSlot.state : readWorkspaceState(metaKey);
-      const next = mutate(base);
-      persistWorkspaceState(metaKey, next);
-      return { key: metaKey, state: next };
-    });
-  };
-
-  return {
-    state,
-    setSort: (sort) => commit((previous) => ({ ...previous, sort })),
-    setMeta: (meta) => commit((previous) => ({ ...previous, meta })),
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* Thread rail                                                         */
+/* Thread rail (multi-folder, filter, archive, undo)                   */
 /* ------------------------------------------------------------------ */
 
 const SORT_LABELS: Record<AgentThreadSort, string> = { recent: 'Recent', custom: 'Custom', az: 'A–Z' };
 const SORT_OPTIONS: AgentThreadSort[] = ['recent', 'custom', 'az'];
-const THREAD_MENU_WIDTH = 198;
+const THREAD_MENU_WIDTH = 208;
 const SORT_MENU_WIDTH = 156;
+const FILTER_MENU_WIDTH = 280;
 
 type RailMenu =
-  | { kind: 'thread'; id: string; x: number; y: number; confirm?: boolean }
-  | { kind: 'sort'; x: number; y: number };
+  | { kind: 'thread'; id: string; x: number; y: number; confirm?: 'archive' | 'delete' }
+  | { kind: 'sort'; x: number; y: number }
+  | { kind: 'filter'; x: number; y: number };
 
-function menuPosition(rect: DOMRect, width: number, estimatedHeight: number): { x: number; y: number } {
-  const x = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+function menuPosition(rect: DOMRect, width: number, estimatedHeight: number, align: 'left' | 'right' = 'left'): { x: number; y: number } {
+  const rawX = align === 'right' ? rect.right - width : rect.left;
+  const x = Math.max(8, Math.min(rawX, window.innerWidth - width - 8));
   let y = rect.bottom + 5;
   if (y + estimatedHeight > window.innerHeight - 38) y = rect.top - estimatedHeight - 5;
-  return { x, y: Math.max(8, y) };
+  return { x: Math.round(x), y: Math.max(8, Math.round(y)) };
 }
 
-export interface AgentThreadRailProps {
-  workspace: AgentWorkspaceSnapshot | null;
-  ui: AgentWorkspaceState;
-  apiRef: { current: AgentWorkspaceApi | null };
-  onSortChange: (sort: AgentThreadSort) => void;
-  onMetaChange: (meta: AgentWorkspaceMeta) => void;
-}
-
-export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaChange }: AgentThreadRailProps) {
+export function AgentThreadRail({ controller }: { controller: AgentWorkspaceController }) {
+  const { view } = controller;
+  const { meta, filter, sort } = view;
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -123,12 +48,9 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
   const [menu, setMenu] = useState<RailMenu | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; before: boolean } | null>(null);
-  const [undo, setUndo] = useState<DeletedAgentConversation | null>(null);
   const editingRef = useRef<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const renameRef = useRef<HTMLInputElement | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
-  const api = apiRef.current;
 
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
@@ -140,10 +62,6 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
       renameRef.current?.select();
     }
   }, [editingId]);
-
-  useEffect(() => () => {
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-  }, []);
 
   useEffect(() => {
     if (!menu) return undefined;
@@ -157,45 +75,68 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
     return () => document.removeEventListener('keydown', onKey, true);
   }, [menu]);
 
-  const ready = Boolean(workspace?.ready);
-  const conversations = workspace?.history.conversations ?? [];
-  const matched = useMemo(() => filterThreads(conversations, query, ui.meta.titles), [conversations, query, ui.meta.titles]);
-  const matchedPinned = useMemo(() => pinnedThreads(matched, ui.meta), [matched, ui.meta]);
-  const recent = useMemo(() => recentThreads(matched, ui), [matched, ui]);
-  const busyOpening = Boolean(workspace?.initializing || workspace?.switching);
-  const running = Boolean(workspace?.running);
-  const canSwitch = ready && !busyOpening && !running && Boolean(api);
-  const canNew = canSwitch;
-  const hasDraft = ready && workspace?.conversationId === null;
-  const showDraft = hasDraft && !query.trim();
-  const hasPinned = matchedPinned.length > 0;
-  const totalThreads = conversations.length + (hasDraft ? 1 : 0);
-  const countLabel = query.trim() ? matched.length + '/' + conversations.length : String(totalThreads);
-  const loading = Boolean(workspace?.historyLoading);
+  // Keep filter state sane if folders disappear (e.g. provider switch) and close transient edits/menus.
+  useEffect(() => {
+    if (filter.mode === 'folder' && view.loaded && !view.folders.some((folder) => folder.path === filter.folder)) {
+      controller.selectFilter({ mode: 'all' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter, view.loaded, view.folders]);
+
+  const running = view.running;
+  const busyOpening = view.busy;
+  const canSwitch = view.canSwitch;
+  const activeKey = view.activeThread?.id ?? null;
+  const draftFolder = view.draftFolder;
+  const draftInFilter = draftFolder !== null && (filter.mode === 'all' || (filter.mode === 'folder' && filter.folder === draftFolder));
+  const folderName = (path: string): string => view.folders.find((folder) => folder.path === path)?.name ?? folderDisplayName(path);
+
+  const activeBase = useMemo(() => {
+    if (filter.mode === 'folder') return view.threads.filter((thread) => thread.folder === filter.folder);
+    return view.threads;
+  }, [filter, view.threads]);
+  const queryTrim = query.trim();
+  const archivedMatched = useMemo(() => filterThreads(view.archivedThreads, query, meta.titles), [view.archivedThreads, query, meta.titles]);
+  const activeMatched = useMemo(() => filterThreads(activeBase, query, meta.titles), [activeBase, query, meta.titles]);
+  const matchedPinned = useMemo(() => pinnedThreads(activeMatched, meta), [activeMatched, meta]);
+  const recent = useMemo(() => recentThreads(activeMatched, { sort, meta }), [activeMatched, sort, meta]);
+  const archivedView = filter.mode === 'archived';
+  const showDraft = !archivedView && draftInFilter && !queryTrim;
+  const totalActiveInView = activeBase.length + (draftInFilter ? 1 : 0);
+  const baseCount = archivedView ? view.archivedThreads.length : totalActiveInView;
+  const matchedCount = archivedView ? archivedMatched.length : activeMatched.length;
+  const countLabel = queryTrim ? matchedCount + '/' + baseCount : String(baseCount);
+  const loading = Boolean(view.loading);
+  const ready = view.ready;
 
   const closeMenu = () => setMenu(null);
 
   const startNewThread = () => {
-    if (!canNew || !api) return;
+    if (!view.canNew) return;
     setQuery('');
     setSearchOpen(false);
     closeMenu();
     setEditingId(null);
     editingRef.current = null;
-    void api.startNewSession();
+    controller.startNewThread();
   };
 
-  const openThread = (id: string) => {
-    if (!canSwitch || !api || id === workspace?.conversationId) return;
+  const openThread = (thread: AgentWorkspaceThread) => {
+    if (!canSwitch || activeKey === thread.id) return;
     closeMenu();
-    void api.openConversation(id);
+    controller.openThread(thread);
   };
 
-  const startRename = (item: AgentConversationMeta) => {
+  const openFolderAndThread = (thread: AgentWorkspaceThread) => {
+    closeMenu();
+    controller.openFolderAndThread(thread);
+  };
+
+  const startRename = (item: AgentWorkspaceThread) => {
     closeMenu();
     setEditingId(item.id);
     editingRef.current = item.id;
-    setDraftTitle(threadDisplayTitle(item, ui.meta.titles));
+    setDraftTitle(threadDisplayTitle(item, meta.titles));
   };
 
   const finishRename = (save: boolean, value: string) => {
@@ -205,71 +146,63 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
     setEditingId(null);
     if (!save) return;
     const clean = value.trim();
-    const item = conversations.find((entry) => entry.id === id);
+    const item = [...view.threads, ...view.archivedThreads].find((entry) => entry.id === id);
     if (!item) return;
     const original = item.title?.trim() ?? '';
-    // Empty or unchanged text clears the custom override instead of storing a redundant title.
-    onMetaChange(renameThread(ui.meta, id, !clean || clean === original ? null : clean));
-  };
-
-  const deleteThread = async (id: string) => {
-    closeMenu();
-    if (!api) return;
-    const deleted = await api.deleteConversation(id);
-    if (!deleted) return;
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    setUndo(deleted);
-    undoTimerRef.current = window.setTimeout(() => {
-      setUndo(null);
-      undoTimerRef.current = null;
-    }, UNDO_DELETE_MS);
-  };
-
-  const undoDelete = async () => {
-    if (!undo || !api) return;
-    const deleted = undo;
-    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
-    undoTimerRef.current = null;
-    setUndo(null);
-    await api.restoreConversation(deleted);
+    controller.renameThread(id, !clean || clean === original ? null : clean);
   };
 
   const togglePin = (id: string, pinnedNext: boolean) => {
     closeMenu();
-    onMetaChange(setPinned(ui.meta, id, pinnedNext));
+    controller.pinThread(id, pinnedNext);
   };
 
   const moveThread = (id: string, offset: number) => {
     closeMenu();
-    const isPinned = ui.meta.pinned.includes(id);
-    if (isPinned) {
-      const ids = pinnedThreads(conversations, ui.meta).map((item) => item.id);
-      const next = moveByOffset(ids, id, offset);
-      if (next !== ids) onMetaChange(setPinnedOrder(ui.meta, next));
-      return;
-    }
-    const ids = recentThreads(conversations, ui).map((item) => item.id);
-    const next = moveByOffset(ids, id, offset);
-    if (next !== ids) {
-      onMetaChange(setCustomOrder(ui.meta, next));
-      onSortChange('custom');
-    }
+    controller.moveThread(id, offset);
   };
 
-  const openThreadMenu = (event: React.MouseEvent<HTMLButtonElement>, item: AgentConversationMeta) => {
+  const visibleListFor = (item: AgentWorkspaceThread, archived: boolean): AgentWorkspaceThread[] => {
+    if (archived) return [...view.archivedThreads].sort((a, b) => b.updatedAt - a.updatedAt);
+    const base = filter.mode === 'folder' ? view.threads.filter((thread) => thread.folder === filter.folder) : view.threads;
+    return meta.pinned.includes(item.id) ? pinnedThreads(base, meta) : recentThreads(base, { sort, meta });
+  };
+
+  const openThreadMenu = (event: React.MouseEvent<HTMLButtonElement>, item: AgentWorkspaceThread) => {
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
-    setMenu({ kind: 'thread', id: item.id, ...menuPosition(rect, THREAD_MENU_WIDTH, 212), confirm: false });
+    const archived = view.meta.archived.includes(item.id);
+    const currentFilter = filter;
+    const list = currentFilter.mode === 'archived' || archived
+      ? [...view.archivedThreads].sort((a, b) => b.updatedAt - a.updatedAt)
+      : (() => {
+          const base = currentFilter.mode === 'folder' ? view.threads.filter((thread) => thread.folder === currentFilter.folder) : view.threads;
+          return meta.pinned.includes(item.id) ? pinnedThreads(base, meta) : recentThreads(base, { sort, meta });
+        })();
+    void list;
+    const height = archived ? 118 : 206;
+    setMenu({ kind: 'thread', id: item.id, ...menuPosition(rect, THREAD_MENU_WIDTH, height, 'right') });
   };
 
   const openSortMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
-    setMenu({ kind: 'sort', ...menuPosition(rect, SORT_MENU_WIDTH, 142) });
+    setMenu({ kind: 'sort', ...menuPosition(rect, SORT_MENU_WIDTH, 142, 'right') });
   };
 
-  const onRowDragStart = (event: DragEvent<HTMLDivElement>, item: AgentConversationMeta) => {
-    if (query.trim() || editingId) {
+  const openFilterMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (menu?.kind === 'filter') {
+      closeMenu();
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const height = Math.min(520, 116 + (view.folders.length + 2) * 46);
+    setMenu({ kind: 'filter', ...menuPosition(rect, FILTER_MENU_WIDTH, height, 'left') });
+  };
+
+  const onRowDragStart = (event: DragEvent<HTMLDivElement>, item: AgentWorkspaceThread) => {
+    if (queryTrim || editingId || !canSwitch || archivedView) {
       event.preventDefault();
       return;
     }
@@ -282,13 +215,14 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
     }
   };
 
-  const onRowDragOver = (event: DragEvent<HTMLDivElement>, item: AgentConversationMeta) => {
-    if (!dragId || dragId === item.id) return;
-    const from = conversations.find((entry) => entry.id === dragId);
+  const onRowDragOver = (event: DragEvent<HTMLDivElement>, item: AgentWorkspaceThread, archived: boolean) => {
+    if (!dragId || dragId === item.id || archived) return;
+    const from = view.threads.find((entry) => entry.id === dragId);
     if (!from) return;
-    const fromPinned = ui.meta.pinned.includes(from.id);
-    const toPinned = ui.meta.pinned.includes(item.id);
+    const fromPinned = meta.pinned.includes(from.id);
+    const toPinned = meta.pinned.includes(item.id);
     if (fromPinned !== toPinned) return;
+    if (!view.threads.some((entry) => entry.id === item.id)) return;
     event.preventDefault();
     try {
       event.dataTransfer.dropEffect = 'move';
@@ -300,60 +234,57 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
     setDropTarget({ id: item.id, before });
   };
 
-  const onRowDrop = (event: DragEvent<HTMLDivElement>, item: AgentConversationMeta) => {
+  const onRowDrop = (event: DragEvent<HTMLDivElement>, item: AgentWorkspaceThread, archived: boolean) => {
+    if (archived) return;
     event.preventDefault();
     const from = dragId;
     const before = dropTarget?.id === item.id ? dropTarget.before : true;
     setDragId(null);
     setDropTarget(null);
     if (!from || from === item.id) return;
-    const fromPinned = ui.meta.pinned.includes(from);
-    const toPinned = ui.meta.pinned.includes(item.id);
-    if (fromPinned !== toPinned) return;
-    if (fromPinned) {
-      const ids = pinnedThreads(conversations, ui.meta).map((entry) => entry.id);
-      onMetaChange(setPinnedOrder(ui.meta, moveInList(ids, from, item.id, before)));
-      return;
-    }
-    const ids = recentThreads(conversations, ui).map((entry) => entry.id);
-    onMetaChange(setCustomOrder(ui.meta, moveInList(ids, from, item.id, before)));
-    onSortChange('custom');
+    controller.reorderThread(from, item.id, before);
   };
 
-  const renderRow = (item: AgentConversationMeta, isPinned: boolean) => {
-    const active = workspace?.conversationId === item.id;
+  const renderRow = (item: AgentWorkspaceThread, archived: boolean) => {
+    const active = view.activeThread?.id === item.id;
     const editing = editingId === item.id;
-    const state = active && running ? 'Working' : active && busyOpening ? 'Opening…' : 'Idle';
+    const pinned = meta.pinned.includes(item.id);
+    const state = archived ? 'Archived' : active && running ? 'Working' : active && busyOpening ? 'Opening…' : 'Idle';
+    const stateKind = archived ? 'archived' : active && running ? 'working' : 'idle';
     const time = threadStamp(item.updatedAt);
-    const kind = active && running ? 'working' : 'idle';
     const dragClass = dragId === item.id ? ' dragging' : '';
     const overClass = dropTarget && dropTarget.id === item.id && dragId !== item.id ? (dropTarget.before ? ' drop-before' : ' drop-after') : '';
     const locked = !active && !canSwitch;
+    const submode = filter.mode === 'folder' && item.folder === filter.folder;
+    const folderLabel = view.workbenchPath === item.folder ? item.folderName : item.folderName || folderName(item.folder);
+    const draggable = !archived && !queryTrim && !editing && canSwitch;
     return (
       <div
         key={item.id}
         data-id={item.id}
-        className={'agent-rail-item' + (active ? ' active' : '') + (editing ? ' editing' : '') + (locked ? ' locked' : '') + dragClass + overClass}
+        data-thread-key={item.id}
+        data-folder={item.folder}
+        className={'agent-rail-item' + (active ? ' active' : '') + (editing ? ' editing' : '') + (locked ? ' locked' : '') + (archived ? ' archived' : '') + (submode ? ' in-folder' : '') + dragClass + overClass}
         role="button"
         tabIndex={0}
         aria-current={active ? 'true' : undefined}
         aria-disabled={locked ? 'true' : undefined}
-        draggable={!query.trim() && !editing}
-        onClick={() => openThread(item.id)}
+        draggable={draggable}
+        onClick={() => openThread(item)}
         onKeyDown={(event) => {
           if (editing) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            openThread(item.id);
+            openThread(item);
           }
         }}
         onDragStart={(event) => onRowDragStart(event, item)}
-        onDragOver={(event) => onRowDragOver(event, item)}
-        onDrop={(event) => onRowDrop(event, item)}
+        onDragOver={(event) => onRowDragOver(event, item, archived)}
+        onDrop={(event) => onRowDrop(event, item, archived)}
         onDragEnd={() => { setDragId(null); setDropTarget(null); }}
         title={locked ? (running ? 'Stop the running turn before switching threads' : 'Wait for the current thread action to finish') : undefined}
       >
-        <span className="agent-rail-grip" aria-hidden="true"><Icon name="more" size={12} /></span>
+        <span className="agent-rail-grip" aria-hidden="true"><Icon name={archived ? 'archive' : 'more'} size={12} /></span>
         <span className="agent-rail-row-main">
           <span className="agent-rail-row-top">
             {editing ? (
@@ -377,54 +308,149 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                 }}
               />
             ) : (
-              <span className="agent-rail-title" title={threadDisplayTitle(item, ui.meta.titles)}>{threadDisplayTitle(item, ui.meta.titles)}</span>
+              <span className="agent-rail-title" title={threadDisplayTitle(item, meta.titles)}>{threadDisplayTitle(item, meta.titles)}</span>
             )}
-            <span className="agent-rail-time">{time}</span>
+            {!editing && <span className="agent-rail-time">{time}</span>}
           </span>
           <span className="agent-rail-meta">
-            <span className={'agent-rail-state ' + kind}>
-              {kind === 'working' ? <span className="spinner small" aria-hidden="true" /> : <span className={'dot ' + (active ? 'blue' : 'gray')} />}
+            <span className={'agent-rail-state ' + stateKind}>
+              {stateKind === 'working' ? <span className="spinner small" aria-hidden="true" /> : stateKind === 'archived' ? <Icon name="archive" size={11} /> : <span className={'dot ' + (active ? 'blue' : 'gray')} />}
               {state}
             </span>
             <span className="agent-rail-sep">·</span>
-            <span className="agent-rail-model" title={item.model ?? undefined}>{threadModelLabel(item.model, workspace?.providerName ?? 'Agent')}</span>
+            {archived || editing ? (
+              <span className="agent-rail-folder" title={item.folder}>{folderLabel}</span>
+            ) : (
+              <button
+                type="button"
+                className="agent-rail-folder-link"
+                data-filter-folder={item.folder}
+                title={'Filter threads by ' + folderLabel}
+                disabled={!active && !canSwitch}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openFolderAndThread(item);
+                }}
+              >
+                {folderLabel}
+              </button>
+            )}
+            {!archived && item.folder === view.workbenchPath && view.branch && (
+              <>
+                <span className="agent-rail-sep">/</span>
+                <span className="agent-rail-branch" title={view.branch}>{view.branch}</span>
+              </>
+            )}
           </span>
         </span>
-        <span className="agent-rail-actions">
-          <button
-            type="button"
-            className={'agent-rail-icon-btn' + (isPinned ? ' pinned' : '')}
-            aria-label={isPinned ? 'Unpin thread' : 'Pin thread'}
-            title={isPinned ? 'Unpin' : 'Pin to top'}
-            onClick={(event) => {
-              event.stopPropagation();
-              togglePin(item.id, !isPinned);
-            }}
-          >
-            <Icon name="pin" size={13} />
-          </button>
-          <button
-            type="button"
-            className="agent-rail-icon-btn"
-            aria-label="Thread actions"
-            aria-haspopup="menu"
-            title="Thread actions"
-            onClick={(event) => openThreadMenu(event, item)}
-          >
-            <Icon name="more" size={14} />
-          </button>
+        {!archived && (
+          <span className="agent-rail-actions">
+            <button
+              type="button"
+              className={'agent-rail-icon-btn' + (pinned ? ' pinned' : '')}
+              aria-label={pinned ? 'Unpin thread' : 'Pin thread'}
+              title={pinned ? 'Unpin' : 'Pin to top'}
+              onClick={(event) => {
+                event.stopPropagation();
+                togglePin(item.id, !pinned);
+              }}
+            >
+              <Icon name="pin" size={13} />
+            </button>
+            <button
+              type="button"
+              className="agent-rail-icon-btn"
+              aria-label="Thread actions"
+              aria-haspopup="menu"
+              title="Thread actions"
+              onClick={(event) => openThreadMenu(event, item)}
+            >
+              <Icon name="more" size={14} />
+            </button>
+          </span>
+        )}
+        {archived && (
+          <span className="agent-rail-actions">
+            <button
+              type="button"
+              className="agent-rail-icon-btn"
+              aria-label="Thread actions"
+              aria-haspopup="menu"
+              title="Thread actions"
+              onClick={(event) => openThreadMenu(event, item)}
+            >
+              <Icon name="more" size={14} />
+            </button>
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const renderDraftRow = () => {
+    if (!draftFolder) return null;
+    return (
+      <div className="agent-rail-item active agent-rail-draft" aria-current="true" data-draft="true" data-folder={draftFolder}>
+        <span className="agent-rail-grip" aria-hidden="true" />
+        <span className="agent-rail-row-main">
+          <span className="agent-rail-row-top">
+            <span className="agent-rail-title">New thread</span>
+            <span className="agent-rail-time">now</span>
+          </span>
+          <span className="agent-rail-meta">
+            <span className="agent-rail-state idle">
+              {busyOpening ? <span className="spinner small" aria-hidden="true" /> : <span className="dot amber" />}
+              {busyOpening ? 'Starting…' : 'Draft'}
+            </span>
+            <span className="agent-rail-sep">·</span>
+            <span className="agent-rail-folder" title={draftFolder}>{folderName(draftFolder)}</span>
+          </span>
         </span>
       </div>
     );
   };
 
-  const menuItem = menu && menu.kind === 'thread' ? conversations.find((item) => item.id === menu.id) ?? null : null;
-  const menuPinned = menuItem ? ui.meta.pinned.includes(menuItem.id) : false;
-  const menuListIds = menuItem
-    ? (menuPinned ? pinnedThreads(conversations, ui.meta) : recentThreads(conversations, ui)).map((item) => item.id)
-    : [];
-  const menuIndex = menuItem ? menuListIds.indexOf(menuItem.id) : -1;
-  const menuRunning = Boolean(menuItem && running && workspace?.conversationId === menuItem.id);
+  const menuItem = menu && menu.kind === 'thread'
+    ? [...view.threads, ...view.archivedThreads].find((item) => item.id === menu.id) ?? null
+    : null;
+  const menuItemArchived = Boolean(menuItem && view.meta.archived.includes(menuItem.id));
+  const menuActive = Boolean(menuItem && activeKey === menuItem.id);
+  const menuRunning = Boolean(menuItem && menuActive && running && !menuItemArchived);
+  const menuBusy = Boolean(menuItem && menuActive && view.busy);
+  const menuPinned = Boolean(menuItem && meta.pinned.includes(menuItem.id));
+  const menuList = menuItem ? visibleListFor(menuItem, menuItemArchived) : [];
+  const menuIndex = menuItem ? menuList.findIndex((item) => item.id === menuItem.id) : -1;
+
+  const filterLabel = filter.mode === 'archived' ? 'Archived' : filter.mode === 'folder' ? folderName(filter.folder) : 'All folders';
+  const filterIcon: IconName = filter.mode === 'archived' ? 'archive' : 'folder';
+  const filterRow = (value: AgentWorkspaceFilter, icon: IconName, name: string, path: string, count: number, checked: boolean, tag?: string) => (
+    <button
+      key={name + path}
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      className="agent-rail-pick-row"
+      data-filter-value={value.mode === 'folder' ? 'folder:' + value.folder : value.mode}
+      onClick={() => {
+        closeMenu();
+        controller.selectFilter(value);
+      }}
+    >
+      <span className="agent-rail-pick-icon"><Icon name={icon} size={14} /></span>
+      <span className="agent-rail-pick-main">
+        <span className="agent-rail-pick-name">
+          {name}
+          {tag && <span className="agent-rail-tag">{tag}</span>}
+        </span>
+        {path && <span className="agent-rail-pick-path">{path}</span>}
+      </span>
+      <span className="agent-rail-pick-count">{count}</span>
+      {checked && <span className="agent-rail-menu-check"><Icon name="check" size={13} /></span>}
+    </button>
+  );
+
+  const undoIcon: IconName = view.undo?.kind === 'delete' ? 'trash' : view.undo?.kind === 'archive' ? 'archive' : 'archiveRestore';
+  const undoVerb = view.undo?.kind === 'delete' ? 'Deleted' : view.undo?.kind === 'archive' ? 'Archived' : 'Restored';
 
   return (
     <aside className="agent-thread-rail" aria-label="Threads">
@@ -455,10 +481,25 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
             className="agent-rail-head-btn add"
             aria-label="New thread"
             title={running || busyOpening ? 'Finish the current thread action first' : 'New thread'}
-            disabled={!canNew}
+            disabled={!view.canNew}
             onClick={startNewThread}
           >
             <Icon name="plus" size={15} />
+          </button>
+        </div>
+        <div className="agent-rail-filter-row">
+          <button
+            type="button"
+            className={'agent-rail-filter-btn' + (filter.mode !== 'all' ? ' active' : '')}
+            id="agent-folder-filter"
+            aria-haspopup="menu"
+            aria-expanded={menu?.kind === 'filter'}
+            title="Filter threads by folder"
+            onClick={openFilterMenu}
+          >
+            <Icon name={filterIcon} size={13} />
+            <span className="agent-rail-filter-label">{filterLabel}</span>
+            <Icon name="chevronDown" size={10} />
           </button>
         </div>
         {searchOpen && (
@@ -496,49 +537,73 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
       </div>
 
       <div className="agent-rail-scroll scroll">
-        {!ready && (
+        {view.providerId === null && (
           <div className="agent-rail-note">
             <Icon name="info" size={13} />
-            <span>{workspace?.providerName ?? 'Agent'} ACP is off. Open Workbench to check the provider.</span>
+            <span>Choose an agent provider to use threads with a live session.</span>
           </div>
         )}
-        {workspace?.historyError && (
+        {view.providerId !== null && !ready && (
+          <div className="agent-rail-note">
+            <Icon name="info" size={13} />
+            <span>{view.providerName} ACP is off. Open Workbench to check the provider.</span>
+          </div>
+        )}
+        {view.error && (
           <div className="agent-rail-note error" role="alert">
             <Icon name="alert" size={13} />
-            <span>{workspace.historyError}</span>
-            <button type="button" className="agent-rail-note-action" onClick={() => void api?.refreshHistory()} disabled={!api || busyOpening}>Retry</button>
+            <span>{view.error}</span>
+            <button type="button" className="agent-rail-note-action" onClick={() => void controller.refresh()} disabled={loading}>Retry</button>
           </div>
         )}
-        {loading && conversations.length === 0 && (
+        {!view.loaded && (
           <div className="agent-rail-state"><span className="spinner small" aria-hidden="true" /> Loading threads…</div>
         )}
-        {!loading && !ready && conversations.length === 0 && (
-          <div className="agent-rail-state">No threads are loaded while the provider is off.</div>
+        {view.loaded && view.loading && view.threads.length === 0 && view.archivedThreads.length === 0 && (
+          <div className="agent-rail-state"><span className="spinner small" aria-hidden="true" /> Loading threads…</div>
         )}
-        {!loading && (ready || conversations.length > 0) && matched.length === 0 && !showDraft && (
+        {view.loaded && matchedCount === 0 && !showDraft && (
           <div className="agent-rail-empty">
-            <span className="agent-rail-empty-icon"><Icon name={query.trim() ? 'search' : 'history'} size={16} /></span>
-            <b>{query.trim() ? 'No threads match' : 'No threads yet'}</b>
-            <span>{query.trim() ? 'Try a title, a model or a word from the preview.' : 'Start a thread and it stays in this list, saved locally.'}</span>
-            {query.trim() ? (
+            <span className="agent-rail-empty-icon"><Icon name={queryTrim ? 'search' : archivedView ? 'archive' : filter.mode === 'folder' ? 'folder' : 'history'} size={16} /></span>
+            <b>
+              {queryTrim
+                ? 'No threads match'
+                : archivedView
+                  ? 'No archived threads'
+                  : filter.mode === 'folder'
+                    ? 'No threads in ' + folderName(filter.folder)
+                    : 'No threads yet'}
+            </b>
+            <span>
+              {queryTrim
+                ? 'Try a title, a folder, a model or a word from the preview.'
+                : archivedView
+                  ? 'Threads you archive land here — restore them or delete them permanently.'
+                  : filter.mode === 'folder'
+                    ? 'Start a thread in this folder, or clear the filter.'
+                    : 'Start a thread and it stays in this list, saved locally.'}
+            </span>
+            {queryTrim ? (
               <button type="button" className="btn small secondary" onClick={() => setQuery('')}>Clear search</button>
+            ) : archivedView || filter.mode === 'folder' ? (
+              <button type="button" className="btn small secondary" onClick={() => controller.selectFilter({ mode: 'all' })}>Show all folders</button>
             ) : (
-              <button type="button" className="btn small secondary" disabled={!canNew} onClick={startNewThread}><Icon name="plus" size={12} /> New thread</button>
+              <button type="button" className="btn small secondary" disabled={!view.canNew} onClick={startNewThread}><Icon name="plus" size={12} /> New thread</button>
             )}
           </div>
         )}
 
-        {hasPinned && (
+        {!archivedView && matchedPinned.length > 0 && (
           <section className="agent-rail-section" aria-label="Pinned threads">
             <div className="agent-rail-section-head">
               <span>Pinned</span>
               <span className="agent-rail-section-count">{matchedPinned.length}</span>
             </div>
-            {matchedPinned.map((item) => renderRow(item, true))}
+            {matchedPinned.map((item) => renderRow(item, false))}
           </section>
         )}
 
-        {(recent.length > 0 || showDraft) && (
+        {!archivedView && (recent.length > 0 || showDraft) && (
           <section className="agent-rail-section" aria-label="Recent threads">
             <div className="agent-rail-section-head with-sort">
               <span>Recent</span>
@@ -552,48 +617,44 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                 onClick={openSortMenu}
               >
                 <Icon name="sort" size={12} />
-                <span>{SORT_LABELS[ui.sort]}</span>
+                <span>{SORT_LABELS[sort]}</span>
                 <Icon name="chevronDown" size={10} />
               </button>
             </div>
-            {showDraft && (
-              <div className="agent-rail-item active agent-rail-draft" aria-current="true">
-                <span className="agent-rail-grip" aria-hidden="true" />
-                <span className="agent-rail-row-main">
-                  <span className="agent-rail-row-top">
-                    <span className="agent-rail-title">New thread</span>
-                    <span className="agent-rail-time">now</span>
-                  </span>
-                  <span className="agent-rail-meta">
-                    <span className="agent-rail-state idle">
-                      {workspace?.initializing ? <span className="spinner small" aria-hidden="true" /> : <span className="dot amber" />}
-                      {workspace?.initializing ? 'Starting…' : 'Draft'}
-                    </span>
-                    <span className="agent-rail-sep">·</span>
-                    <span className="agent-rail-model">{workspace?.providerName ?? 'Agent'}</span>
-                  </span>
-                </span>
-              </div>
-            )}
+            {showDraft && renderDraftRow()}
             {recent.map((item) => renderRow(item, false))}
+          </section>
+        )}
+
+        {archivedView && archivedMatched.length > 0 && (
+          <section className="agent-rail-section" aria-label="Archived threads">
+            <div className="agent-rail-section-head">
+              <span>Archived</span>
+              <span className="agent-rail-section-count">{archivedMatched.length}</span>
+            </div>
+            {archivedMatched.map((item) => renderRow(item, true))}
           </section>
         )}
       </div>
 
-      {undo && (
+      {view.undo && (
         <div className="agent-rail-undo" role="status" aria-live="polite">
-          <Icon name="trash" size={13} />
-          <span className="agent-rail-undo-text">Deleted “{threadDisplayTitle(undo.meta, ui.meta.titles)}”</span>
-          <button type="button" onClick={() => void undoDelete()}>Undo</button>
+          <Icon name={undoIcon} size={13} />
+          <span className="agent-rail-undo-text">{undoVerb} “{view.undo.title}”</span>
+          <button type="button" onClick={() => void controller.undo()}>Undo</button>
         </div>
       )}
 
       {menu && (
         <>
           <div className="agent-rail-scrim" onPointerDown={() => setMenu(null)} />
-          <div className="agent-rail-menu" role="menu" style={{ left: menu.x, top: menu.y, minWidth: menu.kind === 'sort' ? SORT_MENU_WIDTH : THREAD_MENU_WIDTH }}>
+          <div
+            className="agent-rail-menu"
+            role="menu"
+            style={{ left: menu.x, top: menu.y, width: menu.kind === 'sort' ? SORT_MENU_WIDTH : menu.kind === 'filter' ? FILTER_MENU_WIDTH : THREAD_MENU_WIDTH }}
+          >
             {menu.kind === 'sort' && SORT_OPTIONS.map((option) => {
-              const on = ui.sort === option;
+              const on = sort === option;
               return (
                 <button
                   key={option}
@@ -602,8 +663,8 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                   aria-checked={on}
                   className="agent-rail-menu-item"
                   onClick={() => {
-                    onSortChange(option);
-                    setMenu(null);
+                    closeMenu();
+                    controller.setSort(option);
                   }}
                 >
                   <span>{SORT_LABELS[option]}</span>
@@ -617,16 +678,83 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                 <p className="agent-rail-menu-note">Pinned threads keep their own order.</p>
               </>
             )}
+
+            {menu.kind === 'filter' && (
+              <>
+                <div className="agent-rail-pick-head">Filter threads</div>
+                {filterRow({ mode: 'all' }, 'layers', 'All folders', '', view.threads.length, filter.mode === 'all')}
+                {view.folders.map((folder: AgentWorkspaceFolder) => {
+                  const count = view.threads.filter((thread) => thread.folder === folder.path).length;
+                  return filterRow(
+                    { mode: 'folder', folder: folder.path },
+                    'folder',
+                    folder.name,
+                    folder.path,
+                    count,
+                    filter.mode === 'folder' && filter.folder === folder.path,
+                    folder.workbench ? 'workbench' : undefined,
+                  );
+                })}
+                <div className="agent-rail-menu-sep" />
+                {filterRow({ mode: 'archived' }, 'archive', 'Archived', 'Hidden from the active list', view.archivedThreads.length, filter.mode === 'archived')}
+              </>
+            )}
+
             {menu.kind === 'thread' && menuItem && menu.confirm && (
               <>
-                <p className="agent-rail-menu-note">Stop the running turn and delete this thread?</p>
+                <p className="agent-rail-menu-note">Stop the running turn and {menu.confirm} this thread?</p>
                 <div className="agent-rail-menu-confirm">
                   <button type="button" className="btn small secondary" onClick={() => setMenu(null)}>Cancel</button>
-                  <button type="button" className="btn small danger" onClick={() => void deleteThread(menuItem.id)}>Stop &amp; delete</button>
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    onClick={() => {
+                      const target = menuItem;
+                      setMenu(null);
+                      if (menu.confirm === 'archive') controller.archiveThread(target);
+                      else void controller.deleteThread(target);
+                    }}
+                  >
+                    Stop &amp; {menu.confirm}
+                  </button>
                 </div>
               </>
             )}
-            {menu.kind === 'thread' && menuItem && !menu.confirm && (
+
+            {menu.kind === 'thread' && menuItem && !menu.confirm && menuItemArchived && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="agent-rail-menu-item"
+                  disabled={view.busy || running}
+                  onClick={() => {
+                    closeMenu();
+                    controller.unarchiveThread(menuItem);
+                  }}
+                >
+                  <Icon name="archiveRestore" size={13} /><span>Restore to active</span>
+                </button>
+                <button type="button" role="menuitem" className="agent-rail-menu-item" onClick={() => startRename(menuItem)}>
+                  <Icon name="edit" size={13} /><span>Rename</span>
+                </button>
+                <div className="agent-rail-menu-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="agent-rail-menu-item danger"
+                  disabled={view.busy}
+                  onClick={() => {
+                    closeMenu();
+                    void controller.deleteThread(menuItem);
+                  }}
+                >
+                  <Icon name="trash" size={13} /><span>Delete permanently</span>
+                </button>
+              </>
+            )}
+
+            {menu.kind === 'thread' && menuItem && !menu.confirm && !menuItemArchived && (
               <>
                 <button
                   type="button"
@@ -636,12 +764,7 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                 >
                   <Icon name="pin" size={13} /><span>{menuPinned ? 'Unpin' : 'Pin to top'}</span>
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="agent-rail-menu-item"
-                  onClick={() => startRename(menuItem)}
-                >
+                <button type="button" role="menuitem" className="agent-rail-menu-item" onClick={() => startRename(menuItem)}>
                   <Icon name="edit" size={13} /><span>Rename</span>
                 </button>
                 <button
@@ -657,7 +780,7 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                   type="button"
                   role="menuitem"
                   className="agent-rail-menu-item"
-                  disabled={menuIndex < 0 || menuIndex >= menuListIds.length - 1}
+                  disabled={menuIndex < 0 || menuIndex >= menuList.length - 1}
                   onClick={() => moveThread(menuItem.id, 1)}
                 >
                   <Icon name="arrowDown" size={13} /><span>Move down</span>
@@ -666,12 +789,28 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
                 <button
                   type="button"
                   role="menuitem"
-                  className="agent-rail-menu-item danger"
+                  className="agent-rail-menu-item"
+                  disabled={menuBusy && !menuRunning}
                   onClick={() => {
-                    if (menuRunning) {
-                      setMenu({ ...menu, confirm: true });
-                    } else {
-                      void deleteThread(menuItem.id);
+                    if (menuRunning) setMenu({ ...menu, confirm: 'archive' });
+                    else {
+                      closeMenu();
+                      controller.archiveThread(menuItem);
+                    }
+                  }}
+                >
+                  <Icon name="archive" size={13} /><span>{menuRunning ? 'Stop & archive…' : 'Archive'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="agent-rail-menu-item danger"
+                  disabled={menuBusy && !menuRunning}
+                  onClick={() => {
+                    if (menuRunning) setMenu({ ...menu, confirm: 'delete' });
+                    else {
+                      closeMenu();
+                      void controller.deleteThread(menuItem);
                     }
                   }}
                 >
@@ -691,52 +830,52 @@ export function AgentThreadRail({ workspace, ui, apiRef, onSortChange, onMetaCha
 /* ------------------------------------------------------------------ */
 
 export interface AgentThreadHeaderProps {
-  workspace: AgentWorkspaceSnapshot | null;
-  ui: AgentWorkspaceState;
-  repoName: string;
-  branch: string | null;
+  controller: AgentWorkspaceController;
   contextOpen: boolean;
   contextAvailable: boolean;
+  contextTitle?: string;
   onToggleContext: () => void;
   onOpenInWorkbench: () => void;
 }
 
 export function AgentThreadHeader({
-  workspace,
-  ui,
-  repoName,
-  branch,
+  controller,
   contextOpen,
   contextAvailable,
+  contextTitle,
   onToggleContext,
   onOpenInWorkbench,
 }: AgentThreadHeaderProps) {
-  const activeMeta = workspace?.conversationId
-    ? workspace.history.conversations.find((item) => item.id === workspace.conversationId) ?? null
-    : null;
-  const title = activeMeta ? threadDisplayTitle(activeMeta, ui.meta.titles) : 'New thread';
-  const ready = Boolean(workspace?.ready);
-  const stateLabel = !ready
+  const { view } = controller;
+  const active = view.activeThread;
+  const title = active ? threadDisplayTitle(active, view.meta.titles) : 'New thread';
+  const providerOff = view.providerId === null || !view.ready;
+  const stateLabel = providerOff
     ? 'Provider off'
-    : workspace?.running
+    : view.running
       ? 'Working'
-      : workspace?.initializing || workspace?.switching
+      : view.busy
         ? 'Opening…'
-        : activeMeta
+        : active
           ? 'Idle'
           : 'Draft';
-  const stateClass = workspace?.running ? 'working' : !ready ? 'off' : 'idle';
+  const stateClass = providerOff ? 'off' : view.running ? 'working' : 'idle';
+  const folderName = view.currentFolderName || folderDisplayName(view.currentFolder);
   return (
     <header className="agent-thread-head">
       <div className="agent-thread-head-main">
         <h1 title={title}>{title}</h1>
         <div className="agent-thread-sub">
-          <span>{repoName}</span>
-          <span className="sep">/</span>
-          <span className="mono">{branch ?? 'main'}</span>
+          <span className="agent-thread-folder"><Icon name="folder" size={11} /> {folderName}</span>
+          {view.branch && (
+            <>
+              <span className="sep">/</span>
+              <span className="mono">{view.branch}</span>
+            </>
+          )}
           <span className="sep">/</span>
           <span className={'agent-thread-state ' + stateClass}>
-            {stateClass === 'working' ? <span className="spinner small" aria-hidden="true" /> : <span className={'dot ' + (ready ? (activeMeta ? 'blue' : 'amber') : 'gray')} />}
+            {stateClass === 'working' ? <span className="spinner small" aria-hidden="true" /> : <span className={'dot ' + (providerOff ? 'gray' : active ? 'blue' : 'amber')} />}
             {stateLabel}
           </span>
         </div>
@@ -747,8 +886,8 @@ export function AgentThreadHeader({
           className={'btn small agent-context-toggle' + (contextOpen ? ' active' : '')}
           aria-pressed={contextOpen}
           aria-controls="agent-context-pane"
-          disabled={!contextAvailable || !ready}
-          title={contextOpen ? 'Close reference context' : 'Open reference context'}
+          disabled={!contextAvailable || !view.ready}
+          title={!contextAvailable ? (contextTitle ?? 'Context is available for threads in the open workbench repository') : (contextOpen ? 'Close reference context' : 'Open reference context')}
           onClick={onToggleContext}
         >
           <Icon name="panelRight" size={13} /> Context
@@ -763,6 +902,146 @@ export function AgentThreadHeader({
         </button>
       </div>
     </header>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Working folder selector (under the composer)                        */
+/* ------------------------------------------------------------------ */
+
+export interface AgentFolderSelectorProps {
+  controller: AgentWorkspaceController;
+  onChooseFolder: () => void;
+}
+
+export function AgentFolderSelector({ controller, onChooseFolder }: AgentFolderSelectorProps) {
+  const { view } = controller;
+  const [open, setOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ left: number; bottom: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const currentFolder = view.currentFolder;
+  const currentName = view.currentFolderName || folderDisplayName(currentFolder);
+  const canChoose = view.canSwitch;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (menuRef.current?.contains(target) || buttonRef.current?.contains(target))) return;
+      setOpen(false);
+    };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [open]);
+
+  const toggleMenu = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = 320;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const bottom = Math.max(8, window.innerHeight - rect.top + 6);
+    setMenuPos({ left, bottom });
+    setOpen(true);
+  };
+
+  const pickFolder = (folder: AgentWorkspaceFolder) => {
+    setOpen(false);
+    controller.chooseFolder(folder.path);
+  };
+
+  return (
+    <div className="agent-folder-row">
+      <button
+        ref={buttonRef}
+        type="button"
+        className="agent-folder-btn"
+        id="agent-folder-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Working folder for new threads"
+        onClick={toggleMenu}
+      >
+        <span className="agent-folder-ico"><Icon name="folder" size={12} /></span>
+        <span className="agent-folder-name">{currentName}</span>
+        <Icon name="chevronDown" size={10} className="agent-folder-caret" />
+        <span className="agent-folder-path">{currentFolder}</span>
+      </button>
+      {view.folderError && <div className="agent-folder-error" role="alert">{view.folderError}</div>}
+      {open && menuPos && (
+        <>
+          <div className="agent-folder-scrim" onPointerDown={() => setOpen(false)} />
+          <div
+            ref={menuRef}
+            className="agent-folder-menu"
+            role="menu"
+            aria-label="Working folder"
+            style={{ left: menuPos.left, bottom: menuPos.bottom }}
+          >
+            <div className="agent-rail-pick-head">Working folder</div>
+            <div className="agent-folder-menu-sub">New threads run here. Build edits stay inside this folder; the workbench repo stays unchanged.</div>
+            {view.folders.map((folder) => {
+              const on = folder.path === currentFolder;
+              const count = view.threads.filter((thread) => thread.folder === folder.path).length;
+              return (
+                <button
+                  key={folder.path}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={on}
+                  className="agent-rail-pick-row"
+                  data-folder-path={folder.path}
+                  disabled={!canChoose}
+                  onClick={() => pickFolder(folder)}
+                >
+                  <span className="agent-rail-pick-icon"><Icon name="folder" size={14} /></span>
+                  <span className="agent-rail-pick-main">
+                    <span className="agent-rail-pick-name">
+                      {folder.name}
+                      {folder.workbench && <span className="agent-rail-tag">workbench</span>}
+                    </span>
+                    <span className="agent-rail-pick-path">{folder.path}</span>
+                  </span>
+                  {count > 0 && <span className="agent-rail-pick-count">{count}</span>}
+                  {on && <span className="agent-rail-menu-check"><Icon name="check" size={13} /></span>}
+                </button>
+              );
+            })}
+            <div className="agent-rail-menu-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              className="agent-rail-menu-item"
+              data-folder-action="choose"
+              disabled={!canChoose}
+              onClick={() => {
+                setOpen(false);
+                onChooseFolder();
+              }}
+            >
+              <Icon name="folderPlus" size={13} />
+              <span>Choose folder…</span>
+              <span className="agent-rail-menu-note-end">picker</span>
+            </button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -809,3 +1088,4 @@ export function AgentContextBar({ tabs, active, onSelect, onClose }: AgentContex
     </div>
   );
 }
+

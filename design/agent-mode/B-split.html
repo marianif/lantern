@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>B · Agent workspace — Light thread rail + Context toggle — Lantern design study</title>
+<title>B′ · Multi-repo Agent workspace — Lantern design study</title>
 <script>try{var t=localStorage.getItem('lantern-study-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232f80e8'/%3E%3Cpath d='M12 4.2L18.5 12 12 19.8 5.5 12z' fill='white'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%232f80e8'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="agent-mode.css">
@@ -48,9 +48,16 @@
           <button type="button" id="search-clear" aria-label="Clear search" title="Clear search"><span data-icon="x" class="sm"></span></button>
         </div>
       </div>
+      <div class="rail-filter">
+        <button class="filter-btn" id="folder-filter-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Filter threads by folder">
+          <span data-icon="folder" class="xs"></span>
+          <span class="filter-label" id="folder-filter-label">All folders</span>
+          <span data-icon="chevron-down" class="xs"></span>
+        </button>
+      </div>
       <div class="rail-scroll scroll" id="rail-scroll"></div>
       <div class="undo-toast" id="undo-toast" role="status" aria-live="polite" hidden>
-        <span data-icon="trash" class="sm"></span>
+        <span id="undo-icon" data-icon="trash" class="sm"></span>
         <span id="undo-text">Thread deleted</span>
         <button class="undo-btn" id="undo-btn" type="button">Undo</button>
       </div>
@@ -85,6 +92,14 @@
               <span class="comp-spacer"></span>
               <button class="send-btn" type="button" aria-label="Send" disabled><span data-icon="arrow-up" class="sm"></span></button>
             </div>
+          </div>
+          <div class="agent-folder-row">
+            <button class="agent-folder-btn" id="agent-folder-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Working folder for new threads">
+              <span class="agent-folder-ico"><span data-icon="folder" class="sm"></span></span>
+              <span class="agent-folder-name" id="agent-folder-name">lantern</span>
+              <span data-icon="chevron-down" class="xs agent-folder-caret"></span>
+              <span class="agent-folder-path" id="agent-folder-path">/Users/marianif/Developer/lantern</span>
+            </button>
           </div>
           <p class="composer-hint"><span class="dot"></span><span id="composer-hint-text">OpenCode ACP · read-only until the plan is approved</span><span class="comp-spacer"></span><span><kbd>Enter</kbd> send · <kbd>Shift</kbd> <kbd>Enter</kbd> newline</span></p>
         </div>
@@ -229,12 +244,14 @@
     <div class="status-right">
       <span class="status-item hide-md" id="stat-running"><span class="dot blue pulse"></span><span id="stat-running-text">1 running</span></span>
       <span class="status-item hide-sm" id="stat-needs"><span class="dot amber"></span><span id="stat-needs-text">1 needs you</span></span>
-      <span class="status-item">Agent mode · <b id="stat-threads">7 threads</b></span>
+      <span class="status-item">Agent mode · <b id="stat-threads">9 threads</b></span>
     </div>
   </footer>
 
   <div class="floating-menu" id="row-menu" role="menu" hidden></div>
   <div class="floating-menu" id="sort-menu" role="menu" hidden></div>
+  <div class="floating-menu" id="filter-menu" role="menu" hidden></div>
+  <div class="floating-menu" id="folder-menu" role="menu" hidden></div>
 
   <div class="sheet-backdrop" data-close-sheet></div>
   <aside class="sheet" role="dialog" aria-modal="true" aria-label="Flow canvas artifact — Agent mode layout study" aria-hidden="true">

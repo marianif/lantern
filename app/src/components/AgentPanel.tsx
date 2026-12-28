@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { AgentCommandInfo, AgentHistoryIndex, AgentProviderInfo, AgentSessionInfo } from '../types';
 import {
   agentAnswerElicitation,
@@ -52,7 +52,7 @@ import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
 import type { AgentElicitationAction } from '../api/bridge';
 import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
-import type { AgentWorkspaceApi, AgentWorkspaceSnapshot, DeletedAgentConversation } from '../model/agentWorkspace';
+import type { AgentWorkspaceApi, AgentWorkspaceSnapshot, AgentWorkspaceTarget, DeletedAgentConversation } from '../model/agentWorkspace';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
 import { AgentQuestionCard } from './AgentQuestionCard';
@@ -111,6 +111,12 @@ export interface AgentPanelProps {
   onWorkspaceSync?: (snapshot: AgentWorkspaceSnapshot) => void;
   /** Imperative rail actions exposed to the Agent workspace shell. */
   workspaceApiRef?: { current: AgentWorkspaceApi | null };
+  /** Controlled selection target in Agent workspace mode: open this conversation (or a blank draft) in repoPath. */
+  workspaceTarget?: AgentWorkspaceTarget | null;
+  /** Extra content rendered under the composer box (the working-folder selector in Agent workspace mode). */
+  folderSlot?: ReactNode;
+  /** Folder name shown in the Agent empty state and composer placeholder when working outside the workbench repository. */
+  workspaceFolderName?: string | null;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -204,6 +210,9 @@ export function AgentPanel({
   syncWorkspace = false,
   onWorkspaceSync,
   workspaceApiRef,
+  workspaceTarget = null,
+  folderSlot = null,
+  workspaceFolderName = null,
 }: AgentPanelProps) {
   const chosenProviderId = parseAgentProviderId(providerId);
   const hasProviderChoice = chosenProviderId !== null;
@@ -214,6 +223,13 @@ export function AgentPanel({
   const ready = Boolean(provider?.available && provider?.acp);
   const workspaceRoot = threadWorkspacePath?.trim() || null;
   const pluginScoped = Boolean(pluginWorkspaceScoped);
+  const workspaceTargetNonce = workspaceTarget?.nonce ?? 0;
+  const targetedWorkspace = workspaceTarget !== null;
+  const targetConversationId = workspaceTarget?.conversationId ?? null;
+  // Until the init effect has adopted the new target nonce, the composer and tools stay locked so a
+  // prompt cannot land in the previous thread during the render before effects run.
+  const [initializedTargetNonce, setInitializedTargetNonce] = useState(0);
+  const workspaceTargetPending = targetedWorkspace && initializedTargetNonce !== workspaceTargetNonce;
   const defaultModeForScope = (): 'plan' | 'build' => (pluginScoped && workspaceRoot ? 'build' : 'plan');
   type ComposerPopover = 'mode' | 'model' | 'effort';
   const [conv, setConv] = useState<AgentConversationState>({ items: [], running: false });
@@ -235,6 +251,7 @@ export function AgentPanel({
   const [sessionId, setSessionId] = useState<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const [initializing, setInitializing] = useState(false);
+  const openingSession = initializing || workspaceTargetPending;
   const [persistReady, setPersistReady] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -406,7 +423,7 @@ export function AgentPanel({
     if (active) setActivated(true);
   }, [active]);
 
-  // Switching scope or provider cancels the old turn and clears its write grants on the provider that owned that session.
+  // Switching of the target, scope or provider cancels the old turn and clears its write grants on the provider that owned that session.
   useEffect(() => {
     return () => {
       const activeSession = sessionIdRef.current;
@@ -415,7 +432,7 @@ export function AgentPanel({
         void agentSetSessionGrants(repoPath, activeSession, [], activeProviderId).catch(() => undefined);
       }
     };
-  }, [repoPath, threadScopeKey, activeProviderId]);
+  }, [repoPath, threadScopeKey, activeProviderId, workspaceTargetNonce]);
 
   // Keep the session's write scope and mode aligned. Repository chats write inside the repo;
   // plugin chats that declare a workspace stay scoped to that workspace instead.
@@ -637,9 +654,9 @@ export function AgentPanel({
       });
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [conv.items, sessionId, effectiveModel, effectiveEffort, persistReady, conversationId, repoPath, threadScopeKey, activeProviderId, historyScope, saveActiveThread]);
+  }, [conv.items, sessionId, effectiveModel, effectiveEffort, persistReady, conversationId, repoPath, threadScopeKey, activeProviderId, historyScope, workspaceTargetNonce, saveActiveThread]);
 
-  // Scope changes/unmount flush immediately so a just-finished turn never depends on the debounce timer.
+  // Scope, target or unmount changes flush immediately so a just-finished turn never depends on the debounce timer.
   useEffect(() => {
     return () => {
       const latest = latestThreadRef.current;
@@ -650,11 +667,12 @@ export function AgentPanel({
       const meta = buildAgentConversationMeta(latest.conversationId, thread, createdAt, now);
       void agentHistorySave(repoPath, historyScope, latest.conversationId, thread, meta).catch(() => undefined);
     };
-  }, [repoPath, threadScopeKey, activeProviderId, historyScope]);
+  }, [repoPath, threadScopeKey, activeProviderId, historyScope, workspaceTargetNonce]);
 
   // Initialize local history + transcript + ACP session when provider/repo/retry changes.
   useEffect(() => {
     let cancelled = false;
+    setInitializedTargetNonce(workspaceTargetNonce);
     clearPendingEvents();
     const seq = conversationSeqRef.current + 1;
     conversationSeqRef.current = seq;
@@ -710,8 +728,22 @@ export function AgentPanel({
       try {
         const index = await agentHistoryList(repoPath, historyScope);
         if (cancelled || conversationSeqRef.current !== seq) return;
-        setHistoryIndex(index);
-        activeId = index.activeId;
+        if (targetedWorkspace) {
+          // Controlled workspace selection: open the requested thread (or a blank draft) and keep this folder's active pointer in sync.
+          const requested = targetConversationId && index.conversations.some((item) => item.id === targetConversationId) ? targetConversationId : null;
+          activeId = requested;
+          try {
+            const synced = await agentHistorySetActive(repoPath, historyScope, requested);
+            if (cancelled || conversationSeqRef.current !== seq) return;
+            setHistoryIndex({ ...synced, activeId: requested });
+          } catch {
+            if (cancelled || conversationSeqRef.current !== seq) return;
+            setHistoryIndex({ ...index, activeId: requested });
+          }
+        } else {
+          setHistoryIndex(index);
+          activeId = index.activeId;
+        }
         const activeMeta = activeId ? index.conversations.find((item) => item.id === activeId) ?? null : null;
         if (activeId && activeMeta) {
           const raw = await agentHistoryGet(repoPath, historyScope, activeId);
@@ -796,8 +828,9 @@ export function AgentPanel({
       cancelled = true;
     };
     // model is intentionally read as the preferred fallback only when repo/provider/retry changes.
+    // workspaceTargetNonce is the only target field that triggers a re-initialization; conversationId may be adopted mid-session without a reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, threadScopeKey, providerReady, retryTick, activated, activeProviderId, historyScope]);
+  }, [repoPath, threadScopeKey, providerReady, retryTick, activated, activeProviderId, historyScope, workspaceTargetNonce]);
 
   useEffect(() => {
     const node = transcriptRef.current;
@@ -822,7 +855,7 @@ export function AgentPanel({
 
   const submit = async () => {
     const trimmed = input.trim();
-    if (!trimmed || conv.running || !providerReady || initializing || switching || configBusy || skillLoading) return;
+    if (!trimmed || conv.running || !providerReady || initializing || switching || configBusy || skillLoading || workspaceTargetPending) return;
     const advertised = openCodeCommandFor(trimmed, commands);
     const commandName = advertised ? advertised.name : null;
     const attachmentForTurn = commandName ? null : attached;
@@ -1357,20 +1390,24 @@ export function AgentPanel({
       item.turns,
       conv.running ? 0 : item.updatedAt,
     ]);
+    const effectiveInitializing = initializing || workspaceTargetPending;
+    // While a new target is pending, never report the previous thread's id under the new nonce.
+    const effectiveConversationId = workspaceTargetPending ? targetConversationId : conversationId;
     const signature = JSON.stringify([
       repoPath,
       historyScope,
       activeProviderId,
       providerName,
       providerReady,
-      conversationId,
+      effectiveConversationId,
       historyLoading,
       historyError,
       conv.running,
-      initializing,
+      effectiveInitializing,
       switching,
       historyIndex.activeId,
       historySig,
+      workspaceTargetNonce,
     ]);
     if (signature === workspaceSyncSigRef.current) return;
     workspaceSyncSigRef.current = signature;
@@ -1380,13 +1417,14 @@ export function AgentPanel({
       providerId: activeProviderId,
       providerName,
       ready: providerReady,
-      conversationId,
+      conversationId: effectiveConversationId,
       history: historyIndex,
       historyLoading,
       historyError,
       running: conv.running,
-      initializing,
+      initializing: effectiveInitializing,
       switching,
+      workspaceNonce: workspaceTargetNonce,
     });
   }, [
     syncWorkspace,
@@ -1403,6 +1441,8 @@ export function AgentPanel({
     conv.running,
     initializing,
     switching,
+    workspaceTargetNonce,
+    workspaceTargetPending,
   ]);
 
   useEffect(() => () => {
@@ -1417,6 +1457,7 @@ export function AgentPanel({
   if (workspaceApiRef) {
     workspaceApiRef.current = providerReady
       ? {
+          flushActiveThread: flushCurrentThread,
           openConversation,
           startNewSession,
           deleteConversation: deleteConversationForWorkspace,
@@ -1503,7 +1544,7 @@ export function AgentPanel({
     );
   }
 
-  const toolLocked = conv.running || initializing || switching || configBusy;
+  const toolLocked = conv.running || initializing || switching || configBusy || workspaceTargetPending;
   const configLockTitle = conv.running ? 'Available after this turn finishes' : undefined;
   const modelQueryNorm = modelQuery.trim().toLowerCase();
   const filteredModelGroups = groups
@@ -1752,7 +1793,9 @@ export function AgentPanel({
               ? 'This chat is scoped to ' + scopeLabel + '. Selected artifacts arrive as context' + (skillPreamble ? ' and the plugin skill guides the work' : '') + (workspaceRoot
                 ? '. Plan is read-only. Build edits only inside the plugin workspace and can use web; shell stays off here. Subagents inherit this scope.'
                 : '. Plan is read-only. Build unlocks when the plugin workspace is available; subagents inherit the mode and scope.')
-              : providerName + ' can read and search this repository through ACP. Plan is read-only; switch to Build for edits, shell and web in this repository. Subagents inherit the mode.'}</p>
+              : workspaceFolderName
+                ? providerName + ' can read and search ' + workspaceFolderName + ' through ACP. Plan is read-only; switch to Build for edits, shell and web inside this folder. Subagents inherit the mode.'
+                : providerName + ' can read and search this repository through ACP. Plan is read-only; switch to Build for edits, shell and web in this repository. Subagents inherit the mode.'}</p>
             <div className="agent-suggestions">
               <button type="button" className="agent-suggestion" onClick={() => useSuggestion('Summarize what this repository does and where reading should start.', false)}>
                 Summarize what this repository does
@@ -1871,10 +1914,12 @@ export function AgentPanel({
                   <span className="agent-pop-item-title">Build</span>
                   <span className="agent-pop-item-desc">{pluginScoped
                     ? 'Edits inside the plugin workspace and web access. Shell stays off here so other repository files stay untouched. Subagents inherit this scope.'
-                    : 'Edits, shell commands and web inside this repository. Subagents inherit these permissions.'}</span>
+                    : workspaceFolderName
+                      ? 'Edits, shell commands and web inside this folder. Subagents inherit these permissions.'
+                      : 'Edits, shell commands and web inside this repository. Subagents inherit these permissions.'}</span>
                   <span className="agent-pop-item-meta">{pluginScoped
                     ? (workspaceRoot ? <>Writes only inside <code>{workspaceName}</code> · plugin workspace</> : 'Waiting for the plugin workspace')
-                    : <>Writes inside <code>{writeScopeName}</code> · repository</>}</span>
+                    : <>Writes inside <code>{writeScopeName}</code> · {workspaceFolderName ? 'folder' : 'repository'}</>}</span>
                 </span>
                 {effectiveMode === 'build' && <span className="agent-pop-check"><Icon name="check" size={13} /></span>}
               </button>
@@ -1982,10 +2027,10 @@ export function AgentPanel({
               setPopover(null);
             }}
             onKeyDown={onInputKeyDown}
-            placeholder={initializing
+            placeholder={openingSession
               ? 'Opening ' + providerName + ' session…'
-              : (scopeLabel ? 'Ask about ' + scopeLabel + '…' : 'Ask about this repository…') + (commands.length > 0 ? ' · / for commands' : '')}
-            disabled={initializing || configBusy}
+              : (scopeLabel ? 'Ask about ' + scopeLabel + '…' : workspaceFolderName ? 'Ask about ' + workspaceFolderName + '…' : 'Ask about this repository…') + (commands.length > 0 ? ' · / for commands' : '')}
+            disabled={openingSession || configBusy}
             aria-label={'Message ' + providerName}
             title="Enter to send · Shift+Enter for a new line"
           />
@@ -1995,7 +2040,7 @@ export function AgentPanel({
                 type="button"
                 className="agent-tool-btn icon"
                 onClick={attachCurrent}
-                disabled={!attachment || attached?.key === attachment.key || conv.running || initializing || switching}
+                disabled={!attachment || attached?.key === attachment.key || conv.running || initializing || switching || workspaceTargetPending}
                 aria-label="Attach current object"
                 title={conv.running
                   ? configLockTitle
@@ -2069,7 +2114,7 @@ export function AgentPanel({
               <button
                 type="submit"
                 className="agent-send-btn"
-                disabled={!input.trim() || initializing || configBusy || skillLoading}
+                disabled={!input.trim() || openingSession || configBusy || skillLoading}
                 title={'Send to ' + providerName + ' (Enter)'}
                 aria-label={'Send to ' + providerName}
               >
@@ -2078,11 +2123,14 @@ export function AgentPanel({
             )}
           </div>
         </form>
+        {folderSlot}
         <p className="agent-hint">
           <b>{providerName} ACP</b> · {effectiveMode === 'build'
             ? pluginScoped
               ? 'build · edits in the plugin workspace + web · shell off'
-              : 'build · edits, shell and web inside the repository'
+              : workspaceFolderName
+                ? 'build · edits, shell and web inside this folder'
+                : 'build · edits, shell and web inside the repository'
             : 'plan · read-only · subagents inherit read-only'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
         </p>
       </div>

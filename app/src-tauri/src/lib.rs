@@ -798,6 +798,7 @@ pub fn run() {
             acp::agent_ask,
             acp::agent_store_get,
             acp::agent_store_set,
+            acp::agent_resolve_folder,
             acp::agent_history_list,
             acp::agent_history_get,
             acp::agent_history_save,

@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveUp2,
   ArrowDown,
   ArrowLeft5,
   ArrowUp,
@@ -91,7 +93,9 @@ export type IconName =
   | 'arrowUp'
   | 'arrowDown'
   | 'sparkle'
-  | 'layers';
+  | 'layers'
+  | 'archive'
+  | 'archiveRestore';
 
 // Reicon Outline icons are drawn at a 1.5 px stroke on a 24x24 grid and in
 // currentColor; 1.5 maps to exactly 1 css px at 16 px, keeping the flat line look.
@@ -142,6 +146,8 @@ const ICONS: Record<IconName, IconComponent> = {
   arrowDown: ArrowDown,
   sparkle: Sparkle,
   layers: Layers,
+  archive: Archive,
+  archiveRestore: ArchiveUp2,
 };
 
 export function Icon({ name, size = 16, className, style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {

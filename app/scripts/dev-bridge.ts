@@ -4030,6 +4030,19 @@ async function devLoadHistoryIndex(dir: string, legacyFile: string): Promise<Dev
   return devSortHistory(index);
 }
 
+async function agentResolveFolderDev(rawRepo: string): Promise<string> {
+  const trimmed = String(rawRepo ?? '').trim();
+  if (!trimmed) throw new Error('A folder path is required.');
+  let root: string;
+  try {
+    root = await fs.realpath(path.resolve(expandHome(trimmed)));
+  } catch {
+    throw new Error('Folder not found: ' + trimmed);
+  }
+  if (!statSync(root).isDirectory()) throw new Error('Not a folder: ' + root);
+  return root;
+}
+
 async function agentHistoryListDev(rawRepo: string, scope: string | null = null): Promise<DevAgentHistoryIndex> {
   const root = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
   const index = await devLoadHistoryIndex(devHistoryDir(root, scope), devHistoryLegacyFile(root, scope));
@@ -5946,6 +5959,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentStoreGetDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope));
         case 'agent_store_set':
           return agentStoreSetDev(String(body.repoPath ?? ''), body.thread ?? null, body.scope == null ? null : String(body.scope));
+        case 'agent_resolve_folder':
+          return agentResolveFolderDev(String(body.repoPath ?? ''));
         case 'agent_history_list':
           return agentHistoryListDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope));
         case 'agent_history_get':

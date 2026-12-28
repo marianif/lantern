@@ -2812,6 +2812,13 @@ fn history_delete_in_dir(dir: &Path, legacy_file: Option<&Path>, id: &str) -> Re
     Ok(index)
 }
 
+/// Canonicalize a working folder chosen for the Agent (must exist and be a directory).
+#[tauri::command]
+pub fn agent_resolve_folder(repo_path: String) -> Result<String, String> {
+    let root = crate::expand_repo_path(&repo_path)?;
+    Ok(root.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub fn agent_history_list(app: AppHandle, repo_path: String, scope: Option<String>) -> Result<AgentHistoryIndex, String> {
     let root = crate::expand_repo_path(&repo_path)?;

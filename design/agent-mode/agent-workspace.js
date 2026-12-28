@@ -13,34 +13,56 @@
   const MIN = 60000;
   const HOUR = 60 * MIN;
 
+  const HOME = '/Users/marianif';
+  const FOLDERS = [
+    { path: '/Users/marianif/Developer/lantern', name: 'lantern', branch: 'main', workbench: true },
+    { path: '/Users/marianif/Developer/storyroom', name: 'storyroom', branch: 'main' },
+    { path: '/Users/marianif/Developer/portfolio', name: 'portfolio', branch: 'main' },
+    { path: '/Users/marianif/Desktop', name: 'Desktop', branch: null }
+  ];
+  const F = { lantern: FOLDERS[0], storyroom: FOLDERS[1], portfolio: FOLDERS[2], desktop: FOLDERS[3] };
+  let folders = FOLDERS.slice();
+
   function seedThreads() {
     return [
-      { id: 't2', title: 'Thread rail — pinned & order', repo: 'lantern', branch: 'agent-mode/rail', state: 'working', stateLabel: 'Working', time: '2m', pinned: true, pinnedOrder: 0, updatedAt: NOW - 2 * MIN, customOrder: 5, contextOpen: false, contextTab: 'files', surfaces: ['files', 'map'], chips: [{ icon: 'file-code', label: 'Rail list' }], agentTime: '10:38',
+      { id: 't2', title: 'Thread rail — pinned & order', folder: F.lantern.path, branch: 'agent-mode/rail', state: 'working', stateLabel: 'Working', time: '2m', pinned: true, pinnedOrder: 0, updatedAt: NOW - 2 * MIN, customOrder: 5, contextOpen: false, contextTab: 'files', surfaces: ['files', 'map'], chips: [{ icon: 'file-code', label: 'Rail list' }], agentTime: '10:38',
         user: 'Make the thread rail lighter: threads only, pinned first, drag to reorder. Deleting should be forgiving.',
         reply: 'On it. I am replacing the plugin groups with a flat thread list, then wiring pin, manual order and undoable delete to the thread store.',
         tools: [['Read', 'app/src/App.tsx', 'rail export'], ['Searched', 'thread order · pinnedAt', '4 matches']],
         footnote: 'Running the rail tests now — changes stay in agent-mode/rail until you review them.' },
-      { id: 't3', title: 'Agent canvas · layout study', plugin: true, repo: 'Flow canvas', branch: 'workspace', state: 'idle', stateLabel: 'Idle', time: '30m', pinned: true, pinnedOrder: 1, updatedAt: NOW - 30 * MIN, customOrder: 6, contextOpen: false, contextTab: 'flow', surfaces: ['flow', 'map', 'files'], chips: [{ icon: 'flow', label: 'Agent canvas · layout study' }], agentTime: '10:12',
-        user: 'Refresh the three layout cards in the study so they match the latest prototype.',
-        reply: 'The three candidates are already in the attached artifact. Open Context to compare them side by side, or say the word and I will refresh the wireframes.',
-        footnote: 'Plugin-scoped thread — keeps the Flow canvas skill and its workspace.' },
-      { id: 't1', title: 'Workbench ⇄ Agent toggle', repo: 'lantern', branch: 'main', state: 'plan', stateLabel: 'Plan ready', time: 'now', pinned: false, pinnedOrder: 0, updatedAt: NOW, customOrder: 0, contextOpen: true, contextTab: 'flow', surfaces: ['flow', 'map', 'files'], chips: [{ icon: 'layout', label: 'Workbench shell' }, { icon: 'file-code', label: 'AgentPanel.tsx' }], rich: true, subExtra: '3 files to touch' },
-      { id: 't4', title: 'Fix markdown table scroll', repo: 'lantern', branch: 'main', state: 'done', stateLabel: 'Done', time: '12m', pinned: false, pinnedOrder: 0, updatedAt: NOW - 12 * MIN, customOrder: 1, contextOpen: false, contextTab: 'files', surfaces: ['files', 'map'], chips: [{ icon: 'file-code', label: 'AgentMarkdown.tsx' }], agentTime: '10:31',
+      { id: 't1', title: 'Workbench ⇄ Agent toggle', folder: F.lantern.path, branch: 'main', state: 'plan', stateLabel: 'Plan ready', time: 'now', pinned: false, pinnedOrder: 0, updatedAt: NOW, customOrder: 0, contextOpen: true, contextTab: 'flow', surfaces: ['flow', 'map', 'files'], chips: [{ icon: 'layout', label: 'Workbench shell' }, { icon: 'file-code', label: 'AgentPanel.tsx' }], rich: true, subExtra: '3 files to touch' },
+      { id: 't4', title: 'Fix markdown table scroll', folder: F.lantern.path, branch: 'main', state: 'done', stateLabel: 'Done', time: '12m', pinned: false, pinnedOrder: 0, updatedAt: NOW - 12 * MIN, customOrder: 1, contextOpen: false, contextTab: 'files', surfaces: ['files', 'map'], chips: [{ icon: 'file-code', label: 'AgentMarkdown.tsx' }], agentTime: '10:31',
         user: 'Tables in the Agent panel overflow the bubble on narrow docks. Make them scroll horizontally without pushing the layout.',
         reply: 'Fixed in AgentMarkdown.tsx: tables now sit in a horizontal scroll container with the hairline border kept inside the bubble. Added a regression case for six columns.',
         footnote: '3 files changed · rendered markdown tests pass.' },
-      { id: 't5', title: 'Context chips · plugin artifacts', repo: 'lantern', branch: 'agent-mode/chips', state: 'attention', stateLabel: 'Needs approval', time: '1h', pinned: false, pinnedOrder: 0, updatedAt: NOW - HOUR, customOrder: 2, contextOpen: false, contextTab: 'flow', surfaces: ['flow', 'files', 'map'], chips: [{ icon: 'flow', label: 'Agent mode — layout study' }], agentTime: '09:44', subExtra: '2 files to touch',
+      { id: 't8', title: 'Portfolio copy pass', folder: F.portfolio.path, branch: 'main', state: 'done', stateLabel: 'Done', time: '18m', pinned: false, pinnedOrder: 0, updatedAt: NOW - 18 * MIN, customOrder: 3, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [{ icon: 'file-text', label: 'content/home.md' }], agentTime: '10:24',
+        user: 'Tighten the hero and case-study copy so each section leads with the outcome, not the process.',
+        reply: 'Rewrote the hero, three case-study intros and the about page. Every section now opens with the result; I kept your tone and left the code samples untouched.',
+        footnote: '4 files changed · portfolio repo on main.' },
+      { id: 't9', title: 'Export poster stills', folder: F.desktop.path, branch: null, state: 'done', stateLabel: 'Done', time: '45m', pinned: false, pinnedOrder: 0, updatedAt: NOW - 45 * MIN, customOrder: 2, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [{ icon: 'folder', label: 'Desktop/posters' }], agentTime: '10:05',
+        user: 'Rename the exported poster stills in Desktop/posters so they sort by scene number.',
+        reply: 'Renamed 12 stills to scene-01…scene-12 and checked that no name collides. No git repo here, so nothing was staged.',
+        footnote: 'Plain folder thread · no git repository.' },
+      { id: 't5', title: 'Context chips · plugin artifacts', folder: F.lantern.path, branch: 'agent-mode/chips', state: 'attention', stateLabel: 'Needs approval', time: '1h', pinned: false, pinnedOrder: 0, updatedAt: NOW - HOUR, customOrder: 4, contextOpen: false, contextTab: 'flow', surfaces: ['flow', 'files', 'map'], chips: [{ icon: 'flow', label: 'Agent mode — layout study' }], agentTime: '09:44', subExtra: '2 files to touch',
         user: 'Let a Flow canvas artifact open in the Context pane instead of the overlay.',
         reply: 'Plan ready — clicking an artifact or context chip opens it in the Context pane on the Flow canvas tab. The overlay stays only for full-screen inspection.',
         footnote: 'Waiting for approval before editing.' },
-      { id: 't6', title: 'Film score sync check', repo: 'storyroom', branch: 'main', state: 'done', stateLabel: 'Done', time: 'Yesterday', pinned: false, pinnedOrder: 0, updatedAt: NOW - 26 * HOUR, customOrder: 3, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [{ icon: 'file-text', label: 'scripts/score.py' }], agentTime: '18:20',
+      { id: 't10', title: 'Notes folder triage', folder: F.desktop.path, branch: null, state: 'idle', stateLabel: 'Idle', time: '3h', pinned: false, pinnedOrder: 0, updatedAt: NOW - 3 * HOUR, customOrder: 5, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], agentTime: '08:12',
+        user: 'Group the loose markdown notes on Desktop into a single notes folder, then list the duplicates.',
+        reply: 'Not started yet — say the word and I will propose a grouping first, then move files only after you approve.',
+        footnote: 'Draft thread in a plain folder.' },
+      { id: 't6', title: 'Film score sync check', folder: F.storyroom.path, branch: 'main', state: 'done', stateLabel: 'Done', time: 'Yesterday', pinned: false, pinnedOrder: 0, updatedAt: NOW - 26 * HOUR, customOrder: 6, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [{ icon: 'file-text', label: 'scripts/score.py' }], agentTime: '18:20',
         user: 'Check that the end-card resolve lands on the 24.0 s bar without clipping the last chord.',
         reply: 'Checked: the resolve peaks at 24.02 s and the tail decays before 26.4 s; the hero cut fades the riser over 0.55 s.',
         footnote: 'No files changed.' },
-      { id: 't7', title: 'Narration prompt cleanup', repo: 'storyroom', branch: 'main', state: 'idle', stateLabel: 'Idle', time: 'Mon', pinned: false, pinnedOrder: 0, updatedAt: NOW - 72 * HOUR, customOrder: 4, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], agentTime: '09:05',
+      { id: 't7', title: 'Narration prompt cleanup', folder: F.storyroom.path, branch: 'main', state: 'idle', stateLabel: 'Idle', time: 'Mon', pinned: false, pinnedOrder: 0, updatedAt: NOW - 72 * HOUR, customOrder: 7, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], agentTime: '09:05',
         user: 'Tighten the narration prompt so it stops inventing chapter titles.',
         reply: 'Not started yet — say the word and I will propose a shorter prompt with a strict title schema.',
-        footnote: 'Draft thread.' }
+        footnote: 'Draft thread.' },
+      { id: 't11', title: 'Old timeline spike', folder: F.storyroom.path, branch: 'main', state: 'done', stateLabel: 'Done', time: '5d', archived: true, updatedAt: NOW - 5 * 24 * HOUR, pinned: false, pinnedOrder: 0, customOrder: 8, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], agentTime: 'Sep 12',
+        user: 'Sketch a rough timeline view for the early storyroom cut so we can judge whether it is worth building.',
+        reply: 'The spike is in the archive branch. It answered the question — we kept the simpler list instead.',
+        footnote: 'Archived study · kept for reference.' }
     ];
   }
 
@@ -57,6 +79,8 @@
   let openMenuType = null;
   let rowMenuAnchor = null;
   let undoState = null;
+  let filter = { mode: 'all', folder: null };
+  let agentFolderPath = F.lantern.path;
 
   const SORT_LABELS = { recent: 'Recent', custom: 'Custom', az: 'A–Z' };
   const SORT_OPTIONS = [['recent', 'Recent'], ['custom', 'Custom'], ['az', 'A–Z']];
@@ -91,19 +115,46 @@
   const contextFootMeta = $('.split-foot [data-foot-meta]');
   const rowMenu = $('#row-menu');
   const sortMenu = $('#sort-menu');
+  const filterMenu = $('#filter-menu');
+  const folderMenu = $('#folder-menu');
+  const folderFilterBtn = $('#folder-filter-btn');
+  const folderFilterLabel = $('#folder-filter-label');
+  const agentFolderBtn = $('#agent-folder-btn');
+  const agentFolderName = $('#agent-folder-name');
+  const agentFolderPathEl = $('#agent-folder-path');
   const threadMore = $('#thread-more');
   const composerInput = $('[data-composer]');
+  const sendBtn = $('.composer-wrap .send-btn');
 
   function findThread(id) {
     for (let i = 0; i < threads.length; i++) if (threads[i].id === id) return threads[i];
     return null;
   }
   function activeThread() { return findThread(activeId); }
+  function findFolder(path) {
+    for (let i = 0; i < folders.length; i++) if (folders[i].path === path) return folders[i];
+    return null;
+  }
+  function folderFor(t) {
+    if (!t) return findFolder(agentFolderPath) || { path: agentFolderPath, name: 'Folder', branch: null };
+    return findFolder(t.folder) || { path: t.folder || '', name: t.folder || 'Folder', branch: t.branch || null };
+  }
+  function activeCount() { return threads.filter(function (t) { return !t.archived; }).length; }
+  function archivedCount() { return threads.filter(function (t) { return t.archived; }).length; }
+  function folderCount(path) { return threads.filter(function (t) { return !t.archived && t.folder === path; }).length; }
+  function inFilter(t) {
+    if (filter.mode === 'archived') return !!t.archived;
+    if (t.archived) return false;
+    return filter.mode === 'folder' ? t.folder === filter.folder : true;
+  }
+  function viewThreads() { return threads.filter(inFilter); }
   function sortedPinned() {
-    return threads.filter(function (t) { return t.pinned; }).sort(function (a, b) { return a.pinnedOrder - b.pinnedOrder; });
+    if (filter.mode === 'archived') return [];
+    return viewThreads().filter(function (t) { return t.pinned; }).sort(function (a, b) { return a.pinnedOrder - b.pinnedOrder; });
   }
   function sortedUnpinned() {
-    const arr = threads.filter(function (t) { return !t.pinned; });
+    const arr = viewThreads().filter(function (t) { return !t.pinned; });
+    if (filter.mode === 'archived') { arr.sort(function (a, b) { return b.updatedAt - a.updatedAt; }); return arr; }
     if (sortMode === 'recent') arr.sort(function (a, b) { return b.updatedAt - a.updatedAt; });
     else if (sortMode === 'custom') arr.sort(function (a, b) { return a.customOrder - b.customOrder; });
     else arr.sort(function (a, b) { return a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }); });
@@ -112,8 +163,12 @@
   function orderedAll() { return sortedPinned().concat(sortedUnpinned()); }
   function matches(t) {
     if (!query) return true;
-    const text = [t.title, t.repo, t.branch, t.stateLabel, t.plugin ? 'flow canvas plugin' : ''].join(' ').toLowerCase();
+    const f = folderFor(t);
+    const text = [t.title, f.name, f.path, t.branch || '', t.stateLabel, t.archived ? 'archived' : ''].join(' ').toLowerCase();
     return text.indexOf(query) !== -1;
+  }
+  function resetComposer() {
+    if (composerInput) { composerInput.value = ''; composerInput.dispatchEvent(new Event('input', { bubbles: true })); }
   }
 
   function stateMarkup(t) {
@@ -124,25 +179,31 @@
     return `<span class="state"><span class="dot"></span>${esc(t.stateLabel)}</span>`;
   }
   function scopeMarkup(t) {
-    if (t.plugin) return `<span class="thread-scope plugin"><span data-icon="flow" class="xs"></span>Flow canvas</span>`;
-    return `<span class="thread-scope"><span class="mono">${esc(t.repo)}</span><span class="scope-slash">/</span><span class="mono">${esc(t.branch)}</span></span>`;
+    const f = folderFor(t);
+    const branchPart = t.branch ? `<span class="scope-slash">/</span><span class="mono">${esc(t.branch)}</span>` : '';
+    if (filter.mode === 'archived' || t.archived) {
+      return `<span class="thread-scope"><span class="mono">${esc(f.name)}</span>${branchPart}</span>`;
+    }
+    return `<span class="thread-scope"><button type="button" class="thread-folder-link mono" data-filter-folder="${esc(t.folder)}" title="Filter threads by ${esc(f.name)}">${esc(f.name)}</button>${branchPart}</span>`;
   }
 
   function rowHtml(t) {
     const active = t.id === activeId;
     const editing = t.id === editingId;
+    const archivedView = filter.mode === 'archived' || !!t.archived;
     const titleHtml = editing
       ? `<input class="rename-input" data-rename-input data-id="${t.id}" value="${esc(t.title)}" aria-label="Thread name">`
       : `<span class="thread-title" title="${esc(t.title)}">${esc(t.title)}</span>`;
-    const canDrag = !query && !editing;
-    return `<div class="thread-item${active ? ' active' : ''}${editing ? ' editing' : ''}" role="button" tabindex="0" data-id="${t.id}" data-pinned="${t.pinned ? '1' : '0'}"${active ? ' aria-current="true"' : ''} draggable="${canDrag ? 'true' : 'false'}">
+    const canDrag = !query && !editing && filter.mode !== 'archived';
+    const pinBtn = archivedView ? '' : `<button class="row-action pin-btn${t.pinned ? ' active' : ''}" type="button" data-action="pin" data-id="${t.id}" aria-label="${t.pinned ? 'Unpin thread' : 'Pin thread'}" title="${t.pinned ? 'Unpin' : 'Pin to top'}"><span data-icon="pin" class="sm"></span></button>`;
+    return `<div class="thread-item${active ? ' active' : ''}${editing ? ' editing' : ''}${archivedView ? ' archived' : ''}" role="button" tabindex="0" data-id="${t.id}" data-pinned="${t.pinned ? '1' : '0'}"${active ? ' aria-current="true"' : ''} draggable="${canDrag ? 'true' : 'false'}">
       <span class="drag-handle" title="Drag to reorder" aria-hidden="true"><span data-icon="grip" class="sm"></span></span>
       <span class="thread-body">
         <span class="thread-top">${titleHtml}<span class="thread-time">${esc(t.time)}</span></span>
         <span class="thread-meta">${stateMarkup(t)}<span class="meta-sep">·</span>${scopeMarkup(t)}</span>
       </span>
       <span class="thread-actions">
-        <button class="row-action pin-btn${t.pinned ? ' active' : ''}" type="button" data-action="pin" data-id="${t.id}" aria-label="${t.pinned ? 'Unpin thread' : 'Pin thread'}" title="${t.pinned ? 'Unpin' : 'Pin to top'}"><span data-icon="pin" class="sm"></span></button>
+        ${pinBtn}
         <button class="row-action" type="button" data-action="menu" data-id="${t.id}" aria-label="Thread actions" aria-haspopup="menu"><span data-icon="more" class="sm"></span></button>
       </span>
     </div>`;
@@ -157,20 +218,41 @@
   }
 
   function railEmptyHtml() {
-    if (!threads.length) {
+    const anyActive = threads.some(function (t) { return !t.archived; });
+    if (query) {
+      return `<div class="rail-empty"><span class="re-icon"><span data-icon="search" class="md"></span></span><b>No threads match</b><span>Nothing for “${esc(queryRaw)}”. Try a folder, a title or a state.</span><button class="btn sm" type="button" data-clear-search-inline>Clear search</button></div>`;
+    }
+    if (filter.mode === 'archived') {
+      return `<div class="rail-empty"><span class="re-icon"><span data-icon="archive" class="md"></span></span><b>No archived threads</b><span>Threads you archive land here — restore them or delete them permanently.</span><button class="btn sm" type="button" data-clear-filter-inline>Back to all threads</button></div>`;
+    }
+    if (filter.mode === 'folder') {
+      const f = folderFor({ folder: filter.folder });
+      return `<div class="rail-empty"><span class="re-icon"><span data-icon="folder" class="md"></span></span><b>No threads in ${esc(f.name)}</b><span>Nothing here yet. Start a thread in this folder, or clear the filter.</span><button class="btn sm" type="button" data-clear-filter-inline>Show all folders</button></div>`;
+    }
+    if (!anyActive) {
       return `<div class="rail-empty"><span class="re-icon"><span data-icon="message" class="md"></span></span><b>No threads yet</b><span>Start a thread and it will show up here — saved locally.</span><button class="btn sm" type="button" data-new-thread-inline><span data-icon="plus" class="sm"></span>New thread</button></div>`;
     }
-    return `<div class="rail-empty"><span class="re-icon"><span data-icon="search" class="md"></span></span><b>No threads match</b><span>Nothing for “${esc(queryRaw)}”. Try a repo, a title or a state.</span><button class="btn sm" type="button" data-clear-search-inline>Clear search</button></div>`;
+    return `<div class="rail-empty"><span class="re-icon"><span data-icon="message" class="md"></span></span><b>No threads here</b><span>Start a thread in this folder, or clear the filter.</span><button class="btn sm" type="button" data-clear-filter-inline>Show all folders</button></div>`;
+  }
+
+  function renderFilterButton() {
+    const label = filter.mode === 'archived' ? 'Archived' : filter.mode === 'folder' ? (findFolder(filter.folder) || { name: 'Folder' }).name : 'All folders';
+    folderFilterLabel.textContent = label;
+    folderFilterBtn.classList.toggle('is-filtered', filter.mode !== 'all');
+    folderFilterBtn.title = filter.mode === 'archived' ? 'Showing archived threads' : filter.mode === 'folder' ? 'Showing threads in ' + filter.folder : 'Filter threads by folder';
   }
 
   function renderRail() {
     const st = railScroll.scrollTop;
-    const filtered = threads.filter(matches);
+    const base = viewThreads();
+    const filtered = base.filter(matches);
     const pinned = sortedPinned().filter(matches);
     const unpinned = sortedUnpinned().filter(matches);
-    railTotal.textContent = query ? filtered.length + '/' + threads.length : String(threads.length);
+    railTotal.textContent = query ? filtered.length + '/' + base.length : String(base.length);
+    renderFilterButton();
     let html = '';
-    if (!threads.length || !filtered.length) html = railEmptyHtml();
+    if (!filtered.length) html = railEmptyHtml();
+    else if (filter.mode === 'archived') html = sectionHtml('archived', 'Archived', filtered, false);
     else {
       if (pinned.length) html += sectionHtml('pinned', 'Pinned', pinned, false);
       if (unpinned.length) html += sectionHtml('recent', 'Recent', unpinned, true);
@@ -194,10 +276,11 @@
     }
     threadTitleEl.textContent = t.title; threadTitleEl.title = t.title;
     topCrumb.textContent = t.title;
-    const scope = t.plugin
-      ? `<span class="plugin-scope"><span data-icon="flow" class="xs"></span>Flow canvas</span><span class="sep">/</span><span class="branch">workspace</span>`
-      : `<span>${esc(t.repo)}</span><span class="sep">/</span><span class="branch">${esc(t.branch)}</span>`;
-    let sub = scope + `<span class="sep">/</span>${stateMarkup(t)}`;
+    const f = folderFor(t);
+    let sub = `<span class="folder-scope"><span data-icon="folder" class="xs"></span>${esc(f.name)}</span>`;
+    if (t.branch) sub += `<span class="sep">/</span><span class="branch">${esc(t.branch)}</span>`;
+    sub += `<span class="sep">/</span>${stateMarkup(t)}`;
+    if (t.archived) sub += `<span class="sep">·</span><span class="archived-tag"><span data-icon="archive" class="xs"></span>Archived</span>`;
     if (t.subExtra) sub += `<span class="sep">·</span><span>${esc(t.subExtra)}</span>`;
     threadSubEl.innerHTML = sub;
     inject(threadSubEl);
@@ -268,7 +351,8 @@
 
   function genericThreadHtml(t) {
     if (t.isNew) {
-      const where = t.plugin ? 'Flow canvas' : esc(t.repo) + ' · ' + esc(t.branch);
+      const f = folderFor(t);
+      const where = esc(f.name) + (t.branch ? ' · ' + esc(t.branch) : ' · plain folder');
       return `<div class="day-divider"><span>Today</span></div><div class="msg-assistant"><div class="msg-who"><span class="avatar"><span data-icon="sparkles" class="xs"></span></span><span class="who-name">Lantern agent</span><span class="who-tag">OpenCode</span><span>now</span></div><div class="body"><p>New thread in <strong>${where}</strong>. Ask a question, attach a file or describe what should change — edits wait for your approval.</p></div></div>`;
     }
     const footnote = t.footnote ? `<div class="thread-footnote"><span data-icon="info" class="sm"></span><span>${esc(t.footnote)}</span></div>` : '';
@@ -293,7 +377,11 @@
     const key = t ? t.id : null;
     const changed = renderedThreadId !== key;
     if (!t) {
-      threadMount.innerHTML = `<div class="thread-empty-pane"><span class="te-ico"><span data-icon="message" class="lg"></span></span><h2>No threads yet</h2><p>Start a thread from the rail — it is saved locally and stays here when you switch modes.</p><button class="btn primary" type="button" data-new-thread-inline><span data-icon="plus" class="sm"></span>New thread</button></div>`;
+      const anyActive = threads.some(function (x) { return !x.archived; });
+      const fname = folderFor(null).name;
+      threadMount.innerHTML = anyActive
+        ? `<div class="thread-empty-pane"><span class="te-ico"><span data-icon="message" class="lg"></span></span><h2>No thread selected</h2><p>Pick a thread in the rail or start a new one in <b>${esc(fname)}</b>.</p><button class="btn primary" type="button" data-new-thread-inline><span data-icon="plus" class="sm"></span>New thread</button></div>`
+        : `<div class="thread-empty-pane"><span class="te-ico"><span data-icon="message" class="lg"></span></span><h2>No threads yet</h2><p>Start a thread in <b>${esc(fname)}</b> — it stays in the rail when you switch folders.</p><button class="btn primary" type="button" data-new-thread-inline><span data-icon="plus" class="sm"></span>New thread</button></div>`;
     } else {
       threadMount.innerHTML = t.rich ? t1Html(t) : genericThreadHtml(t);
     }
@@ -314,17 +402,35 @@
 
   function renderComposerChips() {
     const t = activeThread();
+    const archived = !!(t && t.archived);
     let html = '';
     if (t && t.chips && t.chips.length) {
       html += t.chips.map(function (chip, i) {
-        return `<span class="ctx-chip"><span data-icon="${chip.icon || 'file-text'}" class="xs"></span><span class="ctx-label">${esc(chip.label)}</span><button class="ctx-x" type="button" data-remove-chip="${i}" aria-label="Remove context"><span data-icon="x" class="xs"></span></button></span>`;
+        const remove = archived ? '' : `<button class="ctx-x" type="button" data-remove-chip="${i}" aria-label="Remove context"><span data-icon="x" class="xs"></span></button>`;
+        return `<span class="ctx-chip"><span data-icon="${chip.icon || 'file-text'}" class="xs"></span><span class="ctx-label">${esc(chip.label)}</span>${remove}</span>`;
       }).join('');
     }
-    html += `<button class="ctx-add" type="button" data-add-context title="Open reference context"><span data-icon="paperclip" class="xs"></span>Add context</button>`;
+    if (!archived) html += `<button class="ctx-add" type="button" data-add-context title="Open reference context"><span data-icon="paperclip" class="xs"></span>Add context</button>`;
     composerChips.innerHTML = html;
     inject(composerChips);
-    hintText.textContent = hintFor(t);
-    if (composerInput) composerInput.placeholder = t ? (t.rich ? 'Reply to the plan, or add context…' : 'Reply in this thread…') : 'Start a thread…';
+    hintText.textContent = archived ? 'Archived thread · read-only · restore from ⋯ to continue' : hintFor(t);
+    if (composerInput) {
+      composerInput.disabled = archived || !t;
+      if (composerInput.disabled) { composerInput.value = ''; composerInput.style.height = 'auto'; }
+      composerInput.placeholder = archived ? 'This thread is archived — restore it to continue' : t ? (t.rich ? 'Reply to the plan, or add context…' : 'Reply in this thread…') : 'Pick a thread or start a new one…';
+    }
+    if (sendBtn) sendBtn.disabled = archived || !t || !composerInput || !composerInput.value.trim();
+  }
+
+  function renderFolderSelector() {
+    const t = activeThread();
+    if (t) agentFolderPath = t.folder;
+    const f = findFolder(agentFolderPath) || { name: 'Folder', path: agentFolderPath || '' };
+    agentFolderName.textContent = f.name;
+    agentFolderPathEl.textContent = f.path;
+    agentFolderBtn.title = 'Working folder for new threads: ' + f.path + ' (the workbench repo stays unchanged)';
+    agentFolderBtn.classList.toggle('is-idle', !t);
+    agentFolderBtn.setAttribute('aria-expanded', openMenuType === 'folder' ? 'true' : 'false');
   }
 
   function renderContext() {
@@ -358,8 +464,9 @@
   }
 
   function updateStatusbar() {
-    const running = threads.filter(function (t) { return t.state === 'working'; }).length;
-    const needs = threads.filter(function (t) { return t.state === 'attention'; }).length;
+    const active = threads.filter(function (t) { return !t.archived; });
+    const running = active.filter(function (t) { return t.state === 'working'; }).length;
+    const needs = active.filter(function (t) { return t.state === 'attention'; }).length;
     const runWrap = $('#stat-running');
     const needsWrap = $('#stat-needs');
     const runText = $('#stat-running-text');
@@ -367,10 +474,11 @@
     const threadsText = $('#stat-threads');
     if (runWrap) { runWrap.hidden = running === 0; if (runText) runText.textContent = running + ' running'; }
     if (needsWrap) { needsWrap.hidden = needs === 0; if (needsText) needsText.textContent = needs + (needs === 1 ? ' needs you' : ' need you'); }
-    if (threadsText) threadsText.textContent = threads.length + (threads.length === 1 ? ' thread' : ' threads');
+    if (threadsText) threadsText.textContent = active.length + (active.length === 1 ? ' thread' : ' threads');
   }
 
   function renderAll() {
+    renderFolderSelector();
     renderRail();
     renderThread();
     renderContext();
@@ -390,7 +498,8 @@
     closeMenus();
     if (activeId === id) return;
     activeId = id;
-    if (composerInput) { composerInput.value = ''; composerInput.dispatchEvent(new Event('input', { bubbles: true })); }
+    agentFolderPath = t.folder;
+    resetComposer();
     renderAll();
   }
 
@@ -411,7 +520,7 @@
         input.parentNode.replaceChild(span, input);
       }
       row.classList.remove('editing');
-      row.setAttribute('draggable', (!query) ? 'true' : 'false');
+      row.setAttribute('draggable', (!query && filter.mode !== 'archived') ? 'true' : 'false');
     }
     if (t && t.id === activeId) {
       threadTitleEl.textContent = t.title; threadTitleEl.title = t.title;
@@ -423,37 +532,57 @@
   /* ---------- pin / reorder / sort ---------- */
   function togglePin(id) {
     const t = findThread(id);
-    if (!t) return;
+    if (!t || t.archived) return;
     if (!t.pinned) {
-      const maxOrder = threads.filter(function (x) { return x.pinned; }).reduce(function (m, x) { return Math.max(m, x.pinnedOrder); }, -1);
+      const maxOrder = threads.filter(function (x) { return !x.archived && x.pinned; }).reduce(function (m, x) { return Math.max(m, x.pinnedOrder); }, -1);
       t.pinned = true; t.pinnedOrder = maxOrder + 1;
     } else {
       t.pinned = false;
       if (sortMode === 'custom') {
-        const minOrder = threads.filter(function (x) { return !x.pinned && x.id !== id; }).reduce(function (m, x) { return Math.min(m, x.customOrder); }, 0);
+        const minOrder = threads.filter(function (x) { return !x.archived && !x.pinned && x.id !== id; }).reduce(function (m, x) { return Math.min(m, x.customOrder); }, 0);
         t.customOrder = minOrder - 1;
       }
     }
     renderRail();
   }
 
+  function compareUnpinned(a, b, mode) {
+    if (mode === 'custom') return a.customOrder - b.customOrder;
+    if (mode === 'az') return a.title.localeCompare(b.title, 'en', { sensitivity: 'base' });
+    return b.updatedAt - a.updatedAt;
+  }
+
+  function reorderUnpinnedVisible(mutate) {
+    if (filter.mode === 'archived') return false;
+    const all = threads.filter(function (t) { return !t.archived && !t.pinned; }).sort(function (a, b) { return compareUnpinned(a, b, sortMode); });
+    if (!all.length) return false;
+    if (sortMode !== 'custom') all.forEach(function (t, i) { t.customOrder = i; });
+    const visible = all.filter(inFilter).map(function (t) { return t.id; });
+    const moved = mutate(visible.slice());
+    if (!moved) return false;
+    let vi = 0;
+    const merged = all.map(function (t) { return inFilter(t) ? findThread(moved[vi++]) : t; });
+    merged.forEach(function (t, i) { if (t) t.customOrder = i; });
+    sortMode = 'custom';
+    return true;
+  }
+
   function moveThreadInSection(id, dir) {
     const t = findThread(id);
-    if (!t) return;
+    if (!t || t.archived || filter.mode === 'archived') return;
     if (t.pinned) {
-      const p = sortedPinned();
-      const i = p.indexOf(t); const j = i + dir;
-      if (i < 0 || j < 0 || j >= p.length) return;
-      const tmp = p[i]; p[i] = p[j]; p[j] = tmp;
-      p.forEach(function (x, k) { x.pinnedOrder = k; });
+      const visible = sortedPinned();
+      const i = visible.indexOf(t); const j = i + dir;
+      if (i < 0 || j < 0 || j >= visible.length) return;
+      const other = visible[j];
+      const swap = t.pinnedOrder; t.pinnedOrder = other.pinnedOrder; other.pinnedOrder = swap;
     } else {
-      if (sortMode !== 'custom') sortedUnpinned().forEach(function (x, k) { x.customOrder = k; });
-      const arr = sortedUnpinned();
-      const idx = arr.indexOf(t); const to = idx + dir;
-      if (idx < 0 || to < 0 || to >= arr.length) return;
-      const tmp = arr[idx]; arr[idx] = arr[to]; arr[to] = tmp;
-      arr.forEach(function (x, k) { x.customOrder = k; });
-      sortMode = 'custom';
+      reorderUnpinnedVisible(function (ids) {
+        const idx = ids.indexOf(id); const to = idx + dir;
+        if (idx < 0 || to < 0 || to >= ids.length) return null;
+        ids.splice(idx, 1); ids.splice(to, 0, id);
+        return ids;
+      });
     }
   }
 
@@ -470,31 +599,33 @@
   function reorderThread(fromId, targetId, before) {
     if (!fromId || !targetId || fromId === targetId) return;
     const a = findThread(fromId); const b = findThread(targetId);
-    if (!a || !b || a.pinned !== b.pinned) return;
+    if (!a || !b || a.pinned !== b.pinned || a.archived || b.archived || filter.mode === 'archived') return;
     if (a.pinned) {
-      const ids = sortedPinned().map(function (x) { return x.id; });
-      moveInArray(ids, fromId, targetId, before);
-      ids.forEach(function (id, i) { const t = findThread(id); if (t) t.pinnedOrder = i; });
+      const visible = sortedPinned().map(function (x) { return x.id; });
+      moveInArray(visible, fromId, targetId, before);
+      const visibleSet = {};
+      visible.forEach(function (id) { visibleSet[id] = true; });
+      const allPinned = threads.filter(function (x) { return !x.archived && x.pinned; }).sort(function (p1, p2) { return p1.pinnedOrder - p2.pinnedOrder; });
+      const slots = allPinned.filter(function (x) { return visibleSet[x.id]; }).map(function (x) { return x.pinnedOrder; });
+      visible.forEach(function (id, i) { const t = findThread(id); if (t) t.pinnedOrder = slots[i]; });
     } else {
-      if (sortMode !== 'custom') sortedUnpinned().forEach(function (x, k) { x.customOrder = k; });
-      const ids = sortedUnpinned().map(function (x) { return x.id; });
-      moveInArray(ids, fromId, targetId, before);
-      ids.forEach(function (id, i) { const t = findThread(id); if (t) t.customOrder = i; });
-      sortMode = 'custom';
+      reorderUnpinnedVisible(function (ids) { moveInArray(ids, fromId, targetId, before); return ids; });
     }
     renderRail();
   }
 
   /* ---------- menus ---------- */
   function closeMenus() {
-    rowMenu.hidden = true; sortMenu.hidden = true;
-    rowMenu.innerHTML = ''; sortMenu.innerHTML = '';
+    rowMenu.hidden = true; sortMenu.hidden = true; filterMenu.hidden = true; folderMenu.hidden = true;
+    rowMenu.innerHTML = ''; sortMenu.innerHTML = ''; filterMenu.innerHTML = ''; folderMenu.innerHTML = '';
     if (menuThreadId) {
       const r = railScroll.querySelector('.thread-item[data-id="' + menuThreadId + '"]');
       if (r) r.classList.remove('menu-open');
     }
     const sb = railScroll.querySelector('.sort-btn');
     if (sb) sb.setAttribute('aria-expanded', 'false');
+    if (folderFilterBtn) folderFilterBtn.setAttribute('aria-expanded', 'false');
+    if (agentFolderBtn) agentFolderBtn.setAttribute('aria-expanded', 'false');
     menuThreadId = null; openMenuType = null; rowMenuAnchor = null;
   }
 
@@ -516,6 +647,12 @@
 
   function rowMenuHtml(t) {
     if (!t) return '';
+    if (filter.mode === 'archived' || t.archived) {
+      return menuItem('unarchive', 'Restore to active', 'archive-restore', false, false) +
+        menuItem('rename', 'Rename', 'pencil', false, false) +
+        '<div class="menu-sep"></div>' +
+        menuItem('delete', 'Delete permanently', 'trash', false, true);
+    }
     const list = (t.pinned ? sortedPinned() : sortedUnpinned()).map(function (x) { return x.id; });
     const idx = list.indexOf(t.id);
     return menuItem('pin', t.pinned ? 'Unpin' : 'Pin to top', 'pin', false, false) +
@@ -523,6 +660,7 @@
       menuItem('up', 'Move up', 'arrow-up', idx <= 0, false) +
       menuItem('down', 'Move down', 'arrow-down', idx < 0 || idx >= list.length - 1, false) +
       '<div class="menu-sep"></div>' +
+      menuItem('archive', t.state === 'working' ? 'Stop &amp; archive…' : 'Archive', 'archive', false, false) +
       menuItem('delete', t.state === 'working' ? 'Stop &amp; delete…' : 'Delete thread', 'trash', false, true);
   }
 
@@ -544,10 +682,11 @@
     openRowMenu(anchor, id);
   }
 
-  function showStopConfirm() {
+  function showStopConfirm(action) {
     const t = findThread(menuThreadId);
     if (!t) return;
-    rowMenu.innerHTML = '<div class="menu-note">Stop the running turn and delete this thread?</div><div class="menu-confirm-actions"><button class="menu-item" type="button" role="menuitem" data-menu-action="cancel">Cancel</button><button class="menu-item danger" type="button" role="menuitem" data-menu-action="delete-confirm">Stop &amp; delete</button></div>';
+    const verb = action === 'archive' ? 'archive' : 'delete';
+    rowMenu.innerHTML = `<div class="menu-note">Stop the running turn and ${verb} this thread?</div><div class="menu-confirm-actions"><button class="menu-item" type="button" role="menuitem" data-menu-action="cancel">Cancel</button><button class="menu-item danger" type="button" role="menuitem" data-menu-action="${verb}-confirm">Stop &amp; ${verb}</button></div>`;
     inject(rowMenu);
     positionMenu(rowMenu, rowMenuAnchor || rowMenu.getBoundingClientRect(), 'right');
   }
@@ -565,6 +704,118 @@
     anchor.setAttribute('aria-expanded', 'true');
   }
 
+  function filterRow(value, icon, name, path, count, checked) {
+    return `<button class="menu-row" type="button" role="menuitemradio" aria-checked="${checked ? 'true' : 'false'}" data-filter-value="${esc(value)}">
+      <span data-icon="${icon}" class="sm"></span>
+      <span class="menu-row-main"><span class="menu-row-name">${esc(name)}</span>${path ? `<span class="menu-row-path">${esc(path)}</span>` : ''}</span>
+      <span class="menu-row-count">${count}</span>
+      ${checked ? '<span data-icon="check" class="sm mi-check"></span>' : ''}
+    </button>`;
+  }
+
+  function openFilterMenu(anchor) {
+    const rect = anchor.getBoundingClientRect();
+    closeMenus();
+    openMenuType = 'filter';
+    let html = '<div class="menu-head"><div class="menu-head-title">Filter threads</div></div>';
+    html += filterRow('all', 'layers', 'All folders', '', activeCount(), filter.mode === 'all');
+    folders.forEach(function (f) {
+      html += filterRow('folder:' + f.path, 'folder', f.name, f.path, folderCount(f.path), filter.mode === 'folder' && filter.folder === f.path);
+    });
+    html += '<div class="menu-sep"></div>';
+    html += filterRow('archived', 'archive', 'Archived', 'Hidden from the active list', archivedCount(), filter.mode === 'archived');
+    filterMenu.innerHTML = html;
+    inject(filterMenu);
+    positionMenu(filterMenu, rect, 'left');
+    anchor.setAttribute('aria-expanded', 'true');
+  }
+
+  function setFilter(value, preferId) {
+    if (value === 'archived') filter = { mode: 'archived', folder: null };
+    else if (value.indexOf('folder:') === 0) filter = { mode: 'folder', folder: value.slice(7) };
+    else filter = { mode: 'all', folder: null };
+    railScroll.scrollTop = 0;
+    const visible = viewThreads();
+    const preferred = preferId ? findThread(preferId) : null;
+    if (preferred && visible.indexOf(preferred) !== -1) {
+      if (activeId !== preferred.id) { activeId = preferred.id; agentFolderPath = preferred.folder; resetComposer(); }
+    } else if (!activeThread() || visible.indexOf(activeThread()) === -1) {
+      const ordered = orderedAll();
+      activeId = ordered.length ? ordered[0].id : null;
+      const t = activeThread();
+      if (t) agentFolderPath = t.folder;
+      resetComposer();
+    }
+    renderAll();
+  }
+
+  function folderRowHtml(f, current) {
+    const on = f.path === current;
+    const count = folderCount(f.path);
+    return `<button class="menu-row" type="button" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-folder-path="${esc(f.path)}">
+      <span data-icon="folder" class="sm"></span>
+      <span class="menu-row-main"><span class="menu-row-name">${esc(f.name)}${f.workbench ? ' <span class="menu-row-tag">workbench</span>' : ''}</span><span class="menu-row-path">${esc(f.path)}</span></span>
+      ${count ? `<span class="menu-row-count">${count}</span>` : ''}
+      ${on ? '<span data-icon="check" class="sm mi-check"></span>' : ''}
+    </button>`;
+  }
+
+  function openFolderMenu(anchor) {
+    const rect = anchor.getBoundingClientRect();
+    closeMenus();
+    openMenuType = 'folder';
+    const current = activeThread() ? activeThread().folder : agentFolderPath;
+    let html = '<div class="menu-head"><div class="menu-head-title">Working folder</div><div class="menu-head-sub">New threads run here. Build edits stay inside this folder; the workbench repo stays unchanged.</div></div>';
+    folders.forEach(function (f) { html += folderRowHtml(f, current); });
+    html += '<div class="menu-sep"></div><button class="menu-item" type="button" role="menuitem" data-folder-action="choose"><span data-icon="folder-plus" class="sm"></span><span class="mi-label">Choose folder…</span><span class="menu-item-note">picker</span></button>';
+    folderMenu.innerHTML = html;
+    inject(folderMenu);
+    positionMenu(folderMenu, rect, 'left');
+    anchor.setAttribute('aria-expanded', 'true');
+  }
+
+  function showFolderChooser() {
+    const current = activeThread() ? activeThread().folder : agentFolderPath;
+    folderMenu.innerHTML = `<div class="menu-head"><div class="menu-head-title">Choose folder</div><div class="menu-head-sub">In the app this opens the native folder picker. In this static study, type a path.</div></div>
+      <form class="menu-path-form" data-folder-path-form>
+        <input type="text" class="menu-path-input" name="path" value="${esc(current)}" placeholder="/Users/marianif/…" aria-label="Folder path" autocomplete="off" spellcheck="false" data-folder-path-input>
+        <div class="menu-confirm-actions"><button type="button" class="menu-item" data-folder-action="cancel">Cancel</button><button type="submit" class="menu-item primary">Use folder</button></div>
+      </form>`;
+    inject(folderMenu);
+    const input = folderMenu.querySelector('[data-folder-path-input]');
+    if (input) { input.focus(); input.select(); }
+    positionMenu(folderMenu, agentFolderBtn.getBoundingClientRect(), 'left');
+  }
+
+  function pickAgentFolder(folder) {
+    const f = findFolder(folder.path);
+    if (!f) return;
+    const t = activeThread();
+    agentFolderPath = f.path;
+    if (t && !t.archived && !t.isNew && t.folder === f.path) return;
+    if (t && t.isNew && !t.archived) {
+      t.folder = f.path; t.branch = f.branch || null; t.updatedAt = Date.now();
+      return;
+    }
+    const minCustom = threads.filter(function (x) { return !x.archived && !x.pinned; }).reduce(function (m, x) { return Math.min(m, x.customOrder || 0); }, 0);
+    const draft = { id: 't' + Date.now(), title: 'Untitled thread', folder: f.path, branch: f.branch || null, state: 'idle', stateLabel: 'Draft', time: 'now', pinned: false, pinnedOrder: 0, archived: false, updatedAt: Date.now(), customOrder: minCustom - 1, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], isNew: true };
+    threads.push(draft);
+    sortMode = 'recent';
+    activeId = draft.id;
+    editingId = draft.id;
+    if (!inFilter(draft)) filter = { mode: 'all', folder: null };
+    resetComposer();
+  }
+
+  function chooseAgentFolder(path) {
+    const f = findFolder(path);
+    if (!f) return;
+    closeMenus();
+    pickAgentFolder(f);
+    if (!activeThread() || activeThread().folder !== f.path) return;
+    renderAll();
+  }
+
   rowMenu.addEventListener('click', function (e) {
     const btn = e.target.closest('[data-menu-action]');
     if (!btn) return;
@@ -574,10 +825,16 @@
     if (!id) return;
     const t = findThread(id);
     if (action === 'delete') {
-      if (t && t.state === 'working') { showStopConfirm(); return; }
+      if (t && t.state === 'working') { showStopConfirm('delete'); return; }
       closeMenus(); deleteThread(id); return;
     }
     if (action === 'delete-confirm') { closeMenus(); deleteThread(id); return; }
+    if (action === 'archive') {
+      if (t && t.state === 'working') { showStopConfirm('archive'); return; }
+      closeMenus(); archiveThread(id); return;
+    }
+    if (action === 'archive-confirm') { closeMenus(); archiveThread(id); return; }
+    if (action === 'unarchive') { closeMenus(); unarchiveThread(id); return; }
     if (action === 'pin') { closeMenus(); togglePin(id); return; }
     if (action === 'rename') { closeMenus(); editingId = id; renderRail(); return; }
     if (action === 'up' || action === 'down') { closeMenus(); moveThreadInSection(id, action === 'up' ? -1 : 1); renderRail(); return; }
@@ -591,19 +848,73 @@
     renderRail();
   });
 
-  /* ---------- undo toast + delete ---------- */
+  filterMenu.addEventListener('click', function (e) {
+    const row = e.target.closest('[data-filter-value]');
+    if (!row) return;
+    const value = row.getAttribute('data-filter-value');
+    closeMenus();
+    setFilter(value);
+  });
+
+  folderMenu.addEventListener('click', function (e) {
+    const row = e.target.closest('[data-folder-path]');
+    if (row) { const path = row.getAttribute('data-folder-path'); closeMenus(); chooseAgentFolder(path); return; }
+    const action = e.target.closest('[data-folder-action]');
+    if (!action) return;
+    const kind = action.getAttribute('data-folder-action');
+    if (kind === 'choose') { showFolderChooser(); return; }
+    if (kind === 'cancel') { closeMenus(); agentFolderBtn.focus(); return; }
+  });
+
+  folderMenu.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const input = folderMenu.querySelector('[data-folder-path-input]');
+    if (!input) return;
+    let raw = input.value.trim();
+    if (raw === '~') raw = HOME;
+    else if (raw.indexOf('~/') === 0) raw = HOME + '/' + raw.slice(2);
+    raw = raw.replace(/\/+$/, '') || '/';
+    if (raw.charAt(0) !== '/') { input.classList.add('invalid'); input.focus(); return; }
+    let f = findFolder(raw);
+    if (!f) {
+      const parts = raw.split('/').filter(Boolean);
+      f = { path: raw, name: parts.length ? parts[parts.length - 1] : 'Folder', branch: null };
+      folders.push(f);
+    }
+    closeMenus();
+    chooseAgentFolder(f.path);
+  });
+
+  folderFilterBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (openMenuType === 'filter') closeMenus(); else openFilterMenu(folderFilterBtn);
+  });
+
+  agentFolderBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (openMenuType === 'folder') closeMenus(); else openFolderMenu(agentFolderBtn);
+  });
+
+  /* ---------- undo toast + delete / archive ---------- */
   function clearUndoTimer() {
     if (undoState && undoState.timer) clearTimeout(undoState.timer);
   }
-  function hideUndo() {
-    clearUndoTimer();
-    undoState = null;
-    undoToast.hidden = true;
+  function setUndoIcon(name) {
+    const current = $('#undo-icon');
+    if (!current) return;
+    const fresh = document.createElement('span');
+    fresh.className = 'sm';
+    fresh.id = 'undo-icon';
+    fresh.setAttribute('data-icon', name);
+    current.parentNode.replaceChild(fresh, current);
+    inject(fresh);
   }
-  function showUndo(thread, index, wasActive) {
+  function showUndo(opts) {
     clearUndoTimer();
-    undoState = { thread: thread, index: index, wasActive: wasActive, timer: null };
-    undoText.textContent = 'Deleted “' + thread.title + '”';
+    undoState = Object.assign({ timer: null }, opts);
+    const verb = opts.kind === 'delete' ? 'Deleted' : opts.kind === 'archive' ? 'Archived' : 'Restored';
+    undoText.textContent = verb + ' “' + opts.thread.title + '”';
+    setUndoIcon(opts.kind === 'delete' ? 'trash' : opts.kind === 'archive' ? 'archive' : 'archive-restore');
     undoToast.hidden = false;
     undoState.timer = setTimeout(function () { undoState = null; undoToast.hidden = true; }, 7000);
   }
@@ -614,11 +925,31 @@
     clearUndoTimer();
     undoState = null;
     undoToast.hidden = true;
-    const idx = Math.max(0, Math.min(state.index, threads.length));
-    threads.splice(idx, 0, state.thread);
-    if (state.wasActive || !activeId) activeId = state.thread.id;
-    if (composerInput) { composerInput.value = ''; composerInput.dispatchEvent(new Event('input', { bubbles: true })); }
-    renderAll();
+    if (state.kind === 'delete') {
+      const idx = Math.max(0, Math.min(state.index, threads.length));
+      threads.splice(idx, 0, state.thread);
+      if (state.wasActive || !activeId) { activeId = state.thread.id; agentFolderPath = state.thread.folder; resetComposer(); }
+      renderAll();
+      return;
+    }
+    if (state.kind === 'archive') {
+      state.thread.archived = false;
+      if (state.wasActive) { activeId = state.thread.id; agentFolderPath = state.thread.folder; resetComposer(); }
+      renderAll();
+      return;
+    }
+    if (state.kind === 'unarchive') {
+      state.thread.archived = true;
+      filter = state.prevFilter || { mode: 'all', folder: null };
+      if (activeId === state.thread.id) {
+        const ordered = orderedAll();
+        activeId = ordered.length ? ordered[0].id : null;
+        const t = activeThread();
+        if (t) agentFolderPath = t.folder;
+        resetComposer();
+      }
+      renderAll();
+    }
   });
 
   function deleteThread(id) {
@@ -633,9 +964,44 @@
       const pos = orderBefore.indexOf(id);
       const nextId = remaining.length ? remaining[Math.min(pos, remaining.length - 1)] : null;
       activeId = nextId;
-      if (composerInput) { composerInput.value = ''; composerInput.dispatchEvent(new Event('input', { bubbles: true })); }
+      const t = activeThread();
+      if (t) agentFolderPath = t.folder;
+      resetComposer();
     }
-    showUndo(removed, idx, wasActive);
+    showUndo({ kind: 'delete', thread: removed, index: idx, wasActive: wasActive });
+    renderAll();
+  }
+
+  function archiveThread(id) {
+    const t = findThread(id);
+    if (!t || t.archived) return;
+    if (editingId === id) editingId = null;
+    const orderBefore = orderedAll().map(function (x) { return x.id; });
+    const wasActive = activeId === id;
+    t.archived = true;
+    if (wasActive) {
+      const remaining = orderBefore.filter(function (x) { return x !== id; });
+      const pos = orderBefore.indexOf(id);
+      const nextId = remaining.length ? remaining[Math.min(pos, remaining.length - 1)] : null;
+      activeId = nextId;
+      const next = activeThread();
+      if (next) agentFolderPath = next.folder;
+      resetComposer();
+    }
+    showUndo({ kind: 'archive', thread: t, wasActive: wasActive });
+    renderAll();
+  }
+
+  function unarchiveThread(id) {
+    const t = findThread(id);
+    if (!t || !t.archived) return;
+    const prevFilter = { mode: filter.mode, folder: filter.folder };
+    t.archived = false;
+    filter = { mode: 'all', folder: null };
+    activeId = t.id;
+    agentFolderPath = t.folder;
+    resetComposer();
+    showUndo({ kind: 'unarchive', thread: t, prevFilter: prevFilter });
     renderAll();
   }
 
@@ -644,13 +1010,15 @@
     if (query) clearSearch(true);
     closeMenus();
     clearUndoTimer(); undoState = null; undoToast.hidden = true;
-    const minCustom = threads.filter(function (x) { return !x.pinned; }).reduce(function (m, x) { return Math.min(m, x.customOrder); }, 0);
-    const t = { id: 't' + Date.now(), title: 'Untitled thread', repo: 'lantern', branch: 'main', state: 'idle', stateLabel: 'Draft', time: 'now', pinned: false, pinnedOrder: 0, updatedAt: Date.now(), customOrder: minCustom - 1, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], isNew: true };
+    const f = findFolder(agentFolderPath) || folders[0];
+    const minCustom = threads.filter(function (x) { return !x.archived && !x.pinned; }).reduce(function (m, x) { return Math.min(m, x.customOrder || 0); }, 0);
+    const t = { id: 't' + Date.now(), title: 'Untitled thread', folder: f.path, branch: f.branch || null, state: 'idle', stateLabel: 'Draft', time: 'now', pinned: false, pinnedOrder: 0, archived: false, updatedAt: Date.now(), customOrder: minCustom - 1, contextOpen: false, contextTab: 'map', surfaces: ['map', 'files'], chips: [], isNew: true };
     threads.push(t);
     sortMode = 'recent';
     activeId = t.id;
     editingId = t.id;
-    if (composerInput) { composerInput.value = ''; composerInput.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (!inFilter(t)) filter = { mode: 'all', folder: null };
+    resetComposer();
     renderAll();
   }
 
@@ -695,6 +1063,14 @@
   railScroll.addEventListener('click', function (e) {
     if (e.target.closest('[data-new-thread-inline]')) { createThread(); return; }
     if (e.target.closest('[data-clear-search-inline]')) { clearSearch(true); searchToggle.focus(); return; }
+    if (e.target.closest('[data-clear-filter-inline]')) { setFilter('all'); folderFilterBtn.focus(); return; }
+    const folderLink = e.target.closest('[data-filter-folder]');
+    if (folderLink) {
+      e.preventDefault(); e.stopPropagation();
+      const row = folderLink.closest('.thread-item');
+      setFilter('folder:' + folderLink.getAttribute('data-filter-folder'), row ? row.getAttribute('data-id') : null);
+      return;
+    }
     const sortBtn = e.target.closest('.sort-btn');
     if (sortBtn) {
       if (openMenuType === 'sort') closeMenus(); else openSortMenu(sortBtn);
@@ -743,7 +1119,7 @@
 
   railScroll.addEventListener('dragstart', function (e) {
     const row = e.target.closest && e.target.closest('.thread-item');
-    if (!row || dragBlocked || query || editingId) { e.preventDefault(); return; }
+    if (!row || dragBlocked || query || editingId || filter.mode === 'archived') { e.preventDefault(); return; }
     dragId = row.getAttribute('data-id');
     try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); } catch (err) {}
     row.classList.add('dragging');
@@ -882,7 +1258,7 @@
   document.addEventListener('pointerdown', function (e) {
     if (!openMenuType) return;
     const target = e.target;
-    if (target.closest && (target.closest('.floating-menu') || target.closest('.sort-btn') || target.closest('#thread-more') || target.closest('[data-action="menu"]'))) return;
+    if (target.closest && (target.closest('.floating-menu') || target.closest('.sort-btn') || target.closest('#thread-more') || target.closest('[data-action="menu"]') || target.closest('#folder-filter-btn') || target.closest('#agent-folder-btn'))) return;
     closeMenus();
   }, true);
 
