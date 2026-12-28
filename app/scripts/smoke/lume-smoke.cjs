@@ -25,9 +25,46 @@ const path = require('node:path');
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const REPO_ROOT = path.resolve(APP_DIR, '..');
 const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins', 'lume');
+const TRACKS_DIR = path.join(PLUGIN_DIR, 'content', 'tracks');
 const KEEP = process.argv.includes('--keep');
 const HEADED = process.argv.includes('--headed');
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function durationLabel(minutes) {
+  const total = Number(minutes);
+  if (total >= 60) {
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return h + 'h' + (m ? ' ' + String(m).padStart(2, '0') + 'm' : '');
+  }
+  return total + 'm';
+}
+
+function loadCuratedTracks() {
+  return fs
+    .readdirSync(TRACKS_DIR)
+    .filter((file) => file.endsWith('.json'))
+    .sort()
+    .map((file) => {
+      const raw = JSON.parse(fs.readFileSync(path.join(TRACKS_DIR, file), 'utf8'));
+      return {
+        id: String(raw.id),
+        title: String(raw.title),
+        lessons: Array.isArray(raw.lessons) ? raw.lessons.length : 0,
+        minutes: Number(raw.minutes),
+        durationLabel: durationLabel(raw.minutes),
+      };
+    });
+}
+
+const CURATED_TRACKS = loadCuratedTracks();
+function curatedTrack(id) {
+  const track = CURATED_TRACKS.find((item) => item.id === id);
+  if (!track) throw new Error('Missing curated track ' + id + ' in ' + TRACKS_DIR);
+  return track;
+}
+const DEVOPS_TRACK = curatedTrack('devops-for-developers');
+const RUST_TRACK = curatedTrack('rust-for-typescript-developers');
 
 function loadPlaywright() {
   const tried = [];
@@ -196,6 +233,19 @@ async function main() {
     try { return await fn(frame); } catch (error) { return null; }
   }, label, timeout, 80);
   const ftext = async (selector) => String(await plugin().locator(selector).first().innerText()).replace(/\s+/g, ' ').trim();
+  const findCard = async (title) => {
+    const cards = plugin().locator('.lib-card');
+    const count = await cards.count();
+    for (let i = 0; i < count; i += 1) {
+      const card = cards.nth(i);
+      const heading = String(await card.locator('h2').first().innerText()).replace(/\s+/g, ' ').trim();
+      if (heading === title) {
+        const text = (await card.innerText()).replace(/\s+/g, ' ');
+        return { card, text };
+      }
+    }
+    throw new Error('Library card not found for "' + title + '" (' + count + ' cards)');
+  };
   const waitToast = (pattern, label) => frameWait(async (frame) => {
     const shown = await frame.evaluate(() => {
       const node = document.getElementById('toast');
@@ -316,7 +366,7 @@ async function main() {
     // ---------- 2. sidebar panel, title, theme tokens ----------
     await step('real host sidebar lists Lume + DevOps lessons; title and host theme tokens reach the plugin frame', async () => {
       const side = await page.locator('.pg-side').innerText();
-      for (const label of ['Lume', 'Library', 'Review', 'Profile', 'DevOps for developers']) {
+      for (const label of ['Lume', 'Library', 'Review', 'Profile', DEVOPS_TRACK.title]) {
         assert(side.includes(label), 'sidebar missing "' + label + '": ' + side.replace(/\n+/g, ' | '));
       }
       const items = (await page.locator('.pg-side .pg-side-item').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
@@ -327,7 +377,7 @@ async function main() {
         const model = await latestPanel();
         return model && model.sections && model.sections.length ? model : null;
       }, 'surface.setPanel model', 5000);
-      assertEq(panel.sections[0].heading, 'DevOps for developers', 'first panel section heading');
+      assertEq(panel.sections[0].heading, CURATED_TRACKS[0].title, 'first panel section heading');
       assertEq(panel.sections.length, 2, 'panel section count');
       assert(panel.sections[1].items.some((item) => item.id === 'library'), 'Lume section must expose Library');
 
@@ -351,16 +401,16 @@ async function main() {
     });
 
     // ---------- 3. library ----------
-    await step('library lists both curated paths and the calibration entry; Generate card is present', async () => {
-      assertEq(await plugin().locator('.lib-card').count(), 3, 'library cards (2 curated + generate)');
+    await step('library lists every curated path and the calibration entry; Generate card is present', async () => {
+      assertEq(await plugin().locator('.lib-card').count(), CURATED_TRACKS.length + 1, 'library cards (' + CURATED_TRACKS.length + ' curated + generate)');
       const libText = await ftext('.lib');
-      for (const label of ['DevOps for developers', 'Rust for TypeScript developers', 'Generate a path', 'Calibrate my path']) {
+      for (const label of [...CURATED_TRACKS.map((track) => track.title), 'Generate a path', 'Calibrate my path']) {
         assert(libText.includes(label), 'library missing "' + label + '"');
       }
-      const firstCard = (await plugin().locator('.lib-card').first().innerText()).replace(/\s+/g, ' ');
-      assert(firstCard.includes('6 lessons') && firstCard.includes('2h 03m') && firstCard.includes('Not started yet'), 'DevOps card meta: ' + firstCard);
-      const secondCard = (await plugin().locator('.lib-card').nth(1).innerText()).replace(/\s+/g, ' ');
-      assert(secondCard.includes('5 lessons') && secondCard.includes('2h') && secondCard.includes('Curated'), 'Rust card meta: ' + secondCard);
+      const devopsCard = await findCard(DEVOPS_TRACK.title);
+      assert(devopsCard.text.includes(DEVOPS_TRACK.lessons + ' lessons') && devopsCard.text.includes(DEVOPS_TRACK.durationLabel) && devopsCard.text.includes('Not started yet'), 'DevOps card meta: ' + devopsCard.text);
+      const rustCard = await findCard(RUST_TRACK.title);
+      assert(rustCard.text.includes(RUST_TRACK.lessons + ' lessons') && rustCard.text.includes(RUST_TRACK.durationLabel) && rustCard.text.includes('Curated'), 'Rust card meta: ' + rustCard.text);
     });
 
     // ---------- 4. Dockerfile lesson end to end ----------
@@ -484,8 +534,8 @@ async function main() {
     await step('progress persists after leaving and reopening the surface; Review empty state lists scheduled cards', async () => {
       await sidebarClick('Library');
       await frameWait(async (frame) => (await frame.locator('.lib').count()) === 1, 'library via sidebar');
-      const cardText = (await plugin().locator('.lib-card').first().innerText()).replace(/\s+/g, ' ');
-      assert(cardText.includes('1 of 6 done') && cardText.includes('Continue lesson') && cardText.includes('In progress'), 'DevOps card after lesson: ' + cardText);
+      const cardText = (await findCard(DEVOPS_TRACK.title)).text;
+      assert(cardText.includes('1 of ' + DEVOPS_TRACK.lessons + ' done') && cardText.includes('Continue lesson') && cardText.includes('In progress'), 'DevOps card after lesson: ' + cardText);
 
       await closeLume();
       const opened = await (async () => {
@@ -495,8 +545,8 @@ async function main() {
       await openLume();
       await frameWait(async (frame) => (await frame.locator('.lib').count()) === 1, 'library after reopen');
       await waitFor(async () => (await requests()).filter((item) => item.method === 'storage.get' && item.params.key === 'lume').length > opened, 'storage.get on reopen', 4000);
-      const reopenedCard = (await plugin().locator('.lib-card').first().innerText()).replace(/\s+/g, ' ');
-      assert(reopenedCard.includes('1 of 6 done'), 'progress should survive reopen (storage.get found=true): ' + reopenedCard);
+      const reopenedCard = (await findCard(DEVOPS_TRACK.title)).text;
+      assert(reopenedCard.includes('1 of ' + DEVOPS_TRACK.lessons + ' done'), 'progress should survive reopen (storage.get found=true): ' + reopenedCard);
 
       await sidebarClick('Review');
       await frameWait(async (frame) => (await frame.locator('.review-page').count()) === 1 && (await frame.locator('.review-empty').count()) === 1, 'review empty state');
@@ -669,8 +719,8 @@ async function main() {
       await frameWait(async (frame) => (await frame.locator('.lib').count()) === 1, 'library after calibration');
       const lib = await ftext('.lib');
       assert(lib.includes('3 solid') && lib.includes('1 conversation gap') && lib.includes('1 to check first'), 'calibration insight chips: ' + lib.slice(0, 260));
-      const devopsCard = (await plugin().locator('.lib-card').first().innerText()).replace(/\s+/g, ' ');
-      assert(devopsCard.includes('Adjusted for you') && devopsCard.includes('1 of 6 done'), 'DevOps card should be adjusted + in progress: ' + devopsCard);
+      const devopsCard = (await findCard(DEVOPS_TRACK.title)).text;
+      assert(devopsCard.includes('Adjusted for you') && devopsCard.includes('1 of ' + DEVOPS_TRACK.lessons + ' done'), 'DevOps card should be adjusted + in progress: ' + devopsCard);
       await shot('lume-library-after-calibration');
 
       await plugin().locator('.lib-generate [data-action="open-generate"]').click();
@@ -700,13 +750,14 @@ async function main() {
       fs.writeFileSync(customTrackPath, JSON.stringify(custom, null, 2) + '\n', 'utf8');
 
       // No Refresh click: the pending generation poll (2.5s) must pick the new file up on its own.
-      await frameWait(async (frame) => (await frame.locator('.lib-card').count()) === 4, 'generated path auto-picked up by polling', 10000);
-      const generated = (await plugin().locator('.lib-card').nth(2).innerText()).replace(/\s+/g, ' ');
+      await frameWait(async (frame) => (await frame.locator('.lib-card').count()) === CURATED_TRACKS.length + 2, 'generated path auto-picked up by polling', 10000);
+      const generatedCard = plugin().locator('.lib-card').nth(CURATED_TRACKS.length);
+      const generated = (await generatedCard.innerText()).replace(/\s+/g, ' ');
       assert(generated.includes('SQL indexing for backend developers') && generated.includes('Generated') && generated.includes('2 lessons'), 'generated card: ' + generated);
       assert((await plugin().locator('.custom-warn').count()) === 0, 'pending/warning note should clear once the path lands');
       await shot('lume-library-generated');
 
-      await plugin().locator('.lib-card').nth(2).locator('[data-action="open-path"]').first().click();
+      await generatedCard.locator('[data-action="open-path"]').first().click();
       await frameWait(async (frame) => (await frame.locator('.path-page').count()) === 1, 'generated path overview');
       assertEq(await ftext('.path-hero h1'), 'SQL indexing for backend developers', 'generated path title');
       assertEq(await plugin().locator('.syl-row').count(), 2, 'generated path lessons');
@@ -718,14 +769,14 @@ async function main() {
       fs.writeFileSync(brokenPath, JSON.stringify({ schemaVersion: 1, id: 'broken' }), 'utf8');
       await plugin().locator('[data-action="refresh-library"]').click();
       await frameWait(async (frame) => (await frame.locator('.custom-warn').count()) === 1 && (await frame.locator('.custom-warn').innerText()).includes('broken.json'), 'invalid custom track warning');
-      assertEq(await plugin().locator('.lib-card').count(), 4, 'invalid custom file must not add a card');
+      assertEq(await plugin().locator('.lib-card').count(), CURATED_TRACKS.length + 2, 'invalid custom file must not add a card');
       const warnText = await ftext('.custom-warn');
       assert(warnText.includes('broken.json') && warnText.includes('Fix the file'), 'warning copy: ' + warnText.slice(0, 160));
       await shot('lume-custom-invalid');
       fs.unlinkSync(brokenPath);
       await plugin().locator('[data-action="refresh-library"]').click();
       await frameWait(async (frame) => (await frame.locator('.custom-warn').count()) === 0, 'warning clears after fixing the file');
-      assertEq(await plugin().locator('.lib-card').count(), 4, 'library back to 4 cards');
+      assertEq(await plugin().locator('.lib-card').count(), CURATED_TRACKS.length + 2, 'library back to ' + (CURATED_TRACKS.length + 2) + ' cards');
     });
 
     // ---------- 9. console / page errors ----------
