@@ -350,7 +350,7 @@ async function main() {
   const vite = spawn(viteBin, [APP_DIR, '--config', path.join(APP_DIR, 'vite.config.ts'), '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
     cwd: cwdDir,
     stdio: ['ignore', viteLogFd, viteLogFd],
-    env: { ...process.env, LANTERN_GH_BIN: fakeGh },
+    env: { ...process.env, LANTERN_GH_BIN: fakeGh, LANTERN_OPENCODE_BIN: path.join(__dirname, 'fake-opencode-acp.py') },
   });
   active.vite = vite;
   let viteExited = false;
@@ -459,6 +459,7 @@ async function main() {
       httpFailures.push({ status: response.status(), method: response.request().method(), url: response.url(), body });
     });
     await page.addInitScript(() => {
+      try { window.localStorage.setItem('lantern-agent-provider-choice-v1', 'opencode'); } catch (error) { /* ignore */ }
       window.__gaSmoke = { requests: [] };
       window.addEventListener('message', (event) => {
         const data = event.data;

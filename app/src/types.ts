@@ -304,6 +304,10 @@ export interface AgentProviderInfo {
   binary: string | null;
   version: string | null;
   error: string | null;
+  /** True when the provider's CLI or its ACP adapter is present on this machine. */
+  present: boolean;
+  /** Path of the provider's own CLI (opencode / codex / claude) when found. */
+  cli: string | null;
 }
 
 export interface AgentConfigOptionValue {

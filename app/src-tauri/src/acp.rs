@@ -60,6 +60,10 @@ pub struct AgentProviderInfo {
     pub binary: Option<String>,
     pub version: Option<String>,
     pub error: Option<String>,
+    /// True when the provider's CLI or its ACP adapter is present on this machine.
+    pub present: bool,
+    /// Path of the provider's own CLI (opencode / codex / claude) when found.
+    pub cli: Option<String>,
 }
 
 fn unavailable_provider(provider: ProviderId, error: String) -> AgentProviderInfo {
@@ -71,6 +75,23 @@ fn unavailable_provider(provider: ProviderId, error: String) -> AgentProviderInf
         binary: None,
         version: None,
         error: Some(error),
+        present: false,
+        cli: None,
+    }
+}
+
+fn unavailable_provider_with_cli(provider: ProviderId, error: String, cli: Option<String>) -> AgentProviderInfo {
+    let present = cli.is_some();
+    AgentProviderInfo {
+        id: provider.id().into(),
+        name: provider.name().into(),
+        available: false,
+        acp: false,
+        binary: None,
+        version: None,
+        error: Some(error),
+        present,
+        cli,
     }
 }
 
@@ -150,6 +171,7 @@ fn probe_adapter_handshake(provider: ProviderId, bin: &Path) -> Result<Option<St
 }
 
 fn probe_provider_blocking_with_install(provider: ProviderId, allow_install: bool) -> AgentProviderInfo {
+    let cli = agent_provider::find_cli(provider).map(|path| path.to_string_lossy().to_string());
     let bin = if allow_install {
         agent_provider::resolve_binary(provider)
     } else {
@@ -157,16 +179,23 @@ fn probe_provider_blocking_with_install(provider: ProviderId, allow_install: boo
             Ok(Some(bin)) => Ok(bin),
             Ok(None) => Err(match provider {
                 ProviderId::OpenCode => "OpenCode CLI not found on PATH. Install OpenCode or set LANTERN_OPENCODE_BIN.".to_string(),
-                ProviderId::Codex => "Codex ACP adapter is not installed yet. Select Codex to install it automatically.".to_string(),
-                ProviderId::Claude => "Claude ACP adapter is not installed yet. Select Claude to install it automatically.".to_string(),
+                ProviderId::Codex if cli.is_some() => {
+                    "Codex CLI found on this Mac. Select Codex to install its ACP adapter automatically.".to_string()
+                }
+                ProviderId::Claude if cli.is_some() => {
+                    "Claude CLI found on this Mac. Select Claude to install its ACP adapter automatically.".to_string()
+                }
+                ProviderId::Codex => "Codex CLI not found on PATH. Install Codex or set LANTERN_CODEX_ACP_BIN.".to_string(),
+                ProviderId::Claude => "Claude CLI not found on PATH. Install Claude Code or set LANTERN_CLAUDE_AGENT_ACP_BIN.".to_string(),
             }),
             Err(error) => Err(error),
         }
     };
     let bin = match bin {
         Ok(bin) => bin,
-        Err(error) => return unavailable_provider(provider, error),
+        Err(error) => return unavailable_provider_with_cli(provider, error, cli),
     };
+    let cli_path = cli.or_else(|| (provider == ProviderId::OpenCode).then(|| bin.to_string_lossy().to_string()));
     if provider == ProviderId::OpenCode {
         let version = run_probe_command(provider, &bin, &["--version"]).ok().and_then(|text| {
             text.lines().next().map(|line| line.trim().to_string()).filter(|line| !line.is_empty())
@@ -191,6 +220,8 @@ fn probe_provider_blocking_with_install(provider: ProviderId, allow_install: boo
             binary: Some(bin.to_string_lossy().to_string()),
             version,
             error,
+            present: true,
+            cli: cli_path,
         };
     }
     match probe_adapter_handshake(provider, &bin) {
@@ -202,6 +233,8 @@ fn probe_provider_blocking_with_install(provider: ProviderId, allow_install: boo
             binary: Some(bin.to_string_lossy().to_string()),
             version,
             error: None,
+            present: true,
+            cli: cli_path,
         },
         Err(error) => AgentProviderInfo {
             id: provider.id().into(),
@@ -211,6 +244,8 @@ fn probe_provider_blocking_with_install(provider: ProviderId, allow_install: boo
             binary: Some(bin.to_string_lossy().to_string()),
             version: None,
             error: Some(error),
+            present: true,
+            cli: cli_path,
         },
     }
 }
@@ -228,6 +263,8 @@ pub(crate) async fn agent_probe(provider: Option<String>) -> AgentProviderInfo {
             binary: None,
             version: None,
             error: Some(error),
+            present: false,
+            cli: None,
         },
     })
     .await
@@ -5817,5 +5854,67 @@ for line in sys.stdin:
         assert_eq!(tool_command_summary(&json!({ "rawInput": { "command": "   " } }), Some("execute")), None);
         assert_eq!(tool_command_summary(&json!({ "rawInput": { "command": "x" } }), Some("execute")), Some("x".to_string()));
         assert_eq!(tool_command_summary(&json!({ "kind": "read", "rawInput": "README.md" }), Some("read")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_probe_reports_cli_presence_without_installing_adapters() {
+        let _env_guard = ACP_TEST_ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let tmp = std::env::temp_dir().join(format!("lantern-provider-probe-{}-{}", std::process::id(), crate::now_millis()));
+        let bin = tmp.join("bin");
+        let home = tmp.join("home");
+        let tools = tmp.join("tools");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&tools).unwrap();
+        write_script(&bin, "claude", "#!/bin/sh\nexit 0\n");
+
+        let old_home = std::env::var_os("HOME");
+        let old_path = std::env::var_os("PATH");
+        let old_opencode = std::env::var_os("LANTERN_OPENCODE_BIN");
+        let old_codex = std::env::var_os("LANTERN_CODEX_ACP_BIN");
+        let old_claude = std::env::var_os("LANTERN_CLAUDE_AGENT_ACP_BIN");
+        let old_tools = std::env::var_os("LANTERN_TOOLS_DIR");
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("PATH", &bin);
+            std::env::remove_var("LANTERN_OPENCODE_BIN");
+            std::env::remove_var("LANTERN_CODEX_ACP_BIN");
+            std::env::remove_var("LANTERN_CLAUDE_AGENT_ACP_BIN");
+            std::env::set_var("LANTERN_TOOLS_DIR", &tools);
+        }
+
+        let claude_cli = agent_provider::find_cli(ProviderId::Claude);
+        let adapter_found = agent_provider::find_binary(ProviderId::Claude).unwrap().is_some();
+        let probe = (!adapter_found).then(|| probe_provider_blocking_with_install(ProviderId::Claude, false));
+        let opencode_cli = agent_provider::find_cli(ProviderId::OpenCode);
+        let opencode_bin = agent_provider::find_binary(ProviderId::OpenCode).unwrap();
+        let opencode_probe = (opencode_cli.is_none() && opencode_bin.is_none())
+            .then(|| probe_provider_blocking_with_install(ProviderId::OpenCode, false));
+
+        unsafe {
+            match old_home { Some(value) => std::env::set_var("HOME", value), None => std::env::remove_var("HOME") }
+            match old_path { Some(value) => std::env::set_var("PATH", value), None => std::env::remove_var("PATH") }
+            match old_opencode { Some(value) => std::env::set_var("LANTERN_OPENCODE_BIN", value), None => std::env::remove_var("LANTERN_OPENCODE_BIN") }
+            match old_codex { Some(value) => std::env::set_var("LANTERN_CODEX_ACP_BIN", value), None => std::env::remove_var("LANTERN_CODEX_ACP_BIN") }
+            match old_claude { Some(value) => std::env::set_var("LANTERN_CLAUDE_AGENT_ACP_BIN", value), None => std::env::remove_var("LANTERN_CLAUDE_AGENT_ACP_BIN") }
+            match old_tools { Some(value) => std::env::set_var("LANTERN_TOOLS_DIR", value), None => std::env::remove_var("LANTERN_TOOLS_DIR") }
+        }
+        let _ = fs::remove_dir_all(&tmp);
+
+        assert_eq!(claude_cli, Some(bin.join("claude")), "the Claude CLI must be detected on PATH");
+        if let Some(info) = probe {
+            assert!(info.present, "Claude is present on the machine because its CLI was found");
+            assert_eq!(info.cli, Some(bin.join("claude").to_string_lossy().to_string()));
+            assert!(!info.available && !info.acp && info.binary.is_none(), "startup probe must not install an adapter");
+            let error = info.error.unwrap_or_default();
+            assert!(error.contains("Claude CLI found on this Mac"), "unexpected error: {error}");
+            assert!(error.contains("install its ACP adapter"), "unexpected error: {error}");
+        }
+        if let Some(info) = opencode_probe {
+            assert!(!info.present, "OpenCode is absent when neither CLI nor adapter exists");
+            assert!(info.cli.is_none());
+            assert!(info.error.unwrap_or_default().contains("OpenCode CLI not found on PATH"));
+        }
     }
 }

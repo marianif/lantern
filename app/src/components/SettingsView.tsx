@@ -83,9 +83,11 @@ export interface SettingsStageProps {
   localAgents: string[] | null;
   provider: AgentProviderInfo | null;
   providerName?: string;
+  providerChosen?: boolean;
   providerProbing: boolean;
   agentReady: boolean;
   onProbe: () => void;
+  onChooseProvider: () => void;
   onDetectAgents: () => Promise<void>;
   readingRecord: ReadingRecord | null;
   readingStale: boolean;
@@ -106,9 +108,11 @@ export function SettingsStage({
   localAgents,
   provider,
   providerName = 'OpenCode',
+  providerChosen = true,
   providerProbing,
   agentReady,
   onProbe,
+  onChooseProvider,
   onDetectAgents,
   readingRecord,
   readingStale,
@@ -274,36 +278,51 @@ export function SettingsStage({
 
           {section === 'agent' && (
             <section className="st-group set-card">
-              <div className="st-label">Agent · {activeProviderName} ACP</div>
+              <div className="st-label">{providerChosen ? 'Agent · ' + activeProviderName + ' ACP' : 'Agent'}</div>
               <div className="st-agent">
                 <div className="a-status">
-                  <span className={`dot ${agentReady ? 'blue' : providerProbing ? 'amber' : 'gray'}`} />{' '}
-                  {agentReady
-                    ? `Agent ready · ${activeProviderName}${provider?.version ? ' ' + provider.version : ''}`
-                    : checkingAgent || provider === null
-                      ? 'Checking ' + activeProviderName + ' ACP…'
-                      : provider.available && !provider.acp
-                        ? activeProviderName + ' found · ACP unavailable'
-                        : 'Agent off · ' + activeProviderName + ' ACP not found'}
+                  <span className={`dot ${agentReady ? 'blue' : providerProbing && providerChosen ? 'amber' : 'gray'}`} />{' '}
+                  {!providerChosen
+                    ? providerProbing
+                      ? 'Checking local agent providers…'
+                      : 'No agent provider selected'
+                    : agentReady
+                      ? `Agent ready · ${activeProviderName}${provider?.version ? ' ' + provider.version : ''}`
+                      : checkingAgent || provider === null
+                        ? 'Checking ' + activeProviderName + ' ACP…'
+                        : provider.available && !provider.acp
+                          ? activeProviderName + ' found · ACP unavailable'
+                          : provider.present
+                            ? activeProviderName + ' found · ACP adapter not ready'
+                            : 'Agent off · ' + activeProviderName + ' ACP not found'}
                 </div>
                 <p>
-                  {agentReady
-                    ? activeProviderName + ' runs locally through ACP in plan mode. The Agent panel is read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. ' + activeProviderName + ' uses your local configuration; Lantern stores no accounts or provider keys.'
-                    : provider?.error
-                      ? `${provider.error} The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.`
-                      : activeProviderName + ' ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.'}
+                  {!providerChosen
+                    ? 'Choose the local agent provider Lantern should use. It checks which agent CLIs are installed on this Mac and asks you before using one; you can change it again at any time from here or from the Agent panel.'
+                    : agentReady
+                      ? activeProviderName + ' runs locally through ACP in plan mode. The Agent panel is read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. ' + activeProviderName + ' uses your local configuration; Lantern stores no accounts or provider keys.'
+                      : provider?.error
+                        ? `${provider.error} The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.`
+                        : activeProviderName + ' ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.'}
                 </p>
               </div>
               <div className="st-agent-actions">
-                <button type="button" className="btn secondary small" onClick={() => void detect()} disabled={checkingAgent}>
-                  <Icon name="search" size={13} />
-                  {checkingAgent ? 'Checking ' + activeProviderName + ' ACP…' : 'Check agent'}
+                <button type="button" className="btn secondary small" onClick={onChooseProvider}>
+                  <Icon name="sparkle" size={13} />
+                  {providerChosen ? 'Change provider…' : 'Choose provider…'}
                 </button>
+                {providerChosen && (
+                  <button type="button" className="btn secondary small" onClick={() => void detect()} disabled={checkingAgent}>
+                    <Icon name="search" size={13} />
+                    {checkingAgent ? 'Checking ' + activeProviderName + ' ACP…' : 'Check agent'}
+                  </button>
+                )}
                 {localAgents !== null && (
                   <p className="st-detect-result">
                     {localAgents.length > 0
-                      ? `Detected CLI names on this Mac: ${localAgents.join(', ')}. ${agentReady ? activeProviderName + ' ACP is the selected agent provider.' : activeProviderName + ' CLI with ACP support is needed for the agent.'}`
+                      ? `Local CLIs found on this Mac: ${localAgents.join(', ')}.`
                       : 'No local CLI agent found on PATH.'}
+                    {providerChosen && agentReady ? ` ${activeProviderName} ACP is the selected agent provider.` : ''}
                     {provider?.binary ? ` · ${provider.binary}` : ''}
                   </p>
                 )}

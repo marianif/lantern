@@ -58,7 +58,8 @@ import {
   attachmentFromGuideScope,
   makeAgentAttachment,
   normalizeAgentProviderId,
-  resolveAgentProviderId,
+  parseAgentProviderId,
+  resolveStartupProviderChoice,
   type AgentAttachment,
 } from './model/agent';
 import {
@@ -169,6 +170,7 @@ import {
 import { PluginsSidebar, PluginsStage, PluginSurfaceSidebar, PluginSurfaceStage } from './components/PluginsView';
 import { AddLocalPluginModal, PluginInstallModal, PluginUninstallModal } from './components/PluginDialogs';
 import { Welcome } from './components/Welcome';
+import { AgentProviderChooser, type AgentProviderChooserReason } from './components/AgentProviderChooser';
 import { Syncing } from './components/Syncing';
 import { TopBar } from './components/TopBar';
 import { Rail } from './components/Rail';
@@ -301,17 +303,19 @@ function readStoredZoomLevel(): number {
   }
 }
 
-const AGENT_PROVIDER_STORAGE_KEY = 'lantern-agent-provider-v1';
+// Only an explicit user choice lives here. The old lantern-agent-provider-v1 key was also written
+// by automatic fallbacks (always opencode when nothing was found), so it is intentionally ignored.
+const AGENT_PROVIDER_STORAGE_KEY = 'lantern-agent-provider-choice-v1';
 
-function readStoredAgentProviderId(): string | null {
+function readStoredAgentProviderChoice(): AgentProviderId | null {
   try {
-    return window.localStorage.getItem(AGENT_PROVIDER_STORAGE_KEY);
+    return parseAgentProviderId(window.localStorage.getItem(AGENT_PROVIDER_STORAGE_KEY));
   } catch {
     return null;
   }
 }
 
-function persistAgentProviderId(id: AgentProviderId): void {
+function persistAgentProviderChoice(id: AgentProviderId): void {
   try {
     window.localStorage.setItem(AGENT_PROVIDER_STORAGE_KEY, id);
   } catch {
@@ -319,16 +323,22 @@ function persistAgentProviderId(id: AgentProviderId): void {
   }
 }
 
-function fallbackAgentProviders(message: string): AgentProviderInfo[] {
-  return AGENT_PROVIDER_IDS.map((id) => ({
+function emptyProviderInfo(id: AgentProviderId, error: string | null = null): AgentProviderInfo {
+  return {
     id,
     name: agentProviderLabel(id),
     available: false,
     acp: false,
     binary: null,
     version: null,
-    error: message,
-  }));
+    error,
+    present: false,
+    cli: null,
+  };
+}
+
+function fallbackAgentProviders(message: string): AgentProviderInfo[] {
+  return AGENT_PROVIDER_IDS.map((id) => emptyProviderInfo(id, message));
 }
 
 function updateAgentProvider(
@@ -418,7 +428,14 @@ export default function App() {
 
   const [localAgents, setLocalAgents] = useState<string[] | null>(null);
   const [agentProviders, setAgentProviders] = useState<AgentProviderInfo[]>([]);
-  const [agentProviderId, setAgentProviderId] = useState<AgentProviderId>(() => normalizeAgentProviderId(readStoredAgentProviderId()));
+  const [agentProvidersLoaded, setAgentProvidersLoaded] = useState(false);
+  const [agentProviderLoadError, setAgentProviderLoadError] = useState<string | null>(null);
+  const [agentProviderId, setAgentProviderId] = useState<AgentProviderId | null>(() => readStoredAgentProviderChoice());
+  const [agentChooserReason, setAgentChooserReason] = useState<AgentProviderChooserReason | null>(null);
+  const [agentChooserStaleId, setAgentChooserStaleId] = useState<AgentProviderId | null>(null);
+  const [agentChooserDismissed, setAgentChooserDismissed] = useState(false);
+  const [agentChooserProbingId, setAgentChooserProbingId] = useState<AgentProviderId | null>(null);
+  const [agentChooserError, setAgentChooserError] = useState<{ id: AgentProviderId; message: string } | null>(null);
   const [agentProbing, setAgentProbing] = useState(false);
   const agentProbeSeqRef = useRef(0);
   const [agentModels, setAgentModels] = useState<Partial<Record<AgentProviderId, string | null>>>({});
@@ -428,7 +445,7 @@ export default function App() {
   const [agentWorkspace, setAgentWorkspace] = useState<AgentWorkspaceSnapshot | null>(null);
   const agentWorkspaceApiRef = useRef<AgentWorkspaceApi | null>(null);
   const [agentContextStore, setAgentContextStore] = useState<Record<string, AgentContextPref>>(() => readAgentContextStore());
-  const agentRailScope = agentHistoryScope(null, agentProviderId);
+  const agentRailScope = agentProviderId ? agentHistoryScope(null, agentProviderId) : null;
   const agentUiKey = snapshot ? workspaceStateKey(snapshot.repoPath, agentRailScope) : null;
   const workspaceUi = useAgentWorkspaceState(agentUiKey);
   useEffect(() => {
@@ -493,42 +510,74 @@ export default function App() {
     }
   };
 
-  // Fast initial list: reports which adapters are present without installing or probing anything.
+  const applyInitialProviderProbe = (providers: AgentProviderInfo[]): void => {
+    setAgentProviders(providers);
+    const stored = readStoredAgentProviderChoice();
+    const choice = resolveStartupProviderChoice(providers, stored);
+    setAgentProviderId(choice.providerId);
+    if (choice.chooser === 'none') {
+      setAgentChooserReason(null);
+      setAgentChooserStaleId(null);
+      return;
+    }
+    setAgentChooserReason(choice.chooser);
+    setAgentChooserStaleId(choice.staleProviderId);
+    setAgentChooserDismissed(false);
+    setAgentChooserError(null);
+  };
+
+  // Fast initial list: reports which CLIs and adapters are present without installing anything.
+  // It never picks a default provider: with no explicit choice the chooser asks the user.
   const loadAgentProviders = async (): Promise<void> => {
     setAgentProbing(true);
-    const stored = readStoredAgentProviderId();
     try {
       const providers = await fetchAgentProviders();
-      setAgentProviders(providers);
-      const nextId = resolveAgentProviderId(providers, stored);
-      setAgentProviderId(nextId);
-      if (stored !== nextId) persistAgentProviderId(nextId);
+      setAgentProviderLoadError(null);
+      applyInitialProviderProbe(providers);
     } catch (error) {
-      const fallback = fallbackAgentProviders(errorMessage(error));
-      setAgentProviders(fallback);
-      const nextId = resolveAgentProviderId(fallback, stored);
-      setAgentProviderId(nextId);
-      if (stored && stored !== nextId) persistAgentProviderId(nextId);
+      const message = errorMessage(error);
+      setAgentProviderLoadError(message);
+      applyInitialProviderProbe(fallbackAgentProviders(message));
+    } finally {
+      setAgentProvidersLoaded(true);
+      setAgentProbing(false);
+    }
+  };
+
+  // Refresh the provider list (chooser "Check again") without changing the current choice.
+  const refreshAgentProviderList = async (): Promise<void> => {
+    setAgentProbing(true);
+    setAgentChooserError(null);
+    try {
+      const providers = await fetchAgentProviders();
+      setAgentProviderLoadError(null);
+      setAgentProviders(providers);
+    } catch (error) {
+      const message = errorMessage(error);
+      setAgentProviderLoadError(message);
+      setAgentProviders(fallbackAgentProviders(message));
     } finally {
       setAgentProbing(false);
     }
   };
 
   // Explicit probe of one provider: installs a missing adapter on demand and replaces its entry.
-  const probeAgentProvider = async (id: AgentProviderId): Promise<void> => {
+  const probeAgentProvider = async (id: AgentProviderId): Promise<AgentProviderInfo | null> => {
     const seq = ++agentProbeSeqRef.current;
     setAgentProbing(true);
     try {
       const info = await agentProbe(id);
       setAgentProviders((prev) => updateAgentProvider(prev, id, (existing) => ({
-        ...(existing ?? { id, name: agentProviderLabel(id), available: false, acp: false, binary: null, version: null, error: null }),
+        ...(existing ?? emptyProviderInfo(id)),
         ...info,
         id,
       })));
+      return info;
     } catch (error) {
       const message = errorMessage(error);
+      const failed: AgentProviderInfo = { ...emptyProviderInfo(id, message), present: true };
       setAgentProviders((prev) => updateAgentProvider(prev, id, (existing) => ({
-        ...(existing ?? { id, name: agentProviderLabel(id), available: false, acp: false, binary: null, version: null, error: null }),
+        ...(existing ?? failed),
         id,
         available: false,
         acp: false,
@@ -536,21 +585,59 @@ export default function App() {
         version: null,
         error: message,
       })));
+      return failed;
     } finally {
       if (agentProbeSeqRef.current === seq) setAgentProbing(false);
     }
   };
 
   const refreshAgentProvider = async (): Promise<void> => {
-    await probeAgentProvider(agentProviderId);
+    if (agentProviderId) await probeAgentProvider(agentProviderId);
   };
 
+  // Explicit choice from the Agent panel or Settings: persists immediately and probes/installs.
   const changeAgentProvider = (id: string): void => {
     const nextId = normalizeAgentProviderId(id);
-    persistAgentProviderId(nextId);
+    persistAgentProviderChoice(nextId);
     setAgentProviderId(nextId);
+    setAgentChooserReason(null);
+    setAgentChooserStaleId(null);
+    setAgentChooserError(null);
+    setAgentChooserDismissed(true);
     void probeAgentProvider(nextId);
   };
+
+  // Choice inside the chooser: install/probe first, persist only when the provider is ACP-ready.
+  const chooseAgentFromChooser = async (id: AgentProviderId): Promise<void> => {
+    if (agentChooserProbingId) return;
+    setAgentChooserProbingId(id);
+    setAgentChooserError(null);
+    const info = await probeAgentProvider(id);
+    setAgentChooserProbingId(null);
+    if (info && info.available && info.acp) {
+      persistAgentProviderChoice(id);
+      setAgentProviderId(id);
+      setAgentChooserReason(null);
+      setAgentChooserStaleId(null);
+      setAgentChooserError(null);
+      return;
+    }
+    setAgentChooserError({ id, message: info?.error?.trim() || agentProviderLabel(id) + ' ACP is not ready.' });
+  };
+
+  const openAgentProviderChooser = (): void => {
+    setAgentChooserReason('manual');
+    setAgentChooserStaleId(null);
+    setAgentChooserError(null);
+    setAgentChooserDismissed(false);
+  };
+
+  const dismissAgentProviderChooser = (): void => {
+    if (agentChooserProbingId) return;
+    setAgentChooserDismissed(true);
+  };
+
+  const agentChooserOpen = agentProvidersLoaded && !agentChooserDismissed && (agentChooserReason !== null || agentProviderId === null);
 
   // Load local app state once.
   useEffect(() => {
@@ -1256,13 +1343,18 @@ export default function App() {
 
   /* ---------- agent scope and right-dock Agent panel ---------- */
 
-  const activeAgentProvider = agentProviders.find((item) => item.id === agentProviderId) ?? null;
-  const activeAgentProviderName = agentProviderLabel(agentProviderId, agentProviders);
-  const activeAgentModel = agentModels[agentProviderId] ?? null;
+  const activeAgentProvider = agentProviderId
+    ? agentProviders.find((item) => item.id === agentProviderId) ?? null
+    : null;
+  const activeAgentProviderName = agentProviderId
+    ? agentProviderLabel(agentProviderId, agentProviders)
+    : 'No provider';
+  const activeAgentModel = agentProviderId ? agentModels[agentProviderId] ?? null : null;
   const setActiveAgentModel = (model: string | null): void => {
+    if (!agentProviderId) return;
     setAgentModels((prev) => ({ ...prev, [agentProviderId]: model }));
   };
-  const agentReady = Boolean(activeAgentProvider?.available && activeAgentProvider?.acp);
+  const agentReady = Boolean(agentProviderId && activeAgentProvider?.available && activeAgentProvider?.acp);
   const changeNarrationViewStatus = changeNarrationStatus({
     agentReady,
     phase: changeNarration.phase,
@@ -1380,7 +1472,8 @@ export default function App() {
   };
 
   const narrateChanges = () => {
-    if (!snapshot || !changeSet || !agentReady || changeEntry.units.length === 0 || changeNarration.phase !== 'idle' || changeNarrateInFlightRef.current) return;
+    if (!snapshot || !changeSet || !agentReady || !agentProviderId || changeEntry.units.length === 0 || changeNarration.phase !== 'idle' || changeNarrateInFlightRef.current) return;
+    const activeProvider = agentProviderId;
     changeNarrateInFlightRef.current = true;
     const repoPath = snapshot.repoPath;
     const repoName = snapshot.repoName;
@@ -1391,7 +1484,7 @@ export default function App() {
     changeNarrationSeqRef.current = seq;
     setChangeNarration((prev) => ({ ...prev, phase: 'generating', error: null, dropped: 0 }));
     const digest = buildChangeDigest(changeEntry, changeSet, repoName);
-    void agentAsk(repoPath, buildChangeNarrationPrompt(digest), model, agentProviderId)
+    void agentAsk(repoPath, buildChangeNarrationPrompt(digest), model, activeProvider)
       .then((result) => {
         if (changeNarrationSeqRef.current !== seq) return;
         changeNarrateInFlightRef.current = false;
@@ -1400,7 +1493,7 @@ export default function App() {
           fingerprint,
           units,
           model: result.model || model || 'opencode',
-          provider: result.provider || agentProviderId,
+          provider: result.provider || activeProvider,
         });
         if (!parsed.ok || !parsed.record) {
           setChangeNarration((prev) => ({ ...prev, phase: 'idle', error: parsed.error ?? 'Agent narration could not be validated.' }));
@@ -3352,9 +3445,11 @@ export default function App() {
                 localAgents={localAgents}
                 provider={activeAgentProvider}
                 providerName={activeAgentProviderName}
+                providerChosen={agentProviderId !== null}
                 providerProbing={agentProbing}
                 agentReady={agentReady}
                 onProbe={() => void refreshAgentProvider()}
+                onChooseProvider={openAgentProviderChooser}
                 onDetectAgents={refreshLocalAgents}
                 readingRecord={activeReadingRecord}
                 readingStale={readingStale}
@@ -3474,7 +3569,9 @@ export default function App() {
                 providers={agentProviders}
                 provider={activeAgentProvider}
                 providerId={agentProviderId}
+                providersLoaded={agentProvidersLoaded}
                 onProviderChange={changeAgentProvider}
+                onChooseProvider={openAgentProviderChooser}
                 probing={agentProbing}
                 attachment={agentAttachment}
                 model={activeAgentModel}
@@ -3578,7 +3675,7 @@ export default function App() {
           hasPreviousReading={Boolean(activeReadingRecord)}
           previousReading={activeReadingRecord}
           agentReady={agentReady}
-          providerId={agentProviderId}
+          providerId={agentProviderId ?? undefined}
           providerName={activeAgentProviderName}
           onOpenSettings={() => setSettingsOpen(true)}
           onClose={closeReadingFlow}
@@ -3593,6 +3690,21 @@ export default function App() {
             void openRepository(path);
           }}
           onClose={() => setOpenFolderPromptOpen(false)}
+        />
+      )}
+
+      {agentChooserOpen && (
+        <AgentProviderChooser
+          providers={agentProviders}
+          reason={agentChooserReason ?? 'first-run'}
+          staleProviderId={agentChooserStaleId}
+          probingId={agentChooserProbingId}
+          error={agentChooserError}
+          loadError={agentProviderLoadError}
+          checking={agentProbing && agentChooserProbingId === null}
+          onChoose={(id) => void chooseAgentFromChooser(id)}
+          onCheckAgain={() => void refreshAgentProviderList()}
+          onDismiss={dismissAgentProviderChooser}
         />
       )}
 

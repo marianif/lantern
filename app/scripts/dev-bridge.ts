@@ -2464,6 +2464,16 @@ function findProviderBinDev(provider: DevProviderId): string | null {
   return null;
 }
 
+/** The provider's own CLI on the machine (opencode / codex / claude), separate from Codex/Claude ACP adapters. */
+function findProviderCliDev(provider: DevProviderId): string | null {
+  if (provider === 'opencode') return findProviderBinDev(provider);
+  for (const dir of toolSearchDirs()) {
+    const candidate = path.join(dir, provider);
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
 let devInstallTail: Promise<unknown> = Promise.resolve();
 
 function devInstallAdapter(provider: DevProviderId): Promise<string> {
@@ -3579,11 +3589,11 @@ async function acpApplySessionConfig(runtime: DevAcpRuntime, sessionId: string, 
   return normalizeDevConfigOptions(raw, 'plan');
 }
 
-function unavailableProviderDev(provider: DevProviderId, error: string): Record<string, unknown> {
-  return { id: provider, name: DEV_PROVIDER_SPECS[provider].name, available: false, acp: false, binary: null, version: null, error };
+function unavailableProviderDev(provider: DevProviderId, error: string, cli: string | null = null): Record<string, unknown> {
+  return { id: provider, name: DEV_PROVIDER_SPECS[provider].name, available: false, acp: false, binary: null, version: null, error, present: cli !== null, cli };
 }
 
-async function probeAdapterDev(provider: DevProviderId, bin: string): Promise<Record<string, unknown>> {
+async function probeAdapterDev(provider: DevProviderId, bin: string, cli: string | null = null): Promise<Record<string, unknown>> {
   const name = DEV_PROVIDER_SPECS[provider].name;
   return new Promise((resolve) => {
     const child = spawnProviderDev(provider, bin, process.cwd(), ACP_READ_ONLY_PERMISSIONS);
@@ -3597,8 +3607,8 @@ async function probeAdapterDev(provider: DevProviderId, bin: string): Promise<Re
       try { child.kill('SIGTERM'); } catch { /* already gone */ }
       resolve(info);
     };
-    const timer = setTimeout(() => finish({ id: provider, name, available: true, acp: false, binary: bin, version: null, error: name + ' ACP did not answer initialize in time.' }), 10_000);
-    child.on('error', (error) => finish(unavailableProviderDev(provider, 'Could not start ' + name + ' ACP: ' + error.message)));
+    const timer = setTimeout(() => finish({ id: provider, name, available: true, acp: false, binary: bin, version: null, error: name + ' ACP did not answer initialize in time.', present: true, cli }), 10_000);
+    child.on('error', (error) => finish({ ...unavailableProviderDev(provider, 'Could not start ' + name + ' ACP: ' + error.message, cli), available: true, binary: bin, present: true }));
     child.stderr?.on('data', (chunk: Buffer) => { stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1000); });
     child.stdout?.on('data', (chunk: Buffer) => {
       buffer += chunk.toString('utf8');
@@ -3613,7 +3623,7 @@ async function probeAdapterDev(provider: DevProviderId, bin: string): Promise<Re
         if (message.id !== 1) continue;
         const err = message.error && typeof message.error === 'object' ? (message.error as { message?: string }).message : null;
         if (err) {
-          finish({ id: provider, name, available: true, acp: false, binary: bin, version: null, error: err });
+          finish({ id: provider, name, available: true, acp: false, binary: bin, version: null, error: err, present: true, cli });
           return;
         }
         const result = (message.result && typeof message.result === 'object' ? message.result : {}) as Record<string, unknown>;
@@ -3622,6 +3632,7 @@ async function probeAdapterDev(provider: DevProviderId, bin: string): Promise<Re
           id: provider, name, available: true, acp: true, binary: bin,
           version: typeof agentInfo.version === 'string' ? agentInfo.version : null,
           error: null,
+          present: true, cli,
         });
         return;
       }
@@ -3629,6 +3640,7 @@ async function probeAdapterDev(provider: DevProviderId, bin: string): Promise<Re
     child.on('close', () => finish({
       id: provider, name, available: true, acp: false, binary: bin, version: null,
       error: name + ' ACP closed the connection during initialize.' + (stderrTail.trim() ? ' · ' + stderrTail.trim().slice(0, 500) : ''),
+      present: true, cli,
     }));
     acpWrite(child, { jsonrpc: '2.0', id: 1, method: 'initialize', params: acpInitializeParams() });
   });
@@ -3637,13 +3649,21 @@ async function probeAdapterDev(provider: DevProviderId, bin: string): Promise<Re
 async function agentProbeDev(rawProvider: unknown = 'opencode', allowInstall: boolean = true): Promise<Record<string, unknown>> {
   let provider: DevProviderId;
   try { provider = devProviderId(rawProvider); } catch (error) {
-    return { id: 'unknown', name: 'Unknown', available: false, acp: false, binary: null, version: null, error: error instanceof Error ? error.message : String(error) };
+    return { id: 'unknown', name: 'Unknown', available: false, acp: false, binary: null, version: null, error: error instanceof Error ? error.message : String(error), present: false, cli: null };
   }
+  const cli = findProviderCliDev(provider);
   let bin: string;
   try {
     bin = await resolveProviderBinDev(provider, allowInstall);
   } catch (error) {
-    return unavailableProviderDev(provider, error instanceof Error ? error.message : String(error));
+    let message = error instanceof Error ? error.message : String(error);
+    if (!allowInstall && provider !== 'opencode' && message.includes('ACP adapter is not installed yet')) {
+      const name = DEV_PROVIDER_SPECS[provider].name;
+      message = cli
+        ? name + ' CLI found on this Mac. Select ' + name + ' to install its ACP adapter automatically.'
+        : name + ' CLI not found on PATH. Install ' + (provider === 'claude' ? 'Claude Code' : name) + ' or set ' + DEV_PROVIDER_SPECS[provider].envVar + '.';
+    }
+    return unavailableProviderDev(provider, message, cli);
   }
   if (provider === 'opencode') {
     let version: string | null = null;
@@ -3661,9 +3681,9 @@ async function agentProbeDev(rawProvider: unknown = 'opencode', allowInstall: bo
       acp = false;
       error = err instanceof Error ? err.message : 'This OpenCode build does not expose `opencode acp`.';
     }
-    return { id: 'opencode', name: 'OpenCode', available: true, acp, binary: bin, version, error };
+    return { id: 'opencode', name: 'OpenCode', available: true, acp, binary: bin, version, error, present: true, cli: bin };
   }
-  return probeAdapterDev(provider, bin);
+  return probeAdapterDev(provider, bin, cli);
 }
 
 async function agentProvidersDev(): Promise<Array<Record<string, unknown>>> {

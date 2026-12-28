@@ -124,7 +124,7 @@ async function main() {
   const vite = spawn(path.join(APP_DIR, 'node_modules', '.bin', 'vite'), [APP_DIR, '--config', path.join(APP_DIR, 'vite.config.ts'), '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
     cwd: cwdDir,
     stdio: ['ignore', viteLogFd, viteLogFd],
-    env: { ...process.env },
+    env: { ...process.env, LANTERN_OPENCODE_BIN: path.join(__dirname, 'fake-opencode-acp.py') },
   });
   active.vite = vite;
   let viteExited = false;
@@ -167,6 +167,9 @@ async function main() {
     const context = await active.browser.newContext({ viewport: { width: 1440, height: 900 } });
     page = await context.newPage();
     page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.addInitScript(() => {
+      try { window.localStorage.setItem('lantern-agent-provider-choice-v1', 'opencode'); } catch (error) { /* ignore */ }
+    });
 
     const heading = () => page.locator('.set-stage h1').innerText();
     const quickOpen = async () => {

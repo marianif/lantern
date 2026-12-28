@@ -38,8 +38,8 @@ import {
   groupModelOptions,
   modelOptionsFor,
   newAgentConversationId,
-  normalizeAgentProviderId,
   normalizeAgentThread,
+  parseAgentProviderId,
   openCodeCommandFor,
   sessionConfigOption,
   type AgentConversationState,
@@ -81,8 +81,10 @@ export interface AgentPanelProps {
   repoFiles: string[];
   providers?: AgentProviderInfo[];
   provider: AgentProviderInfo | null;
-  providerId?: string;
+  providerId?: string | null;
+  providersLoaded?: boolean;
   onProviderChange?: (id: string) => void;
+  onChooseProvider?: () => void;
   probing: boolean;
   attachment: AgentAttachment | null;
   model: string | null;
@@ -121,16 +123,15 @@ function localNotice(items: AgentItem[], tone: 'info' | 'error', text: string): 
 
 function providerDotTone(provider: AgentProviderInfo): string {
   if (provider.available && provider.acp) return 'green';
-  if (provider.available) return 'amber';
+  if (provider.available || provider.present) return 'amber';
   return 'gray';
 }
 
 function providerStatusHint(provider: AgentProviderInfo): string {
-  const error = provider.error?.trim();
-  if (error) return error;
   if (provider.available && provider.acp) return 'ACP ready';
-  if (provider.available) return 'ACP support unavailable in this build';
-  return 'Not found on this machine';
+  if (provider.available) return provider.error?.trim() || 'ACP support unavailable in this build';
+  if (provider.present) return 'CLI found · adapter installs when selected';
+  return provider.error?.trim() || 'Not found on this machine';
 }
 
 function ProviderOption({
@@ -181,8 +182,10 @@ export function AgentPanel({
   repoFiles,
   providers = [],
   provider,
-  providerId = 'opencode',
+  providerId = null,
+  providersLoaded = true,
   onProviderChange = () => undefined,
+  onChooseProvider = () => undefined,
   probing,
   attachment,
   model,
@@ -202,8 +205,11 @@ export function AgentPanel({
   onWorkspaceSync,
   workspaceApiRef,
 }: AgentPanelProps) {
-  const activeProviderId = normalizeAgentProviderId(providerId);
-  const providerName = provider?.name?.trim() || agentProviderDefaultName(activeProviderId);
+  const chosenProviderId = parseAgentProviderId(providerId);
+  const hasProviderChoice = chosenProviderId !== null;
+  const activeProviderId = chosenProviderId ?? 'opencode';
+  const providerName = provider?.name?.trim()
+    || (chosenProviderId ? agentProviderDefaultName(chosenProviderId) : 'No provider');
   const providerVersion = agentProviderVersionLabel(provider?.version);
   const ready = Boolean(provider?.available && provider?.acp);
   const workspaceRoot = threadWorkspacePath?.trim() || null;
@@ -1421,11 +1427,31 @@ export function AgentPanel({
   }
 
   if (!providerReady) {
+    const choosingProvider = !hasProviderChoice && !provider;
     return (
       <aside className="inspector agent-panel" aria-label="Agent panel">
         <div className="agent-off-state">
           <span className="agent-off-icon"><Icon name="code" size={20} /></span>
-          {!provider && probing ? (
+          {choosingProvider ? (
+            <>
+              <b>{providersLoaded ? 'Choose an agent provider' : 'Checking local agents…'}</b>
+              <p>
+                {providersLoaded
+                  ? 'Pick which local CLI agent Lantern should use on this Mac. You can change it later here or in Settings.'
+                  : 'Looking for OpenCode, Codex or Claude on this Mac.'}
+              </p>
+              {providersLoaded && (
+                <div className="agent-off-actions">
+                  <button type="button" className="btn small secondary" onClick={onChooseProvider}>
+                    <Icon name="sparkle" size={13} /> Choose provider…
+                  </button>
+                  <button type="button" className="btn small secondary" onClick={onOpenSettings}>
+                    Open Settings
+                  </button>
+                </div>
+              )}
+            </>
+          ) : !provider && probing ? (
             <>
               <b>Checking {providerName} ACP…</b>
               <p>Looking for a local {providerName} CLI that exposes ACP.</p>

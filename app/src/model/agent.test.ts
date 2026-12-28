@@ -28,7 +28,8 @@ import {
   normalizeToolStatus,
   openCodeCommandFor,
   parseInlineAgentText,
-  resolveAgentProviderId,
+  parseAgentProviderId,
+  resolveStartupProviderChoice,
   resolveCitationPath,
   sessionConfigOption,
   splitAgentMessage,
@@ -380,6 +381,8 @@ function providerInfo(
     binary: '/usr/local/bin/' + id,
     version: id === 'opencode' ? 'opencode v2.4.3' : id === 'codex' ? '2.18.0' : '1.0.0',
     error: null,
+    present: true,
+    cli: '/usr/local/bin/' + id,
     ...overrides,
   };
 }
@@ -403,29 +406,40 @@ describe('agent providers', () => {
     expect(agentProviderVersionLabel(null)).toBe('');
   });
 
-  it('resolves the active provider from stored preference, ready order and first entry', () => {
+  it('parses only explicit saved provider ids and never invents an OpenCode choice', () => {
+    expect(parseAgentProviderId('opencode')).toBe('opencode');
+    expect(parseAgentProviderId(' Codex ')).toBe('codex');
+    expect(parseAgentProviderId('claude')).toBe('claude');
+    expect(parseAgentProviderId('gemini')).toBeNull();
+    expect(parseAgentProviderId('')).toBeNull();
+    expect(parseAgentProviderId(null)).toBeNull();
+    expect(parseAgentProviderId(undefined)).toBeNull();
+  });
+
+  it('asks the user on first run instead of defaulting to a provider', () => {
+    const list = [providerInfo('opencode'), providerInfo('codex'), providerInfo('claude')];
+    expect(resolveStartupProviderChoice(list, null)).toEqual({ providerId: null, chooser: 'first-run', staleProviderId: null });
+    expect(resolveStartupProviderChoice(list, '')).toEqual({ providerId: null, chooser: 'first-run', staleProviderId: null });
+    expect(resolveStartupProviderChoice(list, 'gemini')).toEqual({ providerId: null, chooser: 'first-run', staleProviderId: null });
+    expect(resolveStartupProviderChoice([], null)).toEqual({ providerId: null, chooser: 'first-run', staleProviderId: null });
+  });
+
+  it('reuses an explicit choice only while that provider is still present on this machine', () => {
     const list = [
-      providerInfo('opencode', { available: false, acp: false, binary: null, error: 'missing' }),
-      providerInfo('codex'),
-      providerInfo('claude'),
+      providerInfo('opencode', { available: false, acp: false, binary: null, present: false, cli: null, error: 'missing' }),
+      providerInfo('codex', { available: false, acp: false, binary: null, present: true, cli: '/usr/local/bin/codex', error: 'adapter needed' }),
+      providerInfo('claude', { present: false, cli: null, available: false, acp: false, binary: null, error: 'missing' }),
     ];
-    expect(resolveAgentProviderId(list, null)).toBe('codex');
-    expect(resolveAgentProviderId(list, '')).toBe('codex');
-    expect(resolveAgentProviderId(list, 'opencode')).toBe('opencode');
-    expect(resolveAgentProviderId(list, 'claude')).toBe('claude');
-    expect(resolveAgentProviderId(list, 'gemini')).toBe('codex');
-    const preferred = [providerInfo('claude'), providerInfo('opencode'), providerInfo('codex')];
-    expect(resolveAgentProviderId(preferred, null)).toBe('opencode');
-    const unsupportedAcp = [
-      providerInfo('opencode'),
-      providerInfo('codex', { acp: false }),
-      providerInfo('claude'),
-    ];
-    expect(resolveAgentProviderId(unsupportedAcp, null)).toBe('opencode');
-    const noneReady = [providerInfo('codex', { available: false, acp: false }), providerInfo('claude', { available: false, acp: false })];
-    expect(resolveAgentProviderId(noneReady, null)).toBe('codex');
-    expect(resolveAgentProviderId(noneReady, 'claude')).toBe('claude');
-    expect(resolveAgentProviderId([], 'codex')).toBe('opencode');
+    // Saved Claude disappeared: ask again and report which one is stale.
+    expect(resolveStartupProviderChoice(list, 'claude')).toEqual({ providerId: null, chooser: 'missing', staleProviderId: 'claude' });
+    // Saved Codex is present (CLI found) though its adapter is not ready yet: keep it selected.
+    expect(resolveStartupProviderChoice(list, 'codex')).toEqual({ providerId: 'codex', chooser: 'none', staleProviderId: null });
+    // Saved provider unknown to the probe list counts as missing.
+    expect(resolveStartupProviderChoice([providerInfo('claude')], 'codex')).toEqual({ providerId: null, chooser: 'missing', staleProviderId: 'codex' });
+    expect(resolveStartupProviderChoice(list, 'opencode')).toEqual({ providerId: null, chooser: 'missing', staleProviderId: 'opencode' });
+    // An explicit valid choice is kept even when another provider is ready first.
+    const claudeOnly = [providerInfo('opencode', { present: false }), providerInfo('claude')];
+    expect(resolveStartupProviderChoice(claudeOnly, 'claude')).toEqual({ providerId: 'claude', chooser: 'none', staleProviderId: null });
   });
 
   it('stores provider on threads and normalizes legacy or invalid values to OpenCode', () => {

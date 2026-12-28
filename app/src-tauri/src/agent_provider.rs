@@ -81,6 +81,15 @@ impl ProviderId {
         }
     }
 
+    /// Name of the provider's own CLI on the machine (the ACP adapter is separate for Codex/Claude).
+    pub(crate) fn cli_binary_name(self) -> &'static str {
+        match self {
+            Self::OpenCode => "opencode",
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+        }
+    }
+
     pub(crate) fn acp_args(self) -> &'static [&'static str] {
         match self {
             Self::OpenCode => &["acp"],
@@ -156,6 +165,24 @@ pub(crate) fn find_binary(provider: ProviderId) -> Result<Option<PathBuf>, Strin
         .into_iter()
         .map(|dir| dir.join(name))
         .find(|candidate| crate::is_executable_file(candidate)))
+}
+
+fn cli_dirs() -> Vec<PathBuf> {
+    let mut dirs = crate::path_dirs();
+    dirs.extend(crate::extra_bin_dirs());
+    dirs
+}
+
+fn find_cli_in_dirs(provider: ProviderId, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let name = provider.cli_binary_name();
+    dirs.iter()
+        .map(|dir| dir.join(name))
+        .find(|candidate| crate::is_executable_file(candidate))
+}
+
+/// Find the provider's own CLI without installing anything: PATH, common dirs and nvm.
+pub(crate) fn find_cli(provider: ProviderId) -> Option<PathBuf> {
+    find_cli_in_dirs(provider, &cli_dirs())
 }
 
 fn provider_env_path(binary: &Path) -> String {
@@ -328,5 +355,52 @@ pub(crate) fn spawn_acp(
     command
         .spawn()
         .map_err(|error| format!("Could not start {}: {error}", provider.acp_label()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lantern-{tag}-{}-{}", std::process::id(), crate::now_millis()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[cfg(unix)]
+    fn touch_executable(dir: &Path, name: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write fake cli");
+        let mut perms = fs::metadata(&path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&path, perms).expect("chmod fake cli");
+    }
+
+    #[test]
+    fn cli_binary_names_are_the_provider_clis_not_the_adapters() {
+        assert_eq!(ProviderId::OpenCode.cli_binary_name(), "opencode");
+        assert_eq!(ProviderId::Codex.cli_binary_name(), "codex");
+        assert_eq!(ProviderId::Claude.cli_binary_name(), "claude");
+        assert_eq!(ProviderId::Codex.binary_name(), "codex-acp");
+        assert_eq!(ProviderId::Claude.binary_name(), "claude-agent-acp");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_cli_in_dirs_matches_only_the_provider_own_cli() {
+        let tmp = temp_dir("provider-cli");
+        let bin = tmp.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        assert!(find_cli_in_dirs(ProviderId::Claude, &[bin.clone()]).is_none());
+        touch_executable(&bin, "claude");
+        assert_eq!(find_cli_in_dirs(ProviderId::Claude, &[bin.clone()]), Some(bin.join("claude")));
+        assert!(find_cli_in_dirs(ProviderId::Codex, &[bin.clone()]).is_none());
+        assert!(find_cli_in_dirs(ProviderId::OpenCode, &[bin.clone()]).is_none());
+        // An adapter binary must not be mistaken for the provider CLI.
+        touch_executable(&bin, "claude-agent-acp");
+        assert_eq!(find_cli_in_dirs(ProviderId::Claude, &[bin.clone()]), Some(bin.join("claude")));
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
 

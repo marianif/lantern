@@ -18,11 +18,16 @@ const AGENT_PROVIDER_NAMES: Record<AgentProviderId, string> = {
   claude: 'Claude',
 };
 
+/** Strict parser for an explicitly saved provider id; returns null when absent or unknown. */
+export function parseAgentProviderId(value: unknown): AgentProviderId | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return (AGENT_PROVIDER_IDS as string[]).includes(trimmed) ? (trimmed as AgentProviderId) : null;
+}
+
 /** Coerces an unknown persisted/provider id to a supported provider id (default OpenCode). */
 export function normalizeAgentProviderId(value: unknown): AgentProviderId {
-  return typeof value === 'string' && (AGENT_PROVIDER_IDS as string[]).includes(value)
-    ? (value as AgentProviderId)
-    : 'opencode';
+  return parseAgentProviderId(value) ?? 'opencode';
 }
 
 /** Human-readable provider name, preferring the probed provider list over the built-in fallback names. */
@@ -46,25 +51,27 @@ export function agentProviderVersionLabel(version: string | null | undefined): s
   return stripped || trimmed;
 }
 
+export type StartupProviderChoice = {
+  providerId: AgentProviderId | null;
+  chooser: 'none' | 'first-run' | 'missing';
+  staleProviderId: AgentProviderId | null;
+};
+
 /**
- * Picks the provider to show after a probe: a stored id stays selected when the probe knows it
- * (even if unavailable, so its off state is visible); otherwise prefer the first ready provider in
- * OpenCode → Codex → Claude order, falling back to the first entry.
+ * Startup provider rule. An explicit saved choice is reused only while that provider is still
+ * present on this machine (even if its adapter is not ready yet, so its off state stays visible).
+ * Without a saved choice, or when the saved provider disappeared, never pick a default: the user
+ * chooses from what the probe found.
  */
-export function resolveAgentProviderId(
+export function resolveStartupProviderChoice(
   providers: AgentProviderInfo[],
   storedId?: string | null,
-): AgentProviderId {
-  const stored = typeof storedId === 'string' ? storedId.trim() : '';
-  if (stored && providers.some((provider) => provider.id === stored)) {
-    return normalizeAgentProviderId(stored);
-  }
-  for (const id of AGENT_PROVIDER_IDS) {
-    const provider = providers.find((item) => item.id === id);
-    if (provider && provider.available && provider.acp) return id;
-  }
-  const first = providers[0]?.id;
-  return first ? normalizeAgentProviderId(first) : 'opencode';
+): StartupProviderChoice {
+  const stored = parseAgentProviderId(storedId);
+  if (!stored) return { providerId: null, chooser: 'first-run', staleProviderId: null };
+  const match = providers.find((provider) => provider.id === stored);
+  if (match?.present) return { providerId: stored, chooser: 'none', staleProviderId: null };
+  return { providerId: null, chooser: 'missing', staleProviderId: stored };
 }
 
 /**

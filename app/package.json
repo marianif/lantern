@@ -19,6 +19,7 @@
     "smoke:gitdesk": "node scripts/smoke/gitdesk-smoke.cjs",
     "smoke:agent": "node scripts/smoke/agent-build-smoke.cjs",
     "smoke:settings": "node scripts/smoke/settings-smoke.cjs",
+    "smoke:provider": "node scripts/smoke/provider-choice-smoke.cjs",
     "tauri:release": "tauri build --bundles app"
   },
   "dependencies": {
