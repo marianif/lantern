@@ -1,13 +1,13 @@
 # 0093 — Lume curated path: SQL and databases for backend developers
 
-- **Status:** doing
+- **Status:** verified
 - **Milestone:** Lume — curated path: SQL & databases
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
 - **Executor:** agent
 - **Kind:** feature
 - **Test changes:** denied
-- **Next step:** ready for independent verification of the SQL & databases path; rerun the verification block
+- **Next step:** done — verified by Auto queue (https://github.com/marianif/lantern/actions/runs/52204896202)
 
 ## Goal
 
@@ -74,3 +74,4 @@ Append-only while `doing`.
 ## Runs
 
 - 2026-12-28 · agent · done · Added `sql-for-backend-developers` (5 lessons, 120 min, domain `data`), regenerated `ui/content.js`, folded the path into the Lume README, manifest, `docs/06-plugins.md`, `docs/05-build.md` and root `README.md`; verification block passed.
+- 2026-12-28 · agent · done · verification passed · branch feature/0093-lume-path-sql-databases · run https://github.com/marianif/lantern/actions/runs/52204896202
