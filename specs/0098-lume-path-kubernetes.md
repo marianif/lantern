@@ -1,6 +1,6 @@
 # 0098 — Lume curated path: Kubernetes debug a workload
 
-- **Status:** approved
+- **Status:** doing
 - **Milestone:** Lume — curated path: Kubernetes
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
@@ -48,7 +48,7 @@ Curated track catalogue gains `kubernetes-debug-a-workload` (5 lessons, 120 min,
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/kubernetes-debug-a-workload.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T1 Author `plugins/lume/content/tracks/kubernetes-debug-a-workload.json` and regenerate `plugins/lume/ui/content.js`.
 - [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
 - [ ] T3 Run the verification block and confirm no out-of-scope files changed.
 
@@ -64,6 +64,9 @@ grep -qF "kubernetes-debug-a-workload" docs/06-plugins.md && grep -qF "Kubernete
 ## Findings
 
 Append-only while `doing`.
+
+- Added `kubernetes-debug-a-workload` as the eighth curated track: 5 lessons of 24 minutes (20 blocks: one theory plus three labs per lesson), covering all seven non-interactive lab kinds (`scenario`, `predict`, `diagnose`, `order`, `fill`, `build`, `explain`) with no `pushback` or `guided` labs and 10 unique review cards.
+- The lesson 1 build lab (`web.yaml`) requires an apps/v1 Deployment named `web` with 2 replicas, consistent `app: web` labels in the selector, Pod template and Service, the `registry.example.com/web:1.0` image, containerPort 8080, and a v1 Service named `web` mapping port 80 to targetPort 8080; the solution passes all eight checks, the starter fails the replica count and label-count checks, and quoted/extra-whitespace variants still pass.
 
 ## Open questions
 

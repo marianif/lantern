@@ -1,0 +1,1012 @@
+{
+  "schemaVersion": 1,
+  "id": "kubernetes-debug-a-workload",
+  "title": "Kubernetes: debug a workload",
+  "summary": "Learn to read and debug a Kubernetes workload: how Pods, Deployments, Services, labels and ports fit together, how requests and limits drive scheduling and runtime behavior, how probes and rolling updates gate traffic, how to use describe, logs, events and exit codes to fix a CrashLoopBackOff, and when a managed container service or platform service is the better default.",
+  "domain": "devops",
+  "locale": "en",
+  "level": "practitioner",
+  "minutes": 120,
+  "source": "curated",
+  "outcomes": [
+    "Explain how Pods, Deployments, ReplicaSets, labels and Services connect, and map a Service port to the container port it reaches",
+    "Read requests and limits to predict scheduling failures, CPU throttling and OOMKilled containers",
+    "Configure liveness, readiness and startup probes and recognize why a rolling update stalls on readiness",
+    "Diagnose a CrashLoopBackOff from describe, events, previous logs and exit codes instead of guessing",
+    "Decide when a small team should use managed containers or a platform service instead of Kubernetes, and what to fix first"
+  ],
+  "why": {
+    "summary": "Kubernetes is where many teams meet their workloads for the first time, usually when something is broken: a Pod stays Pending, a Service has no endpoints, a rollout never finishes or a container restarts in a loop. Most of these failures are readable if you know which object owns which and which command shows the cause. Just as important is knowing when orchestration is not the answer: a small team with one application and a managed database often needs deploy and health practices more than a cluster.",
+    "useCases": [
+      "You are on call for a workload on Kubernetes and need a systematic way to trace a failing Pod or Service",
+      "You are writing a Deployment, Service or probe configuration and want it to schedule, serve traffic and roll out safely",
+      "You are reviewing whether a team should adopt Kubernetes or choose managed containers and platform services first"
+    ],
+    "whenNot": [
+      "You are administering a large multi-tenant cluster, designing network plugins or tuning the control plane — that is platform engineering beyond debugging your own workloads",
+      "You want a guide to one cloud vendor's CLI or proprietary extensions — this path uses standard Kubernetes objects and commands that work across clusters"
+    ]
+  },
+  "lessons": [
+    {
+      "id": "pods-deployments-services",
+      "title": "Pods, deployments, services",
+      "objective": "Explain how Pods, ReplicaSets, Deployments and Services relate through labels and selectors, and trace how a Service maps ports to a healthy Pod.",
+      "minutes": 24,
+      "concepts": [
+        "pods",
+        "deployments",
+        "labels-and-selectors",
+        "service-endpoints",
+        "port-mapping"
+      ],
+      "why": {
+        "summary": "A Kubernetes workload is not one object but a small chain: a Deployment manages ReplicaSets, ReplicaSets create Pods, and a Service gives those Pods a stable address. Each link relies on labels matching and ports lining up, and a single mismatch produces a Service with no endpoints or a port that reaches nothing. Understanding the chain is the basis for reading every other Kubernetes failure.",
+        "useCases": [
+          "A Service refuses connections even though its Deployment shows running Pods and you need to find the broken link",
+          "You are writing a Deployment and Service pair and want labels and ports to line up the first time",
+          "You need to explain why replacing a Pod does not change the Service address clients use"
+        ],
+        "whenNot": [
+          "You are designing custom controllers or operators — this lesson covers the built-in Deployment and Service objects, not writing controllers",
+          "You need a complete guide to every Service type and ingress controller — start with the standard ClusterIP Service model and add ingress routing as a separate layer"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Editing Pods instead of the Deployment",
+          "detail": "A Pod created by a Deployment is managed by a ReplicaSet. If you edit or delete it, the controller replaces it from the template, so your change disappears. Change the Deployment spec so the change becomes a new revision that can roll out and roll back."
+        },
+        {
+          "title": "A selector typo silently disconnects objects",
+          "detail": "Deployment selectors and Service selectors match labels by value, not by name. A missing or misspelled label leaves the Deployment unable to adopt its Pods or the Service with zero endpoints; the client gets a connection failure, not a message naming the wrong label."
+        },
+        {
+          "title": "Confusing Service port with containerPort",
+          "detail": "Clients connect to the Service `port`, which forwards to the Pod's `targetPort`. The container must listen on `targetPort`; the Service port does not need to match `containerPort`. Mapping port 80 to targetPort 80 when the process listens on 8080 makes every request fail."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "theory-kubernetes-objects",
+          "label": "Mental model",
+          "title": "Pods are temporary; controllers and Services give them stability",
+          "body": "Kubernetes does not run containers directly. The smallest unit it schedules is a **Pod**: one or more containers that share a network namespace, so they reach each other over `localhost`, plus shared volumes. Pods are disposable. A Pod gets a name and an IP address, but when it is replaced it gets a new identity and IP, so nothing should depend on a specific Pod lasting.\n\nControllers keep Pods at the desired state. A **ReplicaSet** ensures a number of identical Pods match a selector, creating or deleting Pods as needed. A **Deployment** owns ReplicaSets and adds controlled changes: when you edit its pod template, it creates a new ReplicaSet and gradually moves replicas from the old one to the new one. You normally change a Deployment, not its Pods, because editing a Pod directly is lost when the Pod is replaced and changing a Deployment creates a new revision you can roll back.\n\nObjects find each other with **labels and selectors**. A label is a key-value pair in `metadata.labels`, such as `app: web`. A selector is a query against those labels: the Deployment's `spec.selector.matchLabels` must match its `spec.template.metadata.labels`, and a Service's `spec.selector` picks the Pods it sends traffic to. Labels are loose coupling: the objects do not reference each other by name, so a typo or a missing label silently disconnects them.\n\nA **Service** gives a stable virtual IP and DNS name in front of a changing set of Pods. It selects Pods by label and maintains endpoints for the Pods that are Ready. Ports are mapped at each layer. The container declares `containerPort`, for example 8080, which documents the port the process listens on; the Service declares `port`, the port clients connect to, such as 80, and `targetPort`, the port on the Pod, such as 8080. A Service with no matching Ready Pods has no endpoints and connections to it fail, even though the Deployment may be running fine.",
+          "example": {
+            "title": "A Deployment labeled app: web behind a Service",
+            "file": "web.yaml",
+            "language": "yaml",
+            "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 8080",
+            "explanation": "The Deployment's selector matches its Pod template label `app: web`, and the Service selects the same label. Clients connect to the Service on port 80 and the Service forwards to port 8080 on the Pods, which is the port the container listens on."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "fill-service-selector-ports",
+          "kind": "fill",
+          "label": "Fill in",
+          "title": "Connect a Service selector and port mapping",
+          "prompt": "Fill the label and port gaps so the Service selects the Deployment's Pods and maps Service port 80 to the container port 8080. The container image listens on 8080 and the application label is `web`.",
+          "filename": "web.yaml",
+          "language": "yaml",
+          "template": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: {{app-label}}\n  template:\n    metadata:\n      labels:\n        app: {{app-label}}\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: {{container-port}}\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: {{app-label}}\n  ports:\n    - port: 80\n      targetPort: {{container-port}}",
+          "blanks": [
+            {
+              "id": "app-label",
+              "answers": [
+                "web"
+              ],
+              "size": 8,
+              "placeholder": "label value"
+            },
+            {
+              "id": "container-port",
+              "answers": [
+                "8080"
+              ],
+              "size": 6,
+              "placeholder": "port"
+            }
+          ],
+          "explanation": "The same `app: web` label appears in the Deployment selector, the Pod template and the Service selector; if one differs the Service has no endpoints. `containerPort: 8080` documents the port the process listens on and matches `targetPort: 8080`, so traffic arriving on Service port 80 reaches the container on 8080."
+        },
+        {
+          "type": "lab",
+          "id": "predict-service-no-endpoints",
+          "kind": "predict",
+          "label": "Predict",
+          "title": "Why does this Service refuse connections?",
+          "prompt": "The Deployment is healthy and both Pods are Running and Ready. A client calls the Service at `http://web:80` and the connection fails. What will the Service's endpoints show, and why?",
+          "code": {
+            "file": "web.yaml",
+            "language": "yaml",
+            "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web-app\n  ports:\n    - port: 80\n      targetPort: 8080"
+          },
+          "options": [
+            {
+              "id": "empty-endpoints-selector-mismatch",
+              "text": "The Service has no endpoints because its selector `app: web-app` matches no Pod labels, which are `app: web`; make the Service selector match the Pod labels",
+              "reason": "Right. A Service selects Pods by label value. The Deployment's Pods carry `app: web`, so the selector `app: web-app` selects nothing and traffic has nowhere to go."
+            },
+            {
+              "id": "pods-failing-readiness",
+              "text": "The Pods are failing their readiness probe, so the Service removes them from its endpoints; fix the readiness probe",
+              "reason": "No. The Pods are already Running and Ready. Even if readiness were failing, the first mismatch here is that the Service selector does not match any Pod labels."
+            },
+            {
+              "id": "target-port-mismatch",
+              "text": "The Service targetPort 8080 does not match the containerPort 8080, so the port mapping is rejected",
+              "reason": "No. `targetPort: 8080` matches `containerPort: 8080` and the process port; a Service port may differ from the container port without being rejected."
+            },
+            {
+              "id": "ports-must-be-identical",
+              "text": "Kubernetes requires the Service port and container port to be the same number, so port 80 cannot forward to 8080",
+              "reason": "No. Mapping Service port 80 to targetPort 8080 is the normal way to expose a non-privileged container port on a standard service port."
+            }
+          ],
+          "correct": "empty-endpoints-selector-mismatch",
+          "explanation": "The Service selector `app: web-app` does not match the Pod label `app: web`, so the Service has no endpoints and connections to `web:80` fail. Compare the selector with the Pod labels, fix the Service selector, and check that the target Pods are Ready."
+        },
+        {
+          "type": "lab",
+          "id": "build-deployment-service",
+          "kind": "build",
+          "label": "Write",
+          "title": "Write a Deployment and Service pair",
+          "prompt": "Write a YAML manifest for an app called `web`. Include an apps/v1 Deployment named `web` with 2 replicas, a pod template labeled `app: web`, and one container named `web` using image `registry.example.com/web:1.0` with containerPort 8080. Add a v1 Service named `web` that selects the same label, listens on port 80 and forwards to targetPort 8080. Use standard fields only.",
+          "filename": "web.yaml",
+          "language": "yaml",
+          "starter": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app: frontend\n  template:\n    metadata:\n      labels:\n        app: frontend\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 8080\n",
+          "solution": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: web\n          image: registry.example.com/web:1.0\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 8080\n",
+          "checks": [
+            {
+              "id": "deployment-block",
+              "label": "Defines an apps/v1 Deployment",
+              "kind": "all",
+              "checks": [
+                {
+                  "id": "deployment-api",
+                  "label": "Uses apps/v1",
+                  "kind": "regex",
+                  "pattern": "apiVersion\\s*:\\s*[\"']?apps/v1[\"']?(?=\\s|$)",
+                  "flags": "i"
+                },
+                {
+                  "id": "deployment-kind",
+                  "label": "Sets kind to Deployment",
+                  "kind": "regex",
+                  "pattern": "kind\\s*:\\s*[\"']?Deployment[\"']?(?=\\s|$)",
+                  "flags": "i"
+                }
+              ]
+            },
+            {
+              "id": "deployment-named-web",
+              "label": "Names the Deployment web",
+              "kind": "regex",
+              "pattern": "kind\\s*:\\s*[\"']?Deployment[\\s\\S]{0,120}?\\bname\\s*:\\s*[\"']?web[\"']?(?=\\s|$)",
+              "flags": "i"
+            },
+            {
+              "id": "replicas-two",
+              "label": "Runs two replicas",
+              "kind": "regex",
+              "pattern": "replicas\\s*:\\s*2\\b"
+            },
+            {
+              "id": "matching-app-label",
+              "label": "Uses app: web in the selector, Pod template and Service",
+              "kind": "count",
+              "pattern": "app\\s*:\\s*[\"']?web[\"']?(?=\\s|$)",
+              "flags": "i",
+              "min": 3,
+              "max": 6
+            },
+            {
+              "id": "container-image",
+              "label": "Uses the registry.example.com/web:1.0 image",
+              "kind": "regex",
+              "pattern": "image\\s*:\\s*[\"']?registry\\.example\\.com/web:1\\.0[\"']?(?=\\s|$)",
+              "flags": "i"
+            },
+            {
+              "id": "container-port",
+              "label": "Declares containerPort 8080",
+              "kind": "regex",
+              "pattern": "containerPort\\s*:\\s*8080\\b"
+            },
+            {
+              "id": "service-block",
+              "label": "Defines a v1 Service named web",
+              "kind": "all",
+              "checks": [
+                {
+                  "id": "service-api",
+                  "label": "Uses v1 for the Service",
+                  "kind": "regex",
+                  "pattern": "apiVersion\\s*:\\s*[\"']?v1[\"']?(?=\\s|$)",
+                  "flags": "i"
+                },
+                {
+                  "id": "service-kind",
+                  "label": "Sets kind to Service",
+                  "kind": "regex",
+                  "pattern": "kind\\s*:\\s*[\"']?Service[\"']?(?=\\s|$)",
+                  "flags": "i"
+                },
+                {
+                  "id": "service-name",
+                  "label": "Names the Service web",
+                  "kind": "regex",
+                  "pattern": "kind\\s*:\\s*[\"']?Service[\\s\\S]{0,120}?\\bname\\s*:\\s*[\"']?web[\"']?(?=\\s|$)",
+                  "flags": "i"
+                }
+              ]
+            },
+            {
+              "id": "service-port-mapping",
+              "label": "Maps Service port 80 to targetPort 8080",
+              "kind": "all",
+              "checks": [
+                {
+                  "id": "service-port",
+                  "label": "Service listens on port 80",
+                  "kind": "regex",
+                  "pattern": "\\bport\\s*:\\s*80\\b"
+                },
+                {
+                  "id": "service-target-port",
+                  "label": "Forwards to targetPort 8080",
+                  "kind": "regex",
+                  "pattern": "\\btargetPort\\s*:\\s*8080\\b"
+                }
+              ]
+            }
+          ],
+          "explanation": "The Deployment declares 2 replicas and labels its Pods `app: web`, and the Service selects the same label. The Service listens on port 80 and forwards to targetPort 8080, matching the container's `containerPort: 8080`. The starter fails the replica count and uses inconsistent `app: frontend` Pod labels that the Service selector does not match."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "kubernetes-workload-chain",
+          "front": "How do a Deployment, a ReplicaSet, a Pod and a Service relate?",
+          "back": "A Deployment owns ReplicaSets and rolls out changes to their Pod templates; a ReplicaSet keeps the requested number of Pods matching a label selector; Pods run the containers; a Service selects Ready Pods by label and gives them a stable virtual IP and DNS name while mapping its port to a targetPort on the Pods."
+        },
+        {
+          "id": "kubernetes-service-ports",
+          "front": "How do labels, selectors and ports connect a Deployment to a Service?",
+          "back": "The Deployment selector must match its Pod template labels, and the Service selector must match the same Pod labels. Clients use the Service port; the Service forwards to targetPort on the Pod, which must match the port the container listens on so requests reach the process."
+        }
+      ],
+      "done": {
+        "title": "You can trace a workload from Deployment to Service",
+        "body": "You can explain how Deployments, ReplicaSets, Pods and Services connect, spot selector and label mismatches, and map Service ports to container ports on a healthy Pod.",
+        "takeaways": [
+          "Pods are disposable; Deployments own ReplicaSets that keep the desired Pods running",
+          "Labels and selectors link Deployments, Pods and Services by value, so a typo silently disconnects them",
+          "A Service selects Ready Pods by label and gives them a stable address",
+          "Service port is what clients call; targetPort is the container port that must match where the process listens",
+          "A Service with no endpoints fails even when its Deployment looks healthy, so compare selectors and Pod labels"
+        ]
+      }
+    },
+    {
+      "id": "requests-limits-and-scheduling",
+      "title": "Requests, limits and scheduling",
+      "objective": "Explain how resource requests drive scheduling and limits cap runtime, distinguish CPU throttling from OOMKilled, and diagnose a Pending Pod from its events.",
+      "minutes": 24,
+      "concepts": [
+        "resource-requests",
+        "resource-limits",
+        "cpu-throttling",
+        "oomkilled",
+        "pending-pods"
+      ],
+      "why": {
+        "summary": "A Pod that stays Pending or keeps getting killed is often a numbers problem, not a code problem. Requests tell the scheduler how much CPU and memory a container needs before it can be placed; limits set the ceiling at runtime. Confusing the two leads to oversized requests that never fit, CPU throttling that looks like slow code, or containers killed with OOMKilled under a memory ceiling that was set too low.",
+        "useCases": [
+          "A new Pod stays Pending and you need to tell whether the cluster has capacity, the request is too large or a placement rule blocks it",
+          "An API is slow during traffic spikes or gets OOMKilled and you need to adjust requests and limits from evidence",
+          "You are writing a Deployment and want reasonable resource settings before shipping it"
+        ],
+        "whenNot": [
+          "You are tuning cluster autoscaling or node pool capacity across a large platform — that belongs to the platform team and capacity planning",
+          "The problem is a memory leak in application code — raising a limit hides it briefly; the durable fix is profiling and fixing the leak"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "No requests at all",
+          "detail": "Without requests the scheduler treats the Pod as needing almost nothing, so it can pack it onto a full node where it competes for CPU and memory. Set requests close to normal usage so placement and eviction decisions use real numbers."
+        },
+        {
+          "title": "Treating limits as guarantees",
+          "detail": "A limit is a ceiling, not a reservation. A container may be throttled before it reaches its CPU limit when the node is busy, and if it uses memory above its limit the kernel kills it. Requests are what influence scheduling; limits only bound runtime."
+        },
+        {
+          "title": "Debugging Pending Pods from logs",
+          "detail": "A Pending Pod has never started a container, so there are no logs to read. Use `kubectl describe pod` and read the Events section: messages such as insufficient cpu or memory, taints or volume scheduling show why the scheduler could not place it."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "theory-requests-limits",
+          "label": "Mental model",
+          "title": "Requests place the Pod; limits bound the container",
+          "body": "When you create a Pod, every container can declare two resource quantities for CPU and memory. **Requests** are the amount the scheduler reserves when choosing a node. The scheduler adds up the requests of all Pods already assigned to a node and only places a new Pod if each node has enough unallocated request capacity for every container. Requests do not cap usage; they tell the cluster how much to set aside so the workload can find a home.\n\n**Limits** are enforced after the Pod is running. For **CPU**, the container runtime uses a quota over short periods. If the container tries to use more CPU than its limit allows, the kernel throttles it: it pauses briefly and resumes, which shows up as slower responses and latency spikes under load rather than a crash. CPU is compressible, so exceeding the limit does not kill the container, but low CPU limits can make a healthy service look slow. For **memory**, there is no safe way to take memory back from a process; if a container allocates beyond its memory limit, the kernel kills it with an out-of-memory signal. Kubernetes records the container's termination as `OOMKilled` with exit code 137 (128 plus signal 9).\n\nThese differences shape how you read symptoms. A Pod stuck in `Pending` has not been scheduled. Run `kubectl describe pod <name>` and read the Events: `FailedScheduling` with a message about `Insufficient cpu` or `Insufficient memory` means the requests do not fit the available nodes, often because requests were copied from a different service or sized for peak load. Other events may mention taints, node selectors or unbound volumes. Because the container never started, there are no application logs to check yet. The fixes are to right-size requests from observed usage, add capacity or adjust placement — not to remove requests, which would hide the capacity mismatch and make packing unsafe.\n\nWhen a running container dies, check the container's last state and exit code in `kubectl describe pod`. `OOMKilled` or exit code 137 points to the memory limit being reached, unless a probe or an external kill sent the same signal; compare the reason field and Events. Raising the memory limit may be right for an under-provisioned service, or it may only postpone a leak. CPU throttling is harder to see in Pod status: the Pod looks healthy while latency rises under load. Give CPU requests that reflect steady usage and keep limits high enough to absorb bursts, then verify with metrics and latency rather than guessing.",
+          "example": {
+            "title": "Requests for scheduling and limits for runtime",
+            "file": "api.yaml",
+            "language": "yaml",
+            "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: api\n  template:\n    metadata:\n      labels:\n        app: api\n    spec:\n      containers:\n        - name: api\n          image: registry.example.com/api:1.0\n          resources:\n            requests:\n              cpu: 250m\n              memory: 256Mi\n            limits:\n              cpu: \"1\"\n              memory: 512Mi",
+            "explanation": "The scheduler reserves 250m CPU and 256Mi memory per Pod when choosing a node. At runtime the container may burst up to 1 CPU and is throttled beyond that; if it allocates more than 512Mi of memory, it is killed with OOMKilled."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "diagnose-pending-insufficient-cpu",
+          "kind": "diagnose",
+          "label": "Diagnose",
+          "title": "A new replica stays Pending",
+          "prompt": "A newly deployed replica stays in Pending and the team finds no logs. The describe output below shows the container request and the Pod events. What is blocking the Pod, and what should the team check next?",
+          "code": {
+            "file": "terminal",
+            "language": "sh",
+            "code": "$ kubectl describe pod api-7d9f8c5b6-q4x2m\nStatus:           Pending\nContainers:\n  api:\n    Image:      registry.example.com/api:1.0\n    Requests:\n      cpu:      2\n      memory:   512Mi\nEvents:\n  Type     Reason            Message\n  Warning  FailedScheduling  0/3 nodes are available: 3 Insufficient cpu."
+          },
+          "options": [
+            {
+              "id": "cpu-request-exceeds-nodes",
+              "text": "The Pod requests 2 CPU and no node has that much unallocated CPU; inspect node allocatable and current requests, then lower the request to match real usage or add capacity",
+              "reason": "Right. Pending with FailedScheduling Insufficient cpu means the scheduler could not place the Pod within its request budget. Limits and application logs are not involved because no container started."
+            },
+            {
+              "id": "memory-limit-oom",
+              "text": "The container exceeded its memory limit and was OOMKilled; raise the memory limit",
+              "reason": "No. OOMKilled happens after a container starts and shows a terminated state with exit code 137, not a Pending Pod whose scheduling failed."
+            },
+            {
+              "id": "image-pull-failure",
+              "text": "The image cannot be pulled, so the Pod has no logs; fix the image name and registry credentials",
+              "reason": "No. An image pull problem appears as ImagePullBackOff or ErrImagePull after the Pod is scheduled, not as FailedScheduling Insufficient cpu."
+            },
+            {
+              "id": "remove-requests",
+              "text": "Delete the requests and limits so the Pod can schedule on any node",
+              "reason": "No. Removing requests hides the shortage and lets the scheduler pack unsafe workloads together. Right-size the requests from measured usage or add capacity."
+            }
+          ],
+          "correct": "cpu-request-exceeds-nodes",
+          "explanation": "Pending with `FailedScheduling` and `Insufficient cpu` means the scheduler found no node with enough unallocated CPU for the requested 2 CPU per replica. Read node allocatable and existing requests, compare them with measured CPU usage, and either lower the request to a realistic value or add capacity."
+        },
+        {
+          "type": "lab",
+          "id": "scenario-right-size-resources",
+          "kind": "scenario",
+          "label": "Scenario",
+          "title": "Slow responses and an OOMKilled Pod",
+          "prompt": "A team deploys an API with `requests: cpu 100m, memory 128Mi` and `limits: cpu 250m, memory 256Mi`. Metrics show steady usage around 400m CPU and 300Mi memory, peaking near 650m and 340Mi. Users report slow responses and one Pod was killed with OOMKilled. What should the team change?",
+          "options": [
+            {
+              "id": "raise-requests-and-limits-from-metrics",
+              "text": "Raise requests to measured steady usage such as 400m CPU and 300Mi memory and raise limits above observed peaks such as 1 CPU and 512Mi, then watch throttling and memory in metrics",
+              "reason": "Right. The current limits cause CPU throttling and OOM kills, and requests far below real usage mislead scheduling. Size both from observed steady and peak values, then verify."
+            },
+            {
+              "id": "raise-limits-only",
+              "text": "Raise only the limits and leave requests at 100m and 128Mi so the Pod keeps scheduling easily",
+              "reason": "No. Requests stay far below real usage, so the scheduler packs Pods as if they were tiny and the node becomes oversubscribed. Raise requests as well."
+            },
+            {
+              "id": "remove-limits",
+              "text": "Remove CPU and memory limits so the service can use whatever it needs",
+              "reason": "No. Removing limits lets the workload starve its neighbours and removes a safety bound; set limits above observed peaks instead."
+            },
+            {
+              "id": "lower-requests-and-limits",
+              "text": "Lower the requests and limits further to reduce resource pressure",
+              "reason": "No. Requests affect placement rather than runtime throttling, and lower limits would make throttling and OOM kills worse."
+            }
+          ],
+          "correct": "raise-requests-and-limits-from-metrics",
+          "explanation": "The memory limit sits below observed steady usage, so containers are killed with OOMKilled, and the CPU limit is below steady usage, causing throttling and slow responses. Requests that low also let the scheduler overpack nodes. Set requests near measured steady usage and limits above observed peaks, then confirm with metrics."
+        },
+        {
+          "type": "lab",
+          "id": "fill-requests-limits",
+          "kind": "fill",
+          "label": "Fill in",
+          "title": "Set requests and a memory limit",
+          "prompt": "Fill the three resource values so the container requests 250m CPU and 256Mi memory and is limited to 512Mi memory. Keep the CPU limit at 1 as shown.",
+          "filename": "api.yaml",
+          "language": "yaml",
+          "template": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: api\n  template:\n    metadata:\n      labels:\n        app: api\n    spec:\n      containers:\n        - name: api\n          image: registry.example.com/api:1.0\n          resources:\n            requests:\n              cpu: {{cpu-request}}\n              memory: {{memory-request}}\n            limits:\n              cpu: \"1\"\n              memory: {{memory-limit}}",
+          "blanks": [
+            {
+              "id": "cpu-request",
+              "answers": [
+                "250m"
+              ],
+              "size": 6,
+              "placeholder": "cpu request"
+            },
+            {
+              "id": "memory-request",
+              "answers": [
+                "256Mi"
+              ],
+              "size": 8,
+              "placeholder": "memory request"
+            },
+            {
+              "id": "memory-limit",
+              "answers": [
+                "512Mi"
+              ],
+              "size": 8,
+              "placeholder": "memory limit"
+            }
+          ],
+          "explanation": "`requests` reserve 250m CPU and 256Mi memory when the scheduler places the Pod. `limits` allow up to 1 CPU, beyond which the container is throttled, and 512Mi memory, beyond which it is killed with OOMKilled. Limits may be higher than requests because requests describe expected usage and limits describe the allowed ceiling."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "kubernetes-requests-vs-limits",
+          "front": "What is the difference between a resource request and a resource limit in Kubernetes?",
+          "back": "Requests are what the scheduler reserves when placing a Pod and are used for placement and eviction decisions; they do not cap usage. Limits are enforced while the container runs: CPU above the limit is throttled, and memory above the limit makes the kernel kill the container with OOMKilled and exit code 137."
+        },
+        {
+          "id": "kubernetes-pending-pod",
+          "front": "A Pod is stuck Pending with FailedScheduling Insufficient cpu. What does it mean and where do you look?",
+          "back": "The scheduler found no node with enough unallocated CPU for the Pod's requests, so no container started and there are no logs. Read the Events in kubectl describe pod and check node allocatable and existing requests; right-size the request to measured usage or add capacity instead of removing requests."
+        }
+      ],
+      "done": {
+        "title": "You can read requests, limits and scheduling failures",
+        "body": "You can explain how requests drive scheduling and limits bound CPU and memory, tell throttling from OOMKilled, and diagnose a Pending Pod from its events and node capacity.",
+        "takeaways": [
+          "Requests reserve capacity for scheduling; limits enforce a ceiling at runtime",
+          "CPU above a limit is throttled and slows responses; memory above a limit kills the container with OOMKilled and exit 137",
+          "A Pending Pod has no logs; read FailedScheduling events to see whether requests, taints or volumes blocked it",
+          "Size requests from measured steady usage and limits above observed peaks, then verify with metrics",
+          "Removing requests or limits hides capacity problems and lets workloads interfere with each other"
+        ]
+      }
+    },
+    {
+      "id": "probes-and-rollouts",
+      "title": "Probes and rollouts",
+      "objective": "Explain how liveness, readiness and startup probes differ, how a rolling update uses readiness to shift traffic safely, and how to diagnose a rollout stalled by a readiness gate.",
+      "minutes": 24,
+      "concepts": [
+        "liveness-probe",
+        "readiness-probe",
+        "startup-probe",
+        "rolling-updates"
+      ],
+      "why": {
+        "summary": "Kubernetes needs a signal that a container is alive, ready for traffic or still starting. Without probes a Pod is considered Ready as soon as its process starts, so traffic reaches an app that is still warming caches or cannot reach its database; with the wrong probe, Kubernetes restarts a healthy slow starter or sends traffic to a broken Pod. Probes and rolling updates are the mechanism that keeps a deployment available while changing it.",
+        "useCases": [
+          "You are adding health endpoints and probes to a new Deployment and need to choose which probe does what",
+          "A rolling update never finishes and old Pods stay around while new Pods report 0/1 Ready",
+          "A container restarts repeatedly right after deployment even though the application itself looks healthy"
+        ],
+        "whenNot": [
+          "You are designing detailed alerting SLOs on top of health signals — this lesson covers probe semantics and rollout diagnosis, not full reliability monitoring",
+          "Your app is a simple batch job with no way to report readiness — a Job or a probe-free container may be the right fit instead of forcing HTTP probes onto it"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Using liveness to check dependencies",
+          "detail": "A liveness probe should answer whether the process is alive, not whether a database or downstream API is reachable. If liveness fails whenever a dependency has a blip, Kubernetes restarts every replica at once and can make an outage worse; put dependency checks in readiness where traffic is removed without a restart."
+        },
+        {
+          "title": "Killing slow starters with liveness",
+          "detail": "A JVM or large cache can take a minute before it serves requests. A liveness probe with a short initial delay and low failure threshold restarts the container before it ever finishes starting, creating a loop. Use a startup probe or a generous startup window, then hand over to a tight liveness check."
+        },
+        {
+          "title": "Readiness gates with the wrong path or port",
+          "detail": "A readiness probe that calls a path returning 404 or a port nothing listens on never succeeds. The container stays Running but not Ready, the Service removes it from endpoints, and a Deployment rollout waits forever with new Pods at 0/1. Verify the probe path, port and expected status against the app."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "theory-probes-rollouts",
+          "label": "Mental model",
+          "title": "Three probes answer three different questions",
+          "body": "Kubernetes does not know what your process is doing unless you tell it how to ask. A **probe** is a check the kubelet runs against a container — an HTTP GET to a path and port, a TCP connection or a command executed inside the container. The three probe types answer different questions and have different consequences.\n\nA **liveness probe** asks whether the container is still alive and able to make progress. After it fails repeatedly, the kubelet kills the container and restarts it according to the Pod's restart policy. Use it for a process that can hang or deadlock while the container stays up; do not use it to test databases or other external services, because a dependency outage would then restart healthy copies of your app.\n\nA **readiness probe** asks whether the container should receive traffic right now. When it fails, the Pod is marked not Ready and is removed from the Service's endpoints, but the container is not restarted. When it passes again it rejoins. Use readiness for startup work such as loading caches, warming connection pools or waiting for a dependency that is required before serving requests. A Pod can be Running but not Ready.\n\nA **startup probe** asks whether a slow-starting container has finished starting. While a startup probe is in progress, liveness and readiness probes are disabled; once it succeeds, the other probes take over. It exists so you can give a slow application a long startup window without making the liveness probe so lenient that a real hang goes unnoticed. If there is no startup probe, tune the initial delay and failure threshold of liveness so the container is not killed before it starts.\n\nA **Deployment rolling update** replaces Pods gradually. When the pod template changes, the Deployment creates a new ReplicaSet, scales it up by at most `maxSurge` extra Pods, and waits for new Pods to become Ready before scaling the old ReplicaSet down by at most `maxUnavailable` at a time. Readiness is the gate that controls this: a new Pod that never becomes Ready keeps the rollout paused, with old Pods still serving and new Pods sitting at 0/1 Ready. `kubectl rollout status deployment/<name>` reports whether the rollout has finished, and `kubectl describe pod` shows the probe failure events.\n\nDiagnose a stalled rollout by checking the new Pods rather than guessing: `kubectl get pods` shows READY 0/1 and restarts, `kubectl describe pod` shows conditions and events such as readiness or liveness probe failures with the HTTP status or connection error, and `kubectl logs` shows whether the process is listening where the probe looks. Common causes are a wrong path, a port mismatch between the probe and the container, a dependency the readiness check correctly refuses to ignore, or a liveness probe restarting a slow starter. Fix the probe, the port, the startup window or the underlying dependency; once new Pods become Ready the rollout completes and `kubectl rollout undo deployment/<name>` can return to the previous revision if needed.",
+          "example": {
+            "title": "Startup, readiness and liveness probes on one container",
+            "file": "api.yaml",
+            "language": "yaml",
+            "code": "containers:\n  - name: api\n    image: registry.example.com/api:1.0\n    ports:\n      - containerPort: 8080\n    startupProbe:\n      httpGet:\n        path: /healthz\n        port: 8080\n      periodSeconds: 5\n      failureThreshold: 18\n    readinessProbe:\n      httpGet:\n        path: /ready\n        port: 8080\n      periodSeconds: 5\n    livenessProbe:\n      httpGet:\n        path: /healthz\n        port: 8080\n      periodSeconds: 10\n      failureThreshold: 3",
+            "explanation": "The startup probe allows up to about 90 seconds for a slow starter while pausing the other probes. Readiness checks whether the app can serve traffic, and liveness checks only whether the process is alive; all three target port 8080, where the container listens."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "order-rolling-update",
+          "kind": "order",
+          "label": "Order",
+          "title": "Order the stages of a rolling update",
+          "prompt": "Put the stages of a healthy Deployment rolling update in the order they happen, from editing the template to retiring the old Pods.",
+          "lines": [
+            {
+              "id": "template-change",
+              "text": "Edit the Deployment pod template, creating a new revision"
+            },
+            {
+              "id": "new-replicaset",
+              "text": "The Deployment creates a new ReplicaSet for the new template"
+            },
+            {
+              "id": "new-pods-start",
+              "text": "New Pods are created and scheduled alongside the old Pods up to maxSurge"
+            },
+            {
+              "id": "readiness-gate",
+              "text": "Startup and readiness probes must pass before each new Pod is marked Ready"
+            },
+            {
+              "id": "endpoints-shift",
+              "text": "Ready new Pods are added to the Service endpoints and begin receiving traffic"
+            },
+            {
+              "id": "old-pods-retire",
+              "text": "Old Pods are scaled down gradually up to maxUnavailable and removed"
+            }
+          ],
+          "correct": [
+            "template-change",
+            "new-replicaset",
+            "new-pods-start",
+            "readiness-gate",
+            "endpoints-shift",
+            "old-pods-retire"
+          ],
+          "initial": [
+            "new-pods-start",
+            "template-change",
+            "readiness-gate",
+            "new-replicaset",
+            "old-pods-retire",
+            "endpoints-shift"
+          ],
+          "explanation": "Changing the pod template creates a new ReplicaSet. The Deployment adds new Pods within maxSurge, waits until startup and readiness probes mark them Ready, adds them to Service endpoints, and only then removes old Pods within maxUnavailable. If readiness never passes, the old Pods stay and the rollout waits."
+        },
+        {
+          "type": "lab",
+          "id": "diagnose-readiness-404",
+          "kind": "diagnose",
+          "label": "Diagnose",
+          "title": "A rollout is stuck with new Pods at 0/1 Ready",
+          "prompt": "A Deployment update is stuck. Old Pods keep serving while new Pods are Running but never Ready. The application serves `/health` and `/orders` on port 8080 but has no `/healthz` route. The pod output and probe configuration are below. What is wrong and what should change?",
+          "code": {
+            "file": "terminal",
+            "language": "sh",
+            "code": "$ kubectl get pods\nNAME                   READY   STATUS    RESTARTS\nweb-6b9c8d7f5-abc12    0/1     Running   0\nweb-5f8d7c6b9-old99    1/1     Running   0\n\n$ kubectl describe pod web-6b9c8d7f5-abc12\nReadiness:  http-get http://:8080/healthz delay=5s period=10s\nEvents:\n  Type     Reason     Age   From     Message\n  Warning  Unhealthy  12s   kubelet  Readiness probe failed: HTTP probe failed with statuscode: 404"
+          },
+          "options": [
+            {
+              "id": "readiness-path-404",
+              "text": "The readiness probe calls `/healthz`, which the app does not serve, so it returns 404 and new Pods stay 0/1 Ready; point the probe at a real health route or add the route so the rollout can continue",
+              "reason": "Right. A readiness failure removes the Pod from endpoints without restarting it, so the new Pod stays Running 0/1 and the rollout waits while old Pods serve."
+            },
+            {
+              "id": "readiness-restarts",
+              "text": "The readiness probe is failing, so the kubelet keeps restarting the new container; raise the restart limit",
+              "reason": "No. Readiness failures do not restart containers; restarts would come from a liveness probe or the app exiting. The new Pod shows 0 restarts."
+            },
+            {
+              "id": "delete-old-pods",
+              "text": "Delete the old Pods manually so traffic moves to the new ones and the rollout finishes",
+              "reason": "No. The new Pods are not Ready, so deleting old Pods would remove healthy capacity and could cause an outage. Fix why new Pods cannot pass readiness."
+            },
+            {
+              "id": "port-mismatch",
+              "text": "The probe uses port 8080 but the app must listen on port 80, so change the containerPort to 80",
+              "reason": "No. The probe reached the app and received an HTTP 404, so port 8080 is listening and reachable; the path returns Not Found."
+            }
+          ],
+          "correct": "readiness-path-404",
+          "explanation": "The readiness probe connected to port 8080 and the app answered 404, so the path is wrong or missing. Readiness failures keep the Pod Running but remove it from Service endpoints and block the rolling update. Fix the probe path or add the health route; once new Pods become Ready the rollout proceeds and old Pods are removed."
+        },
+        {
+          "type": "lab",
+          "id": "predict-slow-start-liveness",
+          "kind": "predict",
+          "label": "Predict",
+          "title": "What happens to a slow-starting service?",
+          "prompt": "A Java service takes about 45 seconds to start before it serves requests. The Deployment has the liveness probe below and no startup probe. What will happen after the Deployment is applied?",
+          "code": {
+            "file": "deployment-probe.yaml",
+            "language": "yaml",
+            "code": "livenessProbe:\n  httpGet:\n    path: /healthz\n    port: 8080\n  initialDelaySeconds: 5\n  periodSeconds: 5\n  failureThreshold: 3"
+          },
+          "options": [
+            {
+              "id": "restart-loop-before-ready",
+              "text": "The liveness probe fails while the process is still starting, so the kubelet kills and restarts the container around 20 seconds in, creating a restart loop; add a startup probe or a startup window long enough for the app",
+              "reason": "Right. The probe starts at 5 seconds and reaches three failures around 15 to 20 seconds, well before the 45-second startup finishes, so the container is restarted repeatedly."
+            },
+            {
+              "id": "wait-until-ready",
+              "text": "Kubernetes waits until the application is ready before running liveness probes, so the Pod starts normally after 45 seconds",
+              "reason": "No. Liveness probes run on their schedule after initialDelaySeconds; they are not gated by application readiness unless a startup probe is configured."
+            },
+            {
+              "id": "readiness-protects-process",
+              "text": "The liveness probe only marks the Pod not Ready and never restarts it, so the rollout waits safely",
+              "reason": "No. Readiness failures remove traffic without restarting; liveness failures restart the container after failureThreshold failures. The probe described here is a liveness probe."
+            },
+            {
+              "id": "fail-once-warning",
+              "text": "The probe fails once, logs a warning and retries forever without killing the container",
+              "reason": "No. A failing liveness probe is retried periodSeconds apart, and the kubelet restarts the container once failures reach failureThreshold."
+            }
+          ],
+          "correct": "restart-loop-before-ready",
+          "explanation": "Liveness starts after 5 seconds and fails at roughly 5, 10 and 15 seconds, so the kubelet restarts the container well before the 45-second startup completes. The restart resets the process and repeats the loop. Add a startup probe with a budget above 45 seconds, or raise the liveness initial delay and failure threshold to cover startup."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "kubernetes-probe-kinds",
+          "front": "What do liveness, readiness and startup probes each do when they fail or succeed?",
+          "back": "Liveness failure restarts the container; use it for a hung process, not external dependencies. Readiness failure removes the Pod from Service endpoints without restarting it; use it for startup work and dependency checks, and rolling updates wait on it. A startup probe gates the other probes during a slow startup and hands over once it succeeds."
+        },
+        {
+          "id": "kubernetes-stalled-rollout",
+          "front": "A rolling update is stuck with new Pods at 0/1 Ready. What do you check?",
+          "back": "Check the new Pods: kubectl get pods shows 0/1 Ready, kubectl describe pod shows readiness or liveness probe failure events with status codes or connection errors, and logs show where the app listens. Readiness failure keeps old Pods serving and blocks the rollout; fix the probe path, port, startup window or dependency so new Pods become Ready."
+        }
+      ],
+      "done": {
+        "title": "You can configure probes and read a stalled rollout",
+        "body": "You can explain what liveness, readiness and startup probes do, keep dependency checks in readiness, and diagnose a rolling update that never finishes because new Pods fail readiness.",
+        "takeaways": [
+          "Liveness failure restarts the container; readiness failure only removes it from traffic; startup probes gate the other two during slow startup",
+          "Keep liveness checks local to the process and put dependency checks in readiness",
+          "Readiness is the gate for rolling updates: new Pods must be Ready before old Pods are scaled down",
+          "Use describe events to see probe status codes or connection errors when new Pods stay 0/1 Ready",
+          "Match the probe path and port to what the application actually serves"
+        ]
+      }
+    },
+    {
+      "id": "logs-events-and-crashloops",
+      "title": "Logs, events and CrashLoops",
+      "objective": "Use describe, logs, events and exit codes to diagnose a CrashLoopBackOff, and tell whether the cause is application code, a failing probe, configuration or a resource limit.",
+      "minutes": 24,
+      "concepts": [
+        "kubectl-describe",
+        "container-logs",
+        "events",
+        "crashloopbackoff",
+        "exit-codes"
+      ],
+      "why": {
+        "summary": "When a Pod keeps restarting, the status CrashLoopBackOff tells you what Kubernetes is doing, not why the container stops. The cause is usually visible one layer down: an exit code and last state in describe, a startup error in the previous container's logs, or an event recording a failed probe, missing config or out-of-memory kill. Reading those three sources in order turns a vague restart loop into a specific fix.",
+        "useCases": [
+          "A freshly deployed Pod is in CrashLoopBackOff and you need to find the cause without guessing",
+          "You see exit code 137 or 1 and need to tell an out-of-memory kill from an application startup error",
+          "A healthy-looking app restarts every minute and you suspect a liveness probe is killing it"
+        ],
+        "whenNot": [
+          "The Pod is Pending and has never started — there are no container logs yet; use describe and events to solve scheduling problems",
+          "You need to aggregate logs from many Pods into a central search system — this lesson teaches reading one failing Pod, not log platform architecture"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Reading only the current container's logs",
+          "detail": "After a container crashes, its replacement may have produced no new output, so `kubectl logs` looks empty. Add `--previous` to read the logs from the last terminated instance, and use `-c` to choose the container in a multi-container Pod."
+        },
+        {
+          "title": "Treating CrashLoopBackOff as the error",
+          "detail": "CrashLoopBackOff is Kubernetes backing off restart attempts for a container that keeps exiting. It is a symptom; the cause is in the exit code, last state, events or previous logs. Deleting the Pod usually recreates the same crash; fix the cause instead."
+        },
+        {
+          "title": "Blindly raising limits or disabling probes",
+          "detail": "An OOMKilled container needs a memory investigation or a corrected limit, not just a bigger number forever; a probe failure needs the path, port or timing fixed, not the probe deleted. Match the change to the evidence from describe and logs."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "theory-logs-events",
+          "label": "Mental model",
+          "title": "Read the last state, the previous logs and the events",
+          "body": "When a container exits, the kubelet restarts it according to the Pod's restart policy. If it keeps exiting, the restarts are spaced by an increasing backoff and the Pod shows `CrashLoopBackOff` as its status. The status means the container crashed and Kubernetes is waiting before trying again; it does not say why the container exited.\n\nThe first place to look is `kubectl describe pod <name>`. It shows the Pod phase, container states such as Waiting, Running or Terminated, the **last state** with the exit code and termination reason, and the Events list at the bottom. A terminated container usually carries one of a few signals. Exit code **1** is a generic application error such as a startup exception, a missing required environment variable or a failed database connection. Exit code **137** is 128 plus signal 9 (SIGKILL): the kernel or Kubernetes killed the process, often recorded with reason `OOMKilled` when the container exceeded its memory limit, or caused by a liveness probe failure or an explicit kill. Exit code **143** is 128 plus signal 15 (SIGTERM), which usually comes from a graceful termination such as a rolling update or eviction. A container can also exit 0 if its main process finishes and has nothing to keep it running.\n\nLogs show what the process printed. The current container may not have started yet or may have produced only a line or two, so `kubectl logs <pod> --previous` reads the logs from the previous terminated instance, and `kubectl logs <pod> -c <container>` picks a container by name in a Pod with more than one container. If the previous logs end cleanly with no error but the container was killed with exit code 137 and reason OOMKilled, the evidence points to memory rather than application logic; if the process was killed by SIGKILL while memory looks normal, check Events for a failing liveness probe.\n\n**Events** are the record of what the control plane and kubelet did around the Pod: scheduling decisions, image pulls, volume mounts, probe failures and restart backoff. They appear in `kubectl describe pod` and can be listed directly with `kubectl get events`. Events are kept for a limited time, so read them soon after the failure. A `BackOff` event for restarting a failed container is expected; the useful one is usually just before it, such as `Failed` pulling an image, `Unhealthy` from a probe or `OOMKilled` in the last state.\n\nPut the sources together in a fixed order: `kubectl get pod` for status and restart count, `kubectl describe pod` for last state, exit code and events, then `kubectl logs --previous` for the application output. From that evidence decide whether the container is failing in the application (exit 1 with a stack trace), being killed for memory (137 with OOMKilled), being restarted by a failing probe (Unhealthy events with a liveness probe) or missing configuration or a volume (events or logs naming the missing file or variable). Fix that cause and let the controller roll a new Pod; deleting the crashing Pod usually just repeats the same failure.",
+          "example": {
+            "title": "Read the last state, previous logs and events together",
+            "file": "terminal",
+            "language": "sh",
+            "code": "$ kubectl describe pod api-6f7c8d9b5-x2k9p\nContainers:\n  api:\n    State:          Waiting\n      Reason:       CrashLoopBackOff\n    Last State:     Terminated\n      Reason:       Error\n      Exit Code:    1\nEvents:\n  Type     Reason   Message\n  Warning  BackOff  Back-off restarting failed container api\n\n$ kubectl logs api-6f7c8d9b5-x2k9p --previous\nError: DATABASE_URL is not set, exiting.",
+            "explanation": "The last state shows exit code 1, meaning the process ended with an application error, and the previous logs name the missing configuration. The CrashLoopBackOff status and BackOff event only describe the restart backoff that follows."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "order-crashloop-triage",
+          "kind": "order",
+          "label": "Order",
+          "title": "Order the CrashLoopBackOff triage",
+          "prompt": "Put the steps in the order that isolates the cause of a CrashLoopBackOff, from noticing restarts to verifying the fix.",
+          "lines": [
+            {
+              "id": "notice-restarts",
+              "text": "Notice repeated restarts in `kubectl get pods` and read the status and restart count"
+            },
+            {
+              "id": "describe-pod",
+              "text": "Run `kubectl describe pod` and read the last state, exit code and Events"
+            },
+            {
+              "id": "previous-logs",
+              "text": "Read the terminated container's output with `kubectl logs <pod> --previous`"
+            },
+            {
+              "id": "map-cause",
+              "text": "Map the evidence to a cause: application error, OOMKilled, failing liveness probe or missing configuration"
+            },
+            {
+              "id": "fix-and-verify",
+              "text": "Fix that cause in the Deployment or its configuration and watch the new Pods stay Running and Ready"
+            }
+          ],
+          "correct": [
+            "notice-restarts",
+            "describe-pod",
+            "previous-logs",
+            "map-cause",
+            "fix-and-verify"
+          ],
+          "initial": [
+            "previous-logs",
+            "notice-restarts",
+            "map-cause",
+            "describe-pod",
+            "fix-and-verify"
+          ],
+          "explanation": "Start from the observed restart loop, then use describe for last state, exit code and events before reading the terminated container's previous logs. Combine those signals to name the cause, change the Deployment or configuration, and verify that replacement Pods stay Ready without restarting."
+        },
+        {
+          "type": "lab",
+          "id": "scenario-liveness-kills-healthy-app",
+          "kind": "scenario",
+          "label": "Scenario",
+          "title": "A healthy app restarts every 20 seconds",
+          "prompt": "After a deploy, a Pod starts, serves traffic for about 20 seconds, then restarts and repeats. `kubectl describe pod` shows Last State Terminated with Exit Code 137 (Reason: Error), 4 restarts, and an event 'Liveness probe failed: HTTP probe failed with statuscode: 404'. Application logs show normal request handling and no crash. The container listens on port 8080 and serves `/` and `/orders`, but has no `/healthz` route; the liveness probe points at `/healthz`. What is the right next step?",
+          "options": [
+            {
+              "id": "fix-liveness-path",
+              "text": "The liveness probe requests a route the app does not serve, so Kubernetes kills a healthy container after the failure threshold; point the probe at a route that reports process health or add `/healthz`, keeping readiness separate for traffic",
+              "reason": "Right. Exit 137 with Unhealthy liveness events and no application crash means the probe killed the container. The fix is the probe path or adding the route, not ignoring the signal."
+            },
+            {
+              "id": "raise-memory-limit",
+              "text": "Exit code 137 always means OOMKilled, so raise the memory limit",
+              "reason": "No. 137 means SIGKILL; OOMKilled is one cause, but here the termination reason is Error and Events show a failing liveness probe. Confirm the reason field before changing memory."
+            },
+            {
+              "id": "increase-backoff",
+              "text": "Increase the CrashLoopBackOff delay or disable restarts so the Pod stops flapping",
+              "reason": "No. Backoff only spaces out restarts, and removing restarts would leave an unmanaged container; the probe failure is the cause to fix."
+            },
+            {
+              "id": "delete-pod",
+              "text": "Delete the Pod so it is recreated without the bad probe",
+              "reason": "No. The Deployment recreates the Pod from the same template with the same liveness probe, so the loop returns. Change the Deployment probe configuration."
+            }
+          ],
+          "correct": "fix-liveness-path",
+          "explanation": "Exit code 137 can come from an out-of-memory kill, but the reason here is Error and Events show a liveness probe 404. Liveness failures restart a container even when the app is healthy because the probe asks for a path that does not exist. Fix the probe path or add the endpoint, and keep readiness checks focused on whether the app can serve traffic."
+        },
+        {
+          "type": "lab",
+          "id": "explain-diagnose-crashloop",
+          "kind": "explain",
+          "label": "Explain",
+          "title": "How do you diagnose a CrashLoopBackOff?",
+          "prompt": "In your own words: how do you diagnose a CrashLoopBackOff, and how do you decide whether the cause is the application, memory, a probe or configuration?",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "CrashLoopBackOff means the container keeps exiting and Kubernetes is backing off restarts; it is a symptom, not the root cause",
+            "Use kubectl describe pod to read the last state, exit code and Events, then kubectl logs with --previous to see output from the terminated container",
+            "Map the evidence: exit 1 with an error trace points to the app or missing configuration, 137 with OOMKilled points to memory, 137 with Unhealthy liveness events points to a failing probe, and 143 usually means graceful termination",
+            "Fix the specific cause in the Deployment, configuration, resources or probe and verify new Pods stay Running and Ready instead of deleting Pods or disabling probes"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "A strong answer follows the evidence: describe for last state, exit code and events, previous logs for the application output, then a cause-based fix. CrashLoopBackOff itself is only the restart backoff."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "kubernetes-crashloop-evidence",
+          "front": "Where do you look to find why a container is in CrashLoopBackOff?",
+          "back": "Read kubectl describe pod for last state, exit code and Events, then `kubectl logs <pod> --previous` for the terminated container's output. CrashLoopBackOff only says the container keeps exiting and restarts are backing off; the cause is in those details: an app error with exit 1, OOMKilled with exit 137, a failing liveness probe in events, or missing configuration."
+        },
+        {
+          "id": "kubernetes-exit-codes",
+          "front": "What do exit codes 1, 137 and 143 usually indicate in a Kubernetes container?",
+          "back": "1 is a generic application error such as a startup exception or missing configuration. 137 is 128 plus SIGKILL, often OOMKilled when memory exceeds the limit or a liveness probe failure; check the termination reason and events. 143 is 128 plus SIGTERM, usually a graceful shutdown from a rollout, eviction or explicit termination."
+        }
+      ],
+      "done": {
+        "title": "You can diagnose a CrashLoopBackOff from evidence",
+        "body": "You can use get, describe, events, previous logs and exit codes to find why a container keeps restarting and distinguish an application error from memory pressure, a failing probe or missing configuration.",
+        "takeaways": [
+          "CrashLoopBackOff is a restart backoff symptom; the cause is in last state, exit code, events and previous logs",
+          "kubectl describe pod shows last state, exit code and events; kubectl logs --previous shows the terminated container output",
+          "Exit 1 usually means an application or configuration error; exit 137 is SIGKILL, often OOMKilled or a liveness kill; exit 143 is SIGTERM",
+          "Read Events for Unhealthy probe failures, OOMKilled reasons, image or mount errors and BackOff messages",
+          "Fix the cause in the Deployment, configuration, resources or probe and verify replacement Pods stay Ready"
+        ]
+      }
+    },
+    {
+      "id": "when-kubernetes-is-wrong",
+      "title": "When Kubernetes is the wrong default",
+      "objective": "Recognize when a small team or simple workload should use managed containers or a platform service instead of Kubernetes, and name the delivery basics to fix before adopting orchestration.",
+      "minutes": 24,
+      "concepts": [
+        "managed-containers",
+        "platform-services",
+        "operational-cost",
+        "delivery-basics"
+      ],
+      "why": {
+        "summary": "Kubernetes solves scheduling, self-healing, service discovery and rolling updates at scale, but it brings a cluster to operate, networking and storage layers to configure, and a new set of failure modes to learn. For a small team running one or two applications, a managed container service, a platform-as-a-service or managed databases and queues deliver most of the benefit with far less operational surface. Choosing the simpler option is an engineering decision, not a lack of ambition.",
+        "useCases": [
+          "An engineer proposes adopting Kubernetes for a small application and you need to weigh the real benefit against the operational cost",
+          "You are deciding whether a database, queue or scheduled job should run inside a cluster or as a managed platform service",
+          "Your team's deploys are unreliable and someone suggests Kubernetes will fix it, so you need to name the basics to fix first"
+        ],
+        "whenNot": [
+          "Your organisation already operates a Kubernetes platform with dedicated engineers and guardrails — using the existing paved road can be simpler than standing up a separate runtime",
+          "You have concrete requirements for portability, scheduling or many services across teams that managed containers cannot meet — then Kubernetes or managed Kubernetes may be the right tool"
+        ]
+      },
+      "pitfalls": [
+        {
+          "title": "Adopting Kubernetes for the resume",
+          "detail": "A cluster adds control-plane upgrades, ingress, certificate management, storage classes, identity policies and monitoring to every on-call rotation. Adopt it for a workload or organisation need you can state, not because it looks more senior or future-proof."
+        },
+        {
+          "title": "Running stateful databases in a cluster you are still learning",
+          "detail": "Stateful workloads need backups, restores, replication and patching more than they need orchestration. A managed database service usually handles those better; keep Kubernetes for stateless services unless you have database operations expertise and a clear reason."
+        },
+        {
+          "title": "Expecting orchestration to fix delivery basics",
+          "detail": "Kubernetes does not create health endpoints, structured logs, environment-based config, migrations or a rollback process. Without those, it just runs the same fragile release in more moving parts; fix the delivery basics first or alongside a simpler runtime."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "theory",
+          "id": "theory-when-not-kubernetes",
+          "label": "Mental model",
+          "title": "Choose the smallest runtime that meets the need",
+          "body": "Kubernetes is a container orchestrator. Its core promise is that you declare the desired state of workloads — how many replicas, which image, which resources, which Service — and controllers continuously reconcile the cluster toward it. That gives scheduling across many machines, self-healing when a Pod or node fails, stable Service discovery, rolling updates and rollbacks, and a shared platform for many services and teams. Those are real benefits at the scale where manually placing and restarting processes becomes the bottleneck.\n\nThe cost is a distributed system you now operate. A cluster needs a control plane (managed or self-hosted), nodes that scale and upgrade, a container network and ingress for external traffic, certificate management, storage classes for persistent volumes, identity and role policies, resource policies and observability. Developers must learn Deployments, Services, probes, resource requests, events and logs just to debug one workload; platform engineers must run upgrades and keep the cluster healthy. That cost is justified when many services and teams share the platform, but it is still real when a few people carry the pager.\n\nSimpler runtimes cover most small systems. A **managed container service** or **platform-as-a-service** takes a container image or repository and provides rolling deploys, health checks, scaling, logs and often a built-in URL without exposing the cluster. **Serverless functions or managed batch jobs** fit event-driven or scheduled tasks where you do not want a long-running service. **Managed platform services** — databases, queues, caches and object storage — handle persistence, backups, patching and replication better than running them yourself in a cluster you are learning. Combining a managed container service for the app with managed data services often gives small teams most of Kubernetes' operational benefits with a fraction of the surface.\n\nBefore reaching for orchestration, fix the delivery basics. Every service should build into one immutable artifact, read configuration from environment variables or mounted config rather than code, expose a health endpoint, log to stdout or a collected stream, shut down gracefully on SIGTERM, run database migrations deliberately and deploy through an automated, repeatable pipeline with a rollback path. Have basic metrics, alerting and backups. These practices are what make a service operable; Kubernetes can amplify them, but it cannot invent them.\n\nWhen is Kubernetes a reasonable default? When you have enough services or teams that scheduling and isolation across shared machines matter, when you need declarative self-healing and service discovery beyond a single runtime, when you can use a managed control plane or have platform engineers to operate it, or when portability across clouds is a real requirement. Prefer managed Kubernetes over self-managed if you go that route, and keep a small team from rebuilding a platform before it has a product. The goal is not to avoid Kubernetes forever; it is to adopt it when it solves a problem you actually have.",
+          "example": {
+            "title": "The delivery basics every runtime still needs",
+            "file": "delivery-checklist.txt",
+            "language": "text",
+            "code": "build: one immutable image tagged with the commit\nconfig: configuration and secrets from the environment, not the image\nhealth: GET /healthz returns 200 when the process is ready\nlogs: structured lines written to stdout\nshutdown: handle SIGTERM and finish in-flight requests\ndeploy: automated rollout with a tested rollback path\ndata: managed database with backups and restore drills",
+            "explanation": "These basics make a service operable on any runtime. Kubernetes can use a readiness probe on /healthz and roll out a new image, but it cannot add the endpoint, externalize config, collect logs, handle shutdown or run backups for you."
+          }
+        },
+        {
+          "type": "lab",
+          "id": "scenario-kubernetes-first-startup",
+          "kind": "scenario",
+          "label": "Scenario",
+          "title": "A five-person startup proposes Kubernetes",
+          "prompt": "A five-person startup runs one HTTP API, one background worker and a managed PostgreSQL database on two small servers, deploying a few times a week. An engineer proposes migrating everything to a self-managed Kubernetes cluster on three nodes so the company is ready to scale and looks more professional to investors. The team has no platform engineer and is on call for the product. What is the best recommendation?",
+          "options": [
+            {
+              "id": "managed-containers-and-managed-db",
+              "text": "Keep the managed database, move the API and worker to a managed container service or platform service if it simplifies deploys, and revisit Kubernetes when there are concrete needs such as many services, a platform owner or scheduling requirements",
+              "reason": "Right. Two stateless workloads and a managed database fit a managed container runtime. The team keeps deploys and logs without taking on cluster operations for a need it does not have yet."
+            },
+            {
+              "id": "self-managed-kubernetes-now",
+              "text": "Adopt the self-managed three-node Kubernetes cluster now so the team learns it before growing",
+              "reason": "No. A self-managed cluster adds upgrades, networking, storage and certificate operations to a five-person on-call rotation before there is a workload requirement that justifies it."
+            },
+            {
+              "id": "single-server-no-backups",
+              "text": "Move the database and both workloads onto one larger server and skip managed services to save cost",
+              "reason": "No. Consolidating the stateful database with everything else increases blast radius and loses managed backups and failover; the managed database is already a good choice."
+            },
+            {
+              "id": "managed-kubernetes-removes-cost",
+              "text": "Choose managed Kubernetes with three worker nodes because the hosted control plane removes the operational cost",
+              "reason": "No. A managed control plane reduces some work, but the team still owns workloads, ingress, certificates, storage, resource policies, upgrades and debugging the cluster model without a current need."
+            }
+          ],
+          "correct": "managed-containers-and-managed-db",
+          "explanation": "Match the runtime to the workload and the team. Two stateless workloads plus a managed database do not need a cluster that nobody can operate full time. A managed container service covers rolling deploys, health checks, logs and scaling; write down what would trigger revisiting Kubernetes, such as many services needing shared scheduling or a dedicated platform owner."
+        },
+        {
+          "type": "lab",
+          "id": "scenario-fix-basics-before-orchestration",
+          "kind": "scenario",
+          "label": "Scenario",
+          "title": "Will Kubernetes fix flaky releases?",
+          "prompt": "A small team says releases are flaky and users see errors after deploys. The service has no health endpoint, reads its database URL from a hard-coded constant in code, writes logs to local files inside the container, deploys by copying a build over SSH and has no rollback plan. A teammate proposes moving to Kubernetes because it handles rollouts and health checks. What should the team do first?",
+          "options": [
+            {
+              "id": "fix-delivery-basics-first",
+              "text": "Fix the delivery basics first: externalize config, expose a health endpoint, log to stdout, build one artifact, automate deploys with a rollback path, then pick the simplest runtime such as a managed container service that uses those basics",
+              "reason": "Right. Kubernetes can use a health endpoint and roll out an image, but it will not remove hard-coded config, local-file logs or copy-over-SSH releases. Fixing the release process solves the reported failures and makes any later migration easier."
+            },
+            {
+              "id": "kubernetes-fixes-all",
+              "text": "Move to Kubernetes now; its readiness probes and rolling updates will fix the flaky releases automatically",
+              "reason": "No. Without a health endpoint and externalized config the probes cannot reflect readiness, and manual builds and local logs stay broken inside the cluster."
+            },
+            {
+              "id": "health-endpoint-only",
+              "text": "Only add a health endpoint and deploy to Kubernetes, keeping the current build and config approach",
+              "reason": "No. One health endpoint is not enough; hard-coded config and manual builds still make releases fragile, and the team would add cluster operations on top."
+            },
+            {
+              "id": "add-second-server-ssh",
+              "text": "Add a second server and keep deploying by SSH to both",
+              "reason": "No. That doubles the manual steps and does not create health checks, externalized config, logs or a rollback path; automated delivery basics solve the root problem."
+            }
+          ],
+          "correct": "fix-delivery-basics-first",
+          "explanation": "The failures come from missing delivery practices, not from lacking an orchestrator. Externalize config and secrets, add a health endpoint and structured logs, build one artifact, and automate deploys with a rollback path. Then a simpler runtime such as a managed container service can roll out safely, and a later move to Kubernetes starts from a working release process."
+        },
+        {
+          "type": "lab",
+          "id": "explain-when-not-kubernetes",
+          "kind": "explain",
+          "label": "Explain",
+          "title": "When is Kubernetes the wrong default?",
+          "prompt": "In your own words: when is Kubernetes the wrong default for a small team, what would you use instead, and what should the team fix before adopting orchestration?",
+          "rubricTitle": "A strong answer mentions",
+          "rubric": [
+            "Kubernetes fits many services or teams that need scheduling, self-healing and rolling updates, but it brings real costs: a cluster and control plane to operate plus networking, storage, identity, observability and new debugging skills",
+            "For a small team with one or a few simple workloads, a managed container service or platform service, serverless jobs and managed databases or queues usually deliver needed deploys, health checks and scaling with less operational surface",
+            "Fix delivery basics first: one immutable artifact, configuration and secrets outside the image, a health endpoint, structured logs, graceful shutdown, automated deploys, a rollback path, metrics and backups",
+            "Adopt Kubernetes or managed Kubernetes when a concrete requirement such as many services, scheduling or portability justifies it, and use a platform you can operate rather than self-managing a cluster without the team"
+          ],
+          "placeholder": "In my own words…",
+          "explanation": "A strong answer matches runtime to the team and workload, names the operational cost of Kubernetes, prefers managed containers or platform services when they fit, and lists the delivery basics that must exist before any orchestrator can help. It also names concrete triggers that would justify adopting Kubernetes later."
+        }
+      ],
+      "reviewCards": [
+        {
+          "id": "kubernetes-when-not",
+          "front": "When is Kubernetes the wrong default, and what are reasonable alternatives?",
+          "back": "It is the wrong default for a small team running a few simple workloads without a platform owner, because the cluster adds control-plane, networking, storage, identity and observability work. Managed container services or a platform service, serverless jobs and managed databases or queues cover the common needs with less operational surface."
+        },
+        {
+          "id": "kubernetes-delivery-basics",
+          "front": "What should a team fix before adopting Kubernetes?",
+          "back": "Make one immutable artifact per service; move configuration and secrets out of the image into the environment or a secret store; add a health endpoint, structured logs to stdout and graceful shutdown; automate deploys with a rollback path; and have metrics, alerting and tested backups. An orchestrator uses these signals but does not create them."
+        }
+      ],
+      "done": {
+        "title": "You can decide when Kubernetes is the wrong default",
+        "body": "You can weigh what Kubernetes provides against its operational cost, choose managed containers or platform services for small systems, and name the delivery basics a team should fix before adopting orchestration.",
+        "takeaways": [
+          "Kubernetes provides scheduling, self-healing, service discovery and rolling updates at the cost of operating a cluster and its surrounding platform",
+          "Small teams with a few simple workloads often do better with managed container services, platform services and managed databases or queues",
+          "Fix delivery basics first: immutable artifact, externalized config, health endpoint, stdout logs, graceful shutdown, automated deploys, rollback and backups",
+          "Managed databases and queues handle stateful operations such as backups and patching better than a cluster you are still learning",
+          "Adopt Kubernetes or managed Kubernetes for a concrete need and with the team or platform capacity to operate it"
+        ]
+      }
+    }
+  ]
+}
