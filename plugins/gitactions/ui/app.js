@@ -189,6 +189,7 @@
       unsupported: 'Opening the browser is available in the Lantern desktop app.',
       gh_failed: "GitHub CLI couldn't complete that request. Try again.",
       host_unsupported: "This running copy of Lantern doesn't include GitHub Actions yet. Update or rebuild the app, then reopen GitActions.",
+      capability_stale: 'Reload GitActions from its folder so the new GitHub Actions permission is saved, then click Check again.',
     };
     return map[code] || map.gh_failed;
   }
@@ -226,7 +227,7 @@
     const st = state.status;
     if (!st) return 'missing';
     if (!st.available || st.error === 'gh_missing') return 'missing';
-    if (st.error === 'host_unsupported') return 'unavailable';
+    if (st.error === 'host_unsupported' || st.error === 'capability_stale') return 'unavailable';
     const transient = st.error && ['rate_limited', 'timeout', 'gh_failed'].indexOf(st.error) >= 0;
     if (!st.authenticated) return transient ? 'unavailable' : 'unauthenticated';
     if (!st.repo) return transient ? 'unavailable' : 'no-remote';
@@ -240,9 +241,10 @@
       state.status = res.data;
       state.hostError = null;
     } else {
-      // An old host answers `Unknown plugin method` without a code: never report that as a missing gh.
+      // Never report a host-side refusal as a missing gh: distinguish an old build from a stale permission snapshot.
       const hostUnsupported = /unknown plugin method/i.test(res.message || '') || res.code === 'unsupported';
-      state.status = { available: true, authenticated: false, account: null, host: null, repo: null, error: hostUnsupported ? 'host_unsupported' : (res.code || 'gh_failed') };
+      const capabilityStale = /did not declare github actions/i.test(res.message || '');
+      state.status = { available: true, authenticated: false, account: null, host: null, repo: null, error: hostUnsupported ? 'host_unsupported' : capabilityStale ? 'capability_stale' : (res.code || 'gh_failed') };
       state.hostError = res.message || '';
     }
     state.statusLoading = false;
@@ -297,10 +299,22 @@
     ],
   };
 
+  const CAPABILITY_STALE_COPY = {
+    icon: 'alert',
+    title: 'Reload GitActions to grant GitHub Actions',
+    lede: 'GitActions was added before this app knew the GitHub Actions capability, so its saved permission snapshot is out of date. Reload the plugin from its folder (or remove it and add it again), then check again.',
+    steps: [
+      { state: 'current', title: 'Open Plugins & Marketplace', text: 'Installed → GitActions → Reload manifest from folder (the reload icon next to the plugin). If you prefer, remove GitActions and add the folder again.' },
+      { state: 'todo', title: 'Come back and click Check again' },
+    ],
+  };
+
   function setupHtml() {
     const kind = setupKind();
-    const hostUnsupported = kind === 'unavailable' && state.status && state.status.error === 'host_unsupported';
-    const cfg = hostUnsupported ? HOST_UNSUPPORTED_COPY : (SETUP_COPY[kind] || SETUP_COPY.missing);
+    const errorCode = state.status && state.status.error;
+    const cfg = kind === 'unavailable' && errorCode === 'host_unsupported' ? HOST_UNSUPPORTED_COPY
+      : kind === 'unavailable' && errorCode === 'capability_stale' ? CAPABILITY_STALE_COPY
+      : (SETUP_COPY[kind] || SETUP_COPY.missing);
     const steps = cfg.steps.map((step, i) => {
       const mark = step.state === 'done' ? icon('check') : String(i + 1);
       return `<div class="setup-step ${step.state}">
