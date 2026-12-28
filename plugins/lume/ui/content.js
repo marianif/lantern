@@ -1237,6 +1237,984 @@ window.LUME_CONTENT = {
   },
   {
    "schemaVersion": 1,
+   "id": "networking-for-developers",
+   "title": "Networking for developers",
+   "summary": "Learn the network path behind every request: how curl moves through DNS, TCP, TLS and HTTP, how certificates and proxies work, how to set timeouts and retries without causing storms, and when a service mesh is more complexity than your system needs.",
+   "domain": "networking",
+   "locale": "en",
+   "level": "practitioner",
+   "minutes": 120,
+   "source": "curated",
+   "outcomes": [
+    "Trace a request through DNS, TCP, TLS and HTTP and identify which stage failed from real command output",
+    "Explain how TLS verifies a certificate chain, SNI and hostname, and diagnose expiry, chain and hostname errors",
+    "Choose between a reverse proxy and a load balancer, check health endpoints and pass forwarding headers safely",
+    "Set client timeouts, exponential backoff with jitter and bounded retries, and protect non-idempotent requests with idempotency keys",
+    "Recognize what a service mesh adds (mTLS, traffic policy, observability) and when a proxy or load balancer is enough"
+   ],
+   "why": {
+    "summary": "Most production incidents are network incidents wearing an application costume: a timeout that was never set, a certificate that expired at midnight, a proxy that hides the real client address or a retry loop that turns a brief slowdown into an outage. Developers do not need to become network engineers, but they need to read the path of a request and reason about the layers that carry it.",
+    "useCases": [
+     "You are debugging a failed request and want to know whether DNS, TCP, TLS, a proxy or the application stopped it",
+     "You are configuring a service behind a reverse proxy or load balancer and need health checks, headers and timeouts to line up",
+     "You are reviewing a client that calls a flaky dependency and need safe timeouts, backoff and idempotency"
+    ],
+    "whenNot": [
+     "You are designing a large multi-cluster network with routing protocols or BGP — bring in a network engineer; this path builds developer judgment for everyday service traffic",
+     "You need formal security architecture or compliance sign-off for TLS and key management — use platform security specialists and your organisation's standards instead of ad hoc choices"
+    ]
+   },
+   "lessons": [
+    {
+     "id": "what-happens-when-you-curl",
+     "title": "What happens when you curl",
+     "objective": "Trace an HTTPS request through DNS resolution, the TCP handshake, the TLS handshake and HTTP, and use verbose output to find the exact stage where a failed request stopped.",
+     "minutes": 24,
+     "why": {
+      "summary": "A command such as `curl` looks like a single operation, but it depends on several layers in a fixed order. When a request fails, the error message only helps if you can place it on that chain: a DNS failure happens before any server is contacted, a refused connection happens before TLS, and an HTTP status means the whole transport path worked.",
+      "useCases": [
+       "You are debugging why an API call fails in one environment but works in another",
+       "A teammate reports that a service is down and you need to tell whether the problem is DNS, the network, TLS or the app",
+       "You are writing a health check or a runbook and want the failure stages to be clear"
+      ],
+      "whenNot": [
+       "You are profiling the performance of an application handler after the request has arrived — that happens above HTTP, not in the connection path",
+       "The client and server are in the same process or use an in-memory transport — there is no DNS, TCP or TLS path to trace"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Calling every timeout an application bug",
+       "detail": "A connect timeout happens before any HTTP request is sent. If the client cannot reach the address and port, the handler logs will show nothing; check routing, firewall rules, the listening port and DNS first."
+      },
+      {
+       "title": "Guessing from the status code alone",
+       "detail": "A 502 or 504 usually comes from a proxy or gateway that could not get a valid answer from the upstream, not from the browser. Read the verbose connection stages and the proxy logs before changing application code."
+      },
+      {
+       "title": "Assuming a cached DNS answer is the live answer",
+       "detail": "Resolvers and clients cache records until their time to live expires. A recent change may not be visible yet, or an old address may still be cached; check the resolved address and the record's TTL instead of assuming the server is broken."
+      }
+     ],
+     "concepts": [
+      "dns-resolution",
+      "tcp-handshake",
+      "tls-handshake",
+      "http-request"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-curl-journey",
+       "title": "A request travels through four layers in order",
+       "body": "Running `curl https://api.example.com/health` looks like one action, but the client completes several independent stages before it sees a response. Each stage can fail on its own, and the first stage that fails is the one to investigate.\n\n**1. Name resolution (DNS).** The client asks a resolver to turn `api.example.com` into an IP address. The resolver checks its cache, then queries the DNS hierarchy from the root and the top-level domain down to the authoritative name server. If the name does not exist, the record is wrong or the resolver cannot be reached, the request stops here with an error such as `Could not resolve host`.\n\n**2. Transport connection (TCP).** The client opens a TCP connection to the resolved address and port, usually port 443 for HTTPS. The TCP handshake exchanges SYN and ACK packets so both sides agree on sequence numbers and confirm they can reach each other. A connection refused, a dropped SYN or a timeout happens at this stage, before any TLS or HTTP bytes are sent.\n\n**3. Encryption setup (TLS).** For HTTPS, the client and server run the TLS handshake. The server presents its certificate, the client checks that it chains to a trusted certificate authority, is still valid and matches the requested hostname, and both sides derive session keys. Certificate and handshake errors stop here.\n\n**4. HTTP exchange.** Only after the secure connection exists does the client send the HTTP method, path, headers and optional body, and then read the status line, response headers and body. A 404 or 500 means the network path worked and the application answered; a 502 or 504 usually comes from a proxy that failed to get an answer from its upstream.\n\nNetwork tools print these stages in order when verbose mode is enabled. Read the last completed stage: `Trying` and `Connected to` belong to TCP, `TLS handshake` lines belong to TLS, and the `> GET` line means HTTP began. That single habit turns a vague connectivity problem into a specific layer to check.",
+       "label": "Mental model",
+       "example": {
+        "title": "Read the connection stages in curl verbose output",
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl -v https://api.example.com/health\n* Host api.example.com:443 was resolved.\n*   Trying 203.0.113.10:443...\n* Connected to api.example.com (203.0.113.10) port 443\n* TLS handshake completed\n> GET /health HTTP/1.1\n> Host: api.example.com\n< HTTP/1.1 200 OK\n< content-type: application/json",
+        "explanation": "Each asterisk line marks a completed stage: DNS resolved the name to an address, TCP connected, TLS finished, and then the HTTP request and response were exchanged. The first stage that stops printing is where the failure happened."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-curl-stages",
+       "kind": "order",
+       "prompt": "Put the stages of a typical HTTPS request in the order the client performs them, from the first step to the last.",
+       "explanation": "The client must resolve the name before it has an address to connect to, open TCP before it can run TLS, and finish TLS before it can send HTTP. The response is read last. A failure at any stage prevents all later stages from running.",
+       "required": true,
+       "title": "Put the stages of an HTTPS request in order",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "dns-resolve",
+         "text": "Resolve the hostname to an IP address with DNS"
+        },
+        {
+         "id": "tcp-connect",
+         "text": "Open a TCP connection to the server address and port"
+        },
+        {
+         "id": "tls-handshake",
+         "text": "Verify the server certificate and negotiate encryption with TLS"
+        },
+        {
+         "id": "http-request",
+         "text": "Send the HTTP request over the encrypted connection"
+        },
+        {
+         "id": "http-response",
+         "text": "Receive the HTTP status line, headers and body"
+        }
+       ],
+       "correct": [
+        "dns-resolve",
+        "tcp-connect",
+        "tls-handshake",
+        "http-request",
+        "http-response"
+       ],
+       "initial": [
+        "tcp-connect",
+        "dns-resolve",
+        "http-request",
+        "tls-handshake",
+        "http-response"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "predict-failed-dns",
+       "kind": "predict",
+       "prompt": "A developer runs the command below and gets only this error. Which stage failed, and what should they check first?",
+       "explanation": "`Could not resolve host` is a DNS-stage error. Check the exact hostname, whether the record exists and whether this machine can reach its configured resolver. Nothing was sent to the target server.",
+       "required": true,
+       "title": "Where did this request fail?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "dns-failed",
+         "text": "DNS resolution failed before any network connection; check the hostname spelling, the DNS record and the resolver in this environment",
+         "reason": "Right. The client never got an IP address, so there was no TCP connection, TLS handshake or HTTP request to fail."
+        },
+        {
+         "id": "tcp-refused",
+         "text": "The server refused the TCP connection on port 443; check that the service is running and listening",
+         "reason": "No. A refused connection happens after the name is resolved, and curl would show a resolved address and a failed connect attempt."
+        },
+        {
+         "id": "tls-rejected",
+         "text": "The TLS certificate was rejected; renew the certificate on the server",
+         "reason": "No. TLS only starts after TCP connects, and a certificate error mentions the certificate or handshake, not name resolution."
+        },
+        {
+         "id": "http-502",
+         "text": "The proxy returned a 502 because the upstream app is unhealthy",
+         "reason": "No. No HTTP response was received at all; a 502 comes after a successful connection and HTTP exchange with the proxy."
+        }
+       ],
+       "correct": "dns-failed",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl -v https://api.example.com/health\n* Could not resolve host: api.example.com"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-connection-refused",
+       "kind": "diagnose",
+       "prompt": "A teammate says the payments API is down. The verbose curl output from one developer machine is below. Where did the request stop, and what should they check next?",
+       "explanation": "The DNS step produced an address and the client attempted a TCP connection, but the host refused port 8080. Check whether the process is listening on the expected interface and port, and whether a firewall, security group or local proxy is rejecting the connection. If the service is only bound to localhost, other machines will see connection refused.",
+       "required": true,
+       "title": "The payments API is not down everywhere",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "tcp-refused-check-listener",
+         "text": "The name resolved and the client tried to connect, but port 8080 refused the TCP connection; check that the service is listening on that address and port and that a firewall or proxy is not blocking it",
+         "reason": "Right. DNS worked because an address is shown, and connection refused means the packet reached a host that answered with a reset because nothing was accepting on that port."
+        },
+        {
+         "id": "dns-record-missing",
+         "text": "DNS resolution failed, so the service name has no address; add or fix the DNS record",
+         "reason": "No. The output shows the resolved address 10.0.4.21, so name resolution succeeded."
+        },
+        {
+         "id": "tls-certificate-expired",
+         "text": "The TLS certificate expired and the server rejected the handshake; renew the certificate",
+         "reason": "No. This is a plain HTTP request and the failure occurs during TCP connect, before any TLS handshake."
+        },
+        {
+         "id": "http-500-from-app",
+         "text": "The application returned a 500 response, so check the server error logs",
+         "reason": "No. No HTTP request was sent or answered; the connection itself could not be established."
+        }
+       ],
+       "correct": "tcp-refused-check-listener",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl -v http://payments.internal:8080/health\n*   Trying 10.0.4.21:8080...\n* connect to 10.0.4.21 port 8080 failed: Connection refused\ncurl: (7) Failed to connect to payments.internal port 8080"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-curl-order",
+       "front": "In what order do DNS, TCP, TLS and HTTP happen for an HTTPS curl request?",
+       "back": "First DNS resolves the hostname to an IP address, then TCP opens a connection to the address and port, then TLS verifies the certificate and negotiates encryption, then HTTP sends the request and reads the status, headers and body."
+      },
+      {
+       "id": "networking-failed-stage",
+       "front": "How do you tell which stage failed from curl verbose output?",
+       "back": "Find the last completed line: `Could not resolve host` is DNS, a failed connect or refused connection is TCP, certificate or handshake errors are TLS, and once the `> GET` line appears the HTTP exchange started. A 502 or 504 usually points to a proxy or gateway upstream failure."
+      }
+     ],
+     "done": {
+      "title": "You can trace a request through its four stages",
+      "body": "You can explain the order of DNS, TCP, TLS and HTTP and use verbose output to identify the first stage that failed instead of guessing from an error message.",
+      "takeaways": [
+       "DNS resolves the name, TCP connects to the address and port, TLS secures the connection and HTTP exchanges the request and response",
+       "A refused connection or connect timeout stops before TLS and HTTP, so the app logs stay empty",
+       "Read the last completed stage in verbose output to find where a failed request stopped",
+       "A 502 or 504 usually comes from a proxy that could not get a valid answer from its upstream"
+      ]
+     }
+    },
+    {
+     "id": "tls-and-certificates",
+     "title": "TLS and certificates",
+     "objective": "Explain the TLS handshake, how a certificate chain and trust store work, what SNI selects, and how to diagnose expiry, chain and hostname verification errors without disabling verification.",
+     "minutes": 24,
+     "why": {
+      "summary": "TLS is what makes HTTPS confidential and confirms that the server really is the host you asked for. Most TLS failures developers see are not cryptographic mysteries: they are an expired certificate, a missing intermediate certificate, a hostname mismatch or a client that does not trust the issuing authority. Reading those errors correctly avoids risky shortcuts such as turning verification off.",
+      "useCases": [
+       "A request fails with a certificate error and you need to identify whether it is expiry, a chain problem or a hostname mismatch",
+       "You are provisioning a host behind a load balancer and need TLS to terminate correctly with SNI",
+       "A service starts calling a new internal endpoint over HTTPS and the client must trust a private authority"
+      ],
+      "whenNot": [
+       "You are selecting cryptographic algorithms or designing a certificate authority policy — use the platform or security team's approved standards instead of hand-picking ciphers",
+       "You are working with local development on localhost — self-signed certificates and a local trust store are fine for development as long as you never disable verification in production"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Disabling verification to make an error go away",
+       "detail": "Flags such as curl's `-k` or an HTTP client's insecure option accept any certificate. That turns encryption into ceremony without identity: an attacker on the network can present a fake certificate for the host. Fix the certificate, chain or trust store instead, and keep insecure settings out of production config."
+      },
+      {
+       "title": "Serving only the leaf certificate",
+       "detail": "Clients often need the full chain including intermediate certificates. Some browsers cache intermediates and hide the problem while command-line clients fail with an unknown authority error. Serve the leaf plus intermediates in the correct order, keeping the root out of the served bundle."
+      },
+      {
+       "title": "Renewing a certificate for the wrong name",
+       "detail": "A valid certificate is still rejected if none of its subject alternative names match the hostname the client requested. When you add or rename a host, include every DNS name and check the SAN list, not only the common name."
+      }
+     ],
+     "concepts": [
+      "tls-handshake",
+      "certificate-chain",
+      "sni",
+      "hostname-verification"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-tls",
+       "title": "TLS proves identity, then encrypts the connection",
+       "body": "TLS sits between TCP and HTTP. After TCP connects, the client and server run a **handshake** that agrees on protocol versions and cryptographic keys and lets the client authenticate the server. The result is an encrypted channel where the HTTP request can travel without being read or altered in transit.\n\nThe server proves its identity with a **certificate**. A certificate binds a public key to a hostname and is signed by a certificate authority. Clients do not trust every individual certificate; they trust a set of **root authorities** in their trust store. To verify a server certificate, the client builds a **chain of trust** from the server's leaf certificate through intermediate certificates to a trusted root, checking signatures and validity dates at every step. Servers should send the leaf and the intermediate certificates; missing intermediates are a common cause of `unable to get local issuer certificate` on command-line clients even when a browser works.\n\nTwo checks happen during verification. The certificate must be within its validity period, so an expired or not-yet-valid certificate fails. The requested hostname must also match one of the certificate's **subject alternative names**; modern clients ignore the old common name field for hostname checks. A certificate issued for `internal.example.com` presented for `api.example.com` fails hostname verification even if the chain is valid.\n\n**SNI** (Server Name Indication) is how a client tells a server which hostname it wants during the handshake, before the server picks a certificate. That lets one IP address and port serve many sites with different certificates. When you test a specific site on a shared address, pass the hostname explicitly, for example `openssl s_client -connect host:443 -servername api.example.com`, so the server returns the right certificate.\n\nWhen TLS fails, read the specific error and map it to one of four causes: expiry, missing or untrusted chain, hostname mismatch or protocol/SNI mismatch. The fix is always a correct certificate, a complete chain or a trusted CA in the client store, never disabling verification in production.",
+       "label": "Mental model",
+       "example": {
+        "title": "Inspect the certificate a server presents for a hostname",
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ openssl s_client -connect api.example.com:443 -servername api.example.com -showcerts </dev/null\n* Certificate chain\n 0 s:CN = api.example.com\n   i:C=US, O = Example CA, CN = Example Intermediate CA\n 1 s:C=US, O = Example CA, CN = Example Intermediate CA\n   i:C=US, O = Example CA, CN = Example Root CA\n* Verify return code: 0 (ok)",
+        "explanation": "The `-servername` flag sends SNI for the requested host. The output shows the leaf certificate issued for api.example.com and the intermediate that links it to the trusted root, and the verify return code confirms the client could build a valid chain."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-tls-expiry-hostname",
+       "kind": "diagnose",
+       "prompt": "A newly deployed API fails every HTTPS call with the error below. The certificate was renewed yesterday for `api.example.com`. What is the problem and the correct fix?",
+       "explanation": "The error names a subject name mismatch: the server presented a certificate that does not cover `api.example.com`. Check the SAN list of the certificate actually served at that endpoint, make sure the right certificate is mounted behind the load balancer or SNI route, and reissue with the hostname included if it is missing. Never solve it by disabling verification.",
+       "required": true,
+       "title": "A certificate error on a newly deployed service",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "hostname-mismatch-reissue-san",
+         "text": "The TLS handshake reached a valid certificate, but its subject alternative names do not include api.example.com; serve the certificate issued for this hostname or reissue it with api.example.com in the SAN list",
+         "reason": "Right. The chain may be trusted and unexpired, but hostname verification failed. The server is likely presenting a default or old certificate whose SAN list lacks the requested name."
+        },
+        {
+         "id": "disable-verification",
+         "text": "Pass curl's `-k` flag in the service client so it skips the hostname check",
+         "reason": "No. Disabling verification removes identity checking for every host the client calls and hides real attacks. Fix the certificate the server presents instead."
+        },
+        {
+         "id": "renew-expired-cert",
+         "text": "Renew the certificate again because the new one must be expired already",
+         "reason": "No. An expired certificate produces a different error mentioning expiry or `certificate has expired`; this error specifically says the subject name does not match."
+        },
+        {
+         "id": "open-port-443",
+         "text": "The firewall is blocking port 443, so the TLS handshake never reached the certificate",
+         "reason": "No. The client received and evaluated a certificate, so the TCP connection and TLS handshake did happen."
+        }
+       ],
+       "correct": "hostname-mismatch-reissue-san",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl https://api.example.com/health\ncurl: (60) SSL: no alternative certificate subject name matches target host name 'api.example.com'\nMore details here: https://curl.se/docs/sslcerts.html"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "predict-untrusted-certificate",
+       "kind": "predict",
+       "prompt": "An internal service presents a valid, unexpired certificate issued by a private company CA. The client is a fresh container that does not have that CA in its system trust store. What will the HTTPS client do?",
+       "explanation": "The client checks whether the presented chain ends at a root in its trust store. A fresh container does not know the private CA, so verification fails with an unknown authority or unable-to-get-local-issuer error. Add the company root CA to the client image or configuration through the approved mechanism, and keep verification enabled.",
+       "required": true,
+       "title": "What happens with an unknown certificate authority?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "reject-untrusted-chain",
+         "text": "Reject the connection because it cannot build a chain to a trusted root; install the company root CA in the container's trust store as a deliberate configuration step",
+         "reason": "Right. TLS verifies the chain against the client's trust store. A private CA is legitimate only when the client has been configured to trust it."
+        },
+        {
+         "id": "encrypt-anyway",
+         "text": "Accept the certificate and encrypt traffic because the certificate is valid and not expired",
+         "reason": "No. Expiry and validity are only part of verification; without a trusted chain the client cannot know who owns the key."
+        },
+        {
+         "id": "downgrade-http",
+         "text": "Automatically retry over plain HTTP when TLS verification fails",
+         "reason": "No. Clients do not downgrade from HTTPS to HTTP on a certificate failure, and doing so would expose traffic."
+        },
+        {
+         "id": "fail-only-on-expiry",
+         "text": "Fail only after the certificate expires, because unknown authorities are trusted until then",
+         "reason": "No. An unknown authority fails immediately during handshake verification, regardless of the certificate's validity dates."
+        }
+       ],
+       "correct": "reject-untrusted-chain",
+       "code": {
+        "file": "terminal",
+        "language": "sh",
+        "code": "$ curl https://orders.internal/health"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "fill-inspect-tls",
+       "kind": "fill",
+       "prompt": "Fill the two gaps in the commands: one selects the hostname sent with SNI to `api.example.com`, and the other prints the certificate's expiry date field with `openssl x509`.",
+       "explanation": "`-servername api.example.com` sends SNI so a shared address returns the certificate for the right site. Piping the handshake output to `openssl x509 -noout -enddate` prints only the certificate's expiry time, which is the first thing to check when a certificate suddenly stops validating.",
+       "required": true,
+       "title": "Inspect a certificate with SNI and read its expiry",
+       "label": "Fill in",
+       "filename": "terminal",
+       "language": "sh",
+       "template": "# Show the certificate chain the server presents for api.example.com\nopenssl s_client -connect api.example.com:443 -servername {{server-name}} -showcerts </dev/null\n\n# Read only the expiry date of the presented leaf certificate\nopenssl s_client -connect api.example.com:443 -servername {{server-name}} </dev/null | openssl x509 -noout -{{date-field}}",
+       "blanks": [
+        {
+         "id": "server-name",
+         "answers": [
+          "api.example.com"
+         ],
+         "size": 16,
+         "placeholder": "hostname"
+        },
+        {
+         "id": "date-field",
+         "answers": [
+          "enddate"
+         ],
+         "size": 9,
+         "placeholder": "date option"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-tls-chain",
+       "front": "How does a client verify a TLS certificate, and what is SNI for?",
+       "back": "The client builds a chain from the server's leaf certificate through intermediates to a trusted root, checks signatures and validity dates, and verifies that a subject alternative name matches the requested hostname. SNI tells the server which hostname the client wants during the handshake so one address can serve multiple certificates."
+      },
+      {
+       "id": "networking-tls-errors",
+       "front": "How do you diagnose expiry, chain and hostname errors without disabling verification?",
+       "back": "Read the exact error: expiry mentions the validity period, chain errors say the issuer is unknown or missing, and hostname errors say no alternative name matches. Inspect the served chain with `openssl s_client -servername`, check the SAN list and dates, serve the full intermediate chain and trust the private CA on the client when appropriate. Never use insecure flags in production."
+      }
+     ],
+     "done": {
+      "title": "You can diagnose TLS and certificate errors safely",
+      "body": "You can explain the TLS handshake, chain of trust, SNI and hostname verification, and fix expiry, chain and hostname errors by correcting the certificate or trust store instead of disabling verification.",
+      "takeaways": [
+       "TLS verifies the certificate chain against the client's trust store and then encrypts the connection",
+       "Servers should send the leaf and intermediate certificates; clients keep trusted roots locally",
+       "A certificate must be unexpired and include the requested hostname in its subject alternative names",
+       "SNI selects the certificate for a hostname on a shared address; pass it explicitly when testing",
+       "Never disable certificate verification in production; fix the certificate, chain or trust store"
+      ]
+     }
+    },
+    {
+     "id": "proxies-and-load-balancers",
+     "title": "Proxies and load balancers",
+     "objective": "Explain what a reverse proxy and load balancer do, compare L4 and L7 routing, configure health checks and forwarding headers, and set proxy timeouts that match the backend.",
+     "minutes": 24,
+     "why": {
+      "summary": "Most production traffic does not go straight from a client to an application process. It passes through a reverse proxy or load balancer that terminates TLS, spreads requests across instances, hides unhealthy backends and adds headers about the original client. When those settings are wrong, applications see the wrong client address, redirects go to internal hostnames, or requests fail with confusing 502 and 504 errors.",
+      "useCases": [
+       "You are putting an HTTP API behind an ingress or reverse proxy and need paths, headers and timeouts to work",
+       "Your application logs show the proxy's IP address for every request or builds callback URLs with the wrong scheme",
+       "A load balancer keeps sending traffic to an instance that is still starting or shutting down"
+      ],
+      "whenNot": [
+       "A single process on a single machine with no TLS termination or scaling requirement — adding a proxy only adds a hop and configuration to maintain",
+       "You are solving application-level authorization or request validation — proxies can filter coarse rules, but authorization belongs in the application or gateway with explicit policy"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Trusting forwarding headers from anyone",
+       "detail": "Clients can send their own X-Forwarded-For header. If the proxy appends the real peer address instead of overwriting, or the application trusts arbitrary values, attackers can spoof client IPs for logs, rate limits or access rules. Trust these headers only from your own proxy, and configure it to set or sanitize them."
+      },
+      {
+       "title": "Proxy timeout shorter than the backend",
+       "detail": "If the proxy's read timeout fires before the backend finishes a slow but valid request, clients receive a 504 while the backend keeps working and may write side effects. Make the proxy timeout slightly longer than the backend's own deadline, and make retries safe."
+      },
+      {
+       "title": "Checking only that the port is open",
+       "detail": "A TCP health check can mark an instance healthy while its database connection is broken or its migrations are incomplete. Use an application health endpoint that verifies the dependencies needed to serve traffic, and distinguish liveness from readiness during rollouts."
+      }
+     ],
+     "concepts": [
+      "reverse-proxy",
+      "l4-vs-l7",
+      "health-checks",
+      "forwarded-headers"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-proxies",
+       "title": "A proxy is a new hop with its own rules",
+       "body": "A **forward proxy** sits in front of clients and makes outbound requests on their behalf. A **reverse proxy** sits in front of servers: clients connect to the proxy, and the proxy forwards requests to one or more backend applications. A **load balancer** distributes connections or requests across healthy backend instances. In practice the terms overlap: an ingress controller or API gateway is usually both a reverse proxy and a load balancer.\n\nThe main split is **L4 versus L7**. An L4 load balancer works with TCP or UDP, balancing connections by address and port without reading the application payload. It is fast and protocol-agnostic, which suits databases, raw TCP services and TLS passthrough. An L7 load balancer or reverse proxy understands HTTP: it routes by host and path, terminates TLS, adds or rewrites headers, applies per-route timeouts, rate limits and retries and can do canary routing. Choose L4 when you only need to spread connections, and L7 when routing decisions depend on HTTP semantics.\n\nA reverse proxy terminates the client connection and opens a new connection to the backend. That means the backend sees the proxy as the peer. To preserve the original request information, the proxy sends **forwarding headers** such as `X-Forwarded-For` for the client chain, `X-Forwarded-Proto` for the original scheme and `X-Forwarded-Host` or the standard `Forwarded` header for the original host. Applications should trust these only when the direct peer is a known proxy, and proxies should overwrite rather than blindly append client-supplied values for security-sensitive use.\n\n**Health checks** decide which backends receive traffic. An active HTTP check calls a dedicated path on each instance; a passive check observes real request failures. Separate readiness from liveness: a not-ready instance should be removed from the load balancer without being constantly restarted. Health endpoints should avoid heavy work and should report whether the instance can serve requests, not just whether the process is alive.\n\nEvery hop has **timeouts**: connect, read and idle. Coordinate them. If a backend request has a 10 second deadline, the proxy read timeout should be a little higher so the backend can return a clean timeout response instead of the proxy cutting it off early. Too-generous proxy timeouts hold connections and threads during a failure; too-short ones turn slow successes into 504s. Keep retries at one layer with a small budget so a proxy retry policy does not multiply with client or application retries.",
+       "label": "Mental model",
+       "example": {
+        "title": "Pass forwarding headers and align timeouts at the proxy",
+        "file": "nginx.conf",
+        "language": "nginx",
+        "code": "location /api/ {\n  proxy_pass http://api_backend;\n  proxy_set_header Host $host;\n  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n  proxy_set_header X-Forwarded-Proto $scheme;\n  proxy_connect_timeout 2s;\n  proxy_read_timeout 12s;\n}\n\nupstream api_backend {\n  server 10.0.0.11:8080 max_fails=3 fail_timeout=10s;\n  server 10.0.0.12:8080 max_fails=3 fail_timeout=10s;\n}",
+        "explanation": "The proxy forwards the original host and scheme so the application can build correct absolute URLs and logs. `$proxy_add_x_forwarded_for` appends the real client address to the incoming header, so the app trusts this header only because it comes from this controlled proxy. The read timeout is slightly above the backend's target deadline, and the upstream marks failing instances out of rotation temporarily."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-proxy-choice",
+       "kind": "scenario",
+       "prompt": "A team runs an HTTP API with three instances. They need TLS termination, routing `/api` and `/admin` to different services, and an HTTP health check per instance. A second team runs a plain TCP replication service that only needs connections spread across three hosts. What is the right split?",
+       "explanation": "L7 proxies understand HTTP and provide path routing, TLS termination, header forwarding and HTTP health checks. L4 balancers work at the connection level for protocols that are not HTTP. Match the layer to what the routing decision actually needs.",
+       "required": true,
+       "title": "Which proxy layer does this service need?",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "l7-for-http-l4-for-tcp",
+         "text": "Use an L7 reverse proxy or load balancer for the HTTP API because it needs path routing, TLS termination and HTTP health checks, and an L4 load balancer for the TCP service because it only needs to distribute connections",
+         "reason": "Right. The HTTP service benefits from L7 features that read requests, while the TCP service does not need HTTP awareness and stays simpler and protocol-agnostic on L4."
+        },
+        {
+         "id": "l4-for-both",
+         "text": "Use L4 for both so no proxy ever reads application data, and route HTTP paths in the application",
+         "reason": "No. L4 cannot route by HTTP path or terminate TLS with HTTP health checks without delegating all of that to the app, which adds work the L7 proxy already provides."
+        },
+        {
+         "id": "l7-for-both",
+         "text": "Use an HTTP-aware L7 proxy for both, treating TCP traffic as an HTTP backend",
+         "reason": "No. An L7 HTTP proxy cannot handle an arbitrary TCP replication protocol; the TCP service needs L4 balancing or passthrough."
+        },
+        {
+         "id": "no-proxy",
+         "text": "Expose every backend directly with public addresses and let clients choose an instance",
+         "reason": "No. That loses health-based failover, central TLS termination and a stable entry point, and pushes instance discovery onto clients."
+        }
+       ],
+       "correct": "l7-for-http-l4-for-tcp"
+      },
+      {
+       "type": "lab",
+       "id": "fill-forwarded-headers",
+       "kind": "fill",
+       "prompt": "Fill the two gaps so the reverse proxy passes the original request host and original scheme to the backend. Use the standard nginx variables `$host` and `$scheme`.",
+       "explanation": "`Host $host` preserves the hostname the client used instead of the upstream address, and `X-Forwarded-Proto $scheme` tells the backend whether the original request was HTTP or HTTPS. Without these, redirects and generated URLs point at internal names or the wrong scheme.",
+       "required": true,
+       "title": "Forward the host and scheme to the backend",
+       "label": "Fill in",
+       "filename": "nginx.conf",
+       "language": "nginx",
+       "template": "location /api/ {\n  proxy_pass http://api_backend;\n  proxy_set_header Host {{host-variable}};\n  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n  proxy_set_header X-Forwarded-Proto {{scheme-variable}};\n  proxy_read_timeout 12s;\n}",
+       "blanks": [
+        {
+         "id": "host-variable",
+         "answers": [
+          "$host"
+         ],
+         "size": 7,
+         "placeholder": "variable"
+        },
+        {
+         "id": "scheme-variable",
+         "answers": [
+          "$scheme"
+         ],
+         "size": 9,
+         "placeholder": "variable"
+        }
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-wrong-client-ip",
+       "kind": "diagnose",
+       "prompt": "After moving an application behind a reverse proxy, rate limiting blocks everyone together and audit logs show the proxy's address as the client. The proxy config only contains the line below. What is wrong and what should change?",
+       "explanation": "The backend only knows the proxy's address unless the proxy adds forwarding headers. Set `X-Forwarded-For` to include the client address and `X-Forwarded-Proto` for the original scheme, then configure the application to trust those headers only when the direct peer is the known proxy. Check that untrusted client-supplied values are overwritten or ignored.",
+       "required": true,
+       "title": "Every user has the proxy's IP address",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "set-forwarded-headers-and-trust",
+         "text": "The proxy forwards a new connection without adding client forwarding headers, so the app sees the proxy as the peer; configure `X-Forwarded-For` and `X-Forwarded-Proto` at the proxy and make the app trust them only from that proxy",
+         "reason": "Right. A reverse proxy replaces the peer address on the backend connection. Forwarding headers restore the original client and scheme, and trust must be limited to the proxy so clients cannot spoof them."
+        },
+        {
+         "id": "enable-proxy-protocol-everywhere",
+         "text": "Enable PROXY protocol on the proxy and accept it from any source in the application",
+         "reason": "No. PROXY protocol changes the wire format and must be supported by both ends and restricted to trusted proxies; accepting it from anywhere allows spoofing, and forwarding headers are the normal HTTP solution here."
+        },
+        {
+         "id": "read-client-ip-from-body",
+         "text": "Ask clients to send their IP address in a custom request body field and trust it",
+         "reason": "No. Clients can put anything in a body field. The proxy knows the real peer address and should communicate it through forwarding headers the app can verify by source."
+        },
+        {
+         "id": "disable-rate-limiting",
+         "text": "Remove rate limiting because the application cannot see individual clients",
+         "reason": "No. Removing rate limiting loses protection. Fix the forwarding and trust configuration so the app can distinguish clients correctly."
+        }
+       ],
+       "correct": "set-forwarded-headers-and-trust",
+       "code": {
+        "file": "nginx.conf",
+        "language": "nginx",
+        "code": "location /api/ {\n  proxy_pass http://api_backend;\n}"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-l4-l7",
+       "front": "What is the difference between an L4 and an L7 load balancer, and when do you pick each?",
+       "back": "L4 balances TCP or UDP connections by address and port without reading the payload, which suits raw TCP services, databases and TLS passthrough. L7 understands HTTP and can route by host and path, terminate TLS, rewrite headers and apply HTTP health checks and timeouts. Pick L4 for connection spreading and L7 when routing depends on HTTP semantics."
+      },
+      {
+       "id": "networking-proxy-headers",
+       "front": "Why does a backend behind a reverse proxy need X-Forwarded headers, and how should they be trusted?",
+       "back": "The proxy opens a new connection, so the backend sees the proxy as the peer. X-Forwarded-For carries the client chain and X-Forwarded-Proto the original scheme so logs, rate limits and absolute URLs are right. Trust them only from the controlled proxy, and have the proxy set or sanitize values rather than trusting arbitrary client input."
+      }
+     ],
+     "done": {
+      "title": "You can configure proxies, health checks and forwarded headers",
+      "body": "You can choose L4 or L7 for a service, pass original host, scheme and client address with forwarding headers, write meaningful health checks and align proxy timeouts with the backend.",
+      "takeaways": [
+       "A reverse proxy terminates the client connection and opens a new one to the backend",
+       "L4 balances connections without reading the payload; L7 understands HTTP for routing, TLS and per-route policy",
+       "Forward original host, scheme and client IP with X-Forwarded headers and trust them only from your proxy",
+       "Health checks should test readiness to serve requests, not just that the port is open",
+       "Set the proxy read timeout slightly above the backend deadline to avoid premature 504s"
+      ]
+     }
+    },
+    {
+     "id": "timeouts-retries-and-backoff",
+     "title": "Timeouts, retries and backoff",
+     "objective": "Give network calls explicit deadlines, add a bounded retry loop with exponential backoff and jitter for retryable failures, and protect non-idempotent requests with idempotency keys.",
+     "minutes": 24,
+     "why": {
+      "summary": "Without a timeout a client can wait forever and its own threads or connection pool fill with requests that never finish. Retrying every failure makes it worse: many clients retrying at the same moment turn a brief slowdown into a retry storm that keeps the dependency down. Deadlines, bounded retries, jittered backoff and idempotency keys are the basic tools that keep failures small and recoverable.",
+      "useCases": [
+       "You are writing an HTTP client that calls a payment, email or inventory API and need it to fail predictably",
+       "A dependency becomes briefly slow and you want to avoid an outage from synchronised retries",
+       "A request timed out but you are not sure whether the server processed it, so retrying could duplicate a side effect"
+      ],
+      "whenNot": [
+       "The operation is not idempotent and has no idempotency key or deduplication support — do not retry a write automatically; surface the uncertain outcome or add a safe way to check it",
+       "The error is clearly permanent, such as a 400 validation error or a 401 unauthorized response — retrying wastes time and traffic, so return or handle it immediately"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "No timeout or only a connect timeout",
+       "detail": "A connect timeout covers only opening the socket. A server can accept the connection and then stall while reading the request or sending the body. Set a total request deadline with an abort mechanism so a slow response cannot hold resources indefinitely."
+      },
+      {
+       "title": "Retrying every status code",
+       "detail": "Retries help with transient failures such as timeouts, connection resets, 429 and 502, 503 or 504 responses. Retrying 400, 401, 403 or 404 just repeats a request that will fail again. Check the status and error type before trying another attempt."
+      },
+      {
+       "title": "Retrying a POST without idempotency",
+       "detail": "If a request times out after the server processed it, retrying a non-idempotent POST can charge a card twice or create duplicate orders. Use an idempotency key generated by the client so the server can recognise a repeated attempt and return the original result."
+      }
+     ],
+     "concepts": [
+      "client-timeouts",
+      "retry-storms",
+      "exponential-backoff",
+      "idempotency-keys"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-timeouts-retries",
+       "title": "Bound every wait, limit retries and make repeats safe",
+       "body": "Every network call can hang. A **timeout** turns an unbounded wait into a failure the caller can handle. Set a deadline for the whole request, not only for connecting: the server may accept the socket and then stall while reading or writing. In modern JavaScript HTTP clients, create an `AbortController`, schedule `controller.abort()` with `setTimeout`, pass `controller.signal` to `fetch`, and always clear the timer when the request finishes so the timer does not fire later or keep the process alive.\n\nNot every failure deserves a retry. Timeouts, connection resets, DNS blips, `429 Too Many Requests` and gateway errors such as `502`, `503` and `504` may be transient. Validation errors, authentication failures and `404` usually are not. Retry a small bounded number of times, for example two or three attempts total, and decide whether you can retry within the remaining time budget. If the caller has a deadline, give each attempt a share of it and stop when the budget is gone.\n\nRetries must be spaced out. If every client retries immediately, a brief slowdown becomes a **retry storm** where load multiplies and the dependency cannot recover. Use **exponential backoff** so each wait grows: roughly a base delay times two to the attempt number. Add **jitter**, a random variation, so clients that failed together do not retry in lockstep. Cap the delay at a maximum and respect a `Retry-After` header when the server sends one. Keep retries at one layer: if the client, the proxy and the service all retry, the attempts multiply.\n\nFinally, retries are only safe when repeating the request has the same effect as doing it once, or when the server can deduplicate. Safe methods such as `GET`, `HEAD` and `PUT` are naturally idempotent; `POST` often is not. For writes, generate an **idempotency key** per logical operation, send it as a header such as `Idempotency-Key`, and have the server store the result for that key so a retried request returns the original outcome instead of creating a second charge or order. If the API does not support keys, do not blindly retry non-idempotent writes.",
+       "label": "Mental model",
+       "example": {
+        "title": "Exponential backoff with jitter and a cap",
+        "file": "retry.js",
+        "language": "js",
+        "code": "function retryDelay(attempt, baseMs = 200, maxMs = 5000) {\n  const exponential = baseMs * 2 ** attempt;\n  const jitter = Math.floor(Math.random() * baseMs);\n  return Math.min(exponential + jitter, maxMs);\n}\n\n// attempt 0: about 200 ms, attempt 1: about 400 ms, attempt 2: about 800 ms\n// jitter spreads clients that failed at the same time so they do not retry together",
+        "explanation": "Each attempt waits roughly twice as long as the previous one plus a small random offset, and the delay never exceeds the cap. Jitter breaks synchronised retry waves, while the cap keeps a long outage from turning into very long sleeps."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "order-bounded-retry",
+       "kind": "order",
+       "prompt": "Put the steps in order for a single attempt inside a bounded retry loop that sets an abort timeout and backs off between attempts.",
+       "explanation": "Create the controller and timer before sending so the request can be aborted, attach the signal, always clear the timer once the attempt settles, then decide whether a retry is allowed and wait with jittered backoff before the next attempt. Clearing the timer in a finally block covers both success and failure.",
+       "required": true,
+       "title": "Order the steps of one bounded, timed attempt",
+       "label": "Order",
+       "lines": [
+        {
+         "id": "set-deadline",
+         "text": "Create an AbortController and schedule a timeout that aborts the request after the deadline"
+        },
+        {
+         "id": "send-with-signal",
+         "text": "Send the request with the abort signal attached"
+        },
+        {
+         "id": "clear-timer",
+         "text": "Clear the timeout timer when the request succeeds or fails so it does not leak or fire later"
+        },
+        {
+         "id": "check-retryable",
+         "text": "Check whether the failure is retryable and whether another attempt remains within the budget"
+        },
+        {
+         "id": "wait-backoff",
+         "text": "Wait for an exponential backoff delay with jitter before starting the next attempt"
+        }
+       ],
+       "correct": [
+        "set-deadline",
+        "send-with-signal",
+        "clear-timer",
+        "check-retryable",
+        "wait-backoff"
+       ],
+       "initial": [
+        "send-with-signal",
+        "set-deadline",
+        "wait-backoff",
+        "check-retryable",
+        "clear-timer"
+       ]
+      },
+      {
+       "type": "lab",
+       "id": "diagnose-retry-storm",
+       "kind": "diagnose",
+       "prompt": "When the inventory service slows down, the checkout API retries 3 times, the gateway in front of it retries 3 times and the client SDK retries 3 times, all immediately with no jitter. The checkout call is a POST that charges a card and has no idempotency key. What are the two problems and the right fixes?",
+       "explanation": "Each layer multiplies attempts, so 3 × 3 × 3 is up to 27 tries, and doing that immediately with no jitter synchronises clients and keeps the dependency overloaded. Choose one layer to own retries with a small budget, exponential backoff, jitter and respect for Retry-After. For the non-idempotent charge, send an idempotency key that the server stores, or stop automatic retries and verify the outcome first.",
+       "required": true,
+       "title": "A brief slowdown became an outage",
+       "label": "Diagnose",
+       "options": [
+        {
+         "id": "multiplied-retries-and-duplicate-charges",
+         "text": "Layered immediate retries multiply attempts up to 27 times with no jitter, and retrying a POST after a timeout can charge twice; keep retries at one layer with jittered backoff, and send an idempotency key or do not auto-retry the charge",
+         "reason": "Right. Three retry layers multiply their attempts and synchronised immediate retries amplify load. A timed-out POST may already have succeeded on the server, so safe retries need an idempotency key or manual recovery."
+        },
+        {
+         "id": "increase-timeouts-and-retries",
+         "text": "Increase every timeout and allow more retries so a slow service has time to recover",
+         "reason": "No. More retries and longer timeouts multiply load and hold connections even longer during a slowdown; they make the storm worse."
+        },
+        {
+         "id": "add-jitter-only",
+         "text": "Add random jitter only and keep three immediate retry layers and the POST without a key",
+         "reason": "No. Jitter helps synchronisation but does not stop attempts from multiplying across layers or duplicated charges from non-idempotent retries."
+        },
+        {
+         "id": "remove-all-retries-forever",
+         "text": "Never retry anything and fail on the first transient timeout",
+         "reason": "No. Bounded, backed-off retries are appropriate for transient failures and safe requests. The goal is one controlled retry budget and idempotency, not zero resilience."
+        }
+       ],
+       "correct": "multiplied-retries-and-duplicate-charges",
+       "code": {
+        "file": "checkout.js",
+        "language": "js",
+        "code": "async function charge(amount) {\n  for (let attempt = 0; attempt < 3; attempt += 1) {\n    try {\n      return await fetch('/payments/charge', {\n        method: 'POST',\n        headers: { 'Content-Type': 'application/json' },\n        body: JSON.stringify({ amount }),\n      });\n    } catch (error) {\n      // retry immediately, no delay and no idempotency key\n    }\n  }\n  throw new Error('charge failed');\n}"
+       }
+      },
+      {
+       "type": "lab",
+       "id": "build-fetch-timeout-retries",
+       "kind": "build",
+       "prompt": "Rewrite the starter `fetchJson` function so each attempt creates an `AbortController`, sets a timeout that aborts the request, passes `signal: controller.signal` to `fetch`, and clears the timer when the attempt finishes. Wrap attempts in a bounded loop of at most three tries and wait with a short backoff between retries. Keep the exported function signature and return the parsed JSON. Use `maxAttempts` or `attempts` as the loop bound.",
+       "explanation": "The solution creates a fresh AbortController per attempt and aborts it through a timeout, passes its signal to fetch, clears the timer in a finally block and wraps attempts in a for loop bounded by `attempts`. The starter has no abort timeout, no signal, no cleared timer and no retry loop, so it fails most checks; it only passes the check that rejects an unbounded `while (true)` loop.",
+       "required": true,
+       "title": "Add an abort timeout and bounded retries to fetch",
+       "label": "Write",
+       "filename": "fetch-json.ts",
+       "language": "ts",
+       "starter": "export async function fetchJson<T>(url: string): Promise<T> {\n  const response = await fetch(url);\n  if (!response.ok) {\n    throw new Error('Request failed with status ' + response.status);\n  }\n  return (await response.json()) as T;\n}\n",
+       "solution": "export async function fetchJson<T>(url: string, maxAttempts = 3): Promise<T> {\n  const attempts = Math.max(1, maxAttempts);\n  let lastError: unknown;\n  for (let attempt = 0; attempt < attempts; attempt += 1) {\n    const controller = new AbortController();\n    const timer = setTimeout(() => controller.abort(), 2000);\n    try {\n      const response = await fetch(url, { signal: controller.signal });\n      if (!response.ok) {\n        throw new Error('Request failed with status ' + response.status);\n      }\n      return (await response.json()) as T;\n    } catch (error) {\n      lastError = error;\n      if (attempt < attempts - 1) {\n        const delay = 200 * 2 ** attempt + Math.floor(Math.random() * 100);\n        await new Promise((resolve) => setTimeout(resolve, delay));\n      }\n    } finally {\n      clearTimeout(timer);\n    }\n  }\n  throw lastError instanceof Error ? lastError : new Error('Request failed');\n}\n",
+       "checks": [
+        {
+         "id": "abort-controller",
+         "label": "Creates an AbortController for the request",
+         "kind": "regex",
+         "pattern": "new\\s+AbortController\\s*\\(\\s*\\)",
+         "flags": "i"
+        },
+        {
+         "id": "abort-timeout",
+         "label": "Schedules a timeout that calls abort on the controller",
+         "kind": "regex",
+         "pattern": "setTimeout\\s*\\(\\s*\\(\\s*\\)\\s*=>\\s*[A-Za-z_$][\\w$]*\\.abort\\s*\\(",
+         "flags": "i"
+        },
+        {
+         "id": "signal-passed",
+         "label": "Passes controller.signal to fetch",
+         "kind": "regex",
+         "pattern": "signal\\s*:\\s*[A-Za-z_$][\\w$]*\\.signal\\b",
+         "flags": "i"
+        },
+        {
+         "id": "timer-cleared",
+         "label": "Clears the timeout timer when the attempt settles",
+         "kind": "regex",
+         "pattern": "clearTimeout\\s*\\(",
+         "flags": "i"
+        },
+        {
+         "id": "bounded-retry-loop",
+         "label": "Retries in a bounded for loop over a limited attempt count",
+         "kind": "regex",
+         "pattern": "for\\s*\\(\\s*(?:let|const|var)\\s+[A-Za-z_$][\\w$]*\\s*=\\s*0\\s*;\\s*[A-Za-z_$][\\w$]*\\s*<\\s*(?:attempts|maxAttempts|maxRetries|retries)\\b",
+         "flags": "i"
+        },
+        {
+         "id": "no-unbounded-loop",
+         "label": "Does not retry in an unbounded while true loop",
+         "kind": "absent",
+         "pattern": "while\\s*\\(\\s*true\\s*\\)",
+         "flags": "i"
+        }
+       ]
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-backoff-jitter",
+       "front": "Why do retries need exponential backoff and jitter, and which failures should be retried?",
+       "back": "Immediate retries from many clients synchronise into a retry storm that keeps a struggling dependency down. Exponential backoff grows the wait per attempt, and jitter randomises it so clients do not retry in lockstep; cap the delay and respect Retry-After. Retry only transient failures such as timeouts, resets, 429 and 502/503/504, with a small total attempt budget."
+      },
+      {
+       "id": "networking-idempotency-retry",
+       "front": "Why is retrying a timed-out POST dangerous, and how do idempotency keys fix it?",
+       "back": "A timeout does not mean the server did not process the request; retrying a non-idempotent POST can create duplicate charges or orders. The client generates an idempotency key per logical operation and the server records the result for that key, returning the original outcome when the same request is retried. Without key support, do not automatically retry unsafe writes."
+      }
+     ],
+     "done": {
+      "title": "You can set safe timeouts, retries and backoff",
+      "body": "You can give every network call a total deadline with an abort timer, retry transient failures a bounded number of times with exponential backoff and jitter, and protect non-idempotent writes with idempotency keys.",
+      "takeaways": [
+       "Set a total request timeout with an abort signal and clear the timer when the request settles",
+       "Retry only transient failures and cap attempts and total time; stop on permanent errors",
+       "Use exponential backoff with jitter and respect Retry-After to avoid retry storms",
+       "Keep retries at one layer so attempts do not multiply across client, proxy and service",
+       "Retry a non-idempotent write only with an idempotency key or server-side deduplication"
+      ]
+     }
+    },
+    {
+     "id": "when-a-mesh-is-overkill",
+     "title": "When a service mesh is overkill",
+     "objective": "Describe what a service mesh adds (mTLS, traffic policy and observability), weigh its operational cost and recognize when a reverse proxy or load balancer is enough.",
+     "minutes": 24,
+     "why": {
+      "summary": "A service mesh moves service-to-service security, traffic control and telemetry into a shared infrastructure layer, usually a proxy alongside every workload. That can be valuable at scale, but it also adds moving parts, resource overhead and a new place for requests to fail or be misconfigured. Teams often adopt one before they have the clear boundaries, observability and traffic volume that justify it.",
+      "useCases": [
+       "A platform team proposes adopting a service mesh and you need to judge the benefits against the cost for your current system",
+       "You need mutual TLS, retries or traffic splitting between a handful of internal services and are comparing a mesh with a gateway or library approach",
+       "You are reviewing a mesh configuration where retries, timeouts or sidecars are causing confusing production behaviour"
+      ],
+      "whenNot": [
+       "You have a small number of services, one cluster or a few hosts and an ingress proxy already handles TLS, routing and health checks — a gateway or load balancer is usually enough",
+       "You are looking for a mesh to fix unclear service boundaries, missing logs or an unstable application — a mesh amplifies telemetry and policy but does not design your domains or repair application bugs"
+      ]
+     },
+     "pitfalls": [
+      {
+       "title": "Adopting a mesh before basic observability",
+       "detail": "A mesh generates metrics and traces, but if you do not already collect and read service logs, latency and error rates, the extra dashboards may go unused while sidecars add latency and failure modes. Make structured logs, request IDs and basic metrics work first."
+      },
+      {
+       "title": "Two retry and timeout policies in one call path",
+       "detail": "When both the application HTTP client and the mesh traffic policy retry and time out, attempts multiply and timeouts can fire at unexpected layers. Decide which layer owns retries and deadlines for each route and keep the other passive."
+      },
+      {
+       "title": "Assuming a mesh secures everything",
+       "detail": "A mesh can provide mutual TLS between enrolled workloads, but traffic entering from outside, services outside the mesh and application authorization still need explicit protection. Network policy, ingress TLS and authorization in the application remain part of the design."
+      }
+     ],
+     "concepts": [
+      "service-mesh",
+      "mutual-tls",
+      "traffic-policy",
+      "observability"
+     ],
+     "blocks": [
+      {
+       "type": "theory",
+       "id": "theory-service-mesh",
+       "title": "A mesh is shared plumbing with a real operating cost",
+       "body": "A **service mesh** is an infrastructure layer that handles communication between services. It typically has a control plane that distributes configuration and a data plane of proxies, often sidecars or node-level proxies, that intercept service traffic. The application talks to its own local proxy, and the two proxies on either side of a call apply identity, policy and telemetry without every service reimplementing them.\n\nWhat a mesh adds usually falls into three groups. **Mutual TLS (mTLS)** gives each workload a cryptographic identity, such as a certificate issued by the mesh, so both client and server authenticate each other and traffic between workloads is encrypted. **Traffic policy** lets platform teams configure timeouts, retries, circuit breaking, traffic splitting for canaries and routing rules centrally per service or route. **Observability** comes from proxies that record consistent request metrics, access logs and trace spans across services, including calls you did not instrument further.\n\nThe cost is operational and cognitive. Every request now passes through extra proxies that consume memory and CPU and add a small latency hop. Sidecar injection, certificate rotation and control-plane upgrades become part of the platform. Debugging is less direct because a failure may come from the application, the client proxy, the server proxy, the policy or the certificate authority. Traffic policy is powerful and easy to misconfigure: mesh retries on top of application retries can multiply attempts, and a timeout at the wrong layer can cancel a request the other layer considered healthy.\n\nA **reverse proxy or load balancer** also adds a hop, but it is usually a small number of centrally managed entry points. It handles TLS termination, host and path routing, health checks and basic timeouts for inbound traffic. Application HTTP clients can handle their own deadlines, retries and backoff; shared client libraries or a gateway can add consistent policy. Network policies and application-level authorization cover many threat models without per-workload proxies.\n\nUse the smallest layer that solves the actual problem. If you have a handful of services, an ingress controller or load balancer provides TLS and routing, and your clients already set timeouts and structured logs, a mesh is likely extra complexity. Reconsider when you have many services across teams that need uniform workload identity, traffic policy and telemetry enforced without touching each app, and when you have the platform capacity to operate the mesh safely. Even then, start with a clear success criterion such as automatic mTLS between specific services or consistent canary routing, and measure the overhead.",
+       "label": "Mental model",
+       "example": {
+        "title": "TLS termination, balancing and timeouts from one reverse proxy",
+        "file": "nginx.conf",
+        "language": "nginx",
+        "code": "upstream api {\n  server 10.0.0.11:8080 max_fails=3 fail_timeout=10s;\n  server 10.0.0.12:8080 max_fails=3 fail_timeout=10s;\n}\n\nserver {\n  listen 443 ssl;\n  server_name shop.example.com;\n  location /api/ {\n    proxy_pass http://api/;\n    proxy_read_timeout 12s;\n  }\n}",
+        "explanation": "One managed reverse proxy terminates external TLS, balances two API instances and bounds request time to the backend. For a small service estate this covers the common needs without a per-workload proxy data plane; add client-side timeouts and metrics in the services for the rest."
+       }
+      },
+      {
+       "type": "lab",
+       "id": "scenario-mesh-vendor-pitch",
+       "kind": "scenario",
+       "prompt": "A 12-person team runs four services in one cluster. An ingress controller terminates external TLS, application clients set timeouts and retries, every service emits structured logs with request IDs and metrics, and network policies restrict which services can talk to each other. A vendor pitch says a service mesh is required for security and observability. What is the best next step?",
+       "explanation": "Match infrastructure to a real need. Four services behind an ingress proxy with network policies, timeouts and observability do not need a mesh by default. Write down the trigger that would change the decision, such as many services needing automatic workload identity and central traffic policy, then evaluate the cost with a small pilot.",
+       "required": true,
+       "title": "A vendor says you need a mesh now",
+       "label": "Scenario",
+       "options": [
+        {
+         "id": "start-without-mesh-revisit-on-need",
+         "text": "Stay with the ingress proxy, network policies and application timeouts and telemetry for now, document the specific gap that would justify a mesh such as uniform workload mTLS or central traffic policy, and revisit when that need is real",
+         "reason": "Right. The team already covers external TLS, routing, basic security and observability for four services. A mesh is worth evaluating against a concrete unmet need and with capacity to operate it."
+        },
+        {
+         "id": "adopt-mesh-immediately",
+         "text": "Adopt the mesh on every service immediately so the platform is ready for future scale",
+         "reason": "No. Adopting the data plane before a concrete need adds sidecars, certificate rotation and a new debugging layer to a small system without a clear success measure."
+        },
+        {
+         "id": "replace-all-observability-with-mesh",
+         "text": "Adopt the mesh and remove structured logs and request IDs from the services because proxies will collect everything",
+         "reason": "No. Proxy telemetry shows network-level calls but cannot replace application logs, business context or errors inside handlers."
+        },
+        {
+         "id": "mesh-only-for-external-tls",
+         "text": "Use a service mesh just to terminate external TLS at the edge and drop the ingress controller",
+         "reason": "No. Edge ingress is a normal reverse-proxy job; a mesh is aimed at service-to-service traffic and would add complexity outside its main value."
+        }
+       ],
+       "correct": "start-without-mesh-revisit-on-need"
+      },
+      {
+       "type": "lab",
+       "id": "explain-mesh-tradeoff",
+       "kind": "explain",
+       "prompt": "In your own words: what does a service mesh add, what does it cost, and how would you decide whether a reverse proxy or load balancer is enough?",
+       "explanation": "A strong answer balances the three mesh benefits against their operational cost and chooses the smallest layer that meets a concrete requirement. A small estate behind a reverse proxy with good client timeouts and logs does not need a mesh; many teams needing uniform workload identity and policy may.",
+       "required": true,
+       "title": "When is a mesh worth the overhead?",
+       "label": "Explain",
+       "rubricTitle": "A strong answer mentions",
+       "rubric": [
+        "A mesh adds workload-to-workload mutual TLS and identity, central traffic policy such as timeouts, retries and routing, and consistent observability across services",
+        "It costs extra proxy hops and resource overhead, certificate and control-plane operations, and a more indirect debugging path where policy can conflict with application retries or timeouts",
+        "A reverse proxy or load balancer is enough for external TLS termination, host and path routing, health checks and a small number of services with client-side timeouts and telemetry",
+        "Reconsider a mesh when many services across teams need uniform identity, policy and telemetry enforced without changing each application, with a concrete success criterion and platform capacity"
+       ],
+       "placeholder": "In my own words…"
+      },
+      {
+       "type": "lab",
+       "id": "predict-mesh-retry-multiplication",
+       "kind": "predict",
+       "prompt": "A service's HTTP client already retries a failed request up to 3 times. The platform team then enables a mesh retry policy with 3 attempts on every route. What is the likely outcome?",
+       "explanation": "Traffic policy is another retry layer. With both the application and mesh retrying, total attempts multiply and a slowdown can amplify load and tail latency. Assign retry and timeout ownership to one layer per route, and add jitter and a request budget so each layer does not fight the other.",
+       "required": true,
+       "title": "What happens with retries in both layers?",
+       "label": "Predict",
+       "options": [
+        {
+         "id": "attempts-multiply-coordinate",
+         "text": "Attempts can multiply across the application and mesh layers, increasing load and tail latency during a slowdown; let one layer own retries and deadlines and keep the other passive",
+         "reason": "Right. Layered retries multiply attempts and distort the caller's time budget. Decide whether the mesh or the application client owns retries per route and align timeouts with that choice."
+        },
+        {
+         "id": "mesh-auto-disables-client-retries",
+         "text": "The mesh detects the client retries and disables them automatically, so the total stays at three attempts",
+         "reason": "No. A mesh applies its policy to traffic at its proxy; it does not introspect and disable retry loops inside application code."
+        },
+        {
+         "id": "no-effect-because-http",
+         "text": "A mesh retry policy has no effect on ordinary HTTP requests, so nothing changes",
+         "reason": "No. The traffic policy is specifically applied to HTTP requests passing through the mesh proxies."
+        },
+        {
+         "id": "safer-because-two-verifications",
+         "text": "The duplicate retries are safer because two layers both verify whether the request succeeded",
+         "reason": "No. Extra attempts increase pressure on a struggling dependency and do not add safety for non-idempotent requests; they increase duplicate side effects."
+        }
+       ],
+       "correct": "attempts-multiply-coordinate",
+       "code": {
+        "file": "mesh-policy.yaml",
+        "language": "yaml",
+        "code": "retryPolicy:\n  attempts: 3\n  perTryTimeout: 2s\n  retryOn: gateway-error,connect-failure,reset"
+       }
+      }
+     ],
+     "reviewCards": [
+      {
+       "id": "networking-mesh-adds",
+       "front": "What three groups of capability does a service mesh add, and what does it cost?",
+       "back": "It adds mutual TLS with workload identity, central traffic policy such as timeouts, retries and canary routing, and consistent observability from proxies. The cost is extra proxy hops with resource and latency overhead, certificate and control-plane operations, and harder debugging where policy can conflict with application behaviour."
+      },
+      {
+       "id": "networking-mesh-decision",
+       "front": "When is a reverse proxy or load balancer enough instead of a service mesh?",
+       "back": "A reverse proxy or load balancer is enough for external TLS termination, host and path routing, health checks and a small number of services where clients already set timeouts and emit telemetry. Choose a mesh only for a concrete need such as uniform workload mTLS, central traffic policy or consistent cross-service observability across many teams, and only with capacity to operate it."
+      }
+     ],
+     "done": {
+      "title": "You can judge when a service mesh is worth it",
+      "body": "You can explain what a mesh adds for mTLS, traffic policy and observability, name its operational costs and pick a reverse proxy or load balancer when the system does not yet need a mesh.",
+      "takeaways": [
+       "A mesh centralises workload mTLS, traffic policy and observability through per-workload proxies",
+       "It adds proxy overhead, certificate and control-plane operations and a harder debugging path",
+       "A reverse proxy or load balancer plus client timeouts and telemetry covers many small systems",
+       "Keep retries and deadlines owned by one layer so mesh and application policies do not multiply",
+       "Adopt a mesh for a concrete unmet need with a success criterion, not by default"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "schemaVersion": 1,
    "id": "rust-for-typescript-developers",
    "title": "Rust for TypeScript developers",
    "summary": "Skip the syntax tour. Learn the four ideas that make Rust feel different, starting from the TypeScript you already write.",

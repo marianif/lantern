@@ -1,6 +1,6 @@
 # 0097 — Lume curated path: Networking for developers
 
-- **Status:** approved
+- **Status:** doing
 - **Milestone:** Lume — curated path: networking
 - **Date:** 2026-12-27
 - **Covers:** `docs/06-plugins.md` (reference plugin), `docs/05-build.md` (status and verification gates), `plugins/lume/README.md`, `README.md`
@@ -48,7 +48,7 @@ Curated track catalogue gains `networking-for-developers` (5 lessons, 120 min, d
 
 ## Tasks
 
-- [ ] T1 Author `plugins/lume/content/tracks/networking-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
+- [x] T1 Author `plugins/lume/content/tracks/networking-for-developers.json` and regenerate `plugins/lume/ui/content.js`.
 - [ ] T2 Fold back the new path into `plugins/lume/README.md`, `docs/06-plugins.md`, `docs/05-build.md`, `README.md` and the plugin manifest description.
 - [ ] T3 Run the verification block and confirm no out-of-scope files changed.
 
@@ -64,6 +64,9 @@ grep -qF "networking-for-developers" docs/06-plugins.md && grep -qF "Networking 
 ## Findings
 
 Append-only while `doing`.
+
+- Added `networking-for-developers` as the seventh curated track: 5 lessons of 24 minutes (20 blocks: one theory plus three labs per lesson), covering all seven non-interactive lab kinds (`scenario`, `predict`, `diagnose`, `order`, `fill`, `build`, `explain`) with no `pushback` or `guided` labs and 10 unique review cards.
+- The lesson 4 build lab (`fetch-json.ts`) requires an `AbortController` timeout, `controller.signal` on `fetch`, `clearTimeout`, a bounded `for` loop and no unbounded `while (true)` loop; the solution passes all checks and the starter fails five of six.
 
 ## Open questions
 
