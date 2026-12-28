@@ -188,6 +188,7 @@
       timeout: "GitHub didn't answer in time. Try again.",
       unsupported: 'Opening the browser is available in the Lantern desktop app.',
       gh_failed: "GitHub CLI couldn't complete that request. Try again.",
+      host_unsupported: "This running copy of Lantern doesn't include GitHub Actions yet. Update or rebuild the app, then reopen GitActions.",
     };
     return map[code] || map.gh_failed;
   }
@@ -225,6 +226,7 @@
     const st = state.status;
     if (!st) return 'missing';
     if (!st.available || st.error === 'gh_missing') return 'missing';
+    if (st.error === 'host_unsupported') return 'unavailable';
     const transient = st.error && ['rate_limited', 'timeout', 'gh_failed'].indexOf(st.error) >= 0;
     if (!st.authenticated) return transient ? 'unavailable' : 'unauthenticated';
     if (!st.repo) return transient ? 'unavailable' : 'no-remote';
@@ -234,8 +236,15 @@
 
   async function refreshStatus() {
     const res = await gh('status');
-    if (res.ok && res.data && typeof res.data === 'object') state.status = res.data;
-    else state.status = { available: false, authenticated: false, account: null, host: null, repo: null, error: res.code || 'gh_failed' };
+    if (res.ok && res.data && typeof res.data === 'object') {
+      state.status = res.data;
+      state.hostError = null;
+    } else {
+      // An old host answers `Unknown plugin method` without a code: never report that as a missing gh.
+      const hostUnsupported = /unknown plugin method/i.test(res.message || '') || res.code === 'unsupported';
+      state.status = { available: true, authenticated: false, account: null, host: null, repo: null, error: hostUnsupported ? 'host_unsupported' : (res.code || 'gh_failed') };
+      state.hostError = res.message || '';
+    }
     state.statusLoading = false;
   }
 
@@ -279,9 +288,19 @@
     },
   };
 
+  const HOST_UNSUPPORTED_COPY = {
+    icon: 'alert',
+    title: 'This Lantern build is out of date',
+    lede: "GitActions needs the host's GitHub Actions capability, which the running copy of Lantern doesn't include yet. Update or rebuild the desktop app, then open GitActions again.",
+    steps: [
+      { state: 'current', title: 'Update the desktop app', text: 'The plugin folder is fine — the app hosting it is older than GitActions. Reopen GitActions after the update.' },
+    ],
+  };
+
   function setupHtml() {
     const kind = setupKind();
-    const cfg = SETUP_COPY[kind] || SETUP_COPY.missing;
+    const hostUnsupported = kind === 'unavailable' && state.status && state.status.error === 'host_unsupported';
+    const cfg = hostUnsupported ? HOST_UNSUPPORTED_COPY : (SETUP_COPY[kind] || SETUP_COPY.missing);
     const steps = cfg.steps.map((step, i) => {
       const mark = step.state === 'done' ? icon('check') : String(i + 1);
       return `<div class="setup-step ${step.state}">
@@ -558,6 +577,9 @@
       toast('Connected as ' + (state.status.account || 'your account') + ' · gh');
     } else if (setupKind() === before) {
       toast(setupKind() === 'unavailable' ? describeError({ code: state.status && state.status.error }) : 'Still not ready. Follow the steps above, then check again.', 'alert');
+    } else if (setupKind() !== before) {
+      // state changed to another setup kind (for example an old host still answering unknown method)
+      toast(describeError({ code: state.status && state.status.error }), 'alert');
     }
     render();
   }

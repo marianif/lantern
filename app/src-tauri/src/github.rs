@@ -4,7 +4,7 @@
 //! from the open workspace and bounded output/timeouts. The plugin iframe never sees a token and
 //! can only reach the methods registered here.
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Read;
@@ -259,7 +259,19 @@ fn build_gh_command(binary: &Path, args: &[String], cwd: Option<&Path>) -> Comma
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
+    // GUI apps start with a minimal PATH; give gh its usual helper directories too.
+    let mut path_entries: Vec<String> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        path_entries.push(Path::new(&home).join(".local").join("bin").to_string_lossy().to_string());
+    }
+    path_entries.push("/opt/homebrew/bin".to_string());
+    path_entries.push("/usr/local/bin".to_string());
+    if let Some(existing) = std::env::var("PATH").ok().filter(|value| !value.is_empty()) {
+        path_entries.push(existing);
+    }
+    path_entries.push("/usr/bin:/bin:/usr/sbin:/sbin".to_string());
     command
+        .env("PATH", path_entries.join(":"))
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1")
@@ -1100,7 +1112,7 @@ mod tests {
         assert!(validate_inputs(Some(&json!({"a": 1}))).unwrap_err().starts_with("invalid_input:"));
         assert!(validate_inputs(Some(&json!({"bad key": "x"}))).unwrap_err().starts_with("invalid_input:"));
         assert!(validate_inputs(Some(&json!({"a": "x".repeat(1025)}))).unwrap_err().starts_with("invalid_input:"));
-        let many: Map<String, Value> = (0..11).map(|i| (format!("k{i}"), json!("v"))).collect();
+        let many: serde_json::Map<String, Value> = (0..11).map(|i| (format!("k{i}"), json!("v"))).collect();
         assert!(validate_inputs(Some(&Value::Object(many))).unwrap_err().starts_with("invalid_input:"));
     }
 
