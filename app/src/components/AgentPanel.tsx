@@ -352,6 +352,16 @@ export function AgentPanel({
   const activeCommandIndex = paletteCommands.length ? Math.min(commandIndex, paletteCommands.length - 1) : 0;
   const pendingQuestions = useMemo(() => collectPendingQuestions(conv.items), [conv.items]);
   const activeQuestion = pendingQuestions[0] ?? null;
+  const hadActiveQuestionRef = useRef(false);
+  useEffect(() => {
+    if (activeQuestion) {
+      hadActiveQuestionRef.current = true;
+      return;
+    }
+    if (!hadActiveQuestionRef.current || conv.running) return;
+    hadActiveQuestionRef.current = false;
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [activeQuestion, conv.running]);
 
   const answerQuestion = async (
     requestId: string,
@@ -1869,7 +1879,7 @@ export function AgentPanel({
         )}
       </div>
 
-      {activeQuestion && (
+      {activeQuestion ? (
         <div className="agent-question-dock" role="region" aria-label="Agent question" aria-busy={answeringQuestionId === activeQuestion.item.requestId || undefined}>
           {pendingQuestions.length > 1 && (
             <div className="agent-question-queue">1 of {pendingQuestions.length} · answer this to see the next</div>
@@ -1883,7 +1893,7 @@ export function AgentPanel({
             onSubmit={answerQuestion}
           />
         </div>
-      )}
+      ) : (
       <div className="agent-composer">
         {commandPaletteVisible && (
           <div className="agent-command-palette" role="listbox" aria-label={providerName + ' commands and skills'}>
@@ -2165,6 +2175,7 @@ export function AgentPanel({
             : 'plan · read-only · subagents inherit read-only'}{scopeLabel ? ' · ' + scopeLabel + ' chat' : ''} · Enter to send · Shift+Enter newline
         </p>
       </div>
+      )}
     </aside>
   );
 }

@@ -589,17 +589,25 @@ function applyItemEvent(
   if (event.type === 'elicitation') {
     const schema = isElicitationSchemaObject(event.schema) ? event.schema : {};
     const next = [...freezeStreaming(items)];
-    const id = 'question:' + event.requestId;
-    const index = next.findIndex((item) => item.id === id && item.kind === 'question');
-    if (index !== -1) {
-      const existing = next[index] as AgentQuestionItem;
-      next[index] = {
+    const baseId = 'question:' + event.requestId;
+    const pendingIndex = next.findIndex((item) => item.id === baseId && item.kind === 'question' && item.status === 'pending');
+    if (pendingIndex !== -1) {
+      const existing = next[pendingIndex] as AgentQuestionItem;
+      next[pendingIndex] = {
         ...existing,
         message: boundedText(event.message || 'The agent asked a question.', MAX_QUESTION_MESSAGE),
         schema,
         toolCallId: event.toolCallId ?? existing.toolCallId ?? null,
       };
       return next;
+    }
+    // A provider (or a restored session) may reuse a request id after an earlier question was resolved or expired.
+    // Keep the old transcript record untouched and append a fresh pending question with a unique item id.
+    let id = baseId;
+    if (next.some((item) => item.id === id)) {
+      let suffix = 2;
+      while (next.some((item) => item.id === baseId + ':' + suffix)) suffix += 1;
+      id = baseId + ':' + suffix;
     }
     const item: AgentQuestionItem = {
       id,
@@ -634,7 +642,7 @@ function questionResolution(event: Extract<AgentEvent, { type: 'elicitation_reso
 function resolveQuestionInTree(items: AgentItem[], event: Extract<AgentEvent, { type: 'elicitation_resolved' }>): AgentItem[] {
   let changed = false;
   const next = items.map((item) => {
-    if (item.kind === 'question' && item.requestId === event.requestId) {
+    if (item.kind === 'question' && item.requestId === event.requestId && item.status === 'pending') {
       changed = true;
       const resolved = questionResolution(event);
       const summary = resolved.status === 'answered' && resolved.content

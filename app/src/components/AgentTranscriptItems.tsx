@@ -111,7 +111,7 @@ function SubagentCard({
           ) : (
             <p className="agent-subagent-empty">{item.state === 'running' ? 'Working…' : 'No details reported.'}</p>
           )}
-          {pendingCount > 0 && <p className="agent-subagent-waiting">Waiting for your answer above the composer.</p>}
+          {pendingCount > 0 && <p className="agent-subagent-waiting">Waiting for your answer below.</p>}
         </div>
       )}
     </div>

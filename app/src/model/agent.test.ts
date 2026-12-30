@@ -599,6 +599,21 @@ describe('subagent sessions and elicitation items', () => {
     expect(interrupted.items.find((item) => item.kind === 'question')).toMatchObject({ status: 'cancelled' });
   });
 
+  it('keeps an expired question record and opens a fresh pending one when a requestId is reused', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('elicitation', { requestId: 'elicit-same', message: 'First?', schema: questionSchema }));
+    state = applyAgentEvent(state, ev('turn_finished', { stopReason: 'cancelled' }));
+    state = applyAgentEvent(state, ev('elicitation', { requestId: 'elicit-same', message: 'Second?', schema: questionSchema }));
+    const questions = state.items.filter((item): item is AgentQuestionItem => item.kind === 'question');
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toMatchObject({ id: 'question:elicit-same', status: 'cancelled' });
+    expect(questions[1]).toMatchObject({ id: 'question:elicit-same:2', requestId: 'elicit-same', status: 'pending', message: 'Second?' });
+    state = applyAgentEvent(state, ev('elicitation_resolved', { requestId: 'elicit-same', action: 'accept', content: { pm: 'bun' } }));
+    const after = state.items.filter((item): item is AgentQuestionItem => item.kind === 'question');
+    expect(after[0].status).toBe('cancelled');
+    expect(after[1]).toMatchObject({ status: 'answered', content: { pm: 'bun' } });
+  });
+
   it('persists nested subagent and question records with safe normalization caps', () => {
     let state: AgentConversationState = { items: [], running: true };
     state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'child', title: 'Explore', state: 'running' }));

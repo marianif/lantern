@@ -210,6 +210,9 @@ async function main() {
     const modeButton = () => page.locator('.agent-panel .agent-tool-btn.mode');
     const input = () => page.locator('.agent-panel .agent-input');
     const card = () => page.locator('.agent-question-dock .agent-question-card');
+    const composer = () => page.locator('.agent-panel .agent-composer');
+    const cardAction = (action) => card().locator('[data-question-action="' + action + '"]');
+    const waitQuestionFocus = () => waitFor(async () => await page.evaluate(() => Boolean(document.activeElement && document.activeElement.closest('.agent-question-dock'))), 'focus inside question dock', 4000);
     const openMode = async () => {
       await modeButton().click();
       await page.waitForSelector('.agent-composer-pop[aria-label="Session mode"]', { timeout: 4000 });
@@ -343,20 +346,28 @@ async function main() {
       await shot('subagents-plan-readonly');
     });
 
-    await step('question card validates choices, sends option + custom answer, and records the Q/A in history', async () => {
+    await step('question dock replaces the composer, validates choices and sends option + custom answer', async () => {
       const modeStart = logLen();
       await chooseMode('Build', modeStart);
       const start = logLen();
       await sendPrompt('ASK_QUESTION');
       await waitFor(async () => (await card().count()) === 1, 'question card visible', 8000);
+      assertEq(await composer().count(), 0, 'composer must be hidden while a question is pending');
+      assertEq(await page.locator('.agent-panel .agent-input').count(), 0, 'composer textarea must not be rendered under the question');
+      assertEq((await card().locator('.agent-question-header-title').innerText()).trim(), 'Question', 'question header title');
+      assertEq(await card().locator('.agent-question-seg').count(), 0, 'single question shows no progress ticks');
       const cardText = await card().innerText();
       assert(cardText.includes('Which package manager'), 'question message missing: ' + cardText);
+      assert(cardText.includes('Package manager') && cardText.includes('Pick the package manager'), 'question title/description missing: ' + cardText);
       assert(cardText.includes('Bun') && cardText.includes('npm'), 'choice labels missing');
-      const submit = card().getByRole('button', { name: 'Submit answers' });
-      assert(await submit.isDisabled(), 'Submit answers should wait for the required choice');
+      const submit = cardAction('submit');
+      assert(await submit.isDisabled(), 'Submit should wait for the required choice');
       await card().locator('label', { hasText: 'npm' }).locator('input[type="radio"]').check();
-      await card().locator('.agent-question-other input').fill('pnpm');
+      await card().locator('.agent-question-custom-input').fill('pnpm');
+      assertEq(await card().locator('.agent-question-custom-option').getAttribute('data-picked'), 'true', 'custom answer row should show as picked');
       await waitFor(async () => !(await submit.isDisabled()), 'Submit enabled after answering', 3000);
+      assertEq(await submit.getAttribute('aria-keyshortcuts'), 'Meta+Enter Control+Enter', 'submit keyboard shortcut');
+      assert((await submit.getAttribute('title') || '').includes('⏎'), 'submit tooltip shows the keyboard shortcut');
       await shot('question-card');
       await submit.click();
       const answer = await waitIncoming(start, (message) => message.id === 7001 && message.result && message.result.action === 'accept', 'elicitation accept response', 8000);
@@ -364,52 +375,64 @@ async function main() {
       assertEq(answer.result.content.pm_custom, 'pnpm', 'custom answer in content');
       await waitText('Answer: {"pm": "npm", "pm_custom": "pnpm"}', 'answer echoed by agent');
       await waitFor(async () => (await card().count()) === 0, 'question card cleared', 5000);
+      await waitFor(async () => (await composer().count()) === 1, 'composer returns after the question', 4000);
       const transcript = await page.locator('.agent-transcript').innerText();
       assert(transcript.includes('Your answer') && transcript.includes('Package manager: npm') && transcript.includes('Other: pnpm'), 'answered question record missing: ' + transcript);
     });
 
-    await step('multi-question card steps one question at a time with scroll, progress and preserved answers', async () => {
+    await step('multi-question dock navigates steps, minimizes, keeps shortcuts and sends every answer', async () => {
       const start = logLen();
       await sendPrompt('ASK_MULTI_QUESTION');
       await waitFor(async () => (await card().count()) === 1, 'multi-question card visible', 8000);
-      const next = card().getByRole('button', { name: 'Next' });
+      assertEq(await composer().count(), 0, 'composer hidden during the multi-question dock');
+      const next = cardAction('next');
       const firstText = await card().innerText();
-      assert(firstText.includes('Plan the next slice with the agent'), 'question message missing: ' + firstText);
+      assert(firstText.includes('Plan the next slice with the agent'), 'question context missing: ' + firstText);
       assert(firstText.includes('Target slice'), 'first question title missing: ' + firstText);
-      assert(firstText.includes('1 / 3'), 'step count missing: ' + firstText);
-      assert((await card().locator('.agent-question-seg').count()) === 3, 'progress should have 3 segments');
+      assert((await card().locator('.agent-question-header-title').innerText()).includes('Question 1 of 3'), 'header should show Question 1 of 3');
+      assertEq(await card().locator('.agent-question-seg').count(), 3, 'progress should have 3 ticks');
+      assert(!(await card().locator('.agent-question-seg').nth(2).isDisabled()), 'future progress ticks should be clickable like OpenCode');
       assert(await next.isDisabled(), 'Next should be disabled until the required choice is made');
       assert(!firstText.includes('Scope shelf'), 'only one question should be visible at a time');
-      await card().locator('label', { hasText: 'Beat editing' }).locator('input[type="radio"]').check();
+      await waitQuestionFocus();
+      await page.keyboard.press('1');
+      assert(await card().locator('label', { hasText: 'Beat editing' }).locator('input[type="radio"]').isChecked(), 'number shortcut should pick the first option');
       await waitFor(async () => !(await next.isDisabled()), 'Next enabled after choice', 3000);
-      await waitFor(async () => await card().locator('.agent-question-scroll-hint').isVisible(), 'scroll hint visible while more content is below', 3000);
-      assert(await card().locator('.agent-question-seg').nth(2).isDisabled(), 'future progress segments stay locked');
       await shot('question-card-multi-step1');
+      await card().locator('.agent-question-minimize').click();
+      assertEq(await card().locator('.agent-question-content').count(), 0, 'minimized dock hides the options');
+      assert((await card().innerText()).includes('Question 1 of 3'), 'minimized dock keeps its header');
+      assert(await next.isVisible(), 'minimized dock keeps the footer actions');
+      await shot('question-card-minimized');
+      await card().locator('.agent-question-minimize').click();
+      await waitFor(async () => (await card().locator('.agent-question-content').count()) === 1, 'dock restored after minimize', 3000);
       await next.click();
       await waitFor(async () => (await card().innerText()).includes('Scope shelf'), 'second question shown', 3000);
-      assert((await card().innerText()).includes('2 / 3'), 'second step count missing');
+      assert((await card().locator('.agent-question-header-title').innerText()).includes('Question 2 of 3'), 'header should show Question 2 of 3');
       assert(!(await card().innerText()).includes('Target slice'), 'first question should be hidden on step 2');
-      await card().getByRole('button', { name: 'Back' }).click();
+      await cardAction('back').click();
       await waitFor(async () => (await card().innerText()).includes('Target slice'), 'back to first question', 3000);
       assert(await card().locator('label', { hasText: 'Beat editing' }).locator('input[type="radio"]').isChecked(), 'answer preserved on Back');
       await card().locator('.agent-question-seg').nth(1).click();
-      await waitFor(async () => (await card().innerText()).includes('Scope shelf'), 'progress segment jumps to visited question', 3000);
+      await waitFor(async () => (await card().innerText()).includes('Scope shelf'), 'progress tick jumps to question 2', 3000);
       await card().locator('label', { hasText: 'Editing in place' }).locator('input[type="checkbox"]').check();
       await card().locator('label', { hasText: 'Palette suggestion' }).locator('input[type="checkbox"]').check();
-      await card().locator('.agent-question-other input').fill('Custom scope');
-      await waitFor(async () => !(await card().getByRole('button', { name: 'Next' }).isDisabled()), 'Next enabled on multi choice', 3000);
-      await card().getByRole('button', { name: 'Next' }).click();
-      await waitFor(async () => (await card().innerText()).includes('Note for the agent'), 'third question shown', 3000);
-      assert((await card().innerText()).includes('3 / 3'), 'third step count missing');
-      await card().locator('.agent-question-scroll input.agent-question-input').fill('Keep it small');
+      await card().locator('.agent-question-custom-input').fill('Custom scope');
+      await waitFor(async () => !(await cardAction('next').isDisabled()), 'Next enabled on multi choice', 3000);
+      await cardAction('next').focus();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+      await waitFor(async () => (await card().innerText()).includes('Note for the agent'), 'third question shown via shortcut', 3000);
+      assert((await card().locator('.agent-question-header-title').innerText()).includes('Question 3 of 3'), 'header should show Question 3 of 3');
+      await card().locator('.agent-question-content input.agent-question-input').fill('Keep it small');
       await shot('question-card-multi-step3');
-      await card().getByRole('button', { name: 'Submit answers' }).click();
+      await cardAction('submit').click();
       const answer = await waitIncoming(start, (message) => message.id === 7003 && message.result && message.result.action === 'accept', 'multi-question accept response', 8000);
       assertEq(answer.result.content.slice, 'beats', 'first question answer in content');
       assertEq(JSON.stringify(answer.result.content.scope), JSON.stringify(['edit', 'suggest']), 'multi choice in content');
       assertEq(answer.result.content.scope_custom, 'Custom scope', 'custom scope in content');
       assertEq(answer.result.content.note, 'Keep it small', 'third question answer in content');
       await waitFor(async () => (await card().count()) === 0, 'multi-question card cleared', 5000);
+      await waitFor(async () => (await composer().count()) === 1, 'composer returns after the multi-question dock', 4000);
       const transcript = await page.locator('.agent-transcript').innerText();
       assert(transcript.includes('Your answer') && transcript.includes('Target slice: Beat editing') && transcript.includes('Scope shelf: Editing in place, Palette suggestion'), 'multi-question answer record missing: ' + transcript);
     });
@@ -469,41 +492,44 @@ async function main() {
       await shot('activity-trace-live-settled');
     });
 
-    await step('child subagent question is attributed and Decline returns to the provider', async () => {
+    await step('child subagent question is attributed and Dismiss cancels it', async () => {
       const start = logLen();
       await sendPrompt('ASK_CHILD_QUESTION');
       await waitFor(async () => (await card().count()) === 1, 'child question card visible', 8000);
+      assertEq(await composer().count(), 0, 'composer hidden for a child question');
       const cardText = await card().innerText();
       assert(/child asking/i.test(cardText), 'child attribution missing in question card: ' + cardText);
       assert(cardText.includes('Enable the optional check?'), 'child question message missing');
+      assert((await card().locator('.agent-question-header-title').innerText()).includes('Child asking'), 'child question header should name the child');
       const subagentText = await page.locator('.agent-transcript').innerText();
-      assert(subagentText.includes('Waiting for your answer above the composer.'), 'child card should show waiting indicator');
-      await card().getByRole('button', { name: 'Decline' }).click();
-      await waitIncoming(start, (message) => message.id === 7002 && message.result && message.result.action === 'decline', 'elicitation decline response', 8000);
+      assert(subagentText.includes('Waiting for your answer below.'), 'child card should show waiting indicator');
+      await waitQuestionFocus();
+      await cardAction('dismiss').click();
+      await waitIncoming(start, (message) => message.id === 7002 && message.result && message.result.action === 'cancel', 'elicitation cancel response for child question', 8000);
       await waitFor(async () => (await card().count()) === 0, 'child question card cleared', 5000);
-      await waitText('Question declined.', 'decline echoed by agent');
+      await waitFor(async () => (await composer().count()) === 1, 'composer returns after child question', 5000);
+      await waitText('Turn cancelled.', 'child question cancel turn echoed');
     });
 
-    await step('Cancel dismisses the question and Stop cancels a pending question turn', async () => {
+    await step('Dismiss closes the question and restores the composer; Stop still cancels a running turn', async () => {
       const cancelStart = logLen();
       await sendPrompt('ASK_QUESTION');
-      await waitFor(async () => (await card().count()) === 1, 'question card for cancel', 8000);
-      await card().getByRole('button', { name: 'Cancel' }).click();
-      await waitIncoming(cancelStart, (message) => message.id === 7001 && message.result && message.result.action === 'cancel', 'elicitation cancel response', 8000);
-      await waitFor(async () => (await card().count()) === 0, 'cancelled question card cleared', 5000);
-      await waitFor(async () => (await page.locator('.agent-transcript').innerText()).includes('Turn cancelled.'), 'cancelled turn notice', 6000);
+      await waitFor(async () => (await card().count()) === 1, 'question card for dismiss', 8000);
+      assertEq(await composer().count(), 0, 'composer hidden while question is waiting');
+      await waitQuestionFocus();
+      await page.keyboard.press('Escape');
+      await waitIncoming(cancelStart, (message) => message.id === 7001 && message.result && message.result.action === 'cancel', 'Escape dismisses with cancel', 8000);
+      await waitFor(async () => (await card().count()) === 0, 'dismissed question card cleared', 5000);
+      await waitFor(async () => (await composer().count()) === 1, 'composer restored after Dismiss', 5000);
+      await waitText('Turn cancelled.', 'dismissed turn cancelled notice');
+      await waitFor(async () => (await page.locator('.agent-send-btn.stop').count()) === 0, 'cancelled turn settled', 4000);
 
       const stopStart = logLen();
-      await sendPrompt('ASK_QUESTION');
-      await waitFor(async () => (await card().count()) === 1, 'question card for stop', 8000);
+      await sendPrompt('TRACE_LIVE');
+      await waitFor(async () => (await page.locator('.agent-send-btn.stop').count()) === 1, 'running turn shows Stop', 4000);
       await page.locator('.agent-send-btn.stop').click();
-      await waitIncoming(stopStart, (message) => message.id === 7001 && message.result && message.result.action === 'cancel', 'Stop cancels pending elicitation', 8000);
-      await waitFor(async () => (await card().count()) === 0, 'Stop clears question card', 6000);
-      await waitFor(async () => {
-        const text = await page.locator('.agent-transcript').innerText();
-        return text.includes('Turn cancelled.');
-      }, 'Stop turn cancelled notice', 6000);
-      await waitFor(async () => (await page.locator('.agent-send-btn.stop').count()) === 0, 'turn stopped', 4000);
+      await waitIncoming(stopStart, (message) => message.method === 'session/cancel', 'Stop sends session/cancel', 6000);
+      await waitFor(async () => (await page.locator('.agent-send-btn.stop').count()) === 0, 'turn stopped', 6000);
       await shot('questions-finished');
     });
 
