@@ -159,6 +159,26 @@ export async function pluginWorkspaceAssetBase(pluginId: string, repoPath: strin
   return call<string | null>('plugin_workspace_asset_base', { pluginId, repoPath, web, network });
 }
 
+export interface PluginCaptureHtmlResult {
+  path: string;
+  width: number;
+  height: number;
+  bytes: number;
+  report: Record<string, unknown> | null;
+}
+
+/** Render a workspace HTML file at the frame size and save a PNG preview inside previews/. */
+export async function pluginCaptureHtml(
+  pluginId: string,
+  repoPath: string,
+  source: string,
+  width: number,
+  height: number,
+  output: string,
+): Promise<PluginCaptureHtmlResult> {
+  return call<PluginCaptureHtmlResult>('plugin_capture_html', { pluginId, repoPath, source, width, height, output });
+}
+
 export async function pluginWorkspaceAgentRoot(pluginId: string, repoPath: string, folder?: string | null): Promise<string> {
   return call<string>('plugin_workspace_agent_root', { pluginId, repoPath, folder: folder ?? null });
 }

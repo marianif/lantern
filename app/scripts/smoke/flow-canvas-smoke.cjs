@@ -164,7 +164,7 @@ async function main() {
   const vite = spawn(viteBin, [APP_DIR, '--config', path.join(APP_DIR, 'vite.config.ts'), '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
     cwd: cwdDir,
     stdio: ['ignore', viteLogFd, viteLogFd],
-    env: { ...process.env, LANTERN_OPENCODE_BIN: path.join(__dirname, 'fake-opencode-acp.py') },
+    env: { ...process.env, LANTERN_OPENCODE_BIN: path.join(__dirname, 'fake-opencode-acp.py'), FAKE_ACP_LOG: path.join(tempRoot, 'fake-acp.log') },
   });
   active.vite = vite;
   let viteExited = false;
@@ -484,6 +484,61 @@ async function main() {
       const toastText = await toast();
       assert(toastText && /reloaded|updated/i.test(toastText), 'expected reload toast, got ' + JSON.stringify(toastText));
       await shot('artifact-rendered');
+    });
+
+    // ---------- 3b. mandatory visual review ----------
+    await step('changed mobile HTML is captured to previews/ and sent back as a mandatory visual review', async () => {
+      const fakeLog = path.join(tempRoot, 'fake-acp.log');
+      const project = readProject();
+      project.artifacts[0].width = 390;
+      project.artifacts[0].height = 844;
+      project.artifacts[0].device = 'iphone';
+      project.artifacts[0].rev = 2;
+      writeText('artifacts/new-screen-1/index.html', artifactHtml('Hello Flow Smoke'));
+      writeProject(project);
+      await plugin().locator('#reload-btn').click();
+      const capture = await waitFor(async () => {
+        const list = await smokeRequests();
+        return list.find((item) => item.method === 'workspace.captureHtml' && item.params.output === 'previews/new-screen-1.png' && item.params.width === 390 && item.params.height === 844) || null;
+      }, 'workspace.captureHtml request for the mobile artifact', 8000);
+      assertEq(capture.params.source, 'artifacts/new-screen-1/index.html', 'capture source');
+      await waitFor(() => fs.existsSync(wsPath('previews/new-screen-1.png')), 'captured preview file', 6000);
+      const png = fs.readFileSync(wsPath('previews/new-screen-1.png'));
+      assert(png.length > 8 && png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4e && png[3] === 0x47, 'preview should be a PNG');
+      const review = await waitFor(async () => {
+        const list = await smokeRequests();
+        const found = list.filter((item) => item.method === 'agent.requestVisualReview' && Array.isArray(item.params.items) && item.params.items.some((entry) => entry.image === 'previews/new-screen-1.png' && entry.width === 390 && entry.height === 844));
+        return found.length ? found[found.length - 1].params : null;
+      }, 'agent.requestVisualReview request', 8000);
+      const item = review.items.find((entry) => entry.image === 'previews/new-screen-1.png');
+      assertEq(item.kind, 'artifact', 'review item kind');
+      assertEq(item.device, 'iphone', 'review item device');
+      assertEq(item.source, 'artifacts/new-screen-1/index.html', 'review item source');
+      assertEq(item.report && item.report.viewport, '390×844', 'review report viewport');
+      await waitToast(/Visual review requested from the Agent/);
+      await waitFor(async () => (await page.locator('.agent-msg-command', { hasText: 'Visual review · automatic' }).count()) > 0, 'automatic visual review turn in the transcript', 10000);
+      const reviewPrompts = () => {
+        if (!fs.existsSync(fakeLog)) return [];
+        const prompts = [];
+        for (const line of fs.readFileSync(fakeLog, 'utf8').split(String.fromCharCode(10))) {
+          if (!line.trim()) continue;
+          try {
+            const entry = JSON.parse(line);
+            const message = entry && entry.dir === 'in' ? entry.msg : null;
+            if (message && message.method === 'session/prompt' && message.params && Array.isArray(message.params.prompt)) {
+              prompts.push(message.params.prompt.map((block) => (block && block.text) || '').join(''));
+            }
+          } catch (error) { /* ignore partial log lines */ }
+        }
+        return prompts;
+      };
+      const reviewPrompt = await waitFor(() => {
+        return reviewPrompts().find((text) => text.includes('[Lantern visual review · automatic') && text.includes('Frame: 390×844 · iPhone shell · screenshot: previews/new-screen-1.png')) || null;
+      }, 'visual review prompt delivered to the provider', 10000);
+      assert(reviewPrompt.includes('Mobile safe area: keep the top 47 px clear of content'), 'review prompt should include the mobile safe area note');
+      assert(/tap targets under 44 px: 0/.test(reviewPrompt), 'review prompt should include the simulated render report');
+      assert(/Open every screenshot below with your image-reading tool/.test(reviewPrompt), 'review prompt should require looking at the screenshot');
+      await shot('visual-review-requested');
     });
 
     // ---------- 4. full preview modal ----------

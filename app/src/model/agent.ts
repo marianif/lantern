@@ -104,6 +104,8 @@ export interface AgentUserItem {
   contextLabel?: string | null;
   contextText?: string | null;
   command?: string | null;
+  /** Automatic visual review turn sent by the host after the canvas captured changed HTML. */
+  auto?: boolean;
 }
 
 export interface AgentAssistantItem {
@@ -475,6 +477,20 @@ export function beginAgentUserTurn(
     contextLabel: commandName ? null : attachment?.label ?? null,
     contextText: commandName ? null : attachment?.text ?? null,
     command: commandName,
+  };
+  return { items: [...items, item], running: true };
+}
+
+export function beginVisualReviewTurn(state: AgentConversationState, text: string): AgentConversationState {
+  const items = freezeStreaming(state.items);
+  const item: AgentUserItem = {
+    id: nextItemId(items, 'user-'),
+    kind: 'user',
+    text,
+    contextLabel: null,
+    contextText: null,
+    command: null,
+    auto: true,
   };
   return { items: [...items, item], running: true };
 }
@@ -962,6 +978,7 @@ function normalizeItem(value: unknown, depth: number = 0): AgentItem | null {
       contextLabel: typeof raw.contextLabel === 'string' ? raw.contextLabel : null,
       contextText: typeof raw.contextText === 'string' ? raw.contextText : null,
       command: typeof raw.command === 'string' && raw.command.trim() ? raw.command.trim() : null,
+      ...(raw.auto === true ? { auto: true } : {}),
     };
   }
   if (raw.kind === 'assistant') {

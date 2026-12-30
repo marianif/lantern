@@ -750,7 +750,7 @@ async function devRejectSymlinkTarget(filePath: string, label: string): Promise<
   }
 }
 
-async function writeDevAtomic(filePath: string, content: string, label = 'Path'): Promise<void> {
+async function writeDevAtomic(filePath: string, content: string | Uint8Array, label = 'Path'): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
   await devRejectSymlinkTarget(filePath, label);
@@ -769,7 +769,7 @@ async function writeDevAtomic(filePath: string, content: string, label = 'Path')
   }
   if (!handle) throw new Error('Could not create a temporary file for ' + label + '.');
   try {
-    await handle.writeFile(content, 'utf8');
+    await handle.writeFile(content, typeof content === 'string' ? 'utf8' : undefined);
     await handle.sync();
     await handle.close();
     handle = null;
@@ -1000,6 +1000,50 @@ async function devWorkspaceAssetBase(pluginId: string, repoPath: string, web = f
   }
   DEV_WORKSPACE_ASSETS.set(token, { root, web, hosts });
   return DEV_PLUGIN_ASSET_PREFIX + token + '/';
+}
+
+const DEV_PREVIEW_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+async function devWorkspaceCaptureHtml(pluginId: string, repoPath: string, rawSource: string, widthRaw: unknown, heightRaw: unknown, rawOutput: string): Promise<unknown> {
+  const width = Number(widthRaw);
+  const height = Number(heightRaw);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 160 || width > 1600 || height < 140 || height > 1200) {
+    throw new Error('Capture frames must be 160–1600 × 140–1200 px.');
+  }
+  const source = devNormalizeRel(rawSource, false);
+  if (!source.toLowerCase().endsWith('.html')) throw new Error('Capture source must be an .html file.');
+  const output = devNormalizeRel(rawOutput, false);
+  const parts = output.split('/');
+  if (parts[0] !== 'previews' || parts.length < 2 || !output.toLowerCase().endsWith('.png')) throw new Error('Capture output must be a .png inside previews/.');
+  const root = await devWorkspaceRoot(pluginId, repoPath);
+  let real: string;
+  try { real = realpathSync(path.join(root, source)); } catch { throw new Error('File not found: ' + source); }
+  if (!real.startsWith(root + path.sep)) throw new Error('File is outside the workspace folder.');
+  if (!statSync(real).isFile()) throw new Error('Not a file.');
+  let current = root;
+  for (const part of parts.slice(0, -1)) current = await devEnsureChildDir(current, part, 'The previews folder');
+  const target = path.join(current, parts[parts.length - 1]);
+  await writeDevAtomic(target, DEV_PREVIEW_PNG, 'preview image');
+  return {
+    path: output,
+    width,
+    height,
+    bytes: DEV_PREVIEW_PNG.length,
+    report: {
+      viewport: width + '×' + height,
+      document: width + '×' + height,
+      horizontalScroll: false,
+      overflowElements: [],
+      smallTapTargets: [],
+      smallTapTargetCount: 0,
+      tinyTextCount: 0,
+      tinyText: [],
+      imageCount: 0,
+      brokenImages: [],
+      bodyEmpty: false,
+      simulated: true,
+    },
+  };
 }
 
 async function devWorkspaceAgentRoot(pluginId: string, repoPath: string, rawFolder: string | null): Promise<string> {
@@ -1902,6 +1946,8 @@ async function pluginCommandDev(command: string, body: Record<string, unknown>):
       return devWorkspaceReadText(pluginId,  String(body.repoPath ?? ''), String(body.path ?? ''));
     case 'plugin_workspace_write_text':
       return devWorkspaceWriteText(pluginId,  String(body.repoPath ?? ''), String(body.path ?? ''), String(body.text ?? ''));
+    case 'plugin_capture_html':
+      return devWorkspaceCaptureHtml(pluginId, String(body.repoPath ?? ''), String(body.source ?? ''), body.width, body.height, String(body.output ?? ''));
     case 'plugin_workspace_asset_base':
       return devWorkspaceAssetBase(pluginId,  String(body.repoPath ?? ''), body.web === true, body.network);
     case 'plugin_workspace_agent_root':
@@ -6409,6 +6455,7 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'plugin_workspace_read_text':
         case 'plugin_workspace_write_text':
         case 'plugin_workspace_asset_base':
+        case 'plugin_capture_html':
         case 'plugin_workspace_agent_root':
         case 'plugin_data_clear':
         case 'plugin_github_status':

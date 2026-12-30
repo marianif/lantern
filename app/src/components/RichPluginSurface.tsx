@@ -19,6 +19,7 @@ import {
   pluginStorageDelete,
   pluginStorageGet,
   pluginStorageList,
+  pluginCaptureHtml,
   pluginStorageSet,
   pluginWorkspaceAssetBase,
   pluginWorkspaceFiles,
@@ -28,7 +29,7 @@ import {
   prepareLocalPluginUi,
 } from '../api/bridge';
 import { errorMessage } from '../model/state';
-import { PLUGIN_UI_HOST_SOURCE, normalizeSurfacePanel, normalizeSurfaceTitle, parsePluginUiMessage, type PluginUiPanel } from '../model/pluginUi';
+import { PLUGIN_UI_HOST_SOURCE, normalizeSurfacePanel, normalizeSurfaceTitle, normalizeVisualReviewRequest, parsePluginUiMessage, type PluginUiPanel, type VisualReviewRequest } from '../model/pluginUi';
 import { collectThemePayload, type PluginThemeName } from '../model/pluginTheme';
 import type { InstalledPlugin, PluginCapabilities, PluginDefinition } from '../model/plugins';
 import { makeAgentAttachment, type AgentAttachment } from '../model/agent';
@@ -45,6 +46,8 @@ interface RichPluginSurfaceProps {
   onAgentAttach?: (attachment: AgentAttachment) => void;
   onAgentClear?: (pluginId: string) => void;
   onAgentSkill?: (name: string | null) => void;
+  /** Automatic visual review: the plugin captured changed HTML files and wants the Agent to inspect them. */
+  onAgentReview?: (request: VisualReviewRequest) => void;
   onWorkspaceChanged?: () => void;
   onPanel?: (panel: PluginUiPanel | null) => void;
   panelEvent?: { id: string; seq: number } | null;
@@ -57,7 +60,7 @@ interface RichPluginSurfaceProps {
  * The plugin bundle is served from its own protocol origin (never the workbench origin) and
  * talks to Lantern only through validated postMessage events.
  */
-export function RichPluginSurface({ definition, repoPath, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent, theme }: RichPluginSurfaceProps) {
+export function RichPluginSurface({ definition, repoPath, record, onTitle, onAgentAttach, onAgentClear, onAgentSkill, onAgentReview, onWorkspaceChanged, onPanel, panelEvent, theme }: RichPluginSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<'preparing' | 'loading' | 'ready' | 'error'>('preparing');
   const [target, setTarget] = useState<string | null>(null);
@@ -68,6 +71,7 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
   const onAgentAttachRef = useRef(onAgentAttach);
   const onAgentClearRef = useRef(onAgentClear);
   const onAgentSkillRef = useRef(onAgentSkill);
+  const onAgentReviewRef = useRef(onAgentReview);
   const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
   const onPanelRef = useRef(onPanel);
   const themeRef = useRef(theme);
@@ -82,9 +86,10 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
     onAgentAttachRef.current = onAgentAttach;
     onAgentClearRef.current = onAgentClear;
     onAgentSkillRef.current = onAgentSkill;
+    onAgentReviewRef.current = onAgentReview;
     onWorkspaceChangedRef.current = onWorkspaceChanged;
     onPanelRef.current = onPanel;
-  }, [onTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel]);
+  }, [onTitle, onAgentAttach, onAgentClear, onAgentSkill, onAgentReview, onWorkspaceChanged, onPanel]);
 
   useEffect(() => () => {
     onTitleRef.current?.(null);
@@ -396,6 +401,27 @@ export function RichPluginSurface({ definition, repoPath, record, onTitle, onAge
         case 'github.openPath': {
           requireGithub();
           result = await pluginGitHubOpenPath(requireRepo('Open a repository to use GitHub.'), stringParam('target'));
+          break;
+        }
+        case 'workspace.captureHtml': {
+          requireWorkspaceRead();
+          requireWorkspaceWrite();
+          const source = stringParam('source');
+          const output = stringParam('output');
+          const widthParam = optionalNumberParam('width');
+          const heightParam = optionalNumberParam('height');
+          if (widthParam === undefined || heightParam === undefined || !Number.isInteger(widthParam) || !Number.isInteger(heightParam)) {
+            throw new Error('width and height must be whole numbers.');
+          }
+          result = await pluginCaptureHtml(pluginId, requireRepo(), source, widthParam, heightParam, output);
+          break;
+        }
+        case 'agent.requestVisualReview': {
+          requireAgent();
+          const parsed = normalizeVisualReviewRequest(params);
+          if (parsed.error || !parsed.review) throw new Error(parsed.error ?? 'Visual review request is not valid.');
+          if (!onAgentReviewRef.current) throw new Error('Visual review requests are not available.');
+          onAgentReviewRef.current(parsed.review);
           break;
         }
         case 'agent.attachContext': {

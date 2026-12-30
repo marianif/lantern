@@ -63,6 +63,11 @@
   const ARTIFACTS_REL_DIR = 'artifacts/';
   const STUDIO_VIEWS = ['canvas', 'system', 'components', 'revisions'];
   const REVISION_SNAPSHOT_ROOTS = ['artifacts', 'design-system', 'components'];
+  const PREVIEWS_DIR = 'previews/';
+  const REVIEW_BATCH_MAX = 8;
+  const CAPTURE_DEBOUNCE_MS = 450;
+  const COMPONENT_CAPTURE_WIDTH = 360;
+  const COMPONENT_CAPTURE_HEIGHT = 240;
   const KINDS = ['eyebrow', 'heading', 'body', 'button', 'image', 'card', 'caption', 'panel', 'row', 'kv', 'link'];
   const KIND_LABELS = { eyebrow: 'Eyebrow', heading: 'Heading', body: 'Body', button: 'Button', image: 'Image', card: 'Card', caption: 'Caption', panel: 'Panel', row: 'Row', kv: 'Key-value row', link: 'Link' };
   const WIRE_CONTAINER_KINDS = ['panel', 'row'];
@@ -231,6 +236,7 @@
     surfacePanelSig: null,
     ds: { loaded: false, checking: false, missing: false, error: null, data: null, cssExists: false, cssEmpty: false, signature: null },
     comps: { loaded: false, checking: false, missing: false, error: null, items: [], raw: null, filesSig: '', signature: null, focused: {}, nonce: 0, truncated: false, warning: null },
+    captures: { baseline: new Map(), components: new Map(), tokensHash: null, queue: [], running: false, timer: null, pendingReview: new Map(), reviewTimer: null },
   };
 
   const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -1388,6 +1394,207 @@
     el.onboarding.hidden = false;
   }
 
+  function frameNote(artifact) {
+    const base = 'frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height;
+    if (artifact.device === 'iphone') {
+      return base + ' · Mobile · iPhone shell (safe area: top 47 px center clear of the 92×26 island, bottom 34 px clear, 46 px rounded corners, no fake status bar; touch targets ≥44 px, text ≥12 px)';
+    }
+    if (artifact.width <= 480) return base + ' · mobile-width frame (design for touch: targets ≥44 px, compact scale, no desktop density)';
+    return base;
+  }
+  /* ---------- preview capture + automatic visual review ---------- */
+  // Every changed HTML artifact (and component variant, and the artifacts when tokens.css changes)
+  // is rendered by the host to previews/<id>.png. Once captured, the canvas asks the Agent for a
+  // mandatory visual review with the screenshot paths and the layout report.
+  function resetCaptureState() {
+    if (state.captures && state.captures.timer) clearTimeout(state.captures.timer);
+    if (state.captures && state.captures.reviewTimer) clearTimeout(state.captures.reviewTimer);
+    state.captures = { baseline: new Map(), components: new Map(), tokensHash: null, queue: [], running: false, timer: null, pendingReview: new Map(), reviewTimer: null };
+  }
+  function captureSigForArtifact(artifact) {
+    return String(Number(artifact.rev) || 0) + '|' + String(artifact.source || '');
+  }
+  function htmlArtifactsOf(project) {
+    const artifacts = project && Array.isArray(project.artifacts) ? project.artifacts : [];
+    return artifacts.filter((artifact) => artifact && artifact.type === 'html' && typeof artifact.source === 'string' && artifact.source);
+  }
+  function primeCapturesForProject(project) {
+    if (!state.captures) return;
+    const baseline = new Map();
+    htmlArtifactsOf(project).forEach((artifact) => {
+      baseline.set('artifact:' + artifact.id, state.missingSources.has(artifact.id) ? 'missing' : captureSigForArtifact(artifact));
+    });
+    state.captures.baseline = baseline;
+  }
+  function detectArtifactCaptures(project) {
+    if (!state.captures) return;
+    const baseline = state.captures.baseline;
+    const seen = new Set();
+    htmlArtifactsOf(project).forEach((artifact) => {
+      const key = 'artifact:' + artifact.id;
+      seen.add(key);
+      if (state.missingSources.has(artifact.id)) { baseline.set(key, 'missing'); return; }
+      const sig = captureSigForArtifact(artifact);
+      const prev = baseline.get(key);
+      if (prev === sig) return;
+      baseline.set(key, sig);
+      const reason = prev === undefined ? 'new artifact' : prev === 'missing' ? 'HTML file written' : 'artifact changed';
+      queueArtifactCapture(artifact, reason);
+    });
+    for (const key of Array.from(baseline.keys())) {
+      if (key.indexOf('artifact:') === 0 && !seen.has(key)) baseline.delete(key);
+    }
+  }
+  function queueArtifactCapture(artifact, reason) {
+    if (!artifact || artifact.type !== 'html' || !artifact.source) return;
+    queueCapture({
+      key: 'artifact:' + artifact.id,
+      kind: 'artifact',
+      id: artifact.id,
+      title: artifact.title || artifact.id,
+      source: artifact.source,
+      width: artifact.width,
+      height: artifact.height,
+      device: artifact.device === 'iphone' ? 'iphone' : null,
+      output: PREVIEWS_DIR + artifact.id + '.png',
+      reason: reason || 'artifact changed',
+    });
+  }
+  function queueComponentVariantCapture(component, variant, reason) {
+    if (!component || !variant || variant.missing) return;
+    const source = String(variant.file || '');
+    if (!source || !/\.html$/i.test(source)) return;
+    queueCapture({
+      key: 'component:' + component.id + ':' + variant.id,
+      kind: 'component',
+      id: (component.id + '-' + variant.id).slice(0, 64),
+      title: (String(component.name || component.id) + ' · ' + String(variant.label || variant.id)).slice(0, 80),
+      source,
+      width: COMPONENT_CAPTURE_WIDTH,
+      height: COMPONENT_CAPTURE_HEIGHT,
+      device: null,
+      output: PREVIEWS_DIR + 'components-' + component.id + '-' + variant.id + '.png',
+      reason: reason || 'component variant changed',
+    });
+  }
+  function recaptureAllArtifacts(reason) {
+    if (!state.ready || !state.project) return;
+    htmlArtifactsOf(state.project).forEach((artifact) => {
+      if (state.missingSources.has(artifact.id)) return;
+      queueArtifactCapture(artifact, reason);
+    });
+  }
+  function queueCapture(spec) {
+    if (!state.ready || !state.write || !state.captures) return;
+    const queue = state.captures.queue;
+    const index = queue.findIndex((entry) => entry.key === spec.key);
+    if (index >= 0) queue.splice(index, 1);
+    queue.push(spec);
+    scheduleCaptureDrain(index >= 0 ? 120 : CAPTURE_DEBOUNCE_MS);
+  }
+  function scheduleCaptureDrain(delay) {
+    if (!state.captures) return;
+    if (state.captures.timer) clearTimeout(state.captures.timer);
+    state.captures.timer = setTimeout(() => {
+      if (state.captures) state.captures.timer = null;
+      void drainCaptureQueue();
+    }, delay);
+  }
+  async function drainCaptureQueue() {
+    if (!state.captures || state.captures.running) return;
+    state.captures.running = true;
+    try {
+      while (state.captures && state.captures.queue.length) {
+        const spec = state.captures.queue.shift();
+        let response = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          response = await request('workspace.captureHtml', { source: spec.source, width: spec.width, height: spec.height, output: spec.output });
+          if (response && response.ok) break;
+          await new Promise((resolve) => setTimeout(resolve, 700));
+        }
+        if (!response || !response.ok) {
+          showToast('Preview capture failed for ' + (spec.title || spec.id) + ': ' + ((response && response.error) || 'unknown error'), true);
+          continue;
+        }
+        const result = response.result || {};
+        const image = typeof result.path === 'string' && result.path ? result.path : spec.output;
+        state.captures.pendingReview.set(image, {
+          id: spec.id,
+          title: String(spec.title || spec.id).slice(0, 80),
+          kind: spec.kind === 'component' ? 'component' : 'artifact',
+          source: spec.source,
+          image,
+          width: spec.width,
+          height: spec.height,
+          device: spec.device === 'iphone' ? 'iphone' : null,
+          reason: spec.reason || null,
+          report: result.report && typeof result.report === 'object' && !Array.isArray(result.report) ? result.report : null,
+        });
+        scheduleReviewFlush();
+      }
+    } finally {
+      if (state.captures) state.captures.running = false;
+      if (state.captures && state.captures.queue.length) scheduleCaptureDrain(120);
+    }
+  }
+  function scheduleReviewFlush() {
+    if (!state.captures) return;
+    if (state.captures.reviewTimer) clearTimeout(state.captures.reviewTimer);
+    state.captures.reviewTimer = setTimeout(() => {
+      if (state.captures) state.captures.reviewTimer = null;
+      void flushVisualReview();
+    }, 750);
+  }
+  async function flushVisualReview() {
+    if (!state.captures || !state.captures.pendingReview.size) return;
+    const items = Array.from(state.captures.pendingReview.values());
+    state.captures.pendingReview.clear();
+    let announced = false;
+    for (let index = 0; index < items.length; index += REVIEW_BATCH_MAX) {
+      const batch = items.slice(index, index + REVIEW_BATCH_MAX);
+      const response = await request('agent.requestVisualReview', { items: batch });
+      if (!response || !response.ok) {
+        showToast('Visual review request failed: ' + ((response && response.error) || 'unknown error'), true);
+      } else if (!announced) {
+        announced = true;
+        showToast(items.length === 1 ? 'Visual review requested from the Agent' : 'Visual review of ' + items.length + ' screens requested from the Agent');
+      }
+    }
+  }
+  function noteTokensCssForCapture(exists, text) {
+    if (!state.captures) return;
+    const value = String(text || '');
+    const hash = exists ? hashKey(value) + ':' + value.length : 'none';
+    const prev = state.captures.tokensHash;
+    state.captures.tokensHash = hash;
+    if (prev === null || prev === undefined || prev === hash) return;
+    if (state.restoring) return;
+    recaptureAllArtifacts('design tokens changed');
+  }
+  function componentFileSigMap(filesSig) {
+    const map = new Map();
+    String(filesSig || '').split('|').forEach((entry) => {
+      if (!entry) return;
+      const first = entry.indexOf(':');
+      if (first <= 0) return;
+      map.set(entry.slice(0, first), entry.slice(first + 1));
+    });
+    return map;
+  }
+  function componentVariantSigMap(items, filesSig) {
+    const files = componentFileSigMap(filesSig);
+    const map = new Map();
+    (items || []).forEach((component) => {
+      (component.variants || []).forEach((variant) => {
+        if (variant.missing) return;
+        const source = ROOT_DIR + String(variant.file || '');
+        if (!files.has(source)) return;
+        map.set(component.id + ':' + variant.id, { sig: files.get(source), component, variant });
+      });
+    });
+    return map;
+  }
+
   /* ---------- workspace + project lifecycle ---------- */
   async function refreshWorkspace() {
     state.info = null;
@@ -1421,6 +1628,7 @@
     state.revisionsLoaded = false;
     state.ds = { loaded: false, checking: false, missing: false, error: null, data: null, cssExists: false, cssEmpty: false, signature: null };
     state.comps = { loaded: false, checking: false, missing: false, error: null, items: [], raw: null, filesSig: '', signature: null, focused: {}, nonce: 0, truncated: false, warning: null };
+    resetCaptureState();
     el.onboarding.hidden = true;
     el.loading.hidden = false;
     renderViewState();
@@ -1512,6 +1720,7 @@
     }
     if (!existed) {
       await refreshMissingSources();
+      primeCapturesForProject(project);
       void pollStyleTokens(false);
       renderAll();
       if (!hasPrefs) fitView(); else applyViewport();
@@ -1537,6 +1746,7 @@
       if (ok) showToast('Removed legacy artifacts');
     } else {
       await refreshMissingSources();
+      primeCapturesForProject(project);
       void pollStyleTokens(false);
       renderAll();
       if (!hasPrefs) fitView(); else applyViewport();
@@ -1689,6 +1899,8 @@
       state.invalidProject = null;
       bumpEditEpoch();
       state.frameNonce = new Map();
+      if (state.captures) state.captures.tokensHash = null;
+      primeCapturesForProject(project);
       reloadAllFrames(project);
       state.styleNonce += 1;
       state.tokensCssHash = null;
@@ -1768,6 +1980,7 @@
       const exists = Boolean(css && css.ok);
       const text = exists && css.result && typeof css.result.text === 'string' ? css.result.text : '';
       const hash = exists ? hashKey(text) + ':' + text.length : 'none';
+      noteTokensCssForCapture(exists, text);
       const prev = state.tokensCssHash;
       state.tokensCssHash = hash;
       if (prev === null && !force) return;
@@ -1915,6 +2128,7 @@
     if (state.view === 'system' && !state.ds.loaded) renderDesignSystem();
     try {
       const result = await readDesignSystemFiles();
+      noteTokensCssForCapture(Boolean(result.cssExists), result.cssRaw || '');
       const signature = result.missing ? 'missing' : [result.raw || '', result.cssRaw || '', result.error || '', result.cssExists ? 'css' : ''].join('\u0000');
       const firstLoad = !state.ds.loaded;
       const changed = !firstLoad && signature !== state.ds.signature;
@@ -2221,6 +2435,18 @@
       }
       state.comps = next;
       const valid = !result.missing && !result.error;
+      if (valid && state.captures) {
+        const nextVariants = componentVariantSigMap(next.items, next.filesSig);
+        if (!firstLoad && changed && prevValid && !state.restoring) {
+          const prevMap = state.captures.components || new Map();
+          nextVariants.forEach((entry, key) => {
+            const before = prevMap.get(key);
+            if (!before) queueComponentVariantCapture(entry.component, entry.variant, 'component variant added');
+            else if (before.sig !== entry.sig) queueComponentVariantCapture(entry.component, entry.variant, 'component variant changed');
+          });
+        }
+        state.captures.components = nextVariants;
+      }
       // Poll rebuilds only when data changed, forced, or on first load, so iframes are not reloaded every tick.
       if (state.view === 'components') {
         renderViewState();
@@ -2685,6 +2911,7 @@
       state.tool = 'select';
       state.linkFrom = null;
       state.project.artifacts.push(artifact);
+      primeCapturesForProject(state.project);
       setSelection([artifact.id], null, { silent: true });
       renderAll();
       fitView();
@@ -2712,11 +2939,11 @@
       const label = clipLabel(artifact.title + ' · HTML missing');
       const nextRev = Math.max(1, (Number(artifact.rev) || 0) + 1);
       const text = [
-        'Request: create a complete HTML document for this artifact at ' + artifact.source + ' (doctype, head and body, designed for its ' + artifact.width + '×' + artifact.height + ' frame). Write its HTML/CSS/JS files under artifacts/' + artifact.id + '/ (entry ' + artifact.source + '), bump rev to ' + nextRev + ' (currently ' + artifact.rev + '), and save project.json. Keep the artifact id, title, frame and position unless the user asks to change them.',
+        'Request: create a complete HTML document for this artifact at ' + artifact.source + ' (doctype, head and body, designed for its ' + artifact.width + '×' + artifact.height + ' frame' + (artifact.device === 'iphone' ? ' — iPhone shell, mobile safe areas apply' : artifact.width <= 480 ? ' — mobile-width, design for touch' : '') + '). Write its HTML/CSS/JS files under artifacts/' + artifact.id + '/ (entry ' + artifact.source + '), bump rev to ' + nextRev + ' (currently ' + artifact.rev + '), and save project.json. Keep the artifact id, title, frame and position unless the user asks to change them.',
         'Flow canvas project: ' + state.project.title,
         'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
         'Canvas view: ' + (state.project.viewMode === 'wireframe' ? 'Wireframe' : 'Design'),
-        'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+        'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', ' + frameNote(artifact) + ')',
         'Status: the HTML source file is missing at ' + artifact.source + '.',
         linksLineFor(artifact.id),
       ].join('\n');
@@ -2887,7 +3114,7 @@
           'Flow canvas project: ' + state.project.title,
           'Project file: project.json (inside this repository at .lantern/flow-canvas/)',
           'Canvas view: ' + modeLabel,
-          'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height + ')',
+          'Selected artifact: "' + artifact.title + '" (id: ' + artifact.id + ', type: html, source: ' + artifact.source + ', rev: ' + artifact.rev + ', ' + frameNote(artifact) + ')',
         ];
         if (shared.length) {
           lines.push('Source shared with: ' + shared.join(', '));
@@ -2924,7 +3151,7 @@
       ];
       const sharedNotes = [];
       shown.forEach((artifact, index) => {
-        const frame = 'frame ' + artifact.x + ',' + artifact.y + ' ' + artifact.width + '×' + artifact.height;
+        const frame = frameNote(artifact);
         if (artifact.type === 'html') {
           const shared = sharedSourceIds(artifact);
           if (shared.length) sharedNotes.push(artifact.id + ' → ' + shared.join(', '));
@@ -3012,6 +3239,7 @@
     state.tool = 'select';
     state.linkFrom = null;
     state.project.artifacts.push(...copies);
+    primeCapturesForProject(state.project);
     state.project.links.push(...newLinks);
     setSelection(copies.map((item) => item.id), null, { silent: true });
     renderAll();
@@ -3170,6 +3398,8 @@
       if (legacy || manual) reloadAllFrames(project); else bumpChangedFrames(previousMap, project);
       await pollStyleTokens(false);
       await refreshMissingSources();
+      if (state.restoring) primeCapturesForProject(project);
+      else if (!legacy) detectArtifactCaptures(project);
       renderAll();
       if (legacy) {
         const ok = await enqueue(async () => {

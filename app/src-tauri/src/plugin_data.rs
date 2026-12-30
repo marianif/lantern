@@ -102,7 +102,7 @@ fn canonical_repo_root(raw_repo: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-fn ensure_child_dir(parent: &Path, name: &str, label: &str) -> Result<PathBuf, String> {
+pub(crate) fn ensure_child_dir(parent: &Path, name: &str, label: &str) -> Result<PathBuf, String> {
     let target = parent.join(name);
     match fs::symlink_metadata(&target) {
         Ok(meta) => {
@@ -154,7 +154,7 @@ fn repository_lantern_dir(raw_repo: &str) -> Result<PathBuf, String> {
 }
 
 /// `<repo>/.lantern/<pluginId>`: the repository-scoped workspace root of one plugin.
-fn repository_workspace_root(raw_repo: &str, plugin_id: &str) -> Result<PathBuf, String> {
+pub(crate) fn repository_workspace_root(raw_repo: &str, plugin_id: &str) -> Result<PathBuf, String> {
     validate_plugin_id(plugin_id)?;
     let lantern = repository_lantern_dir(raw_repo)?;
     ensure_child_dir(&lantern, plugin_id, "The plugin workspace folder")
@@ -198,7 +198,7 @@ fn reject_symlink_target(path: &Path, what: &str) -> Result<(), String> {
 /// O_CREAT|O_EXCL (which fails on existing files, symlinks and dangling symlinks), writes and
 /// syncs it, re-checks the destination, then renames it into place. The temp file is removed on
 /// any failure.
-fn write_atomic_bytes(path: &Path, bytes: &[u8], what: &str) -> Result<(), String> {
+pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8], what: &str) -> Result<(), String> {
     let parent = path.parent().ok_or_else(|| format!("Could not resolve the folder for {what}."))?;
     if !parent.is_dir() {
         fs::create_dir_all(parent).map_err(|error| format!("Could not create folder for {what}: {error}"))?;
@@ -407,7 +407,7 @@ pub async fn plugin_data_clear(app: AppHandle, plugin_id: String, repo_path: Str
     run_blocking(move || storage_clear_at(&repo_path, &plugin_id)).await
 }
 
-fn normalize_rel_path(raw: &str, allow_empty: bool) -> Result<String, String> {
+pub(crate) fn normalize_rel_path(raw: &str, allow_empty: bool) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         if allow_empty {

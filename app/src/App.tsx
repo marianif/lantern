@@ -84,7 +84,7 @@ import {
   type ShellMode,
 } from './model/agentWorkspace';
 import { buildPluginSkillBundle, type PluginSkillState } from './model/pluginSkills';
-import type { PluginUiPanel } from './model/pluginUi';
+import type { PluginUiPanel, VisualReviewRequest } from './model/pluginUi';
 import {
   buildNarrative,
   deriveFlowFromNode,
@@ -521,12 +521,13 @@ export default function App() {
   const [activePluginWorkspacePath, setActivePluginWorkspacePath] = useState<string | null>(null);
   const [pluginWorkspaceTick, setPluginWorkspaceTick] = useState(0);
   const [pluginAgentAttachment, setPluginAgentAttachment] = useState<AgentAttachment | null>(null);
+  const [pluginVisualReview, setPluginVisualReview] = useState<{ pluginId: string; seq: number; request: VisualReviewRequest } | null>(null);
   const [agentClearSignal, setAgentClearSignal] = useState<{ pluginId: string; seq: number } | null>(null);
   const activeRepoPath = snapshot?.repoPath ?? null;
   // Switching plugin or repository drops every per-surface value so a reopened plugin starts clean.
-  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); }, [activePluginId, activeRepoPath]);
+  useEffect(() => { setPluginSurfaceTitle(null); setPluginAgentAttachment(null); setPluginVisualReview(null); setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); }, [activePluginId, activeRepoPath]);
   // Leaving the plugin view resets the selected skill too; a reopened surface must select its own via agent.useSkill.
-  useEffect(() => { if (view !== 'plugin') { setPluginSkillName(null); setPluginPanel(null); setPluginPanelEvent(null); } }, [view]);
+  useEffect(() => { if (view !== 'plugin') { setPluginSkillName(null); setPluginVisualReview(null); setPluginPanel(null); setPluginPanelEvent(null); } }, [view]);
   const [pluginCategory, setPluginCategory] = useState<'all' | PluginCategory>('all');
   const [pluginDialog, setPluginDialog] = useState<PluginDialogState | null>(null);
 
@@ -2757,6 +2758,15 @@ export default function App() {
     setPluginAgentAttachment(null);
     setAgentClearSignal((prev) => ({ pluginId, seq: (prev?.seq ?? 0) + 1 }));
   };
+  const requestPluginVisualReview = (request: VisualReviewRequest) => {
+    if (!activePluginEntry) return;
+    setPluginVisualReview((prev) => ({ pluginId: activePluginEntry.definition.id, seq: (prev?.seq ?? 0) + 1, request }));
+    // The review turn must be visible and running, so open the Agent dock when a capture asks for review.
+    setAgentDockOpen(true);
+  };
+  const consumePluginVisualReview = (seq: number) => {
+    setPluginVisualReview((prev) => (prev && prev.seq === seq ? null : prev));
+  };
 
   /**
    * Ask about this chapter / area: open the Agent dock, attach the current object and focus
@@ -3630,6 +3640,7 @@ export default function App() {
                   onAgentAttach={attachPluginAgentContext}
                   onAgentClear={clearPluginAgentContext}
                   onAgentSkill={(name) => setPluginSkillName({ pluginId: activePluginEntry.definition.id, name })}
+                  onAgentReview={requestPluginVisualReview}
                   onWorkspaceChanged={refreshPluginWorkspace}
                   onPanel={setPluginPanel}
                   panelEvent={pluginPanelEvent}
@@ -3729,6 +3740,8 @@ export default function App() {
                   scopeLabel={agentMode ? null : view === 'plugin' && activePluginEntry ? activePluginEntry.definition.name : null}
                   pluginSkill={agentMode ? null : activePluginSkill}
                   pluginSkillName={agentMode ? null : pluginSkillName && activePluginEntry && pluginSkillName.pluginId === activePluginEntry.definition.id ? pluginSkillName.name : null}
+                  visualReview={agentMode ? null : view === 'plugin' && pluginVisualReview && activePluginEntry && pluginVisualReview.pluginId === activePluginEntry.definition.id ? pluginVisualReview : null}
+                  onVisualReviewConsumed={consumePluginVisualReview}
                   threadWorkspacePath={agentMode ? null : view === 'plugin' && activePluginEntry ? activePluginWorkspacePath : null}
                   pluginWorkspaceScoped={!agentMode && view === 'plugin' && Boolean(activePluginEntry?.definition.capabilities?.workspace.write)}
                   workspaceTarget={agentMode ? agentCtl.target : null}

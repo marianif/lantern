@@ -28,6 +28,7 @@ import {
   collectPendingQuestions,
   attachmentFromGuideScope,
   beginAgentUserTurn,
+  beginVisualReviewTurn,
   buildAgentConversationMeta,
   buildAgentPrompt,
   buildAgentThread,
@@ -56,6 +57,8 @@ import type { AgentElicitationAction, AgentPermissionDecision } from '../api/bri
 import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
 import type { AgentWorkspaceApi, AgentWorkspaceSnapshot, AgentWorkspaceTarget, DeletedAgentConversation } from '../model/agentWorkspace';
 import type { GuideScope } from '../model/guide';
+import type { VisualReviewItem, VisualReviewRequest } from '../model/pluginUi';
+import { buildVisualReviewPrompt, VISUAL_REVIEW_MAX_ITEMS, VISUAL_REVIEW_MAX_ROUNDS } from '../model/visualReview';
 import { Icon } from './Icon';
 import { AgentPermissionCard } from './AgentPermissionCard';
 import { AgentQuestionCard } from './AgentQuestionCard';
@@ -124,6 +127,10 @@ export interface AgentPanelProps {
   readGrants?: string[];
   /** Persist folders after the user chose "Always allow this folder" on a read permission prompt. */
   onGrantReadFolders?: (folders: string[]) => void;
+  /** Automatic visual review requested by the active plugin (Flow canvas captures changed HTML files). */
+  visualReview?: { seq: number; request: VisualReviewRequest } | null;
+  /** Called once the review request has been queued for the Agent. */
+  onVisualReviewConsumed?: (seq: number) => void;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -222,6 +229,8 @@ export function AgentPanel({
   workspaceFolderName = null,
   readGrants = [],
   onGrantReadFolders = () => undefined,
+  visualReview = null,
+  onVisualReviewConsumed = () => undefined,
 }: AgentPanelProps) {
   const chosenProviderId = parseAgentProviderId(providerId);
   const hasProviderChoice = chosenProviderId !== null;
@@ -294,6 +303,12 @@ export function AgentPanel({
   // persisted with the thread so resumed sessions and app restarts do not resend it.
   const guidanceRef = useRef<{ sessionId: string | null; signature: string | null }>({ sessionId: null, signature: null });
   const skillSignatureRef = useRef<string | null>(null);
+  // Automatic visual review queue: captured screenshots wait here until the session is idle.
+  const [reviewQueue, setReviewQueue] = useState<VisualReviewItem[]>([]);
+  const reviewRoundRef = useRef(0);
+  const reviewSendingRef = useRef(false);
+  const onVisualReviewConsumedRef = useRef(onVisualReviewConsumed);
+  onVisualReviewConsumedRef.current = onVisualReviewConsumed;
 
   const providerReady = ready;
   const threadScopeKey = threadScope ?? null;
@@ -929,9 +944,34 @@ export function AgentPanel({
     return info;
   };
 
+  useEffect(() => {
+    if (!visualReview) return;
+    const incoming = visualReview.request.items;
+    setReviewQueue((prev) => {
+      const next = prev.slice();
+      for (const item of incoming) {
+        const index = next.findIndex((entry) => entry.image === item.image && entry.source === item.source);
+        if (index >= 0) next[index] = item;
+        else next.push(item);
+      }
+      return next;
+    });
+    onVisualReviewConsumedRef.current?.(visualReview.seq);
+  }, [visualReview]);
+
+  // A new thread or plugin scope drops any queued review and resets the round budget.
+  useEffect(() => {
+    setReviewQueue([]);
+    reviewRoundRef.current = 0;
+    reviewSendingRef.current = false;
+  }, [repoPath, threadScopeKey]);
+
   const submit = async () => {
     const trimmed = input.trim();
     if (!trimmed || conv.running || !providerReady || initializing || switching || configBusy || skillLoading || workspaceTargetPending) return;
+    // A user prompt supersedes any pending automatic visual review from earlier captures.
+    reviewRoundRef.current = 0;
+    setReviewQueue([]);
     const advertised = openCodeCommandFor(trimmed, commands);
     const commandName = advertised ? advertised.name : null;
     const attachmentForTurn = commandName ? null : attached;
@@ -974,6 +1014,52 @@ export function AgentPanel({
     }
   };
 
+  // Mandatory visual review: once the session is idle, send the captured screenshots back to the Agent.
+  useEffect(() => {
+    if (!active || reviewSendingRef.current) return;
+    if (!reviewQueue.length) return;
+    if (!providerReady || initializing || switching || configBusy || workspaceTargetPending || skillLoading || conv.running) return;
+    if (reviewRoundRef.current >= VISUAL_REVIEW_MAX_ROUNDS) {
+      setReviewQueue([]);
+      return;
+    }
+    const items = reviewQueue.slice(0, VISUAL_REVIEW_MAX_ITEMS);
+    const round = reviewRoundRef.current + 1;
+    const promptText = buildVisualReviewPrompt(items, round, VISUAL_REVIEW_MAX_ROUNDS);
+    reviewSendingRef.current = true;
+    reviewRoundRef.current = round;
+    const seq = conversationSeqRef.current;
+    if (!conversationIdRef.current) {
+      const now = Date.now();
+      const nextId = newAgentConversationId(now);
+      conversationIdRef.current = nextId;
+      conversationCreatedAtRef.current = now;
+      setConversationId(nextId);
+    }
+    setReviewQueue((prev) => prev.filter((entry) => !items.some((item) => item.image === entry.image && item.source === entry.source && item.kind === entry.kind)));
+    setConv((prev) => beginVisualReviewTurn(prev, promptText));
+    void (async () => {
+      try {
+        const activeSession = await ensureSession();
+        const activeSessionId = activeSession.sessionId;
+        const known = guidanceRef.current.sessionId === activeSessionId ? guidanceRef.current.signature : null;
+        const includeGuidance = Boolean(skillPreamble && skillSignature && known !== skillSignature);
+        const prompt = buildAgentPrompt(promptText, null, includeGuidance ? skillPreamble : null, workspaceRoot);
+        await agentPrompt(repoPath, activeSessionId, prompt, activeProviderId);
+        if (includeGuidance && skillSignature) {
+          guidanceRef.current = { sessionId: activeSessionId, signature: skillSignature };
+          rememberSkillSignature(skillSignature);
+        }
+      } catch (error) {
+        if (conversationSeqRef.current === seq) {
+          setConv((prev) => failAgentTurn(prev, 'Could not send visual review: ' + errorMessage(error)));
+        }
+      } finally {
+        reviewSendingRef.current = false;
+      }
+    })();
+  }, [active, reviewQueue, conv.running, providerReady, initializing, switching, configBusy, workspaceTargetPending, skillLoading]);
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     void submit();
@@ -1008,6 +1094,8 @@ export function AgentPanel({
   };
 
   const handleStop = () => {
+    reviewSendingRef.current = false;
+    setReviewQueue([]);
     const active = sessionIdRef.current;
     if (!active) return;
     void agentCancel(repoPath, active, activeProviderId).catch((error) => {
@@ -1036,6 +1124,9 @@ export function AgentPanel({
     setSwitching(true);
     await flushCurrentThread();
     clearPendingEvents();
+    reviewRoundRef.current = 0;
+    reviewSendingRef.current = false;
+    setReviewQueue([]);
     const seq = conversationSeqRef.current + 1;
     conversationSeqRef.current = seq;
     setInitializing(true);

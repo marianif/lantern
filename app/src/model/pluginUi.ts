@@ -102,3 +102,71 @@ export function normalizeSurfacePanel(value: unknown): { panel?: PluginUiPanel; 
   }
   return { panel: { sections } };
 }
+
+export const VISUAL_REVIEW_MAX_ITEMS = 8;
+
+export interface VisualReviewItem {
+  id: string;
+  title: string;
+  kind: 'artifact' | 'component';
+  source: string;
+  image: string;
+  width: number;
+  height: number;
+  device: 'iphone' | null;
+  reason: string | null;
+  report: Record<string, unknown> | null;
+}
+
+export interface VisualReviewRequest {
+  items: VisualReviewItem[];
+}
+
+const VISUAL_REVIEW_REL_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+){0,11}$/;
+
+function isSafeRelPath(value: string): boolean {
+  return value.length <= 200 && VISUAL_REVIEW_REL_PATH.test(value) && !value.split('/').some((part) => part === '.' || part === '..');
+}
+
+/** Validate a plugin's request to send captured screenshots back to the Agent as an automatic visual review. */
+export function normalizeVisualReviewRequest(params: unknown): { review?: VisualReviewRequest; error?: string } {
+  if (!isRecord(params)) return { error: 'A visual review request must be an object.' };
+  const rawItems = params.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return { error: 'A visual review request needs at least one item.' };
+  if (rawItems.length > VISUAL_REVIEW_MAX_ITEMS) return { error: 'A visual review request has at most ' + VISUAL_REVIEW_MAX_ITEMS + ' items.' };
+  const items: VisualReviewItem[] = [];
+  for (const raw of rawItems) {
+    if (!isRecord(raw)) return { error: 'Each visual review item must be an object.' };
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) return { error: 'Visual review item ids must be lowercase slugs of at most 64 characters.' };
+    const title = typeof raw.title === 'string' ? raw.title.replace(/\s+/g, ' ').trim() : '';
+    if (!title || title.length > 80) return { error: 'Visual review titles must be 1–80 characters.' };
+    const kind = raw.kind === 'component' ? 'component' : raw.kind === undefined || raw.kind === 'artifact' ? 'artifact' : null;
+    if (!kind) return { error: 'Visual review kind must be artifact or component.' };
+    const source = typeof raw.source === 'string' ? raw.source.trim() : '';
+    if (!source || !isSafeRelPath(source) || !source.toLowerCase().endsWith('.html')) {
+      return { error: 'Visual review source must be an .html file inside the workspace.' };
+    }
+    const image = typeof raw.image === 'string' ? raw.image.trim() : '';
+    if (!image || !isSafeRelPath(image) || !image.startsWith('previews/') || !image.toLowerCase().endsWith('.png')) {
+      return { error: 'Visual review screenshots must be .png files inside previews/.' };
+    }
+    const width = typeof raw.width === 'number' && Number.isInteger(raw.width) ? raw.width : 0;
+    const height = typeof raw.height === 'number' && Number.isInteger(raw.height) ? raw.height : 0;
+    if (width < 160 || width > 1600 || height < 140 || height > 1200) {
+      return { error: 'Visual review frames must be 160–1600 × 140–1200 px.' };
+    }
+    const device = raw.device === 'iphone' ? 'iphone' : null;
+    const reason = typeof raw.reason === 'string' ? raw.reason.replace(/\s+/g, ' ').trim().slice(0, 120) || null : null;
+    let report: Record<string, unknown> | null = null;
+    if (isRecord(raw.report)) {
+      try {
+        if (JSON.stringify(raw.report).length <= 4000) report = raw.report;
+      } catch {
+        report = null;
+      }
+    }
+    items.push({ id, title, kind, source, image, width, height, device, reason, report });
+  }
+  return { review: { items } };
+}

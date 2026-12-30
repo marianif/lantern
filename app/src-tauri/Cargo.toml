@@ -25,3 +25,12 @@ tauri-plugin-opener = "2"
 sha2 = "0.10"
 portable-pty = "0.9.0"
 rquickjs = "0.15.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDictionary", "NSData", "NSString", "NSURL", "NSError", "NSValue", "NSObject", "NSKeyValueCoding"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSBitmapImageRep", "NSImageRep", "NSImage", "NSView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-app-kit", "block2", "WKWebView", "WKWebViewConfiguration", "WKSnapshotConfiguration", "WKContentWorld", "WKNavigation"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }

@@ -385,6 +385,7 @@ interface SurfaceProps {
   onAgentAttach?: (attachment: AgentAttachment) => void;
   onAgentClear?: (pluginId: string) => void;
   onAgentSkill?: (name: string | null) => void;
+  onAgentReview?: (request: import('../model/pluginUi').VisualReviewRequest) => void;
   onWorkspaceChanged?: () => void;
   onPanel?: (panel: PluginUiPanel | null) => void;
   panelEvent?: { id: string; seq: number } | null;
@@ -533,7 +534,7 @@ function SpecVisualizerSurface({ snapshot, onOpenFile, definition }: { snapshot:
   );
 }
 
-export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear, onAgentSkill, onWorkspaceChanged, onPanel, panelEvent, theme = 'dark' }: SurfaceProps) {
+export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, onSurfaceTitle, onAgentAttach, onAgentClear, onAgentSkill, onAgentReview, onWorkspaceChanged, onPanel, panelEvent, theme = 'dark' }: SurfaceProps) {
   if (definition.id === 'spec-visualizer') {
     return <SpecVisualizerSurface snapshot={snapshot} onOpenFile={onOpenFile} definition={definition} />;
   }
@@ -548,7 +549,7 @@ export function PluginSurfaceStage({ definition, record, snapshot, onOpenFile, o
         </div>
       );
     }
-    return <RichPluginSurface definition={definition} repoPath={snapshot.repoPath} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onAgentSkill={onAgentSkill} onWorkspaceChanged={onWorkspaceChanged} onPanel={onPanel} panelEvent={panelEvent} theme={theme} />;
+    return <RichPluginSurface definition={definition} repoPath={snapshot.repoPath} record={record} onTitle={onSurfaceTitle} onAgentAttach={onAgentAttach} onAgentClear={onAgentClear} onAgentSkill={onAgentSkill} onAgentReview={onAgentReview} onWorkspaceChanged={onWorkspaceChanged} onPanel={onPanel} panelEvent={panelEvent} theme={theme} />;
   }
   if (definition.source === 'local' && definition.entry) {
     if (!record?.path) {

@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
+pub mod snapshot;
 mod acp;
 mod agent_provider;
 mod github;
@@ -755,6 +756,7 @@ pub fn run() {
             plugin_data::plugin_workspace_write_text,
             plugin_data::plugin_workspace_asset_base,
             plugin_data::plugin_workspace_agent_root,
+            snapshot::plugin_capture_html,
             plugin_data::plugin_data_clear,
             github::plugin_github_status,
             github::plugin_github_workflows,

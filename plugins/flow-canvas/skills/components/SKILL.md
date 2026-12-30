@@ -50,6 +50,8 @@ Each variant is a complete HTML document (doctype, head, body) that shows one co
 - Link shared component CSS as `../components.css` if you create it.
 - External fonts and CDNs are allowed (the workspace asset CSP is web-enabled). Motion should be CSS/JS inside the document and respect `prefers-reduced-motion`.
 - A variant should read as that variant at a glance (for example solid vs outline button, horizontal vs stacked card). Vary structure, tone, density or treatment meaningfully — not just a color.
+- Components serve the product's frames, phone screens included: touch targets at least 44×44 px, text at least 12 px, a compact scale and no desktop-only density. Do not ship a component that only works in a wide box.
+- **Visual review is mandatory:** every time you write or change a variant file the canvas renders it and sends you an automatic visual review with the screenshot path (`previews/components-<component>-<variant>.png`) and layout report. Open the screenshot, fix what looks weak (spacing, contrast, alignment, mobile fit), then save the files again. Never call a variant done without looking at its capture; if you cannot open images, say so and use the report.
 
 ## Preview box and runtime
 

@@ -161,6 +161,11 @@ export function AgentTranscriptItems({
                   <Icon name="command" size={10} /> {context.providerName} command
                 </span>
               )}
+              {item.auto && (
+                <span className="agent-msg-command">
+                  <Icon name="sparkle" size={10} /> Visual review · automatic
+                </span>
+              )}
               <p>{item.text}</p>
               {item.contextLabel && <span className="agent-ctx-chip" title={item.contextLabel}>⌖ Context · {item.contextLabel}</span>}
               <div className="agent-msg-user-actions">

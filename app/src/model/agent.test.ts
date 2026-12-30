@@ -8,6 +8,7 @@ import {
   applyAgentEvent,
   attachmentFromGuideScope,
   beginAgentUserTurn,
+  beginVisualReviewTurn,
   buildAgentConversationMeta,
   buildAgentPrompt,
   buildAgentThread,
@@ -790,5 +791,30 @@ describe('agent activity trace items', () => {
     state = applyAgentEvent(state, ev('permission_resolved', { subagentId: 'child', requestId: 'perm-c', decision: 'allow_once', allowed: true, reason: 'Allowed by you.' }));
     const updated = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
     expect(updated?.items[0]).toMatchObject({ status: 'allowed', allowed: true, reason: 'Allowed by you.' });
+  });
+});
+
+describe('automatic visual review turns', () => {
+  it('adds an auto-flagged user turn that runs until the provider ends it', () => {
+    let state = beginVisualReviewTurn({ items: [], running: false }, '[Lantern visual review · automatic · round 1 of 3]');
+    expect(state.running).toBe(true);
+    const turn = state.items[0];
+    expect(turn).toMatchObject({ kind: 'user', auto: true, text: '[Lantern visual review · automatic · round 1 of 3]' });
+    state = applyAgentEvent(state, ev('turn_finished', { stopReason: 'end_turn' }));
+    expect(state.running).toBe(false);
+  });
+
+  it('keeps the auto flag when a thread is saved and restored', () => {
+    const thread = buildAgentThread(
+      REPO,
+      'ses_1',
+      'opencode-go/deepseek-v4.1-flash',
+      [{ id: 'u1', kind: 'user', text: 'review', auto: true }, { id: 'a1', kind: 'assistant', text: 'Visual review passed · x' }],
+      123,
+    );
+    const restored = normalizeAgentThread(JSON.parse(JSON.stringify(thread)), REPO);
+    expect(restored.items[0]).toMatchObject({ kind: 'user', auto: true });
+    const plain = normalizeAgentThread({ version: 1, repoPath: REPO, items: [{ id: 'u2', kind: 'user', text: 'hello' }] }, REPO);
+    expect((plain.items[0] as { auto?: boolean }).auto).toBeUndefined();
   });
 });
