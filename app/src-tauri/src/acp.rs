@@ -19,7 +19,7 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(45);
 const DEFAULT_ASK_TIMEOUT_SECS: u64 = 120;
 const MAX_THREAD_BYTES: usize = 6 * 1024 * 1024;
 const READ_ONLY_PERMISSIONS_JSON: &str = r#"{"permissions":[{"action":"edit","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"}]}"#;
-const AGENT_PERMISSIONS_JSON: &str = r#"{"permissions":[{"action":"edit","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"},{"action":"shell","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"}]}"#;
+const AGENT_PERMISSIONS_JSON: &str = r#"{"permissions":[{"action":"read","resource":"*","effect":"ask"},{"action":"glob","resource":"*","effect":"ask"},{"action":"grep","resource":"*","effect":"ask"},{"action":"list","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"},{"action":"shell","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"}]}"#;
 
 fn provider_env_path(bin: &Path) -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -416,6 +416,21 @@ struct PendingElicitation {
     schema: Value,
 }
 
+#[derive(Clone)]
+struct PendingPermission {
+    jsonrpc_id: Value,
+    /// Root interactive session used for routing and answer validation.
+    session_id: String,
+    subagent_id: Option<String>,
+    /// "read" (folder outside the chat scope) or "plan_edit" (edit requested while in Plan).
+    prompt_kind: String,
+    /// Canonical folders the user may allow for this session (reads).
+    folders: Vec<String>,
+    /// Human-readable target paths shown in the prompt.
+    targets: Vec<String>,
+    options: Vec<Value>,
+}
+
 #[derive(Clone, Debug)]
 struct OpencodeChild {
     id: String,
@@ -445,6 +460,11 @@ struct AcpShared {
     /// Pending ACP form elicitations keyed by Lantern request id.
     elicitations: Mutex<HashMap<String, PendingElicitation>>,
     next_elicitation: AtomicU64,
+    /// Session-scoped extra read roots the user explicitly allowed (outside the session's write/read scope).
+    session_read_grants: Mutex<HashMap<String, Vec<PathBuf>>>,
+    /// Pending ACP permission requests waiting for a user decision, keyed by Lantern request id.
+    permissions: Mutex<HashMap<String, PendingPermission>>,
+    next_permission: AtomicU64,
 }
 
 impl AcpShared {
@@ -466,6 +486,33 @@ impl AcpShared {
                 grants.remove(session_id);
             } else {
                 grants.insert(session_id.to_string(), roots);
+            }
+        }
+    }
+
+    fn session_read_grants_for(&self, session_id: &str) -> Vec<PathBuf> {
+        self.session_read_grants
+            .lock()
+            .ok()
+            .and_then(|grants| grants.get(session_id).cloned())
+            .unwrap_or_default()
+    }
+
+    fn set_session_read_grants(&self, session_id: &str, roots: Vec<PathBuf>) {
+        if let Ok(mut grants) = self.session_read_grants.lock() {
+            if roots.is_empty() {
+                grants.remove(session_id);
+            } else {
+                grants.insert(session_id.to_string(), roots);
+            }
+        }
+    }
+
+    fn add_session_read_grant(&self, session_id: &str, folder: PathBuf) {
+        if let Ok(mut grants) = self.session_read_grants.lock() {
+            let entry = grants.entry(session_id.to_string()).or_default();
+            if !entry.contains(&folder) {
+                entry.push(folder);
             }
         }
     }
@@ -731,100 +778,375 @@ fn tool_is_subagent_spawn(tool: &Value, kind: &str) -> bool {
             || title.contains("delegate"))
 }
 
-fn permission_policy_core(
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PermissionDecision {
+    Allow(String),
+    Ask {
+        prompt_kind: &'static str,
+        reason: String,
+        folders: Vec<String>,
+        targets: Vec<String>,
+    },
+    Deny(String),
+}
+
+fn permission_options(params: &Value) -> Vec<Value> {
+    params.get("options").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn permission_option_id(options: &[Value], kinds: &[&str]) -> Option<String> {
+    options
+        .iter()
+        .find(|option| {
+            option
+                .get("kind")
+                .and_then(Value::as_str)
+                .map(|kind| kinds.contains(&kind))
+                .unwrap_or(false)
+        })
+        .and_then(|option| option.get("optionId"))
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+fn permission_reject_id(options: &[Value]) -> Option<String> {
+    options
+        .iter()
+        .find(|option| option.get("optionId").and_then(Value::as_str) == Some("reject"))
+        .or_else(|| options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some("reject_once")))
+        .or_else(|| options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some("reject_always")))
+        .and_then(|option| option.get("optionId"))
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+fn permission_allow_once_id(options: &[Value]) -> Option<String> {
+    permission_option_id(options, &["allow_once"]).or_else(|| permission_option_id(options, &["allow_always"]))
+}
+
+fn permission_allow_always_id(options: &[Value]) -> Option<String> {
+    permission_option_id(options, &["allow_always"]).or_else(|| permission_option_id(options, &["allow_once"]))
+}
+
+fn permission_outcome(option_id: Option<String>) -> Value {
+    match option_id {
+        Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
+        None => json!({ "outcome": { "outcome": "cancelled" } }),
+    }
+}
+
+fn tool_is_read_only_kind(kind: &str) -> bool {
+    matches!(kind.trim().to_lowercase().as_str(), "read" | "search" | "think")
+}
+
+/// File-oriented read tools reported under a generic kind (for example an adapter labeling list/glob as other).
+fn tool_looks_like_file_read(tool: &Value, kind: &str) -> bool {
+    if tool_is_read_only_kind(kind) {
+        return true;
+    }
+    let title = tool_title_lower(tool);
+    title == "read"
+        || title.starts_with("read ")
+        || title == "glob"
+        || title.starts_with("glob ")
+        || title == "grep"
+        || title.starts_with("grep ")
+        || title == "list"
+        || title.starts_with("list ")
+        || title.starts_with("list files")
+        || title.starts_with("find files")
+}
+
+/// Candidate paths for read/search tools (raw input paths or locations; a bare search pattern is not a path).
+fn permission_read_targets(tool: &Value, repo_root: &Path) -> Vec<PathBuf> {
+    let mut raw_paths: Vec<String> = Vec::new();
+    if let Some(locations) = tool.get("locations").and_then(Value::as_array) {
+        for location in locations {
+            if let Some(path) = location.get("path").and_then(Value::as_str) {
+                if !path.trim().is_empty() {
+                    raw_paths.push(path.to_string());
+                }
+            }
+        }
+    }
+    if raw_paths.is_empty() {
+        if let Some(raw_input) = tool_raw_input(tool) {
+            for key in ["filePath", "filepath", "path", "file", "directory", "dir", "cwd", "root"] {
+                if let Some(path) = raw_input.get(key).and_then(Value::as_str) {
+                    if !path.trim().is_empty() {
+                        raw_paths.push(path.to_string());
+                    }
+                }
+            }
+        }
+    }
+    raw_paths
+        .into_iter()
+        .map(|raw| {
+            let path = PathBuf::from(&raw);
+            if path.is_absolute() {
+                path
+            } else {
+                repo_root.join(path)
+            }
+        })
+        .collect()
+}
+
+fn read_target_folder(resolved: &Path) -> PathBuf {
+    if fs::metadata(resolved).map(|meta| meta.is_dir()).unwrap_or(false) {
+        return resolved.to_path_buf();
+    }
+    if fs::metadata(resolved).is_ok() {
+        return resolved.parent().map(Path::to_path_buf).unwrap_or_else(|| resolved.to_path_buf());
+    }
+    let text = resolved.to_string_lossy();
+    if let Some(index) = text.find(['*', '?', '[', '{']) {
+        let prefix = text[..index].trim_end_matches('/');
+        let candidate = if prefix.is_empty() { PathBuf::from("/") } else { PathBuf::from(prefix) };
+        if fs::metadata(&candidate).map(|meta| meta.is_dir()).unwrap_or(false) {
+            return candidate;
+        }
+        return candidate.parent().map(Path::to_path_buf).unwrap_or(candidate);
+    }
+    resolved.parent().map(Path::to_path_buf).unwrap_or_else(|| resolved.to_path_buf())
+}
+
+fn decision_allow(reason: String) -> PermissionDecision {
+    PermissionDecision::Allow(reason)
+}
+
+fn decision_deny(reason: String) -> PermissionDecision {
+    PermissionDecision::Deny(reason)
+}
+
+/// Interactive permission policy: auto-allow in-scope reads/edits, ask the user about out-of-scope reads
+/// and edits attempted in Plan, and hard-deny the fixed boundaries (writes outside the granted scope,
+/// shell in plugin chats, web outside Build, unknown tools, helper-session escalation).
+fn interactive_permission_decision(
     params: &Value,
-    allowed_roots: &[PathBuf],
+    write_roots: &[PathBuf],
+    read_roots: &[PathBuf],
     repo_root: &Path,
     build_mode: bool,
     allow_subagents: bool,
-) -> (Value, bool, String) {
+) -> PermissionDecision {
     let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
     let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
     let lowered_kind = kind.trim().to_lowercase();
-    let read_only_kind = matches!(lowered_kind.as_str(), "read" | "search" | "think");
     let web_request = tool_is_web_request(&tool, &kind);
     let shell_request = matches!(lowered_kind.as_str(), "execute" | "shell" | "terminal");
     let subagent_request = tool_is_subagent_spawn(&tool, &kind);
-    let has_scope = !allowed_roots.is_empty();
-    let repo_wide = build_mode
-        && !repo_root.as_os_str().is_empty()
-        && allowed_roots.iter().any(|root| root == repo_root);
-    let granted_edit = build_mode && lowered_kind == "edit" && edit_allowed_under_grants(&tool, allowed_roots, repo_root);
-    let (allowed, reason): (bool, String) = if web_request {
+    let read_request = !web_request && tool_looks_like_file_read(&tool, &kind);
+    let has_scope = !write_roots.is_empty();
+    let repo_wide = !repo_root.as_os_str().is_empty()
+        && (write_roots.iter().any(|root| root == repo_root) || read_roots.iter().any(|root| root == repo_root));
+
+    if web_request {
         if build_mode && has_scope {
-            (true, format!("allowed web request in Build mode: {kind}"))
-        } else {
-            (false, format!("read-only phase: web request rejected: {kind}"))
+            return decision_allow(format!("allowed web request in Build mode: {kind}"));
         }
-    } else if read_only_kind {
-        (true, format!("allowed read-only tool kind: {kind}"))
-    } else if lowered_kind == "edit" {
-        if granted_edit {
-            if repo_wide {
-                (true, format!("allowed edit inside the repository: {kind}"))
-            } else {
-                (true, format!("allowed edit inside the granted plugin workspace: {kind}"))
+        return decision_deny(format!("Plan mode is read-only: web access needs Build ({kind})."));
+    }
+    if read_request {
+        let mut roots: Vec<PathBuf> = write_roots.to_vec();
+        for root in read_roots {
+            if !roots.contains(root) {
+                roots.push(root.clone());
             }
-        } else if build_mode {
-            (false, format!("edit outside the authorized write scope: {kind}"))
-        } else {
-            (false, format!("read-only phase: {kind} request rejected"))
         }
-    } else if shell_request {
-        if build_mode && repo_wide {
-            (true, format!("allowed shell command in repository Build mode: {kind}"))
-        } else if build_mode {
-            (false, format!("plugin-scoped Build keeps shell disabled: {kind}"))
-        } else {
-            (false, format!("read-only phase: {kind} request rejected"))
+        let targets = permission_read_targets(&tool, repo_root);
+        if targets.is_empty() {
+            // A search/list with no explicit path runs in the provider's working directory (the repository root).
+            if repo_wide {
+                return decision_allow(format!("allowed read-only tool kind: {kind}"));
+            }
+            if !repo_root.as_os_str().is_empty() {
+                let folder = fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+                return PermissionDecision::Ask {
+                    prompt_kind: "read",
+                    reason: "read access outside this chat's allowed folder".into(),
+                    folders: vec![folder.to_string_lossy().to_string()],
+                    targets: vec![folder.to_string_lossy().to_string()],
+                };
+            }
+            return decision_allow(format!("allowed read-only tool kind: {kind}"));
         }
-    } else if subagent_request {
+        let mut outside_folders: Vec<String> = Vec::new();
+        let mut outside_targets: Vec<String> = Vec::new();
+        for target in &targets {
+            let resolved = resolve_permission_target(target).unwrap_or_else(|| target.clone());
+            let covered = roots.iter().any(|root| resolved == *root || resolved.starts_with(root));
+            if covered {
+                continue;
+            }
+            let folder = resolve_permission_target(&read_target_folder(&resolved))
+                .unwrap_or_else(|| read_target_folder(&resolved));
+            let folder_text = folder.to_string_lossy().to_string();
+            if !outside_folders.contains(&folder_text) {
+                outside_folders.push(folder_text);
+            }
+            let target_text = resolved.to_string_lossy().to_string();
+            if !outside_targets.contains(&target_text) {
+                outside_targets.push(target_text);
+            }
+        }
+        if outside_folders.is_empty() {
+            return decision_allow(format!("allowed read-only tool kind: {kind}"));
+        }
+        return PermissionDecision::Ask {
+            prompt_kind: "read",
+            reason: "read access outside this chat's allowed folder".into(),
+            folders: outside_folders,
+            targets: outside_targets,
+        };
+    }
+    if lowered_kind == "edit" {
+        let inside_scope = edit_allowed_under_grants(&tool, write_roots, repo_root);
+        if build_mode && inside_scope {
+            if write_roots.iter().any(|root| root == repo_root) {
+                return decision_allow(format!("allowed edit inside the repository: {kind}"));
+            }
+            return decision_allow(format!("allowed edit inside the granted plugin workspace: {kind}"));
+        }
+        if !build_mode && inside_scope {
+            let targets = permission_target_paths(&tool, repo_root)
+                .iter()
+                .map(|target| resolve_permission_target(target).unwrap_or_else(|| target.clone()).to_string_lossy().to_string())
+                .collect();
+            return PermissionDecision::Ask {
+                prompt_kind: "plan_edit",
+                reason: "Plan mode is read-only; allowing this edit switches this chat to Build".into(),
+                folders: Vec::new(),
+                targets,
+            };
+        }
+        if !has_scope {
+            return decision_deny(format!("No writable folder is registered for this chat: {kind}"));
+        }
+        return decision_deny(format!("Edit outside the authorized write scope: {kind}"));
+    }
+    if shell_request {
+        if build_mode && write_roots.iter().any(|root| root == repo_root) && !repo_root.as_os_str().is_empty() {
+            return decision_allow(format!("allowed shell command in repository Build mode: {kind}"));
+        }
+        if build_mode {
+            return decision_deny(format!("Shell stays disabled in plugin chats: {kind}"));
+        }
+        return decision_deny(format!("Plan mode is read-only: shell needs Build ({kind})."));
+    }
+    if subagent_request {
         if allow_subagents {
-            (true, format!("allowed subagent delegation with inherited permissions: {kind}"))
-        } else {
-            (false, format!("read-only helper session: {kind} request rejected"))
+            return decision_allow(format!("allowed subagent delegation with inherited permissions: {kind}"));
         }
-    } else if build_mode {
-        (false, format!("permission request rejected: {kind}"))
+        return decision_deny(format!("read-only helper session: {kind} request rejected"));
+    }
+    if build_mode {
+        return decision_deny(format!("permission request rejected: {kind}"));
+    }
+    decision_deny(format!("Plan mode is read-only: {kind} requests are disabled."))
+}
+
+/// Read-only helper sessions (reading, narration, one-shot ask) never allow edits, shell, web or subagents.
+fn permission_policy(params: &Value, _allowed_roots: &[PathBuf], _repo_root: &Path) -> (Value, bool, String) {
+    let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
+    let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
+    let web_request = tool_is_web_request(&tool, &kind);
+    let allowed = tool_is_read_only_kind(&kind) && !web_request;
+    let options = permission_options(params);
+    let reason = if allowed {
+        format!("allowed read-only tool kind: {kind}")
     } else {
-        (false, format!("read-only phase: {kind} request rejected"))
+        format!("read-only helper session: {kind} request rejected")
     };
-    let options = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
-    let wanted = if allowed {
-        options
-            .iter()
-            .find(|option| option.get("kind").and_then(Value::as_str) == Some("allow_once"))
-            .or_else(|| options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some("allow_always")))
+    let outcome = if allowed {
+        permission_outcome(permission_allow_once_id(&options))
     } else {
-        options
-            .iter()
-            .find(|option| option.get("optionId").and_then(Value::as_str) == Some("reject"))
-            .or_else(|| options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some("reject_once")))
-            .or_else(|| options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some("reject_always")))
-    };
-    let option_id = wanted
-        .and_then(|option| option.get("optionId"))
-        .and_then(Value::as_str)
-        .map(String::from);
-    let outcome = match option_id {
-        Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
-        None => json!({ "outcome": { "outcome": "cancelled" } }),
+        permission_outcome(permission_reject_id(&options))
     };
     (outcome, allowed, reason)
 }
 
-/// Read-only helper sessions (reading, narration, one-shot ask) never allow edits, shell, web or subagents.
-fn permission_policy(params: &Value, allowed_roots: &[PathBuf], repo_root: &Path) -> (Value, bool, String) {
-    permission_policy_core(params, allowed_roots, repo_root, false, false)
+fn emit_permission_request(
+    shared: &AcpShared,
+    params: &Value,
+    request_id: &str,
+    root_session: &str,
+    subagent_id: Option<&str>,
+    prompt_kind: &str,
+    reason: &str,
+    folders: &[String],
+    targets: &[String],
+) {
+    let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
+    let tool_call_id = tool.get("toolCallId").and_then(Value::as_str).map(String::from);
+    let title = tool.get("title").and_then(Value::as_str).unwrap_or("Tool permission").to_string();
+    let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("other").to_string();
+    let mut payload = json!({
+        "repoPath": shared.repo_path,
+        "sessionId": root_session,
+        "type": "permission_request",
+        "requestId": request_id,
+        "toolCallId": tool_call_id,
+        "title": title,
+        "kind": kind,
+        "promptKind": prompt_kind,
+        "reason": reason,
+        "folders": folders,
+        "targets": targets,
+    });
+    if let Some(subagent_id) = subagent_id {
+        payload["subagentId"] = json!(subagent_id);
+    }
+    shared.emit(payload);
 }
 
-fn permission_policy_in_mode(
-    params: &Value,
-    allowed_roots: &[PathBuf],
-    repo_root: &Path,
-    build_mode: bool,
-) -> (Value, bool, String) {
-    permission_policy_core(params, allowed_roots, repo_root, build_mode, true)
+fn emit_permission_resolved(
+    shared: &AcpShared,
+    request_id: &str,
+    pending: &PendingPermission,
+    decision: &str,
+    allowed: bool,
+    reason: &str,
+) {
+    let mut payload = json!({
+        "repoPath": shared.repo_path,
+        "sessionId": pending.session_id,
+        "type": "permission_resolved",
+        "requestId": request_id,
+        "decision": decision,
+        "allowed": allowed,
+        "reason": reason,
+        "promptKind": pending.prompt_kind,
+        "folders": pending.folders,
+        "targets": pending.targets,
+    });
+    if let Some(subagent_id) = pending.subagent_id.as_deref() {
+        payload["subagentId"] = json!(subagent_id);
+    }
+    shared.emit(payload);
+}
+
+fn cancel_pending_permissions(shared: &AcpShared, session_root: Option<&str>, reason: &str, respond: bool) {
+    let removed: Vec<(String, PendingPermission)> = {
+        let Ok(mut map) = shared.permissions.lock() else { return };
+        let keys: Vec<String> = map
+            .iter()
+            .filter(|(_, pending)| session_root.map(|root| pending.session_id == root).unwrap_or(true))
+            .map(|(key, _)| key.clone())
+            .collect();
+        keys.into_iter().filter_map(|key| map.remove(&key).map(|pending| (key, pending))).collect()
+    };
+    for (request_id, pending) in removed {
+        if respond {
+            let options = pending.options.clone();
+            let _ = write_json(
+                &shared.stdin,
+                &json!({ "jsonrpc": "2.0", "id": pending.jsonrpc_id, "result": permission_outcome(permission_reject_id(&options)) }),
+            );
+        }
+        emit_permission_resolved(shared, &request_id, &pending, "cancelled", false, reason);
+    }
 }
 
 fn emit_permission(
@@ -1614,13 +1936,58 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             if method == "session/request_permission" {
                 let (root_session, subagent_id) = permission_context(&shared, &params);
-                let roots = shared.session_grants_for(&root_session);
+                let write_roots = shared.session_grants_for(&root_session);
+                let read_roots = shared.session_read_grants_for(&root_session);
                 let build_mode = shared.session_mode_for(&root_session) == "build";
-                let (outcome, allowed, reason) = permission_policy_in_mode(&params, &roots, Path::new(&shared.repo_path), build_mode);
-                if let Some(id) = id {
-                    let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
+                let options = permission_options(&params);
+                match interactive_permission_decision(&params, &write_roots, &read_roots, Path::new(&shared.repo_path), build_mode, true) {
+                    PermissionDecision::Allow(reason) => {
+                        if let Some(id) = id {
+                            let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": permission_outcome(permission_allow_once_id(&options)) }));
+                        }
+                        let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
+                        let kind = tool.get("kind").and_then(Value::as_str).unwrap_or("");
+                        // In-scope reads are quiet: the user only hears about decisions that affect them.
+                        if !tool_looks_like_file_read(&tool, kind) || tool_is_web_request(&tool, kind) {
+                            emit_permission(&shared, &params, true, &reason, &root_session, subagent_id.as_deref());
+                        }
+                    }
+                    PermissionDecision::Deny(reason) => {
+                        if let Some(id) = id {
+                            let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": permission_outcome(permission_reject_id(&options)) }));
+                        }
+                        emit_permission(&shared, &params, false, &reason, &root_session, subagent_id.as_deref());
+                    }
+                    PermissionDecision::Ask { prompt_kind, reason, folders, targets } => {
+                        if permission_allow_once_id(&options).is_none() || id.is_none() {
+                            let reason = format!("{reason} (the provider offered no allow option)");
+                            if let Some(id) = id {
+                                let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": permission_outcome(permission_reject_id(&options)) }));
+                            }
+                            emit_permission(&shared, &params, false, &reason, &root_session, subagent_id.as_deref());
+                        } else {
+                            let request_id = format!("perm-{}", shared.next_permission.fetch_add(1, Ordering::SeqCst));
+                            let pending = PendingPermission {
+                                jsonrpc_id: id.clone().unwrap_or(Value::Null),
+                                session_id: root_session.clone(),
+                                subagent_id: subagent_id.clone(),
+                                prompt_kind: prompt_kind.to_string(),
+                                folders: folders.clone(),
+                                targets: targets.clone(),
+                                options,
+                            };
+                            if let Ok(mut map) = shared.permissions.lock() {
+                                map.insert(request_id.clone(), pending);
+                            } else {
+                                if let Some(id) = id {
+                                    let _ = write_json(&shared.stdin, &json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } }));
+                                }
+                                continue;
+                            }
+                            emit_permission_request(&shared, &params, &request_id, &root_session, subagent_id.as_deref(), prompt_kind, &reason, &folders, &targets);
+                        }
+                    }
                 }
-                emit_permission(&shared, &params, allowed, &reason, &root_session, subagent_id.as_deref());
             } else if method == "elicitation/create" {
                 if let Some(id) = id {
                     handle_elicitation_create(&shared, &id, &params);
@@ -1634,6 +2001,17 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
                 };
                 for (request_id, pending) in cancelled {
                     emit_elicitation_resolved(&shared, &request_id, &pending.session_id, pending.subagent_id.as_deref(), "cancel", None, Some("The agent cancelled the question."));
+                }
+                let cancelled_permissions: Vec<(String, PendingPermission)> = {
+                    let Ok(mut map) = shared.permissions.lock() else { continue };
+                    let key = map
+                        .iter()
+                        .find(|(_, pending)| pending.jsonrpc_id == request_id)
+                        .map(|(key, _)| key.clone());
+                    key.and_then(|key| map.remove(&key).map(|pending| (key, pending))).into_iter().collect()
+                };
+                for (request_id, pending) in cancelled_permissions {
+                    emit_permission_resolved(&shared, &request_id, &pending, "cancelled", false, "The agent cancelled the permission request.");
                 }
             } else if method == "session/update" {
                 let outer_session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
@@ -1693,6 +2071,7 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
                 "error": error
             }));
             cancel_pending_elicitations(&shared, Some(&session_id), "The turn ended before the question was answered.", true);
+            cancel_pending_permissions(&shared, Some(&session_id), "The turn ended before the permission was answered.", true);
         }
     }
     // The agent process ended: wake every waiter with a synthetic error.
@@ -1702,6 +2081,13 @@ fn reader_loop(reader: impl Read + Send + 'static, shared: Arc<AcpShared>) {
         drop(map);
         for (request_id, pending) in drained {
             emit_elicitation_resolved(&shared, &request_id, &pending.session_id, pending.subagent_id.as_deref(), "cancel", None, Some(&closed));
+        }
+    }
+    if let Ok(mut map) = shared.permissions.lock() {
+        let drained: Vec<(String, PendingPermission)> = map.drain().collect();
+        drop(map);
+        for (request_id, pending) in drained {
+            emit_permission_resolved(&shared, &request_id, &pending, "cancelled", false, &closed);
         }
     }
     if let Ok(mut pending) = shared.pending.lock() {
@@ -1761,6 +2147,9 @@ impl AcpRuntime {
             subagents: Mutex::new(HashMap::new()),
             elicitations: Mutex::new(HashMap::new()),
             next_elicitation: AtomicU64::new(1),
+            session_read_grants: Mutex::new(HashMap::new()),
+            permissions: Mutex::new(HashMap::new()),
+            next_permission: AtomicU64::new(1),
         });
         let reader_shared = shared.clone();
         thread::spawn(move || reader_loop(stdout, reader_shared));
@@ -2268,6 +2657,7 @@ fn agent_prompt_for_blocking(
         prompts.insert(id, session_id.clone());
     }
     cancel_pending_elicitations(&runtime.shared, Some(&session_id), "A new turn started before the question was answered.", true);
+    cancel_pending_permissions(&runtime.shared, Some(&session_id), "A new turn started before the permission was answered.", true);
     runtime.shared.emit(json!({
         "repoPath": runtime.repo_path,
         "sessionId": session_id,
@@ -2329,6 +2719,7 @@ fn agent_cancel_for_blocking(
     let root_session = root_session_for(&runtime.shared, &session_id);
     let notify_result = runtime.shared.notify("session/cancel", json!({ "sessionId": session_id }));
     cancel_pending_elicitations(&runtime.shared, Some(&root_session), "The turn was cancelled.", true);
+    cancel_pending_permissions(&runtime.shared, Some(&root_session), "The turn was cancelled.", true);
     notify_result
 }
 
@@ -2361,6 +2752,7 @@ fn agent_delete_session_for_blocking(manager: &AgentManager, provider: ProviderI
     }
     let root_session = root_session_for(&runtime.shared, &session_id);
     cancel_pending_elicitations(&runtime.shared, Some(&root_session), "The session was deleted.", true);
+    cancel_pending_permissions(&runtime.shared, Some(&root_session), "The session was deleted.", true);
     runtime.shared.request("session/delete", json!({ "sessionId": session_id }), RPC_TIMEOUT)?;
     Ok(())
 }
@@ -2877,6 +3269,7 @@ fn agent_set_session_grants_for_blocking(
     repo_path: &str,
     session_id: &str,
     roots: Vec<String>,
+    read_roots: Vec<String>,
 ) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Err("An agent session id is required.".into());
@@ -2902,6 +3295,25 @@ fn agent_set_session_grants_for_blocking(
         }
     }
     runtime.shared.set_session_grants(session_id, canonical_roots);
+    if read_roots.len() > 50 {
+        return Err("At most 50 read folders can be allowed for a session.".into());
+    }
+    let mut canonical_read: Vec<PathBuf> = Vec::new();
+    for raw in read_roots {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(expanded) = crate::expand_repo_path(trimmed) else { continue };
+        let Ok(canonical) = fs::canonicalize(&expanded) else { continue };
+        if !canonical.is_dir() {
+            continue;
+        }
+        if !canonical_read.contains(&canonical) {
+            canonical_read.push(canonical);
+        }
+    }
+    runtime.shared.set_session_read_grants(session_id, canonical_read);
     Ok(())
 }
 
@@ -2912,15 +3324,122 @@ pub(crate) async fn agent_set_session_grants(
     repo_path: String,
     session_id: String,
     roots: Vec<String>,
+    read_roots: Option<Vec<String>>,
     provider: Option<String>,
 ) -> Result<(), String> {
     let manager = state.inner().clone();
     let provider = ProviderId::parse(provider.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
-        agent_set_session_grants_for_blocking(&manager, &app, provider, &repo_path, &session_id, roots)
+        agent_set_session_grants_for_blocking(&manager, &app, provider, &repo_path, &session_id, roots, read_roots.unwrap_or_default())
     })
     .await
     .map_err(|error| format!("agent_set_session_grants failed: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn agent_answer_permission(
+    state: State<'_, AgentManager>,
+    repo_path: String,
+    session_id: String,
+    request_id: String,
+    decision: String,
+    provider: Option<String>,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    let provider = ProviderId::parse(provider.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_answer_permission_for_blocking(&manager, provider, repo_path, session_id, request_id, decision)
+    })
+    .await
+    .map_err(|error| format!("agent_answer_permission failed: {error}"))?
+}
+
+fn agent_answer_permission_for_blocking(
+    manager: &AgentManager,
+    provider: ProviderId,
+    repo_path: String,
+    session_id: String,
+    request_id: String,
+    decision: String,
+) -> Result<(), String> {
+    let decision = decision.trim().to_lowercase();
+    if !matches!(decision.as_str(), "allow_once" | "allow_always" | "deny") {
+        return Err("Unknown permission decision.".into());
+    }
+    if request_id.trim().is_empty() {
+        return Err("A permission request id is required.".into());
+    }
+    let root = crate::expand_repo_path(&repo_path)?;
+    let runtime = {
+        let guard = manager.inner.runtime.lock().map_err(|_| "Agent lock poisoned.".to_string())?;
+        let Some(runtime) = guard.as_ref() else {
+            return Err("The agent session is not running.".into());
+        };
+        if runtime.provider != provider || runtime.repo_path != root.to_string_lossy() || !runtime.is_alive() {
+            return Err("The agent session is not running.".into());
+        }
+        runtime.clone()
+    };
+    let pending = runtime
+        .shared
+        .permissions
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&request_id).cloned())
+        .ok_or_else(|| "That permission request is no longer pending.".to_string())?;
+    let trimmed_session = session_id.trim();
+    if !trimmed_session.is_empty() && pending.session_id != trimmed_session {
+        return Err("That permission request does not belong to this session.".into());
+    }
+    let allowed = decision != "deny";
+    if allowed && pending.prompt_kind == "plan_edit" && runtime.shared.session_mode_for(&pending.session_id) != "build" {
+        return Err("Switch this chat to Build before allowing the edit.".into());
+    }
+    let option_id = if decision == "deny" {
+        permission_reject_id(&pending.options)
+    } else if decision == "allow_always" {
+        permission_allow_always_id(&pending.options)
+    } else {
+        permission_allow_once_id(&pending.options)
+    };
+    if allowed && option_id.is_none() {
+        return Err("The provider did not offer an allow option for this request.".into());
+    }
+    let removed = runtime
+        .shared
+        .permissions
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&request_id));
+    if removed.is_none() {
+        return Err("That permission request is no longer pending.".into());
+    }
+    let response = json!({
+        "jsonrpc": "2.0",
+        "id": pending.jsonrpc_id,
+        "result": permission_outcome(option_id)
+    });
+    if let Err(error) = write_json(&runtime.shared.stdin, &response) {
+        if let Ok(mut map) = runtime.shared.permissions.lock() {
+            map.insert(request_id.clone(), pending);
+        }
+        return Err(error);
+    }
+    if allowed && decision == "allow_always" && pending.prompt_kind == "read" {
+        for folder in &pending.folders {
+            let path = PathBuf::from(folder);
+            if fs::canonicalize(&path).map(|canonical| canonical.is_dir()).unwrap_or(false) {
+                runtime.shared.add_session_read_grant(&pending.session_id, fs::canonicalize(&path).unwrap_or(path));
+            }
+        }
+    }
+    let (reason, decision_label) = match (decision.as_str(), pending.prompt_kind.as_str()) {
+        ("deny", _) => ("Denied by you.".to_string(), "deny"),
+        ("allow_always", "read") => ("Allowed by you for this folder.".to_string(), "allow_always"),
+        _ => ("Allowed by you.".to_string(), "allow_once"),
+    };
+    emit_permission_resolved(&runtime.shared, &request_id, &pending, decision_label, allowed, &reason);
+    Ok(())
 }
 
 #[tauri::command]
@@ -4665,6 +5184,141 @@ mod tests {
 
     // Tests that swap LANTERN_OPENCODE_BIN share one process-wide environment.
     static ACP_TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Compatibility shim for the legacy permission-policy assertions: Ask is neither allowed nor denied.
+    fn permission_policy_in_mode(
+        params: &Value,
+        allowed_roots: &[PathBuf],
+        repo_root: &Path,
+        build_mode: bool,
+    ) -> (Value, bool, String) {
+        let decision = interactive_permission_decision(params, allowed_roots, &[], repo_root, build_mode, true);
+        let options = permission_options(params);
+        match decision {
+            PermissionDecision::Allow(reason) => (permission_outcome(permission_allow_once_id(&options)), true, reason),
+            PermissionDecision::Deny(reason) => (permission_outcome(permission_reject_id(&options)), false, reason),
+            PermissionDecision::Ask { reason, .. } => (permission_outcome(None), false, reason),
+        }
+    }
+
+    #[test]
+    fn interactive_permission_asks_for_outside_reads_and_plan_edits() {
+        let options = json!([
+            { "optionId": "once", "kind": "allow_once", "name": "Allow once" },
+            { "optionId": "always", "kind": "allow_always", "name": "Always allow" },
+            { "optionId": "reject", "kind": "reject_once", "name": "Reject" }
+        ]);
+        let unique = format!("lantern-ask-policy-{}-{}", std::process::id(), crate::now_millis());
+        let base = std::env::temp_dir().join(unique);
+        let repo = base.join("repo");
+        let workspace = repo.join(".lantern").join("plugin");
+        let outside = base.join("outside");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let repo = fs::canonicalize(&repo).unwrap();
+        let workspace = fs::canonicalize(&workspace).unwrap();
+        let outside = fs::canonicalize(&outside).unwrap();
+        let params = |kind: &str, title: &str, path: Option<&Path>, raw: Option<Value>| {
+            let mut tool = json!({ "toolCallId": "t1", "title": title, "kind": kind });
+            if let Some(path) = path {
+                tool["locations"] = json!([{ "path": path.to_string_lossy() }]);
+            }
+            if let Some(raw) = raw {
+                tool["rawInput"] = raw;
+            }
+            json!({ "sessionId": "s1", "toolCall": tool, "options": options })
+        };
+
+        // Repository chat: reads inside the repository are silent; reads outside ask for the outside folder.
+        let repo_read = interactive_permission_decision(
+            &params("read", "Read src/main.rs", Some(&repo.join("src").join("main.rs")), None),
+            &[repo.clone()], &[], &repo, false, true,
+        );
+        assert!(matches!(repo_read, PermissionDecision::Allow(_)), "in-repo read must stay allowed: {repo_read:?}");
+        let outside_read = interactive_permission_decision(
+            &params("read", "Read notes", Some(&outside.join("notes.md")), None),
+            &[repo.clone()], &[], &repo, false, true,
+        );
+        match outside_read {
+            PermissionDecision::Ask { prompt_kind, folders, .. } => {
+                assert_eq!(prompt_kind, "read");
+                assert_eq!(folders, vec![outside.to_string_lossy().to_string()]);
+            }
+            other => panic!("outside read must ask: {other:?}"),
+        }
+
+        // Plugin chat: the plugin workspace is the read scope; repository reads and pathless searches ask.
+        let plugin_inside = interactive_permission_decision(
+            &params("read", "Read artifact", Some(&workspace.join("index.html")), None),
+            &[workspace.clone()], &[], &repo, true, true,
+        );
+        assert!(matches!(plugin_inside, PermissionDecision::Allow(_)));
+        let plugin_repo_read = interactive_permission_decision(
+            &params("read", "Read repo file", Some(&repo.join("src").join("main.rs")), None),
+            &[workspace.clone()], &[], &repo, true, true,
+        );
+        match plugin_repo_read {
+            PermissionDecision::Ask { prompt_kind, folders, .. } => {
+                assert_eq!(prompt_kind, "read");
+                assert_eq!(folders, vec![repo.join("src").to_string_lossy().to_string()]);
+            }
+            other => panic!("plugin chat repo read must ask: {other:?}"),
+        }
+        let plugin_search_no_path = interactive_permission_decision(
+            &params("search", "Grep", None, Some(json!({ "pattern": "token" }))),
+            &[workspace.clone()], &[], &repo, true, true,
+        );
+        match plugin_search_no_path {
+            PermissionDecision::Ask { prompt_kind, folders, .. } => {
+                assert_eq!(prompt_kind, "read");
+                assert_eq!(folders, vec![repo.to_string_lossy().to_string()]);
+            }
+            other => panic!("pathless search in a plugin chat must ask for the repo: {other:?}"),
+        }
+        // A previously allowed read folder is enough for subsequent reads inside it.
+        let allowed_read = interactive_permission_decision(
+            &params("read", "Read repo file", Some(&repo.join("src").join("main.rs")), None),
+            &[workspace.clone()], &[repo.clone()], &repo, true, true,
+        );
+        assert!(matches!(allowed_read, PermissionDecision::Allow(_)));
+
+        // Plan: edits inside the scope ask (allow switches to Build); edits outside the scope stay denied.
+        let plan_edit = interactive_permission_decision(
+            &params("edit", "Edit artifact", Some(&workspace.join("index.html")), None),
+            &[workspace.clone()], &[], &repo, false, true,
+        );
+        match plan_edit {
+            PermissionDecision::Ask { prompt_kind, targets, .. } => {
+                assert_eq!(prompt_kind, "plan_edit");
+                assert_eq!(targets, vec![workspace.join("index.html").to_string_lossy().to_string()]);
+            }
+            other => panic!("Plan edit inside the scope must ask: {other:?}"),
+        }
+        let plan_edit_outside = interactive_permission_decision(
+            &params("edit", "Edit repo file", Some(&repo.join("src").join("main.rs")), None),
+            &[workspace.clone()], &[], &repo, false, true,
+        );
+        assert!(matches!(plan_edit_outside, PermissionDecision::Deny(_)), "Plan edit outside the scope stays denied");
+        let build_edit_outside = interactive_permission_decision(
+            &params("edit", "Edit repo file", Some(&repo.join("src").join("main.rs")), None),
+            &[workspace.clone()], &[], &repo, true, true,
+        );
+        assert!(matches!(build_edit_outside, PermissionDecision::Deny(_)));
+
+        // Hard boundaries stay denied without a prompt.
+        let plugin_shell = interactive_permission_decision(
+            &params("execute", "Run shell", None, None),
+            &[workspace.clone()], &[], &repo, true, true,
+        );
+        assert!(matches!(plugin_shell, PermissionDecision::Deny(_)));
+        let plan_web = interactive_permission_decision(
+            &params("fetch", "Fetch URL", None, None),
+            &[repo.clone()], &[], &repo, false, true,
+        );
+        assert!(matches!(plan_web, PermissionDecision::Deny(_)));
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn cloned_agent_manager_handles_share_one_runtime_slot() {

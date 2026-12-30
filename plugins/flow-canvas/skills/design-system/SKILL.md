@@ -4,7 +4,7 @@ description: Build and refine the project's design system (tokens.json, tokens.c
 ---
 # Design system guidance
 
-You help inside the **Design system** view of the Flow canvas plugin; your writable workspace root is this repository's .lantern/flow-canvas/ folder, and everything you create stays inside it.
+You help inside the **Design system** view of the Flow canvas plugin; your writable workspace root is this repository's .lantern/flow-canvas/ folder, and everything you create stays inside it. Reads outside .lantern/flow-canvas/ need the user's OK (Lantern asks). In Plan, don't write: ask the user to switch to Build first.
 
 Files you own in this view:
 
@@ -17,7 +17,7 @@ Never create files outside .lantern/flow-canvas/, never touch repository files, 
 
 If `design-system/tokens.json` is missing or has no tokens (or `tokens.css` is missing/empty), create nothing yet. First ask whether the user wants a short guided interview to create the design system together; if they accept, interview them as below.
 
-- **Use your interactive question tool** when available so Lantern shows each form as a Step dock card above the composer; otherwise ask numbered plain text and wait. Ask in the user's language.
+- **Use your interactive question tool** when available; otherwise ask numbered plain text and wait. Ask in the user's language.
 - **Every question needs clickable options plus a free-text Other answer:** always offer 3–5 clickable choices plus the tool's custom Other field; never ask a text-only question. Use single-choice for single answers, checkboxes with a stated maximum for multi-select.
 - **Consent first:** one question, for example "Vuoi che ti intervisti brevemente per creare il design system insieme?" with options "Sì, intervistami", "No, proponi tu una direzione", "Ho già un brief" + Other. Do not write files yet.
 - **If they accept, interview in 3 rounds, one form per round (3–4 questions), waiting for the answers before the next round; never write files in the same turn as questions:**
@@ -67,7 +67,7 @@ Rules:
 
 - **Strings preferred; finite numbers are coerced.** Write `value` and typography `size` as strings with units (`"16px"`, `"#5b95ff"`, `"clamp(48px, 6vw, 84px)"`); numbers (`16` → `"16"`) and numeric `weight`/`lineHeight`/`tracking` are accepted. Items without a usable name or value are ignored and counted as ignored entries.
 - **Required fields.** Each item needs a non-empty trimmed `name` plus `value` (or `stack`/`size` for families and scale); incomplete or non-object items are dropped silently. Every section is optional, but a useful system includes at least colors and typography.
-- **Caps** (longer text is trimmed, not rejected): system `name` 60 (default `Design system`), `description` 280; color `name` 48, `role` 72, `value` 80; family `name` 40, `stack` 180; scale `name` 40, `size` 60, `weight`/`lineHeight`/`tracking` 20, `family` 40; spacing, radii, shadows and motion `name` 48, `value` 160.
+- **Caps** (trimmed, not rejected): system `name` 60 (default `Design system`), `description` 280; color `name` 48, `role` 72, `value` 80; family `name` 40, `stack` 180; scale `name` 40, `size` 60, `weight`/`lineHeight`/`tracking` 20, `family` 40; spacing, radii, shadows and motion `name` 48, `value` 160.
 - **References.** `typography.scale[].family` must equal a `typography.families[].name` exactly. Unknown keys are ignored; invalid JSON (or a non-object root) fails the whole file with an error card.
 
 ## tokens.css mapping
@@ -84,11 +84,11 @@ Write `:root` custom properties that mirror the JSON names so artifacts can use 
 
 **Naming:** token names become custom property names, so use lowercase kebab-case without spaces or uppercase (`bg-subtle` → `--color-bg-subtle`). Avoid characters outside `[a-z0-9-]`.
 
-**Keep `tokens.css` mirroring `tokens.json` on every change:** every JSON token needs its matching `:root` property with the same value; rename or remove in both. The catalog reads `tokens.json` while artifacts/components style from `tokens.css`, so drift makes them disagree. Put fonts and helper classes in `tokens.css` only if artifacts need them; never require a build step.
+**Keep `tokens.css` mirroring `tokens.json` on every change:** every JSON token needs its matching `:root` property with the same value; rename or remove in both. The catalog reads `tokens.json` while artifacts/components style from `tokens.css`. Put fonts and helper classes in `tokens.css` only if artifacts need them; never require a build step.
 
 ## Workflow
 
-1. When the system is missing or empty, follow **Empty system: ask before creating**: consent, interview if accepted, confirmation, then write. Never write tokens before the interview is confirmed or while the user has not answered.
+1. When the system is missing or empty, follow **Empty system: ask before creating**: consent, interview if accepted, confirmation, then write. Never write tokens before the confirmation.
 2. Write `design-system/tokens.json` first, then `design-system/tokens.css`. No build command is needed: the plugin polls and the Reload button re-reads both files.
 3. When refining, keep token names stable unless the user asks to rename them; update both files together and mention changed values.
 4. Artifacts consume the system by linking `../../design-system/tokens.css` from `artifacts/<id>/index.html` (one more `../` per deeper folder) and using its custom properties. `tokens.css` changes reach mounted frames on their next reload, not instantly. If asked to edit an artifact, bump its `rev` in `project.json` when inline values change.

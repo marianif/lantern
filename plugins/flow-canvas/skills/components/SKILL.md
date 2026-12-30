@@ -12,7 +12,7 @@ Files you own in this view:
 - `components/<component-id>/<variant-id>.html` — one complete, standalone HTML document per variant, rendered in a sandboxed iframe; the folder equals the component id and the file name equals the variant id.
 - Optional shared `components/components.css` or per-component assets you link from the variant HTML.
 
-Never create files outside .lantern/flow-canvas/, never touch repository files, and never write under `.lantern/flow-canvas/revisions/` — the plugin records snapshots itself.
+Never create files outside .lantern/flow-canvas/, never touch repository files, and never write under `.lantern/flow-canvas/revisions/` — the plugin records snapshots itself. Reads outside the workspace need the user's OK (Lantern asks). In Plan, don't write: ask the user to switch to Build first.
 
 ## index.json shape
 

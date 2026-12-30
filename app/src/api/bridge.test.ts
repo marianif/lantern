@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   agentAnswerElicitation,
+  agentAnswerPermission,
   agentAsk,
   agentCancel,
   agentClose,
@@ -104,7 +105,9 @@ describe('multi-provider agent bridge payloads', () => {
     await agentDeleteSession('/repo', 'ses_1', 'claude');
     await agentAsk('/repo', 'narrate', 'model-y', 'codex');
     await agentSetSessionGrants('/repo', 'ses_1', ['/workspace'], 'codex');
+    await agentSetSessionGrants('/repo', 'ses_1', ['/workspace'], 'codex', ['/docs']);
     await agentAnswerElicitation('/repo', 'ses_1', 'elicit-1', 'accept', { pm: 'bun' }, 'codex');
+    await agentAnswerPermission('/repo', 'ses_1', 'perm-1', 'allow_once', 'codex');
     await readingModels('/repo', 'claude');
     await readingRunStart('/repo', 'read this', null, 'codex');
 
@@ -126,7 +129,9 @@ describe('multi-provider agent bridge payloads', () => {
       '/__lantern/agent_delete_session',
       '/__lantern/agent_ask',
       '/__lantern/agent_set_session_grants',
+      '/__lantern/agent_set_session_grants',
       '/__lantern/agent_answer_elicitation',
+      '/__lantern/agent_answer_permission',
       '/__lantern/reading_models',
       '/__lantern/reading_run_start',
     ]);
@@ -143,8 +148,10 @@ describe('multi-provider agent bridge payloads', () => {
       { repoPath: null, provider: null },
       { repoPath: '/repo', sessionId: 'ses_1', provider: 'claude' },
       { repoPath: '/repo', prompt: 'narrate', model: 'model-y', provider: 'codex' },
-      { repoPath: '/repo', sessionId: 'ses_1', roots: ['/workspace'], provider: 'codex' },
+      { repoPath: '/repo', sessionId: 'ses_1', roots: ['/workspace'], readRoots: [], provider: 'codex' },
+      { repoPath: '/repo', sessionId: 'ses_1', roots: ['/workspace'], readRoots: ['/docs'], provider: 'codex' },
       { repoPath: '/repo', sessionId: 'ses_1', requestId: 'elicit-1', action: 'accept', content: { pm: 'bun' }, provider: 'codex' },
+      { repoPath: '/repo', sessionId: 'ses_1', requestId: 'perm-1', decision: 'allow_once', provider: 'codex' },
       { repoPath: '/repo', provider: 'claude' },
       { repoPath: '/repo', prompt: 'read this', model: null, provider: 'codex' },
     ]);

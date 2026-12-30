@@ -117,6 +117,9 @@ async function main() {
   fs.mkdirSync(cwdDir, { recursive: true });
   fs.mkdirSync(repoDir, { recursive: true });
   fs.mkdirSync(shotsDir, { recursive: true });
+  const outsideDir = path.join(path.dirname(fs.realpathSync(repoDir)), 'outside');
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.writeFileSync(path.join(outsideDir, 'notes.md'), '# Outside notes\n', 'utf8');
   git(repoDir, ['init', '-q']);
   fs.writeFileSync(path.join(repoDir, 'README.md'), '# Agent smoke repo\n', 'utf8');
   git(repoDir, ['add', 'README.md']);
@@ -338,12 +341,146 @@ async function main() {
       await waitFor(async () => (await page.locator('.agent-send-btn.stop').count()) === 0, 'plan turn finished', 4000);
       await waitFor(async () => {
         const denied = await page.locator('.agent-permission-row.denied').allInnerTexts();
-        return denied.some((text) => text.includes('Run shell in child') && text.includes('read-only phase'))
-          && denied.some((text) => text.includes('Edit README.md') && text.includes('read-only phase'));
-      }, 'Plan denied permission rows in child cards', 5000);
+        const cancelled = await page.locator('.agent-permission-row.cancelled').allInnerTexts();
+        return denied.some((text) => text.includes('Run shell in child') && text.includes('Plan mode is read-only'))
+          && denied.some((text) => text.includes('Web fetch') && text.includes('Plan mode is read-only'))
+          && cancelled.some((text) => text.includes('Edit README.md') && text.includes('Permission request cancelled'));
+      }, 'Plan denied and cancelled permission rows in child cards', 5000);
       const cards = page.locator('.agent-subagent-card');
       assert((await cards.count()) >= 2, 'subagent cards should stay visible after Plan run');
       await shot('subagents-plan-readonly');
+    });
+
+    await step('reading outside the chat scope asks first; allow once, always allow, persisted grant and revoke', async () => {
+      // In-scope reads stay silent: the host answers them without a prompt or a transcript row.
+      let start = logLen();
+      await sendPrompt('PERMISSION_READ_INSIDE');
+      await waitText('Permission answer: once', 'in-scope read auto allowed');
+      await waitIncoming(start, (message) => message.id === 8101 && message.result && message.result.outcome && message.result.outcome.optionId === 'once', 'in-scope read permission response', 6000);
+      assertEq(await page.locator('.agent-permission-dock').count(), 0, 'in-scope read must not open a permission prompt');
+      const inScopeRows = await page.locator('.agent-permission-row').allInnerTexts();
+      assert(!inScopeRows.some((text) => text.includes('Read README.md')), 'in-scope read should stay quiet: ' + JSON.stringify(inScopeRows));
+      await waitFor(async () => (await composer().count()) === 1, 'composer after in-scope read');
+
+      // Out-of-scope read: the agent waits for the user's decision in the permission dock.
+      start = logLen();
+      await sendPrompt('PERMISSION_READ_OUTSIDE');
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 1, 'permission dock visible', 6000);
+      assertEq(await composer().count(), 0, 'composer hidden while a permission request is pending');
+      const dock = page.locator('.agent-permission-dock');
+      const dockText = await dock.innerText();
+      assert(dockText.includes('Read a folder outside this chat?'), 'permission heading missing: ' + dockText);
+      assert(dockText.includes(outsideDir), 'requested folder missing from prompt: ' + dockText);
+      assert(dockText.includes('Allow once') && dockText.includes('Always allow this folder') && dockText.includes('Deny'), 'permission actions missing: ' + dockText);
+      await shot('permission-read-outside');
+      assertEq(await page.evaluate(() => localStorage.getItem('lantern-agent-read-grants-v1')), null, 'no grant before choosing always');
+      await dock.getByRole('button', { name: 'Allow once' }).click();
+      await waitText('Permission answer: once', 'allow once reached the agent');
+      await waitIncoming(start, (message) => message.id === 8102 && message.result && message.result.outcome && message.result.outcome.optionId === 'once', 'allow once permission response', 6000);
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 0, 'dock closed after allow once');
+      const allowedRows = await page.locator('.agent-permission-row.allowed').allInnerTexts();
+      assert(allowedRows.some((text) => text.includes('Allowed by you') && text.includes('Read outside notes')), 'allowed-by-user row missing: ' + JSON.stringify(allowedRows));
+      assertEq(await page.evaluate(() => localStorage.getItem('lantern-agent-read-grants-v1')), null, 'allow once must not persist a grant');
+      await waitFor(async () => (await composer().count()) === 1, 'composer after allow once');
+
+      // Always allow this folder: persisted in localStorage and applied to the session read grants.
+      start = logLen();
+      await sendPrompt('PERMISSION_READ_OUTSIDE');
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 1, 'second permission dock', 6000);
+      await page.locator('.agent-permission-dock').getByRole('button', { name: 'Always allow this folder' }).click();
+      await waitText('Permission answer: always', 'always allow reached the agent');
+      await waitIncoming(start, (message) => message.id === 8102 && message.result && message.result.outcome && message.result.outcome.optionId === 'always', 'always allow permission response', 6000);
+      await waitFor(async () => {
+        const raw = await page.evaluate(() => localStorage.getItem('lantern-agent-read-grants-v1'));
+        return Boolean(raw && raw.includes(outsideDir));
+      }, 'read grant persisted in localStorage', 4000);
+      const alwaysRows = await page.locator('.agent-permission-row.allowed').allInnerTexts();
+      assert(alwaysRows.some((text) => text.includes('Read outside notes') && text.includes('Allowed by you for this folder')), 'always-allow row missing: ' + JSON.stringify(alwaysRows));
+      await waitFor(async () => (await composer().count()) === 1, 'composer after always allow');
+
+      // The persisted folder no longer prompts and adds no new row.
+      const rowsBefore = (await page.locator('.agent-permission-row').allInnerTexts()).filter((text) => text.includes('Read outside notes')).length;
+      start = logLen();
+      await sendPrompt('PERMISSION_READ_OUTSIDE');
+      await waitText('Permission answer: once', 'persisted grant auto allowed the folder');
+      await waitIncoming(start, (message) => message.id === 8102 && message.result && message.result.outcome && message.result.outcome.optionId === 'once', 'auto allowed response', 6000);
+      assertEq(await page.locator('.agent-permission-dock').count(), 0, 'persisted grant must not prompt again');
+      const rowsAfter = (await page.locator('.agent-permission-row').allInnerTexts()).filter((text) => text.includes('Read outside notes')).length;
+      assertEq(rowsAfter, rowsBefore, 'auto-allowed read adds no new permission row');
+      await waitFor(async () => (await composer().count()) === 1, 'composer after auto allowed read');
+
+      // Settings -> Agent lists the allowed folder and Remove revokes it.
+      await page.locator('.rail button[data-rail="settings"]').click();
+      await page.waitForSelector('.settings-modal.quick-settings', { timeout: 4000 });
+      await page.getByRole('button', { name: /Open all settings/ }).click();
+      await page.waitForSelector('.set-stage', { timeout: 6000 });
+      await page.locator('.set-side .pg-side-item', { hasText: 'Agent' }).click();
+      await waitFor(async () => (await page.locator('.set-stage').innerText()).includes('Allowed read folders'), 'allowed folders block in Settings', 4000);
+      const grantRow = page.locator('.st-grant-row', { hasText: outsideDir });
+      assertEq(await grantRow.count(), 1, 'grant row should be listed in Settings');
+      await grantRow.getByRole('button', { name: 'Remove' }).click();
+      await waitFor(async () => {
+        const raw = await page.evaluate(() => localStorage.getItem('lantern-agent-read-grants-v1'));
+        return Boolean(raw && !raw.includes(outsideDir));
+      }, 'read grant revoked in storage', 4000);
+      await waitFor(async () => (await page.locator('.st-grant-row').count()) === 0, 'grant row removed from Settings', 4000);
+      await page.locator('.rail button[data-rail="system"]').click();
+      await waitFor(async () => (await page.locator('.set-stage').count()) === 0, 'settings page closed', 4000);
+      await sleep(300);
+
+      // After revocation the same folder asks again.
+      start = logLen();
+      await sendPrompt('PERMISSION_READ_OUTSIDE');
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 1, 'revoked grant asks again', 6000);
+      await page.locator('.agent-permission-dock').getByRole('button', { name: 'Deny' }).click();
+      await waitText('Permission answer: reject', 'revoked grant denied');
+      await waitIncoming(start, (message) => message.id === 8102 && message.result && message.result.outcome && message.result.outcome.optionId === 'reject', 'deny response after revoke', 6000);
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 0, 'permission dock closed after deny', 4000);
+      const deniedRows = await page.locator('.agent-permission-row.denied').allInnerTexts();
+      assert(deniedRows.some((text) => text.includes('Denied by you') && text.includes('Read outside notes')), 'denied-by-you row missing: ' + JSON.stringify(deniedRows));
+      await waitFor(async () => (await composer().count()) === 1, 'composer after deny', 4000);
+    });
+
+    await step('Plan edits ask the user: Deny keeps Plan, Allow switches the chat to Build and runs the edit', async () => {
+      assertEq((await modeButton().innerText()).trim(), 'Plan', 'chat should be in Plan before the edit prompt');
+      let start = logLen();
+      await sendPrompt('PERMISSION_PLAN_EDIT');
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 1, 'plan edit permission dock', 6000);
+      const dock = page.locator('.agent-permission-dock');
+      const dockText = await dock.innerText();
+      assert(dockText.includes('Allow this edit and switch to Build?'), 'plan edit heading missing: ' + dockText);
+      assert(dockText.includes(path.join(repoDir, 'README.md')) || dockText.includes('README.md'), 'edit target missing: ' + dockText);
+      assert(dockText.includes('Allow and switch to Build') && dockText.includes('Deny'), 'plan edit actions missing: ' + dockText);
+      assertEq(await composer().count(), 0, 'composer hidden during the plan edit prompt');
+      await shot('permission-plan-edit');
+      await dock.getByRole('button', { name: 'Deny' }).click();
+      await waitText('Permission answer: reject', 'plan edit denied');
+      await waitIncoming(start, (message) => message.id === 8103 && message.result && message.result.outcome && message.result.outcome.optionId === 'reject', 'plan edit reject response', 6000);
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 0, 'plan edit dock closed after deny');
+      assertEq((await modeButton().innerText()).trim(), 'Plan', 'deny keeps Plan');
+      assert(!incomingSince(start).some((message) => message.method === 'session/set_mode' && message.params && message.params.modeId === 'build'), 'deny must not switch to Build');
+      const deniedRows = await page.locator('.agent-permission-row.denied').allInnerTexts();
+      assert(deniedRows.some((text) => text.includes('Denied by you') && text.includes('Edit README.md')), 'denied-by-you edit row missing: ' + JSON.stringify(deniedRows));
+      await waitFor(async () => (await composer().count()) === 1, 'composer after denied edit');
+
+      // Allow switches the provider session to Build before answering the permission request.
+      start = logLen();
+      await sendPrompt('PERMISSION_PLAN_EDIT');
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 1, 'second plan edit dock', 6000);
+      await page.locator('.agent-permission-dock').getByRole('button', { name: 'Allow and switch to Build' }).click();
+      await waitIncoming(start, (message) => message.id === 8103 && message.result && message.result.outcome && message.result.outcome.optionId === 'once', 'plan edit allow response', 6000);
+      const entries = incomingSince(start);
+      const modeIndex = entries.findIndex((message) => message.method === 'session/set_mode' && message.params && message.params.modeId === 'build');
+      const permissionIndex = entries.findIndex((message) => message.id === 8103 && message.result && message.result.outcome && message.result.outcome.optionId === 'once');
+      assert(modeIndex !== -1, 'allow must switch the provider mode to build');
+      assert(permissionIndex > modeIndex, 'session/set_mode build must be sent before the allow response');
+      await waitFor(async () => (await modeButton().innerText()).trim() === 'Build', 'mode button Build after the allowed edit', 4000);
+      const allowedRows = await page.locator('.agent-permission-row.allowed').allInnerTexts();
+      assert(allowedRows.some((text) => text.includes('Allowed by you') && text.includes('Edit README.md')), 'allowed-by-you edit row missing: ' + JSON.stringify(allowedRows));
+      await waitFor(async () => (await page.locator('.agent-permission-dock').count()) === 0, 'plan edit dock closed after allow', 4000);
+      await waitFor(async () => (await composer().count()) === 1, 'composer after allowed edit', 4000);
+      const back = logLen();
+      await chooseMode('Plan', back);
     });
 
     await step('question dock replaces the composer, validates choices and sends option + custom answer', async () => {

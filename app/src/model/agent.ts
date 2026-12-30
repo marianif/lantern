@@ -136,6 +136,9 @@ export interface AgentThoughtItem {
   messageId?: string | null;
 }
 
+export type AgentPermissionStatus = 'pending' | 'allowed' | 'denied' | 'cancelled';
+export type AgentPermissionPromptKind = 'read' | 'plan_edit' | 'other';
+
 export interface AgentPermissionItem {
   id: string;
   kind: 'permission';
@@ -143,6 +146,14 @@ export interface AgentPermissionItem {
   toolKind: string;
   allowed: boolean;
   reason: string;
+  /** Present for user-consent prompts (permission_request / permission_resolved); absent on automatic policy rows. */
+  requestId?: string | null;
+  status?: AgentPermissionStatus;
+  promptKind?: AgentPermissionPromptKind;
+  folders?: string[];
+  targets?: string[];
+  byUser?: boolean;
+  decision?: string | null;
 }
 
 export interface AgentNoticeItem {
@@ -225,6 +236,33 @@ export type AgentEvent =
       kind: string;
       allowed: boolean;
       reason: string;
+      subagentId?: string | null;
+    }
+  | {
+      repoPath: string;
+      sessionId: string;
+      type: 'permission_request';
+      requestId: string;
+      toolCallId?: string | null;
+      title: string;
+      kind: string;
+      promptKind?: string | null;
+      reason?: string | null;
+      folders?: string[];
+      targets?: string[];
+      subagentId?: string | null;
+    }
+  | {
+      repoPath: string;
+      sessionId: string;
+      type: 'permission_resolved';
+      requestId: string;
+      decision: string;
+      allowed: boolean;
+      reason?: string | null;
+      promptKind?: string | null;
+      folders?: string[];
+      targets?: string[];
       subagentId?: string | null;
     }
   | {
@@ -396,6 +434,10 @@ function expirePendingQuestions(items: AgentItem[]): AgentItem[] {
       changed = true;
       return { ...item, status: 'cancelled' as const, answerSummary: itIsExpiredSummary };
     }
+    if (item.kind === 'permission' && item.status === 'pending') {
+      changed = true;
+      return { ...item, allowed: false, status: 'cancelled' as const, reason: itIsExpiredSummary };
+    }
     if (item.kind === 'subagent') {
       const nested = expirePendingQuestions(item.items);
       if (nested !== item.items) {
@@ -477,9 +519,31 @@ function containsSubagent(items: AgentItem[], subagentId: string): boolean {
   return false;
 }
 
+const MAX_PERMISSION_TEXT = 240;
+const MAX_PERMISSION_TITLE = 200;
+const MAX_PERMISSION_LIST = 12;
+const MAX_PERMISSION_TARGET_CHARS = 320;
+
+function normalizePermissionPromptKind(raw: unknown): AgentPermissionPromptKind {
+  return raw === 'read' || raw === 'plan_edit' ? raw : 'other';
+}
+
+function normalizePermissionList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const list: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    list.push(boundedText(trimmed, MAX_PERMISSION_TARGET_CHARS));
+    if (list.length >= MAX_PERMISSION_LIST) break;
+  }
+  return list;
+}
+
 function applyItemEvent(
   items: AgentItem[],
-  event: Exclude<AgentEvent, { type: 'turn_started' } | { type: 'turn_finished' } | { type: 'commands_update' } | { type: 'compacted' } | { type: 'subagent_update' } | { type: 'elicitation_resolved' }>,
+  event: Exclude<AgentEvent, { type: 'turn_started' } | { type: 'turn_finished' } | { type: 'commands_update' } | { type: 'compacted' } | { type: 'subagent_update' } | { type: 'elicitation_resolved' } | { type: 'permission_resolved' }>,
   nested: boolean,
 ): AgentItem[] {
   if (event.type === 'thought_chunk') {
@@ -586,6 +650,44 @@ function applyItemEvent(
     };
     return pushBounded(next, item, nested);
   }
+  if (event.type === 'permission_request') {
+    const next = [...freezeStreaming(items)];
+    const requestId = event.requestId;
+    if (!requestId) return next;
+    const promptKind = normalizePermissionPromptKind(event.promptKind);
+    const folders = normalizePermissionList(event.folders);
+    const targets = normalizePermissionList(event.targets);
+    const title = boundedText(event.title || 'Tool permission', MAX_PERMISSION_TITLE);
+    const reason = boundedText(event.reason || 'Waiting for your permission.', MAX_PERMISSION_TEXT);
+    const toolKind = event.kind || 'other';
+    const pendingIndex = next.findIndex((item) => item.kind === 'permission' && item.requestId === requestId && item.status === 'pending');
+    if (pendingIndex !== -1) {
+      const existing = next[pendingIndex] as AgentPermissionItem;
+      next[pendingIndex] = { ...existing, title, toolKind, reason, promptKind, folders, targets };
+      return next;
+    }
+    const baseId = 'permission:' + requestId;
+    let id = baseId;
+    if (next.some((item) => item.id === id)) {
+      let suffix = 2;
+      while (next.some((item) => item.id === baseId + ':' + suffix)) suffix += 1;
+      id = baseId + ':' + suffix;
+    }
+    const item: AgentPermissionItem = {
+      id,
+      kind: 'permission',
+      requestId,
+      title,
+      toolKind,
+      allowed: false,
+      status: 'pending',
+      reason,
+      promptKind,
+      folders,
+      targets,
+    };
+    return pushBounded(next, item, nested);
+  }
   if (event.type === 'elicitation') {
     const schema = isElicitationSchemaObject(event.schema) ? event.schema : {};
     const next = [...freezeStreaming(items)];
@@ -652,6 +754,32 @@ function resolveQuestionInTree(items: AgentItem[], event: Extract<AgentEvent, { 
     }
     if (item.kind === 'subagent') {
       const nested = resolveQuestionInTree(item.items, event);
+      if (nested !== item.items) {
+        changed = true;
+        return { ...item, items: nested };
+      }
+    }
+    return item;
+  });
+  return changed ? next : items;
+}
+
+function resolvePermissionInTree(items: AgentItem[], event: Extract<AgentEvent, { type: 'permission_resolved' }>): AgentItem[] {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.kind === 'permission' && item.requestId === event.requestId && item.status === 'pending') {
+      changed = true;
+      const allowed = event.allowed === true;
+      const decision = typeof event.decision === 'string' ? event.decision : '';
+      const status: AgentPermissionStatus = allowed ? 'allowed' : decision === 'cancelled' ? 'cancelled' : 'denied';
+      const fallback = allowed ? 'Allowed by you.' : status === 'cancelled' ? 'The permission request was cancelled.' : 'Denied by you.';
+      const reason = typeof event.reason === 'string' && event.reason.trim() ? boundedText(event.reason.trim(), MAX_PERMISSION_TEXT) : fallback;
+      const folders = event.folders !== undefined ? normalizePermissionList(event.folders) : item.folders ?? [];
+      const targets = event.targets !== undefined ? normalizePermissionList(event.targets) : item.targets ?? [];
+      return { ...item, allowed, status, reason, folders, targets, byUser: true, decision: decision || null };
+    }
+    if (item.kind === 'subagent') {
+      const nested = resolvePermissionInTree(item.items, event);
       if (nested !== item.items) {
         changed = true;
         return { ...item, items: nested };
@@ -731,7 +859,7 @@ function applySubagentUpdate(items: AgentItem[], event: Extract<AgentEvent, { ty
 function routeEventToSubagent(
   items: AgentItem[],
   subagentId: string,
-  event: Exclude<AgentEvent, { type: 'turn_started' } | { type: 'turn_finished' } | { type: 'commands_update' } | { type: 'compacted' } | { type: 'subagent_update' } | { type: 'elicitation_resolved' }>,
+  event: Exclude<AgentEvent, { type: 'turn_started' } | { type: 'turn_finished' } | { type: 'commands_update' } | { type: 'compacted' } | { type: 'subagent_update' } | { type: 'elicitation_resolved' } | { type: 'permission_resolved' }>,
 ): AgentItem[] {
   if (!containsSubagent(items, subagentId)) {
     // A child event can arrive just before its announcement: keep a single placeholder that the update can fill in.
@@ -792,6 +920,10 @@ export function applyAgentEvent(state: AgentConversationState, event: AgentEvent
   }
   if (event.type === 'elicitation_resolved') {
     const items = resolveQuestionInTree(state.items, event);
+    return items === state.items ? state : { ...state, items };
+  }
+  if (event.type === 'permission_resolved') {
+    const items = resolvePermissionInTree(state.items, event);
     return items === state.items ? state : { ...state, items };
   }
   const subagentId = typeof (event as { subagentId?: unknown }).subagentId === 'string' ? String((event as { subagentId: string }).subagentId) : null;
@@ -871,14 +1003,37 @@ function normalizeItem(value: unknown, depth: number = 0): AgentItem | null {
   }
   if (raw.kind === 'permission') {
     if (typeof raw.title !== 'string') return null;
-    return {
+    const promptKind = normalizePermissionPromptKind(raw.promptKind);
+    const rawStatus = typeof raw.status === 'string' ? raw.status : '';
+    let status: AgentPermissionStatus = rawStatus === 'pending' || rawStatus === 'allowed' || rawStatus === 'denied' || rawStatus === 'cancelled'
+      ? rawStatus
+      : raw.allowed === true ? 'allowed' : 'denied';
+    let allowed = raw.allowed === true;
+    let reason = typeof raw.reason === 'string' ? boundedText(raw.reason, MAX_PERMISSION_TEXT) : '';
+    // A prompt that was still waiting when the thread was saved can no longer be answered.
+    if (status === 'pending') {
+      status = 'cancelled';
+      allowed = false;
+      reason = itIsExpiredSummary;
+    }
+    const item: AgentPermissionItem = {
       id: raw.id,
       kind: 'permission',
-      title: raw.title,
+      title: boundedText(raw.title, MAX_PERMISSION_TITLE),
       toolKind: typeof raw.toolKind === 'string' ? raw.toolKind : 'other',
-      allowed: raw.allowed === true,
-      reason: typeof raw.reason === 'string' ? raw.reason : '',
+      allowed,
+      reason,
+      status,
     };
+    if (typeof raw.requestId === 'string' && raw.requestId.trim()) item.requestId = raw.requestId;
+    if (promptKind !== 'other') item.promptKind = promptKind;
+    const folders = normalizePermissionList(raw.folders);
+    if (folders.length) item.folders = folders;
+    const targets = normalizePermissionList(raw.targets);
+    if (targets.length) item.targets = targets;
+    if (raw.byUser === true) item.byUser = true;
+    if (typeof raw.decision === 'string') item.decision = raw.decision;
+    return item;
   }
   if (raw.kind === 'notice') {
     if (typeof raw.text !== 'string') return null;
@@ -956,6 +1111,24 @@ export function collectPendingQuestions(items: AgentItem[], subagentTitles: stri
       pending.push({ item, subagentTitles });
     } else if (item.kind === 'subagent') {
       pending.push(...collectPendingQuestions(item.items, [...subagentTitles, item.title]));
+    }
+  }
+  return pending;
+}
+
+
+export interface PendingAgentPermission {
+  item: AgentPermissionItem;
+  subagentTitles: string[];
+}
+
+export function collectPendingPermissions(items: AgentItem[], subagentTitles: string[] = []): PendingAgentPermission[] {
+  const pending: PendingAgentPermission[] = [];
+  for (const item of items) {
+    if (item.kind === 'permission' && item.status === 'pending') {
+      pending.push({ item, subagentTitles });
+    } else if (item.kind === 'subagent') {
+      pending.push(...collectPendingPermissions(item.items, [...subagentTitles, item.title]));
     }
   }
   return pending;

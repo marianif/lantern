@@ -11,6 +11,7 @@ import {
   buildAgentConversationMeta,
   buildAgentPrompt,
   buildAgentThread,
+  collectPendingPermissions,
   collectPendingQuestions,
   commandPaletteQuery,
   configOptionsFor,
@@ -714,5 +715,80 @@ describe('agent activity trace items', () => {
     const late = early.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
     expect(late).toMatchObject({ subagentId: 'late', title: 'Late announced' });
     expect(late?.items[0]).toMatchObject({ kind: 'thought', text: 'Early thought' });
+  });
+
+  it('collects pending permission requests, resolves them by user decision and expires them on turn end', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('permission_request', {
+      requestId: 'perm-1',
+      toolCallId: 'call_read',
+      title: 'Read tokens.json',
+      kind: 'read',
+      promptKind: 'read',
+      reason: "read access outside this chat's allowed folder",
+      folders: ['/Users/me/project/src'],
+      targets: ['/Users/me/project/src/tokens.json'],
+    }));
+    expect(collectPendingPermissions(state.items)).toHaveLength(1);
+    const pending = state.items[state.items.length - 1];
+    expect(pending).toMatchObject({
+      kind: 'permission',
+      requestId: 'perm-1',
+      status: 'pending',
+      allowed: false,
+      promptKind: 'read',
+      folders: ['/Users/me/project/src'],
+    });
+    state = applyAgentEvent(state, ev('permission_resolved', {
+      requestId: 'perm-1',
+      decision: 'allow_always',
+      allowed: true,
+      reason: 'Allowed by you for this folder.',
+      promptKind: 'read',
+      folders: ['/Users/me/project/src'],
+      targets: ['/Users/me/project/src/tokens.json'],
+    }));
+    expect(collectPendingPermissions(state.items)).toHaveLength(0);
+    expect(state.items[state.items.length - 1]).toMatchObject({
+      kind: 'permission',
+      status: 'allowed',
+      allowed: true,
+      byUser: true,
+      decision: 'allow_always',
+      reason: 'Allowed by you for this folder.',
+    });
+
+    // A second prompt denied by the user, and a third still pending when the turn ends.
+    state = applyAgentEvent(state, ev('permission_request', { requestId: 'perm-2', title: 'Edit artifact', kind: 'edit', promptKind: 'plan_edit', reason: 'Plan mode is read-only', targets: ['/repo/.lantern/flow-canvas/index.html'] }));
+    state = applyAgentEvent(state, ev('permission_resolved', { requestId: 'perm-2', decision: 'deny', allowed: false, reason: 'Denied by you.' }));
+    expect(state.items[state.items.length - 1]).toMatchObject({ requestId: 'perm-2', status: 'denied', allowed: false, byUser: true });
+    state = applyAgentEvent(state, ev('permission_request', { requestId: 'perm-3', title: 'Read notes', kind: 'read', promptKind: 'read', folders: ['/outside'] }));
+    expect(collectPendingPermissions(state.items)).toHaveLength(1);
+    state = applyAgentEvent(state, ev('turn_finished', { stopReason: 'cancelled' }));
+    expect(collectPendingPermissions(state.items)).toHaveLength(0);
+    const expired = state.items.find((item) => item.kind === 'permission' && item.requestId === 'perm-3');
+    expect(expired).toMatchObject({ status: 'cancelled', allowed: false, reason: 'No answer submitted before the turn ended.' });
+
+    // Saved threads cannot keep a pending prompt alive.
+    const restored = normalizeAgentThread({
+      version: 1,
+      repoPath: REPO,
+      items: [{ id: 'permission:perm-9', kind: 'permission', requestId: 'perm-9', title: 'Read notes', toolKind: 'read', allowed: false, status: 'pending', reason: 'waiting', promptKind: 'read', folders: ['/outside'] }],
+    }, REPO);
+    expect(restored.items[0]).toMatchObject({ kind: 'permission', status: 'cancelled', allowed: false, reason: 'No answer submitted before the turn ended.' });
+  });
+
+  it('routes a subagent permission request into the child card and collects it for the dock', () => {
+    let state: AgentConversationState = { items: [], running: true };
+    state = applyAgentEvent(state, ev('subagent_update', { subagentId: 'child', title: 'Explore child', state: 'running' }));
+    state = applyAgentEvent(state, ev('permission_request', { subagentId: 'child', requestId: 'perm-c', title: 'Read README', kind: 'read', promptKind: 'read', folders: ['/repo'] }));
+    const card = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(card?.items[0]).toMatchObject({ kind: 'permission', requestId: 'perm-c', status: 'pending' });
+    const pending = collectPendingPermissions(state.items);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].subagentTitles).toEqual(['Explore child']);
+    state = applyAgentEvent(state, ev('permission_resolved', { subagentId: 'child', requestId: 'perm-c', decision: 'allow_once', allowed: true, reason: 'Allowed by you.' }));
+    const updated = state.items.find((item): item is AgentSubagentItem => item.kind === 'subagent');
+    expect(updated?.items[0]).toMatchObject({ status: 'allowed', allowed: true, reason: 'Allowed by you.' });
   });
 });

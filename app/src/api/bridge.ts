@@ -651,9 +651,34 @@ export async function agentHistoryDelete(
   return call<import('../types').AgentHistoryIndex>('agent_history_delete', { repoPath, scope, id });
 }
 
-/** Set (or clear, with an empty list) the session-scoped authorized write roots (repository root or plugin workspace) the agent may edit in Build. */
-export async function agentSetSessionGrants(repoPath: string, sessionId: string, roots: string[], provider?: string | null): Promise<void> {
-  await call<void>('agent_set_session_grants', { repoPath, sessionId, roots, provider: provider ?? null });
+/** Set (or clear, with empty lists) the session-scoped authorized write roots (repository root or plugin workspace) and the extra read folders the user allowed for this session. */
+export async function agentSetSessionGrants(
+  repoPath: string,
+  sessionId: string,
+  roots: string[],
+  provider?: string | null,
+  readRoots: string[] = [],
+): Promise<void> {
+  await call<void>('agent_set_session_grants', { repoPath, sessionId, roots, readRoots, provider: provider ?? null });
+}
+
+export type AgentPermissionDecision = 'allow_once' | 'allow_always' | 'deny';
+
+/** Answer a pending ACP permission request (a user-consent prompt for folder reads or a Plan edit). */
+export async function agentAnswerPermission(
+  repoPath: string,
+  sessionId: string,
+  requestId: string,
+  decision: AgentPermissionDecision,
+  provider?: string | null,
+): Promise<void> {
+  await call<void>('agent_answer_permission', {
+    repoPath,
+    sessionId,
+    requestId,
+    decision,
+    provider: provider ?? null,
+  });
 }
 
 export type AgentElicitationAction = 'accept' | 'decline' | 'cancel';

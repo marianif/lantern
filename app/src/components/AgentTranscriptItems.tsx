@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { AgentElicitationAction } from '../api/bridge';
 import type { AgentItem, AgentQuestionItem, AgentSubagentItem, AgentSubagentState } from '../model/agent';
-import { collectPendingQuestions } from '../model/agent';
+import { collectPendingPermissions, collectPendingQuestions } from '../model/agent';
 import { groupAgentActivity } from '../model/agentActivity';
 import { AgentActivityTrace } from './AgentActivityTrace';
 import { AgentMarkdown } from './AgentMarkdown';
@@ -75,7 +75,10 @@ function SubagentCard({
   subagentLabel?: string | null;
 }) {
   const [expanded, setExpanded] = useState(true);
-  const pendingCount = useMemo(() => collectPendingQuestions(item.items, [item.title]).length, [item.items, item.title]);
+  const pendingCount = useMemo(
+    () => collectPendingQuestions(item.items, [item.title]).length + collectPendingPermissions(item.items, [item.title]).length,
+    [item.items, item.title],
+  );
   const label = subagentLabel ? subagentLabel + ' / ' + item.title : item.title;
   return (
     <div className={'agent-subagent-card state-' + item.state} data-subagent-id={item.subagentId} style={depth > 1 ? { marginLeft: Math.min(14, (depth - 1) * 7) } : undefined}>
@@ -187,14 +190,29 @@ export function AgentTranscriptItems({
           );
         }
         if (item.kind === 'permission') {
+          const status = item.status ?? (item.allowed ? 'allowed' : 'denied');
+          const userPrompt = Boolean(item.requestId) || item.byUser === true;
+          const waiting = status === 'pending';
+          const title = waiting
+            ? 'Waiting for your permission'
+            : status === 'allowed'
+              ? (userPrompt ? 'Allowed by you' : permissionLabel(item.toolKind))
+              : status === 'cancelled'
+                ? 'Permission request cancelled'
+                : (userPrompt ? 'Denied by you' : 'Blocked by permission policy');
+          const detail = waiting
+            ? item.title + ' · Answer below.'
+            : item.title + ' · ' + item.reason;
+          const tone = status === 'allowed' ? 'allowed' : status === 'pending' ? 'pending' : status === 'cancelled' ? 'cancelled' : 'denied';
+          const tag = status === 'allowed' ? 'allowed' : status === 'pending' ? 'waiting' : status === 'cancelled' ? 'cancelled' : 'denied';
           return (
-            <div className={'agent-permission-row ' + (item.allowed ? 'allowed' : 'denied')} key={item.id} role="status">
+            <div className={'agent-permission-row ' + tone} key={item.id} role="status" data-permission-status={status}>
               <span className="agent-permission-icon"><Icon name="shield" size={13} /></span>
               <span className="agent-permission-main">
-                <b>{item.allowed ? permissionLabel(item.toolKind) : 'Blocked by permission policy'}</b>
-                <small>{item.title} · {item.reason}</small>
+                <b>{title}</b>
+                <small>{detail}</small>
               </span>
-              <span className={'agent-permission-tag ' + (item.allowed ? 'allowed' : 'denied')}>{item.allowed ? 'allowed' : 'denied'}</span>
+              <span className={'agent-permission-tag ' + tone}>{tag}</span>
             </div>
           );
         }

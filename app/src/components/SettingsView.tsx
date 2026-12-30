@@ -95,6 +95,8 @@ export interface SettingsStageProps {
   readingError: string | null;
   readingDigest: ReadingDigest | null;
   onGenerateReading: () => void;
+  readGrants?: string[];
+  onRevokeReadGrant?: (folder: string) => void;
   onOpenPlugins: () => void;
 }
 
@@ -120,6 +122,8 @@ export function SettingsStage({
   readingError,
   readingDigest,
   onGenerateReading,
+  readGrants = [],
+  onRevokeReadGrant,
   onOpenPlugins,
 }: SettingsStageProps) {
   const [detecting, setDetecting] = useState(false);
@@ -300,7 +304,7 @@ export function SettingsStage({
                   {!providerChosen
                     ? 'Choose the local agent provider Lantern should use. It checks which agent CLIs are installed on this Mac and asks you before using one; you can change it again at any time from here or from the Agent panel.'
                     : agentReady
-                      ? activeProviderName + ' runs locally through ACP in plan mode. The Agent panel is read-only: reads and searches are allowed, while edit/execute permission requests are rejected and shown. ' + activeProviderName + ' uses your local configuration; Lantern stores no accounts or provider keys.'
+                      ? activeProviderName + ' runs locally through ACP. Plan is read-only; Build edits inside the open folder. Reading folders outside a chat\'s scope and edits attempted in Plan ask you first. ' + activeProviderName + ' uses your local configuration; Lantern stores no accounts or provider keys.'
                       : provider?.error
                         ? `${provider.error} The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.`
                         : activeProviderName + ' ACP is not available on this machine. The map, Flow, Stop/Proof, Coverage, the Git area (changes, commits, decisions) and Blast radius remain fully deterministic without an agent.'}
@@ -327,6 +331,26 @@ export function SettingsStage({
                   </p>
                 )}
               </div>
+              {readGrants.length > 0 && (
+                <div className="st-grant-block">
+                  <div className="st-label">Allowed read folders</div>
+                  <p className="st-grant-note">
+                    Folders you let the Agent read outside a chat's scope with “Always allow this folder”. Remove one to be asked again.
+                  </p>
+                  <ul className="st-grant-list" aria-label="Allowed read folders">
+                    {readGrants.map((folder) => (
+                      <li key={folder} className="st-grant-row">
+                        <code>{folder}</code>
+                        {onRevokeReadGrant && (
+                          <button type="button" className="btn ghost small" onClick={() => onRevokeReadGrant(folder)}>
+                            Remove
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </section>
           )}
 

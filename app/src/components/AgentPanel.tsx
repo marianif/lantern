@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import type { AgentCommandInfo, AgentHistoryIndex, AgentProviderInfo, AgentSessionInfo } from '../types';
 import {
   agentAnswerElicitation,
+  agentAnswerPermission,
   agentCancel,
   agentClose,
   agentDeleteSession,
@@ -23,6 +24,7 @@ import {
   agentProviderDefaultName,
   agentProviderVersionLabel,
   applyAgentEvent,
+  collectPendingPermissions,
   collectPendingQuestions,
   attachmentFromGuideScope,
   beginAgentUserTurn,
@@ -50,11 +52,12 @@ import {
 } from '../model/agent';
 import { errorMessage } from '../model/state';
 import type { AgentAttachment } from '../model/agent';
-import type { AgentElicitationAction } from '../api/bridge';
+import type { AgentElicitationAction, AgentPermissionDecision } from '../api/bridge';
 import { findPluginSkill, isCompactCommandName, pluginSkillPreamble, pluginSkillSignature, type PluginSkillState } from '../model/pluginSkills';
 import type { AgentWorkspaceApi, AgentWorkspaceSnapshot, AgentWorkspaceTarget, DeletedAgentConversation } from '../model/agentWorkspace';
 import type { GuideScope } from '../model/guide';
 import { Icon } from './Icon';
+import { AgentPermissionCard } from './AgentPermissionCard';
 import { AgentQuestionCard } from './AgentQuestionCard';
 import { AgentTranscriptItems } from './AgentTranscriptItems';
 
@@ -117,6 +120,10 @@ export interface AgentPanelProps {
   folderSlot?: ReactNode;
   /** Folder name shown in the Agent empty state and composer placeholder when working outside the workbench repository. */
   workspaceFolderName?: string | null;
+  /** Canonical folders the user always allows the Agent to read (outside the chat scope). */
+  readGrants?: string[];
+  /** Persist folders after the user chose "Always allow this folder" on a read permission prompt. */
+  onGrantReadFolders?: (folders: string[]) => void;
 }
 
 export function attachmentFromScope(scope: GuideScope | null): AgentAttachment | null {
@@ -213,6 +220,8 @@ export function AgentPanel({
   workspaceTarget = null,
   folderSlot = null,
   workspaceFolderName = null,
+  readGrants = [],
+  onGrantReadFolders = () => undefined,
 }: AgentPanelProps) {
   const chosenProviderId = parseAgentProviderId(providerId);
   const hasProviderChoice = chosenProviderId !== null;
@@ -240,6 +249,7 @@ export function AgentPanel({
   const [selectedEffort, setSelectedEffort] = useState<string | null>(null);
   const [selectedMode, setSelectedMode] = useState<'plan' | 'build'>(() => (pluginScoped && workspaceRoot ? 'build' : 'plan'));
   const [answeringQuestionId, setAnsweringQuestionId] = useState<string | null>(null);
+  const [answeringPermissionId, setAnsweringPermissionId] = useState<string | null>(null);
   const [popover, setPopover] = useState<ComposerPopover | null>(null);
   const [providerPopoverOpen, setProviderPopoverOpen] = useState(false);
   const providerButtonRef = useRef<HTMLButtonElement>(null);
@@ -352,16 +362,18 @@ export function AgentPanel({
   const activeCommandIndex = paletteCommands.length ? Math.min(commandIndex, paletteCommands.length - 1) : 0;
   const pendingQuestions = useMemo(() => collectPendingQuestions(conv.items), [conv.items]);
   const activeQuestion = pendingQuestions[0] ?? null;
+  const pendingPermissions = useMemo(() => collectPendingPermissions(conv.items), [conv.items]);
+  const activePermission = pendingPermissions[0] ?? null;
   const hadActiveQuestionRef = useRef(false);
   useEffect(() => {
-    if (activeQuestion) {
+    if (activeQuestion || activePermission) {
       hadActiveQuestionRef.current = true;
       return;
     }
     if (!hadActiveQuestionRef.current || conv.running) return;
     hadActiveQuestionRef.current = false;
     requestAnimationFrame(() => inputRef.current?.focus());
-  }, [activeQuestion, conv.running]);
+  }, [activeQuestion, activePermission, conv.running]);
 
   const answerQuestion = async (
     requestId: string,
@@ -375,6 +387,29 @@ export function AgentPanel({
       await agentAnswerElicitation(repoPath, active, requestId, action, content ?? null, activeProviderId);
     } finally {
       setAnsweringQuestionId((current) => (current === requestId ? null : current));
+    }
+  };
+
+  const answerPermission = async (requestId: string, decision: AgentPermissionDecision) => {
+    const active = sessionIdRef.current;
+    if (!active) throw new Error('The agent session is not ready.');
+    const pending = activePermission && activePermission.item.requestId === requestId ? activePermission.item : null;
+    setAnsweringPermissionId(requestId);
+    try {
+      if (decision !== 'deny' && pending?.promptKind === 'plan_edit') {
+        // The host only allows a Plan edit after the session really switched to Build.
+        const nextOptions = await agentSetConfig(repoPath, active, 'mode', 'build', activeProviderId);
+        setSelectedMode('build');
+        setSession((prev) => (prev
+          ? { ...prev, configOptions: nextOptions.length ? nextOptions : withConfigValue(prev.configOptions, 'mode', 'build') }
+          : prev));
+      }
+      await agentAnswerPermission(repoPath, active, requestId, decision, activeProviderId);
+      if (decision === 'allow_always' && pending?.promptKind === 'read' && pending.folders?.length) {
+        onGrantReadFolders(pending.folders);
+      }
+    } finally {
+      setAnsweringPermissionId((current) => (current === requestId ? null : current));
     }
   };
 
@@ -491,7 +526,7 @@ export function AgentPanel({
     setConfigBusy(true);
     const sync = async () => {
       try {
-        await agentSetSessionGrants(repoPath, sessionId, writeRoot ? [writeRoot] : [], activeProviderId);
+        await agentSetSessionGrants(repoPath, sessionId, writeRoot ? [writeRoot] : [], activeProviderId, readGrants);
         if (cancelled) return;
         if (modeOption && current && current !== desired) {
           await agentSetConfig(repoPath, sessionId, 'mode', desired, activeProviderId);
@@ -512,7 +547,7 @@ export function AgentPanel({
     };
     // session/modeOption are read once to compare the advertised mode; config changes update the session explicitly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady, activeProviderId, pluginScoped]);
+  }, [repoPath, sessionId, workspaceRoot, selectedMode, providerReady, activeProviderId, pluginScoped, readGrants]);
 
   useEffect(() => {
     if (!popover) return undefined;
@@ -1891,6 +1926,25 @@ export function AgentPanel({
             subagentLabel={activeQuestion.subagentTitles.length ? activeQuestion.subagentTitles.join(' / ') : null}
             variant="interactive"
             onSubmit={answerQuestion}
+          />
+        </div>
+      ) : activePermission ? (
+        <div
+          className="agent-permission-dock"
+          role="region"
+          aria-label="Permission request"
+          aria-busy={answeringPermissionId === activePermission.item.requestId || undefined}
+        >
+          {pendingPermissions.length > 1 && (
+            <div className="agent-permission-queue">1 of {pendingPermissions.length} · answer this to see the next</div>
+          )}
+          <AgentPermissionCard
+            key={activePermission.item.requestId ?? activePermission.item.id}
+            item={activePermission.item}
+            providerName={providerName}
+            subagentLabel={activePermission.subagentTitles.length ? activePermission.subagentTitles.join(' / ') : null}
+            busy={answeringPermissionId === activePermission.item.requestId}
+            onSubmit={answerPermission}
           />
         </div>
       ) : (

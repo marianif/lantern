@@ -77,6 +77,7 @@ state = {
     "mode": "plan",
     "model": "opencode-go/fake-model",
     "pending_question": None,
+    "pending_permission": None,
     "prompt_count": 0,
 }
 
@@ -85,7 +86,7 @@ def update(session_id, payload):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": payload}})
 
 
-def permission(request_id, session_id, tool_call, extra_meta=None):
+def permission(request_id, session_id, tool_call, extra_meta=None, options=None):
     tool = dict(tool_call)
     if extra_meta:
         tool["_meta"] = extra_meta
@@ -96,7 +97,7 @@ def permission(request_id, session_id, tool_call, extra_meta=None):
         "params": {
             "sessionId": session_id,
             "toolCall": tool,
-            "options": [
+            "options": options or [
                 {"optionId": "once", "kind": "allow_once", "name": "Allow once"},
                 {"optionId": "reject", "kind": "reject_once", "name": "Reject"},
             ],
@@ -119,6 +120,18 @@ for raw in sys.stdin:
 
     # Client responses to our agent->client requests.
     if method is None:
+        pending_perm = state.get("pending_permission")
+        if pending_perm and pending_perm.get("request_id") == mid:
+            result = message.get("result") or {}
+            outcome = result.get("outcome") or {}
+            option_id = outcome.get("optionId")
+            state["pending_permission"] = None
+            if outcome.get("outcome") == "cancelled":
+                send({"jsonrpc": "2.0", "id": pending_perm["prompt_id"], "result": {"stopReason": "cancelled"}})
+            else:
+                update(pending_perm["session_id"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Permission answer: " + str(option_id)}})
+                send({"jsonrpc": "2.0", "id": pending_perm["prompt_id"], "result": {"stopReason": "end_turn"}})
+            continue
         if mid in (7001, 7002, 7003):
             pending = state.get("pending_question")
             result = message.get("result") or {}
@@ -143,6 +156,7 @@ for raw in sys.stdin:
         state["session_id"] = "ses_root_1"
         state["mode"] = "plan"
         state["pending_question"] = None
+        state["pending_permission"] = None
         state["prompt_count"] = 0
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": state["session_id"], "configOptions": config_options(state["cwd"], state["model"], state["mode"])}})
     elif method == "session/load":
@@ -150,6 +164,7 @@ for raw in sys.stdin:
         state["session_id"] = sid
         state["mode"] = "plan"
         state["pending_question"] = None
+        state["pending_permission"] = None
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid, "configOptions": config_options(state["cwd"], state["model"], state["mode"])}})
     elif method == "session/set_mode":
         state["mode"] = params.get("modeId") or state["mode"]
@@ -167,6 +182,10 @@ for raw in sys.stdin:
             update(pending["session_id"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Cancelled while waiting for an answer."}})
             send({"jsonrpc": "2.0", "id": pending["prompt_id"], "result": {"stopReason": "cancelled"}})
             state["pending_question"] = None
+        pending_perm = state.get("pending_permission")
+        if pending_perm and pending_perm.get("session_id") in (params.get("sessionId"), state["session_id"]):
+            send({"jsonrpc": "2.0", "id": pending_perm["prompt_id"], "result": {"stopReason": "cancelled"}})
+            state["pending_permission"] = None
     elif method == "session/prompt":
         sid = params.get("sessionId") or state["session_id"]
         text = ""
@@ -260,6 +279,37 @@ for raw in sys.stdin:
                     },
                 },
             })
+        elif "PERMISSION_READ_INSIDE" in text:
+            permission(8101, sid, {
+                "toolCallId": "call_read_inside", "title": "Read README.md", "kind": "read", "status": "pending",
+                "locations": [{"path": os.path.join(state["cwd"], "README.md")}], "rawInput": {"filePath": "README.md"},
+            }, options=[
+                {"optionId": "once", "kind": "allow_once", "name": "Allow once"},
+                {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
+                {"optionId": "reject", "kind": "reject_once", "name": "Reject"},
+            ])
+            state["pending_permission"] = {"request_id": 8101, "prompt_id": mid, "session_id": sid}
+        elif "PERMISSION_READ_OUTSIDE" in text:
+            outside = os.path.join(os.path.dirname(state["cwd"]), "outside", "notes.md")
+            permission(8102, sid, {
+                "toolCallId": "call_read_outside", "title": "Read outside notes", "kind": "read", "status": "pending",
+                "locations": [{"path": outside}], "rawInput": {"filePath": outside},
+            }, options=[
+                {"optionId": "once", "kind": "allow_once", "name": "Allow once"},
+                {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
+                {"optionId": "reject", "kind": "reject_once", "name": "Reject"},
+            ])
+            state["pending_permission"] = {"request_id": 8102, "prompt_id": mid, "session_id": sid}
+        elif "PERMISSION_PLAN_EDIT" in text:
+            permission(8103, sid, {
+                "toolCallId": "call_edit_plan", "title": "Edit README.md", "kind": "edit", "status": "pending",
+                "locations": [{"path": os.path.join(state["cwd"], "README.md")}], "rawInput": {"filePath": "README.md"},
+            }, options=[
+                {"optionId": "once", "kind": "allow_once", "name": "Allow once"},
+                {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
+                {"optionId": "reject", "kind": "reject_once", "name": "Reject"},
+            ])
+            state["pending_permission"] = {"request_id": 8103, "prompt_id": mid, "session_id": sid}
         elif "TRACE_DEMO" in text:
             update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Checking how the build behaves. "}, "messageId": "thought_1"})
             update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Run the tests next."}, "messageId": "thought_1"})

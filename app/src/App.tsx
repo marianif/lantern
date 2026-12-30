@@ -65,6 +65,12 @@ import {
   type AgentAttachment,
 } from './model/agent';
 import {
+  addAgentReadGrants,
+  loadAgentReadGrants,
+  removeAgentReadGrant,
+  saveAgentReadGrants,
+} from './model/agentGrants';
+import {
   AGENT_CONTEXT_STORAGE_KEY,
   SHELL_MODE_STORAGE_KEY,
   contextThreadKey,
@@ -451,6 +457,13 @@ export default function App() {
   const [agentProvidersLoaded, setAgentProvidersLoaded] = useState(false);
   const [agentProviderLoadError, setAgentProviderLoadError] = useState<string | null>(null);
   const [agentProviderId, setAgentProviderId] = useState<AgentProviderId | null>(() => readStoredAgentProviderChoice());
+  const [agentReadGrants, setAgentReadGrants] = useState<string[]>(() => loadAgentReadGrants());
+  const grantAgentReadFolders = (folders: string[]) => {
+    setAgentReadGrants((prev) => saveAgentReadGrants(addAgentReadGrants(prev, folders)));
+  };
+  const revokeAgentReadGrant = (folder: string) => {
+    setAgentReadGrants((prev) => saveAgentReadGrants(removeAgentReadGrant(prev, folder)));
+  };
   const [agentChooserReason, setAgentChooserReason] = useState<AgentProviderChooserReason | null>(null);
   const [agentChooserStaleId, setAgentChooserStaleId] = useState<AgentProviderId | null>(null);
   const [agentChooserDismissed, setAgentChooserDismissed] = useState(false);
@@ -3569,6 +3582,8 @@ export default function App() {
                 readingError={readingError}
                 readingDigest={readingDigestState}
                 onGenerateReading={() => openReadingFlow('setup')}
+                readGrants={agentReadGrants}
+                onRevokeReadGrant={revokeAgentReadGrant}
                 onOpenPlugins={() => {
                   railJump('plugins', navFieldsFor('plugins', { pluginTab: 'installed' }), () => {
                     setPluginTab('installed');
@@ -3719,6 +3734,8 @@ export default function App() {
                   workspaceTarget={agentMode ? agentCtl.target : null}
                   folderSlot={agentMode ? <AgentFolderSelector controller={agentCtl} onChooseFolder={() => void chooseAgentWorkingFolder()} /> : null}
                   workspaceFolderName={agentMode ? agentView.currentFolderName : null}
+                  readGrants={agentReadGrants}
+                  onGrantReadFolders={grantAgentReadFolders}
                   syncWorkspace={agentMode}
                   onWorkspaceSync={setAgentWorkspace}
                   workspaceApiRef={agentWorkspaceApiRef}

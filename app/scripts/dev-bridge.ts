@@ -2401,6 +2401,16 @@ interface DevPendingElicitation {
   schema: Record<string, unknown>;
 }
 
+interface DevPendingPermission {
+  jsonrpcId: unknown;
+  sessionId: string;
+  subagentId: string | null;
+  promptKind: 'read' | 'plan_edit';
+  folders: string[];
+  targets: string[];
+  options: Array<Record<string, unknown>>;
+}
+
 interface DevOpencodeChild {
   id: string;
   parentId: string;
@@ -2421,11 +2431,14 @@ interface DevAcpRuntime {
   alive: boolean;
   buffer: string;
   sessionGrants: Map<string, string[]>;
+  sessionReadGrants: Map<string, string[]>;
   sessionModes: Map<string, string>;
   sessionOptions: Map<string, DevAgentConfigOption[]>;
   subagents: Map<string, DevSubagentInfo>;
   elicitations: Map<string, DevPendingElicitation>;
   nextElicitation: number;
+  permissions: Map<string, DevPendingPermission>;
+  nextPermission: number;
 }
 
 interface DevAcpOneShot {
@@ -2769,6 +2782,245 @@ function acpPermissionDecision(
     allowed,
     reason,
   };
+}
+
+type DevPermissionDecision =
+  | { action: 'allow'; reason: string }
+  | { action: 'ask'; promptKind: 'read' | 'plan_edit'; reason: string; folders: string[]; targets: string[] }
+  | { action: 'deny'; reason: string };
+
+function permissionOptionsDev(params: Record<string, unknown>): Array<Record<string, unknown>> {
+  return Array.isArray(params.options)
+    ? (params.options as unknown[]).filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    : [];
+}
+
+function permissionOptionIdDev(options: Array<Record<string, unknown>>, kinds: string[]): string | null {
+  const hit = options.find((option) => typeof option.kind === 'string' && kinds.includes(option.kind));
+  return hit && typeof hit.optionId === 'string' ? hit.optionId : null;
+}
+
+function permissionAllowOnceIdDev(options: Array<Record<string, unknown>>): string | null {
+  return permissionOptionIdDev(options, ['allow_once']) ?? permissionOptionIdDev(options, ['allow_always']);
+}
+
+function permissionAllowAlwaysIdDev(options: Array<Record<string, unknown>>): string | null {
+  return permissionOptionIdDev(options, ['allow_always']) ?? permissionOptionIdDev(options, ['allow_once']);
+}
+
+function permissionRejectIdDev(options: Array<Record<string, unknown>>): string | null {
+  const byId = options.find((option) => option.optionId === 'reject');
+  if (byId && typeof byId.optionId === 'string') return byId.optionId;
+  return permissionOptionIdDev(options, ['reject_once', 'reject_always']);
+}
+
+function permissionOutcomeDev(optionId: string | null): Record<string, unknown> {
+  return optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } };
+}
+
+function toolLooksLikeFileReadDev(tool: Record<string, unknown>, kind: string): boolean {
+  const lowered = kind.trim().toLowerCase();
+  if (['read', 'search', 'think'].includes(lowered)) return true;
+  const title = toolTitleLowerDev(tool);
+  return title === 'read' || title.startsWith('read ')
+    || title === 'glob' || title.startsWith('glob ')
+    || title === 'grep' || title.startsWith('grep ')
+    || title === 'list' || title.startsWith('list ')
+    || title.startsWith('list files') || title.startsWith('find files');
+}
+
+function permissionReadTargetsDev(tool: Record<string, unknown>, repoPath: string): string[] {
+  const rawPaths: string[] = [];
+  if (Array.isArray(tool.locations)) {
+    for (const location of tool.locations) {
+      if (location && typeof location === 'object' && typeof (location as Record<string, unknown>).path === 'string') {
+        const value = String((location as Record<string, unknown>).path);
+        if (value.trim()) rawPaths.push(value);
+      }
+    }
+  }
+  if (!rawPaths.length) {
+    const rawInput = toolRawInputDev(tool);
+    if (rawInput) {
+      for (const key of ['filePath', 'filepath', 'path', 'file', 'directory', 'dir', 'cwd', 'root']) {
+        if (typeof rawInput[key] === 'string' && String(rawInput[key]).trim()) rawPaths.push(String(rawInput[key]));
+      }
+    }
+  }
+  return rawPaths.map((value) => (path.isAbsolute(value) ? value : path.resolve(repoPath || process.cwd(), value)));
+}
+
+function readTargetFolderDev(resolved: string): string {
+  try {
+    if (statSync(resolved).isDirectory()) return resolved;
+    return path.dirname(resolved);
+  } catch {
+    // Missing target: fall through to the glob-prefix/parent heuristic.
+  }
+  const globIndex = resolved.search(/[*?[{]/);
+  if (globIndex !== -1) {
+    const prefix = resolved.slice(0, globIndex).replace(/\/+$/, '');
+    const candidate = prefix || '/';
+    try {
+      if (statSync(candidate).isDirectory()) return candidate;
+    } catch {
+      // fall through to parent
+    }
+    return path.dirname(candidate);
+  }
+  return path.dirname(resolved);
+}
+
+function interactivePermissionDecisionDev(
+  params: Record<string, unknown>,
+  writeRoots: string[],
+  readRoots: string[],
+  repoPath: string,
+  buildMode: boolean,
+  allowSubagents: boolean,
+): DevPermissionDecision {
+  const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
+  const kind = typeof tool.kind === 'string' ? tool.kind : 'other';
+  const loweredKind = kind.trim().toLowerCase();
+  const webRequest = toolIsWebRequestDev(tool, kind);
+  const shellRequest = ['execute', 'shell', 'terminal'].includes(loweredKind);
+  const subagentRequest = toolIsSubagentSpawnDev(tool, kind);
+  const readRequest = !webRequest && toolLooksLikeFileReadDev(tool, kind);
+  const hasScope = writeRoots.length > 0;
+  const repoWide = Boolean(repoPath) && (writeRoots.includes(repoPath) || readRoots.includes(repoPath));
+  if (webRequest) {
+    if (buildMode && hasScope) return { action: 'allow', reason: `allowed web request in Build mode: ${kind}` };
+    return { action: 'deny', reason: `Plan mode is read-only: web access needs Build (${kind}).` };
+  }
+  if (readRequest) {
+    const roots = [...writeRoots, ...readRoots.filter((root) => !writeRoots.includes(root))];
+    const targets = permissionReadTargetsDev(tool, repoPath);
+    if (!targets.length) {
+      if (repoWide) return { action: 'allow', reason: `allowed read-only tool kind: ${kind}` };
+      if (repoPath) {
+        let folder = repoPath;
+        try { folder = realpathSync(repoPath); } catch { /* keep repoPath */ }
+        return { action: 'ask', promptKind: 'read', reason: "read access outside this chat's allowed folder", folders: [folder], targets: [folder] };
+      }
+      return { action: 'allow', reason: `allowed read-only tool kind: ${kind}` };
+    }
+    const outsideFolders: string[] = [];
+    const outsideTargets: string[] = [];
+    for (const target of targets) {
+      const resolved = resolvePermissionTargetDev(target) ?? target;
+      const covered = roots.some((root) => resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
+      if (covered) continue;
+      const folderRaw = readTargetFolderDev(resolved);
+      const folder = resolvePermissionTargetDev(folderRaw) ?? folderRaw;
+      if (!outsideFolders.includes(folder)) outsideFolders.push(folder);
+      if (!outsideTargets.includes(resolved)) outsideTargets.push(resolved);
+    }
+    if (!outsideFolders.length) return { action: 'allow', reason: `allowed read-only tool kind: ${kind}` };
+    return { action: 'ask', promptKind: 'read', reason: "read access outside this chat's allowed folder", folders: outsideFolders, targets: outsideTargets };
+  }
+  if (loweredKind === 'edit') {
+    const insideScope = permissionEditAllowed(tool, writeRoots, repoPath);
+    if (buildMode && insideScope) {
+      const repoWideEdit = writeRoots.includes(repoPath);
+      return { action: 'allow', reason: repoWideEdit ? `allowed edit inside the repository: ${kind}` : `allowed edit inside the granted plugin workspace: ${kind}` };
+    }
+    if (!buildMode && insideScope) {
+      const rawPaths: string[] = [];
+      if (Array.isArray(tool.locations)) {
+        for (const location of tool.locations) {
+          if (location && typeof location === 'object' && typeof (location as Record<string, unknown>).path === 'string' && String((location as Record<string, unknown>).path).trim()) rawPaths.push(String((location as Record<string, unknown>).path));
+        }
+      }
+      if (!rawPaths.length) {
+        const rawInput = toolRawInputDev(tool);
+        if (rawInput) for (const key of ['filePath', 'filepath', 'path', 'file']) if (typeof rawInput[key] === 'string' && String(rawInput[key]).trim()) rawPaths.push(String(rawInput[key]));
+      }
+      const targets = rawPaths.map((raw) => {
+        const abs = path.isAbsolute(raw) ? raw : path.resolve(repoPath || process.cwd(), raw);
+        return resolvePermissionTargetDev(abs) ?? abs;
+      });
+      return { action: 'ask', promptKind: 'plan_edit', reason: 'Plan mode is read-only; allowing this edit switches this chat to Build', folders: [], targets };
+    }
+    if (!hasScope) return { action: 'deny', reason: `No writable folder is registered for this chat: ${kind}` };
+    return { action: 'deny', reason: `Edit outside the authorized write scope: ${kind}` };
+  }
+  if (shellRequest) {
+    if (buildMode && repoPath && writeRoots.includes(repoPath)) return { action: 'allow', reason: `allowed shell command in repository Build mode: ${kind}` };
+    if (buildMode) return { action: 'deny', reason: `Shell stays disabled in plugin chats: ${kind}` };
+    return { action: 'deny', reason: `Plan mode is read-only: shell needs Build (${kind}).` };
+  }
+  if (subagentRequest) {
+    if (allowSubagents) return { action: 'allow', reason: `allowed subagent delegation with inherited permissions: ${kind}` };
+    return { action: 'deny', reason: `read-only helper session: ${kind} request rejected` };
+  }
+  if (buildMode) return { action: 'deny', reason: `permission request rejected: ${kind}` };
+  return { action: 'deny', reason: `Plan mode is read-only: ${kind} requests are disabled.` };
+}
+
+function emitPermissionRequestDev(
+  runtime: DevAcpRuntime,
+  params: Record<string, unknown>,
+  requestId: string,
+  root: string,
+  subagentId: string | null,
+  promptKind: 'read' | 'plan_edit',
+  reason: string,
+  folders: string[],
+  targets: string[],
+) {
+  const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
+  const payload: Record<string, unknown> = {
+    repoPath: runtime.repoPath,
+    sessionId: root,
+    type: 'permission_request',
+    requestId,
+    toolCallId: typeof tool.toolCallId === 'string' ? tool.toolCallId : null,
+    title: typeof tool.title === 'string' ? tool.title : 'Tool permission',
+    kind: typeof tool.kind === 'string' ? tool.kind : 'other',
+    promptKind,
+    reason,
+    folders,
+    targets,
+  };
+  if (subagentId) payload.subagentId = subagentId;
+  runtime.events.push(payload);
+}
+
+function emitPermissionResolvedDev(
+  runtime: DevAcpRuntime,
+  requestId: string,
+  pending: DevPendingPermission,
+  decision: string,
+  allowed: boolean,
+  reason: string,
+) {
+  const payload: Record<string, unknown> = {
+    repoPath: runtime.repoPath,
+    sessionId: pending.sessionId,
+    type: 'permission_resolved',
+    requestId,
+    decision,
+    allowed,
+    reason,
+    promptKind: pending.promptKind,
+    folders: pending.folders,
+    targets: pending.targets,
+  };
+  if (pending.subagentId) payload.subagentId = pending.subagentId;
+  runtime.events.push(payload);
+}
+
+function cancelPendingPermissionsDev(runtime: DevAcpRuntime, sessionRoot: string | null, reason: string, respond: boolean = true) {
+  const removed: Array<[string, DevPendingPermission]> = [];
+  for (const [requestId, pending] of [...runtime.permissions]) {
+    if (sessionRoot !== null && pending.sessionId !== sessionRoot) continue;
+    runtime.permissions.delete(requestId);
+    removed.push([requestId, pending]);
+  }
+  for (const [requestId, pending] of removed) {
+    if (respond) acpWrite(runtime.child, { jsonrpc: '2.0', id: pending.jsonrpcId, result: permissionOutcomeDev(permissionRejectIdDev(pending.options)) });
+    emitPermissionResolvedDev(runtime, requestId, pending, 'cancelled', false, reason);
+  }
 }
 
 function subagentStateForDev(raw: unknown, stopReason: unknown = null): string {
@@ -3299,21 +3551,55 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
     if (method === 'session/request_permission') {
       const { root, subagentId } = permissionContextDev(runtime, params);
       const buildMode = runtime.sessionModes.get(root) === 'build';
-      const decision = acpPermissionDecision(params, runtime.sessionGrants.get(root) ?? [], runtime.repoPath, buildMode, true);
-      if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: { outcome: decision.outcome } });
+      const decision = interactivePermissionDecisionDev(
+        params,
+        runtime.sessionGrants.get(root) ?? [],
+        runtime.sessionReadGrants.get(root) ?? [],
+        runtime.repoPath,
+        buildMode,
+        true,
+      );
+      const options = permissionOptionsDev(params);
       const tool = (params.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {}) as Record<string, unknown>;
-      const payload: Record<string, unknown> = {
-        repoPath: runtime.repoPath,
-        sessionId: root,
-        type: 'permission',
-        toolCallId: typeof tool.toolCallId === 'string' ? tool.toolCallId : null,
-        title: typeof tool.title === 'string' ? tool.title : 'Tool permission',
-        kind: typeof tool.kind === 'string' ? tool.kind : 'other',
-        allowed: decision.allowed,
-        reason: decision.reason,
+      const kind = typeof tool.kind === 'string' ? tool.kind : 'other';
+      const emitPermissionRow = (allowed: boolean, reason: string) => {
+        const payload: Record<string, unknown> = {
+          repoPath: runtime.repoPath,
+          sessionId: root,
+          type: 'permission',
+          toolCallId: typeof tool.toolCallId === 'string' ? tool.toolCallId : null,
+          title: typeof tool.title === 'string' ? tool.title : 'Tool permission',
+          kind,
+          allowed,
+          reason,
+        };
+        if (subagentId) payload.subagentId = subagentId;
+        runtime.events.push(payload);
       };
-      if (subagentId) payload.subagentId = subagentId;
-      runtime.events.push(payload);
+      if (decision.action === 'allow') {
+        if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: permissionOutcomeDev(permissionAllowOnceIdDev(options)) });
+        if (!toolLooksLikeFileReadDev(tool, kind) || toolIsWebRequestDev(tool, kind)) emitPermissionRow(true, decision.reason);
+      } else if (decision.action === 'deny') {
+        if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: permissionOutcomeDev(permissionRejectIdDev(options)) });
+        emitPermissionRow(false, decision.reason);
+      } else if (permissionAllowOnceIdDev(options) === null || id === undefined) {
+        const reason = decision.reason + ' (the provider offered no allow option)';
+        if (id !== undefined) acpWrite(runtime.child, { jsonrpc: '2.0', id, result: permissionOutcomeDev(permissionRejectIdDev(options)) });
+        emitPermissionRow(false, reason);
+      } else {
+        const requestId = `perm-${runtime.nextPermission++}`;
+        const pending: DevPendingPermission = {
+          jsonrpcId: id,
+          sessionId: root,
+          subagentId,
+          promptKind: decision.promptKind,
+          folders: decision.folders,
+          targets: decision.targets,
+          options,
+        };
+        runtime.permissions.set(requestId, pending);
+        emitPermissionRequestDev(runtime, params, requestId, root, subagentId, decision.promptKind, decision.reason, decision.folders, decision.targets);
+      }
     } else if (method === 'elicitation/create') {
       if (id !== undefined) handleElicitationCreateDev(runtime, id, params);
     } else if (method === '$/cancel_request') {
@@ -3322,6 +3608,13 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
         if (pending.jsonrpcId === requestId) {
           runtime.elicitations.delete(key);
           emitElicitationResolvedDev(runtime, key, pending.sessionId, pending.subagentId, 'cancel', undefined, 'The agent cancelled the question.');
+          break;
+        }
+      }
+      for (const [key, pending] of [...runtime.permissions]) {
+        if (pending.jsonrpcId === requestId) {
+          runtime.permissions.delete(key);
+          emitPermissionResolvedDev(runtime, key, pending, 'cancelled', false, 'The agent cancelled the permission request.');
           break;
         }
       }
@@ -3373,6 +3666,7 @@ function acpHandleMessage(runtime: DevAcpRuntime, raw: string): void {
       error: error?.message ?? null,
     });
     cancelPendingElicitationsDev(runtime, promptSession, 'The turn ended before the question was answered.', true);
+    cancelPendingPermissionsDev(runtime, promptSession, 'The turn ended before the permission was answered.', true);
   }
 }
 
@@ -3404,6 +3698,9 @@ function acpAcquireRuntime(repoPath: string, bin: string, provider: DevProviderI
       subagents: new Map(),
       elicitations: new Map(),
       nextElicitation: 1,
+      sessionReadGrants: new Map(),
+      permissions: new Map(),
+      nextPermission: 1,
     };
     devAcpRuntime.set(repoPath, runtime);
     let stdoutBuffer = '';
@@ -3440,6 +3737,10 @@ function acpAcquireRuntime(repoPath: string, bin: string, provider: DevProviderI
         runtime.events.push({ repoPath: runtime.repoPath, sessionId: pending.sessionId, type: 'elicitation_resolved', requestId, action: 'cancel', reason: 'The agent connection closed.' });
       }
       runtime.elicitations.clear();
+      for (const [requestId, pending] of runtime.permissions) {
+        emitPermissionResolvedDev(runtime, requestId, pending, 'cancelled', false, 'The agent connection closed.');
+      }
+      runtime.permissions.clear();
       for (const sessionId of runtime.prompts.values()) {
         runtime.events.push({ repoPath: runtime.repoPath, sessionId, type: 'turn_finished', stopReason: null, error: label + ' closed the connection.' + tail });
       }
@@ -3756,10 +4057,12 @@ async function agentSetConfigDev(rawRepo: string, rawSessionId: string, configId
   return normalizeDevConfigOptions(stored, runtime.sessionModes.get(rawSessionId) ?? 'plan');
 }
 
-async function agentSetSessionGrantsDev(rawRepo: string, rawSessionId: string, roots: string[], rawProvider: unknown = 'opencode'): Promise<null> {
+async function agentSetSessionGrantsDev(rawRepo: string, rawSessionId: string, roots: string[], rawReadRoots: unknown = [], rawProvider: unknown = 'opencode'): Promise<null> {
   const sessionId = String(rawSessionId ?? '').trim();
   if (!sessionId) throw new Error('An agent session id is required.');
   if (roots.length > 4) throw new Error('At most 4 workspace roots can be granted to a session.');
+  const readRoots = Array.isArray(rawReadRoots) ? rawReadRoots.map((root) => String(root)) : [];
+  if (readRoots.length > 50) throw new Error('At most 50 read folders can be allowed for a session.');
   const { runtime } = await agentRuntimeForDev(rawRepo, rawProvider);
   const clean: string[] = [];
   for (const raw of roots) {
@@ -3776,6 +4079,76 @@ async function agentSetSessionGrantsDev(rawRepo: string, rawSessionId: string, r
   }
   if (clean.length) runtime.sessionGrants.set(sessionId, clean);
   else runtime.sessionGrants.delete(sessionId);
+  const cleanRead: string[] = [];
+  for (const raw of readRoots) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) continue;
+    try {
+      const canonical = realpathSync(path.resolve(expandHome(trimmed)));
+      if (statSync(canonical).isDirectory() && !cleanRead.includes(canonical)) cleanRead.push(canonical);
+    } catch {
+      // Ignore folders that no longer exist.
+    }
+  }
+  if (cleanRead.length) runtime.sessionReadGrants.set(sessionId, cleanRead);
+  else runtime.sessionReadGrants.delete(sessionId);
+  return null;
+}
+
+async function agentAnswerPermissionDev(
+  rawRepo: string,
+  rawSessionId: string,
+  rawRequestId: string,
+  rawDecision: string,
+  rawProvider: unknown = 'opencode',
+): Promise<null> {
+  const provider = devProviderId(rawProvider);
+  const repoPath = await fs.realpath(path.resolve(expandHome(String(rawRepo ?? '').trim())));
+  const runtime = devAcpRuntime.get(repoPath);
+  if (!runtime || !runtime.alive || runtime.provider !== provider) throw new Error('The agent session is not running.');
+  const decision = String(rawDecision ?? '').trim().toLowerCase();
+  if (!['allow_once', 'allow_always', 'deny'].includes(decision)) throw new Error('Unknown permission decision.');
+  const requestId = String(rawRequestId ?? '').trim();
+  if (!requestId) throw new Error('A permission request id is required.');
+  const pending = runtime.permissions.get(requestId);
+  if (!pending) throw new Error('That permission request is no longer pending.');
+  const sessionId = String(rawSessionId ?? '').trim();
+  if (sessionId && pending.sessionId !== sessionId) throw new Error('That permission request does not belong to this session.');
+  const allowed = decision !== 'deny';
+  if (allowed && pending.promptKind === 'plan_edit' && runtime.sessionModes.get(pending.sessionId) !== 'build') {
+    throw new Error('Switch this chat to Build before allowing the edit.');
+  }
+  const optionId = decision === 'deny'
+    ? permissionRejectIdDev(pending.options)
+    : decision === 'allow_always'
+      ? permissionAllowAlwaysIdDev(pending.options)
+      : permissionAllowOnceIdDev(pending.options);
+  if (allowed && !optionId) throw new Error('The provider did not offer an allow option for this request.');
+  runtime.permissions.delete(requestId);
+  acpWrite(runtime.child, { jsonrpc: '2.0', id: pending.jsonrpcId, result: permissionOutcomeDev(optionId) });
+  if (allowed && decision === 'allow_always' && pending.promptKind === 'read') {
+    const current = runtime.sessionReadGrants.get(pending.sessionId) ?? [];
+    for (const folder of pending.folders) {
+      try {
+        const canonical = realpathSync(folder);
+        if (statSync(canonical).isDirectory() && !current.includes(canonical)) current.push(canonical);
+      } catch {
+        // Folder disappeared between prompt and answer.
+      }
+    }
+    if (current.length) runtime.sessionReadGrants.set(pending.sessionId, current);
+  }
+  let reason = 'Allowed by you.';
+  let decisionLabel: string = decision;
+  if (decision === 'deny') {
+    reason = 'Denied by you.';
+    decisionLabel = 'deny';
+  } else if (decision === 'allow_always' && pending.promptKind === 'read') {
+    reason = 'Allowed by you for this folder.';
+  } else if (decision === 'allow_always') {
+    decisionLabel = 'allow_once';
+  }
+  emitPermissionResolvedDev(runtime, requestId, pending, decisionLabel, allowed, reason);
   return null;
 }
 
@@ -3783,6 +4156,7 @@ async function agentPromptDev(rawRepo: string, sessionId: string, text: string, 
   if (!text.trim()) throw new Error('Ask ' + DEV_PROVIDER_SPECS[devProviderId(rawProvider)].name + ' something first.');
   const { runtime, repoPath } = await agentRuntimeForDev(rawRepo, rawProvider);
   cancelPendingElicitationsDev(runtime, sessionId, 'A new turn started before the question was answered.', true);
+  cancelPendingPermissionsDev(runtime, sessionId, 'A new turn started before the permission was answered.', true);
   const id = runtime.nextId++;
   runtime.prompts.set(id, sessionId);
   runtime.events.push({ repoPath, sessionId, type: 'turn_started' });
@@ -3801,6 +4175,7 @@ async function agentCancelDev(rawRepo: string, sessionId: string, rawProvider: u
     const root = rootSessionForDev(runtime, sessionId);
     acpWrite(runtime.child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
     cancelPendingElicitationsDev(runtime, root, 'The turn was cancelled.', true);
+    cancelPendingPermissionsDev(runtime, root, 'The turn was cancelled.', true);
   }
   return null;
 }
@@ -3847,6 +4222,7 @@ async function agentDeleteSessionDev(rawRepo: string, rawSessionId: string, rawP
   const runtime = devAcpRuntime.get(repoPath);
   if (!runtime || !runtime.alive || runtime.provider !== provider) return null;
   cancelPendingElicitationsDev(runtime, rootSessionForDev(runtime, sessionId), 'The session was deleted.', true);
+  cancelPendingPermissionsDev(runtime, rootSessionForDev(runtime, sessionId), 'The session was deleted.', true);
   try {
     await acpRequest(runtime, 'session/delete', { sessionId }, 10_000);
   } catch {
@@ -5947,6 +6323,8 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
           return agentCancelDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), body.provider ?? 'opencode');
         case 'agent_answer_elicitation':
           return agentAnswerElicitationDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.requestId ?? ''), String(body.action ?? ''), body.content ?? null, body.provider ?? 'opencode');
+        case 'agent_answer_permission':
+          return agentAnswerPermissionDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), String(body.requestId ?? ''), String(body.decision ?? ''), body.provider ?? 'opencode');
         case 'agent_close':
           return agentCloseDev(body.repoPath == null ? null : String(body.repoPath), body.provider ?? null);
         case 'agent_delete_session':
@@ -5978,7 +6356,7 @@ const handler: Connect.NextHandleFunction = (req, res, next) => {
         case 'agent_history_delete':
           return agentHistoryDeleteDev(String(body.repoPath ?? ''), body.scope == null ? null : String(body.scope), String(body.id ?? ''));
         case 'agent_set_session_grants':
-          return agentSetSessionGrantsDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), Array.isArray(body.roots) ? body.roots.map((root) => String(root)) : [], body.provider ?? 'opencode');
+          return agentSetSessionGrantsDev(String(body.repoPath ?? ''), String(body.sessionId ?? ''), Array.isArray(body.roots) ? body.roots.map((root) => String(root)) : [], body.readRoots ?? [], body.provider ?? 'opencode');
         case 'reading_models':
           return readingModelsCachedDev(String(body.repoPath ?? ''), body.provider ?? 'opencode');
         case 'reading_run_start':
