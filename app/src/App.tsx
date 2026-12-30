@@ -163,6 +163,7 @@ import {
   reloadLocalPlugin as reloadLocalPluginState,
   togglePluginEnabled,
   uninstallPlugin,
+  updateBuiltinPlugin,
   updateInstalledPlugin,
   type BuiltinPluginId,
   type PluginCategory,
@@ -2302,6 +2303,14 @@ export default function App() {
     }
   };
   const updatePlugin = (id: string) => {
+    const builtin = builtinById(id);
+    if (builtin) {
+      const next = updateBuiltinPlugin(pluginsState, builtin.id);
+      if (next === pluginsState) return;
+      setPluginsState(next);
+      showToast(builtin.name + ' updated to ' + builtin.version);
+      return;
+    }
     const definition = bundledById(id);
     if (!definition) return;
     const next = updateInstalledPlugin(pluginsState, definition, activeRepoPath);

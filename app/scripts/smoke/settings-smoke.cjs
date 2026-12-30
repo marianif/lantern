@@ -111,6 +111,12 @@ async function main() {
   fs.mkdirSync(cwdDir, { recursive: true });
   fs.mkdirSync(repoDir, { recursive: true });
   fs.mkdirSync(shotsDir, { recursive: true });
+  // Legacy app state saved before built-in plugins carried versions: System map and Coverage & syllabus have updates pending.
+  fs.writeFileSync(
+    path.join(cwdDir, '.lantern-dev-state.json'),
+    JSON.stringify({ plugins: { builtins: { system: true, files: true, git: true, coverage: true }, installed: [] } }, null, 2) + '\n',
+    'utf8',
+  );
   execFileSync('git', ['init', '-q'], { cwd: repoDir });
   fs.writeFileSync(path.join(repoDir, 'README.md'), '# Settings smoke repo\n', 'utf8');
   fs.writeFileSync(path.join(repoDir, 'app.js'), 'export function main() { return 1; }\n', 'utf8');
@@ -264,6 +270,53 @@ async function main() {
       await page.waitForSelector('.pg-side');
       await waitFor(async () => ((await page.locator('.pg-side .pg-side-item', { hasText: 'Installed' }).getAttribute('class')) || '').includes('active'), 'Installed tab active', 6000);
       assert((await page.locator('.pg-stage').innerText()).includes('Built in'), 'Installed tab missing Built in list');
+    });
+
+    await step('built-in plugins update from Updates and persist the applied version', async () => {
+      const installed = await page.locator('.pg-stage').innerText();
+      assert(installed.includes('2 updates available'), 'Built-in section should mention 2 updates available');
+      assert(/System map[\s\S]*Update 0\.1\.1/.test(installed), 'System map row missing its update chip');
+      assert(/Coverage & syllabus[\s\S]*Update 0\.1\.1/.test(installed), 'Coverage & syllabus row missing its update chip');
+      assert(installed.includes('v0.1.1 · always installed'), 'Built-in row should show the shipped version');
+      assertEq(await page.locator('.pg-side .pg-side-item', { hasText: 'Updates' }).locator('.pg-side-count').innerText(), '2', 'Updates badge counts built-in updates');
+
+      await page.locator('.pg-side .pg-side-item', { hasText: 'Updates' }).click();
+      await waitFor(async () => (await page.locator('.pg-stage h1').innerText()) === 'Updates', 'Updates tab');
+      const updates = await page.locator('.pg-stage').innerText();
+      assert(updates.includes('System map') && updates.includes('Coverage & syllabus'), 'Updates tab missing built-in updates');
+      assert(updates.includes('0.1.0 → 0.1.1'), 'Updates tab missing the built-in version range');
+      assert(updates.includes('nothing downloads on its own'), 'Updates lede should explain nothing downloads');
+
+      const stateFile = path.join(cwdDir, '.lantern-dev-state.json');
+      await page.locator('.pg-inst-row', { hasText: 'System map' }).getByRole('button', { name: /Update to 0\.1\.1/ }).click();
+      await waitFor(async () => (await page.locator('.pg-inst-row', { hasText: 'System map' }).count()) === 0, 'System map update row cleared', 5000);
+      assert((await page.locator('.toast').innerText()).includes('System map updated to 0.1.1'), 'update toast missing');
+      await waitFor(() => {
+        try {
+          const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+          return saved && saved.plugins && saved.plugins.builtinVersions && saved.plugins.builtinVersions.system === '0.1.1';
+        } catch (error) {
+          return false;
+        }
+      }, 'system built-in update persisted');
+      await page.locator('.pg-inst-row', { hasText: 'Coverage & syllabus' }).getByRole('button', { name: /Update to 0\.1\.1/ }).click();
+      await waitFor(async () => (await page.locator('.pg-stage').innerText()).includes('You’re up to date'), 'updates cleared state', 5000);
+      const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      assertEq(saved.plugins.builtinVersions.system, '0.1.1', 'system built-in version persisted');
+      assertEq(saved.plugins.builtinVersions.coverage, '0.1.1', 'coverage built-in version persisted');
+      assertEq(saved.plugins.builtins.system, true, 'updating keeps System map enabled');
+      assertEq(saved.plugins.builtins.coverage, true, 'updating keeps Coverage & syllabus enabled');
+      assertEq(await page.locator('.pg-side .pg-side-item', { hasText: 'Updates' }).locator('.pg-side-count').count(), 0, 'Updates badge clears');
+
+      await page.locator('.pg-side .pg-side-item', { hasText: 'Installed' }).click();
+      await waitFor(async () => (await page.locator('.pg-stage h1').innerText()) === 'Installed', 'Installed tab');
+      const afterInstalled = await page.locator('.pg-stage').innerText();
+      assert(!afterInstalled.includes('Update 0.1.1'), 'Installed tab still shows an update chip after applying updates');
+      await page.locator('.pg-inst-row', { hasText: 'System map' }).locator('.pg-link-btn').click();
+      await page.waitForSelector('.pg-detail');
+      const detail = await page.locator('.pg-stage').innerText();
+      assert(detail.includes('v0.1.1 · up to date'), 'Built-in detail should show the applied version as up to date');
+      assert(!detail.includes('Update to 0.1.1'), 'Built-in detail should not offer the update again');
     });
 
     await step('palette reopens the Settings page on the last visited section', async () => {

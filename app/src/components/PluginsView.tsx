@@ -5,6 +5,9 @@ import {
   BUILTIN_PLUGINS,
   PLUGIN_CATEGORIES,
   builtinById,
+  builtinUpdateAvailable,
+  builtinUpdates,
+  builtinVersion,
   bundledById,
   installedDefinition,
   installedRecord,
@@ -189,10 +192,11 @@ export interface PluginsSidebarProps {
 }
 
 export function PluginsSidebar({ tab, state, category, catalog, onTab, onCategory, onAddLocal }: PluginsSidebarProps) {
-  const updates = state.installed.filter((record) => {
-    const def = installedDefinition(record);
-    return def ? updateAvailableFor(state, def) : false;
-  }).length;
+  const updates =
+    state.installed.filter((record) => {
+      const def = installedDefinition(record);
+      return def ? updateAvailableFor(state, def) : false;
+    }).length + builtinUpdates(state).length;
   const local = state.installed.filter((record) => record.source === 'local').length;
   const installedCount = state.installed.length + BUILTIN_PLUGINS.length;
   return (
@@ -229,7 +233,7 @@ export function PluginsSidebar({ tab, state, category, catalog, onTab, onCategor
         </div>
         <div className="pg-side-foot">
           <p className="pg-side-note">
-            Built-in plugins can be disabled, not uninstalled. Local plugins are not reviewed by the marketplace.
+            Built-in plugins can be disabled and updated, not uninstalled. Local plugins are not reviewed by the marketplace.
             {catalog.length === 1 ? ' Marketplace is coming soon.' : ''}
           </p>
           <button type="button" className="btn ghost small" onClick={onAddLocal}>
@@ -786,7 +790,7 @@ function PluginDetail({ definition, state, record, repoPath, repoName, onInstall
 
 /* ---------- built-in detail ---------- */
 
-function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin: BuiltinPlugin; enabled: boolean; onOpenBuiltin: (id: BuiltinPluginId) => void; onToggle: (id: string) => void }) {
+function BuiltinDetail({ builtin, enabled, installedVersion, updatable, onOpenBuiltin, onToggle, onUpdate }: { builtin: BuiltinPlugin; enabled: boolean; installedVersion: string; updatable: boolean; onOpenBuiltin: (id: BuiltinPluginId) => void; onToggle: (id: string) => void; onUpdate: (id: string) => void }) {
   return (
     <div className="stage-scroll pg-detail">
       <div className="pg-detail-head">
@@ -799,12 +803,17 @@ function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin:
                 <h1>{builtin.name}</h1>
                 <StateChip enabled={enabled} />
               </div>
-              <div className="pg-sub">Ships with Lantern · always installed · can’t be uninstalled</div>
+              <div className="pg-sub">Ships with Lantern · v{builtin.version} · always installed · can’t be uninstalled{updatable ? ' · update available' : ''}</div>
             </div>
           </div>
           <p className="stage-lede">{builtin.description}</p>
         </div>
         <div className="pg-detail-actions">
+          {updatable && (
+            <button type="button" className="btn secondary small" onClick={() => onUpdate(builtin.id)}>
+              <Icon name="download" size={13} /> Update to {builtin.version}
+            </button>
+          )}
           <button
             type="button"
             className="btn primary small"
@@ -817,6 +826,16 @@ function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin:
         </div>
       </div>
       <div className="pg-callout-stack">
+        {updatable && (
+          <div className="pg-callout">
+            <Icon name="download" size={15} />
+            <div>
+              <b>Update available · v{installedVersion} → v{builtin.version}.</b>{' '}
+              {builtin.releaseNote ? builtin.releaseNote + ' ' : ''}Built-ins ship with Lantern, so there is nothing to download — updating
+              records the version in this build and keeps your enabled state and reading data.
+            </div>
+          </div>
+        )}
         <div className="pg-callout">
           <Icon name="info" size={15} />
           {enabled ? (
@@ -850,13 +869,21 @@ function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin:
         <aside className="pg-detail-aside">
           <div className="pg-side-card">
             <h3>Details</h3>
-            <div className="pg-kv"><span>Version</span><b>Ships with Lantern</b></div>
+            <div className="pg-kv"><span>Version</span><b>{updatable ? 'v' + installedVersion + ' installed · v' + builtin.version + ' available' : 'v' + builtin.version + ' · up to date'}</b></div>
             <div className="pg-kv"><span>Source</span><b>Built-in · first-party</b></div>
             <div className="pg-kv"><span>Uninstall</span><b>Not available</b></div>
             <div className="pg-kv"><span>Network</span><b>None</b></div>
           </div>
           <div className="pg-side-card">
             <h3>Manage</h3>
+            {updatable && (
+              <div className="pg-mg-row">
+                <div><b>Update available</b><span>v{installedVersion} → v{builtin.version}</span></div>
+                <button type="button" className="btn secondary small" onClick={() => onUpdate(builtin.id)}>
+                  <Icon name="download" size={12} /> Update
+                </button>
+              </div>
+            )}
             <div className="pg-mg-row">
               <div><b>Enabled</b><span>{enabled ? 'Shown in the rail' : 'Hidden from the rail · data kept'}</span></div>
               <button
@@ -870,7 +897,7 @@ function BuiltinDetail({ builtin, enabled, onOpenBuiltin, onToggle }: { builtin:
                 <span />
               </button>
             </div>
-            <p className="pg-manage-note">Built-in plugins can be disabled, not uninstalled. Disabling hides the icon from the rail and keeps all your reading data.</p>
+            <p className="pg-manage-note">Built-in plugins update with Lantern and can be disabled, not uninstalled. Disabling hides the icon from the rail and keeps all your reading data.</p>
           </div>
         </aside>
       </div>
@@ -949,7 +976,7 @@ function InstalledRow({ definition, state, repoName, onDetail, onToggle, onUnins
   );
 }
 
-function BuiltinRow({ builtin, enabled, onDetail, onToggle, onOpenBuiltin }: { builtin: BuiltinPlugin; enabled: boolean; onDetail: (id: string) => void; onToggle: (id: string) => void; onOpenBuiltin: (id: BuiltinPluginId) => void }) {
+function BuiltinRow({ builtin, enabled, updatable, onDetail, onToggle, onUpdate, onOpenBuiltin }: { builtin: BuiltinPlugin; enabled: boolean; updatable: boolean; onDetail: (id: string) => void; onToggle: (id: string) => void; onUpdate: (id: string) => void; onOpenBuiltin: (id: BuiltinPluginId) => void }) {
   return (
     <div className={'pg-inst-row' + (enabled ? '' : ' off')}>
       <span className="pg-icon"><Icon name={builtin.icon} size={18} /></span>
@@ -958,11 +985,17 @@ function BuiltinRow({ builtin, enabled, onDetail, onToggle, onOpenBuiltin }: { b
           <button type="button" className="pg-link-btn" onClick={() => onDetail(builtin.id)}>{builtin.name}</button>
           <StateChip enabled={enabled} />
           <span className="pg-chip plain">Built-in</span>
+          {updatable && <span className="pg-chip amber">Update {builtin.version}</span>}
         </div>
         <div className="pg-text">{builtin.role}</div>
-        <div className="pg-perms">Built-in · always installed · can’t be uninstalled</div>
+        <div className="pg-perms">Built-in · v{builtin.version} · always installed · can’t be uninstalled</div>
       </div>
       <div className="pg-inst-actions">
+        {updatable && (
+          <button type="button" className="btn secondary small" onClick={() => onUpdate(builtin.id)}>
+            <Icon name="download" size={12} /> Update
+          </button>
+        )}
         <button type="button" className="btn secondary small" disabled={!enabled} onClick={() => onOpenBuiltin(builtin.id)}>
           <Icon name="play" size={12} /> Open
         </button>
@@ -1026,7 +1059,15 @@ export function PluginsStage(props: PluginsStageProps) {
     if (builtin) {
       return (
         <main className="stage pg-stage" aria-label={builtin.name + ' plugin'}>
-          <BuiltinDetail builtin={builtin} enabled={state.builtins[builtin.id] !== false} onOpenBuiltin={onOpenBuiltin} onToggle={onToggle} />
+          <BuiltinDetail
+            builtin={builtin}
+            enabled={state.builtins[builtin.id] !== false}
+            installedVersion={builtinVersion(state, builtin.id)}
+            updatable={builtinUpdateAvailable(state, builtin)}
+            onOpenBuiltin={onOpenBuiltin}
+            onToggle={onToggle}
+            onUpdate={onUpdate}
+          />
         </main>
       );
     }
@@ -1060,6 +1101,7 @@ export function PluginsStage(props: PluginsStageProps) {
       .filter((def): def is PluginDefinition => Boolean(def));
     const local = localDefinitions;
     const updatable = bundled.some((def) => updateAvailableFor(state, def));
+    const builtinUpdatable = builtinUpdates(state);
     return (
       <main className="stage pg-stage" aria-label="Installed plugins">
         <div className="stage-scroll pg-scroll">
@@ -1068,7 +1110,7 @@ export function PluginsStage(props: PluginsStageProps) {
               <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace</div>
               <h1>Installed</h1>
               <p className="stage-lede">
-                Everything installed in Lantern. <b>Enabled</b> plugins appear in the rail; <b>disabled</b> plugins stay installed with their data but stay out of the rail; <b>uninstalling</b> removes a third-party plugin while its .lantern/ data stays in the repository. Built-in plugins can be disabled, never uninstalled.
+                Everything installed in Lantern. <b>Enabled</b> plugins appear in the rail; <b>disabled</b> plugins stay installed with their data but stay out of the rail; <b>uninstalling</b> removes a third-party plugin while its .lantern/ data stays in the repository. Built-in plugins can be disabled and updated with Lantern, never uninstalled.
               </p>
             </div>
             <div className="stage-tools">
@@ -1111,10 +1153,25 @@ export function PluginsStage(props: PluginsStageProps) {
               </div>
             </div>
           )}
-          <div className="pg-sec-row"><h2>Built in</h2><span>Can be disabled · not uninstalled · {BUILTIN_PLUGINS.length} surfaces</span></div>
+          <div className="pg-sec-row">
+            <h2>Built in</h2>
+            <span>
+              Can be disabled · not uninstalled · {BUILTIN_PLUGINS.length} surfaces
+              {builtinUpdatable.length ? ' · ' + builtinUpdatable.length + ' update' + (builtinUpdatable.length === 1 ? '' : 's') + ' available' : ''}
+            </span>
+          </div>
           <div className="pg-inst-list">
             {BUILTIN_PLUGINS.map((builtin) => (
-              <BuiltinRow key={builtin.id} builtin={builtin} enabled={state.builtins[builtin.id] !== false} onDetail={onDetail} onToggle={onToggle} onOpenBuiltin={onOpenBuiltin} />
+              <BuiltinRow
+                key={builtin.id}
+                builtin={builtin}
+                enabled={state.builtins[builtin.id] !== false}
+                updatable={builtinUpdateAvailable(state, builtin)}
+                onDetail={onDetail}
+                onToggle={onToggle}
+                onUpdate={onUpdate}
+                onOpenBuiltin={onOpenBuiltin}
+              />
             ))}
           </div>
         </div>
@@ -1127,6 +1184,7 @@ export function PluginsStage(props: PluginsStageProps) {
       .filter((record) => record.source === 'bundled')
       .map((record) => installedDefinition(record))
       .filter((def): def is PluginDefinition => Boolean(def) && updateAvailableFor(state, def as PluginDefinition)) as PluginDefinition[];
+    const builtinPending = builtinUpdates(state);
     return (
       <main className="stage pg-stage" aria-label="Plugin updates">
         <div className="stage-scroll pg-scroll">
@@ -1134,11 +1192,33 @@ export function PluginsStage(props: PluginsStageProps) {
             <div>
               <div className="pg-eyebrow"><span className="pg-dot blue" />Plugins &amp; marketplace</div>
               <h1>Updates</h1>
-              <p className="stage-lede">New versions of bundled plugins you installed. You choose when to update; nothing changes on its own.</p>
+              <p className="stage-lede">New versions of bundled plugins you installed and of built-in surfaces shipping with Lantern. You choose when to update; nothing downloads on its own.</p>
             </div>
           </div>
-          {updatable.length ? (
+          {updatable.length || builtinPending.length ? (
             <div className="pg-inst-list">
+              {builtinPending.map((builtin) => {
+                const installedVersion = builtinVersion(state, builtin.id);
+                return (
+                  <div className="pg-inst-row" key={builtin.id}>
+                    <span className="pg-icon"><Icon name={builtin.icon} size={18} /></span>
+                    <div className="pg-inst-main">
+                      <div className="pg-inst-title">
+                        <b>{builtin.name}</b>
+                        <span className="pg-chip plain">Built-in</span>
+                        <span className="pg-chip amber">{installedVersion} → {builtin.version}</span>
+                      </div>
+                      <div className="pg-text">{builtin.role}</div>
+                      {builtin.releaseNote && <div className="pg-perms">{builtin.releaseNote}</div>}
+                    </div>
+                    <div className="pg-inst-actions">
+                      <button type="button" className="btn primary small" onClick={() => onUpdate(builtin.id)}>
+                        <Icon name="download" size={13} /> Update to {builtin.version}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
               {updatable.map((def) => {
                 const record = installedRecord(state, def.id);
                 return (
@@ -1163,7 +1243,7 @@ export function PluginsStage(props: PluginsStageProps) {
           ) : (
             <div className="pg-empty">
               <Icon name="check" size={16} />
-              <div><b>You’re up to date</b>When a plugin you installed has a reviewed update, it appears here. Nothing installs on its own.</div>
+              <div><b>You’re up to date</b>When an installed plugin or a built-in surface has a newer version, it appears here. Nothing updates on its own.</div>
             </div>
           )}
         </div>

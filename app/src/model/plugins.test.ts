@@ -3,6 +3,9 @@ import {
   BUNDLED_CATALOG,
   DEFAULT_PLUGINS_STATE,
   builtinById,
+  builtinUpdateAvailable,
+  builtinUpdates,
+  builtinVersion,
   bundledById,
   changePluginScope,
   enabledBuiltinIds,
@@ -24,6 +27,7 @@ import {
   togglePluginEnabled,
   uninstallPlugin,
   updateAvailableFor,
+  updateBuiltinPlugin,
   updateInstalledPlugin,
   validatePluginSkillPath,
   type PluginDefinition,
@@ -89,6 +93,44 @@ describe('plugin lifecycle', () => {
     state = setPluginEnabled(state, 'git', true);
     expect(enabledBuiltinIds(state)).toEqual(['system', 'files', 'git', 'coverage']);
     expect(setPluginEnabled(state, 'git', true)).toBe(state);
+  });
+
+  it('tracks built-in versions and applies shipped built-in updates without changing enabled state', () => {
+    let state = DEFAULT_PLUGINS_STATE;
+    expect(builtinById('system')?.version).toBe('0.1.1');
+    expect(builtinById('coverage')?.version).toBe('0.1.1');
+    expect(builtinVersion(state, 'system')).toBe('0.1.1');
+    expect(builtinUpdates(state)).toEqual([]);
+    expect(builtinUpdateAvailable(state, builtinById('system')!)).toBe(false);
+
+    // Legacy saved state (no builtinVersions) starts at the 0.1.0 baseline, so only surfaces bumped since then need an update.
+    let legacy = normalizePluginsState({
+      builtins: { system: true, files: true, git: false, coverage: true },
+      installed: [],
+    });
+    expect(legacy.builtinVersions).toEqual({ system: '0.1.0', files: '0.1.0', git: '0.1.0', coverage: '0.1.0' });
+    expect(builtinUpdates(legacy).map((builtin) => builtin.id)).toEqual(['system', 'coverage']);
+    expect(builtinVersion(legacy, 'system')).toBe('0.1.0');
+
+    legacy = updateBuiltinPlugin(legacy, 'system');
+    expect(builtinVersion(legacy, 'system')).toBe('0.1.1');
+    expect(builtinUpdates(legacy).map((builtin) => builtin.id)).toEqual(['coverage']);
+    expect(legacy.builtins.git).toBe(false);
+    expect(legacy.builtins.system).toBe(true);
+    expect(updateBuiltinPlugin(legacy, 'system')).toBe(legacy);
+
+    legacy = updateBuiltinPlugin(legacy, 'coverage');
+    expect(builtinUpdates(legacy)).toEqual([]);
+    expect(builtinVersion(legacy, 'coverage')).toBe('0.1.1');
+    expect(legacy.builtins.coverage).toBe(true);
+
+    // Fresh and empty states start up to date; a partial version map falls back to the baseline for missing ids.
+    const fresh = { system: '0.1.1', files: '0.1.0', git: '0.1.0', coverage: '0.1.1' };
+    expect(normalizePluginsState(undefined).builtinVersions).toEqual(fresh);
+    expect(normalizePluginsState({}).builtinVersions).toEqual(fresh);
+    const partial = normalizePluginsState({ builtins: { system: true, files: true, git: true, coverage: true }, installed: [], builtinVersions: { system: '0.1.1', files: 7 } });
+    expect(partial.builtinVersions).toEqual({ system: '0.1.1', files: '0.1.0', git: '0.1.0', coverage: '0.1.0' });
+    expect(builtinUpdates(partial).map((builtin) => builtin.id)).toEqual(['coverage']);
   });
 
   it('handles bundled updates only when the installed version is older', () => {
@@ -298,6 +340,7 @@ describe('plugins state normalization', () => {
   it('fills defaults and survives malformed persisted data', () => {
     const state = normalizePluginsState(undefined);
     expect(state.builtins).toEqual({ system: true, files: true, git: true, coverage: true });
+    expect(state.builtinVersions).toEqual({ system: '0.1.1', files: '0.1.0', git: '0.1.0', coverage: '0.1.1' });
     expect(state.installed).toEqual([]);
     const raw = {
       builtins: { files: false, unknown: false },
@@ -312,6 +355,8 @@ describe('plugins state normalization', () => {
     };
     const normalized = normalizePluginsState(raw);
     expect(normalized.builtins).toEqual({ system: true, files: false, git: true, coverage: true });
+    // Legacy saved state without builtinVersions starts at the baseline so newer built-ins surface as updates.
+    expect(normalized.builtinVersions).toEqual({ system: '0.1.0', files: '0.1.0', git: '0.1.0', coverage: '0.1.0' });
     expect(normalized.installed.map((record) => record.id)).toEqual(['spec-visualizer', 'course-notes']);
     // Shared legacy enabled:false global records migrate to per-repo default enabled.
     expect(normalized.installed[0]).toMatchObject({ enabled: true, version: '1.0.0' });
@@ -371,6 +416,7 @@ describe('project-scoped plugin installs', () => {
   it('prefers a project record in its repo while the global record stays available elsewhere', () => {
     const state: PluginsState = {
       builtins: { ...DEFAULT_PLUGINS_STATE.builtins },
+      builtinVersions: { ...DEFAULT_PLUGINS_STATE.builtinVersions },
       installed: [
         { id: 'spec-visualizer', version: '1.0.0', enabled: true, source: 'bundled', installedAt: 1, scope: 'global' },
         { id: 'spec-visualizer', version: '1.0.0', enabled: false, source: 'bundled', installedAt: 2, scope: 'project', repoPath: REPO_A },

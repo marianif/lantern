@@ -104,6 +104,8 @@ export interface InstalledPlugin {
 
 export interface PluginsState {
   builtins: Record<BuiltinPluginId, boolean>;
+  /** Version of each built-in surface currently applied. */
+  builtinVersions: Record<BuiltinPluginId, string>;
   installed: InstalledPlugin[];
 }
 
@@ -111,8 +113,12 @@ export interface BuiltinPlugin {
   id: BuiltinPluginId;
   name: string;
   icon: IconName;
+  /** Version of this built-in surface shipping with the app. */
+  version: string;
   role: string;
   description: string;
+  /** Optional note shown when a newer built-in version is available. */
+  releaseNote?: string;
   adds: PluginAdd[];
   /** View that opens when the built-in plugin is active. */
   view: WorkbenchView;
@@ -124,9 +130,11 @@ export const BUILTIN_PLUGINS: BuiltinPlugin[] = [
     id: 'system',
     name: 'System map',
     icon: 'map',
+    version: '0.1.1',
     role: 'The map of the system, its areas, flows and proof stops.',
     description:
       'The home surface: the map of the system, its areas, the flows through them and the proof stops where each idea is explained in plain language.',
+    releaseNote: 'Full-bleed map-first stage with the in-stage selection inspector, orthogonal connectors and a chapter-first area dossier.',
     adds: [
       { icon: 'map', title: 'Areas and flows', text: 'The shape of the system, named in human words first and linked to the code underneath.' },
       { icon: 'flow', title: 'Guided reading', text: 'Where to start and what to read next, from the reading path and the syllabus.' },
@@ -139,6 +147,7 @@ export const BUILTIN_PLUGINS: BuiltinPlugin[] = [
     id: 'files',
     name: 'Files',
     icon: 'files',
+    version: '0.1.0',
     role: 'Read any file in the repository, read-only.',
     description:
       'Read any file in the repository without leaving Lantern. Code is the evidence behind a chapter, never the first destination.',
@@ -153,6 +162,7 @@ export const BUILTIN_PLUGINS: BuiltinPlugin[] = [
     id: 'git',
     name: 'Git',
     icon: 'changes',
+    version: '0.1.0',
     role: 'Working-tree changes, commits and recorded decisions.',
     description: 'Changes, commits and recorded decisions. What is different right now, what changed recently, and why it changed.',
     adds: [
@@ -166,12 +176,14 @@ export const BUILTIN_PLUGINS: BuiltinPlugin[] = [
     id: 'coverage',
     name: 'Coverage & syllabus',
     icon: 'coverage',
-    role: 'Reading coverage, chapters and guided tours.',
+    version: '0.1.1',
+    role: 'Syllabus programme, chapters and guided tours.',
     description:
-      'How much of the system you have read, the syllabus chapter by chapter, and guided tours through a chapter step by step.',
+      'The reading programme of the system: chapters grouped by role, the syllabus chapter by chapter, and guided tours through the code behind them.',
+    releaseNote: 'Coverage is absorbed into the Syllabus: grouped chapters, an editorial chapter page and the two-column guided tour inside the stage.',
     adds: [
-      { icon: 'coverage', title: 'Coverage dashboard', text: 'What you have read, what is in progress and what still needs another look.' },
-      { icon: 'flow', title: 'Syllabus and tours', text: 'Chapters written for reading, with a guided tour through the code behind each one.' },
+      { icon: 'coverage', title: 'Syllabus programme', text: 'What you have read, what is in progress and what still needs another look, in map order.' },
+      { icon: 'flow', title: 'Chapters and tours', text: 'Chapters written for reading, with a guided tour through the code behind each one.' },
     ],
     view: 'coverage',
     railGroup: 'top',
@@ -225,8 +237,25 @@ export const BUNDLED_CATALOG: PluginDefinition[] = [
   },
 ];
 
+/** Version assumed for built-in plugins in state saved before built-ins carried versions. */
+export const BUILTIN_BASELINE_VERSION = '0.1.0';
+
+/** Versions of the built-in surfaces shipping with this build. */
+export function defaultBuiltinVersions(): Record<BuiltinPluginId, string> {
+  const versions = {} as Record<BuiltinPluginId, string>;
+  for (const builtin of BUILTIN_PLUGINS) versions[builtin.id] = builtin.version;
+  return versions;
+}
+
+function baselineBuiltinVersions(): Record<BuiltinPluginId, string> {
+  const versions = {} as Record<BuiltinPluginId, string>;
+  for (const id of BUILTIN_IDS) versions[id] = BUILTIN_BASELINE_VERSION;
+  return versions;
+}
+
 export const DEFAULT_PLUGINS_STATE: PluginsState = {
   builtins: { system: true, files: true, git: true, coverage: true },
+  builtinVersions: defaultBuiltinVersions(),
   installed: [],
 };
 
@@ -519,11 +548,28 @@ function normalizeLocalDefinition(raw: unknown): PluginDefinition | null {
   return result.plugin ?? null;
 }
 
+function normalizeBuiltinVersions(raw: unknown): Record<BuiltinPluginId, string> {
+  const versions = baselineBuiltinVersions();
+  if (!isRecord(raw)) return versions;
+  for (const id of BUILTIN_IDS) {
+    const value = textValue(raw[id], 20);
+    if (value) versions[id] = value;
+  }
+  return versions;
+}
+
 export function normalizePluginsState(value: unknown): PluginsState {
   const raw = isRecord(value) ? value : {};
   const rawBuiltins = isRecord(raw.builtins) ? raw.builtins : {};
   const builtins = {} as Record<BuiltinPluginId, boolean>;
   for (const id of BUILTIN_IDS) builtins[id] = rawBuiltins[id] !== false;
+  // Fresh or empty state starts at the shipped built-in versions; legacy saved state without versions
+  // starts at the 0.1.0 baseline so newer shipped built-ins show as updates the user can apply.
+  const builtinVersions = isRecord(raw.builtinVersions)
+    ? normalizeBuiltinVersions(raw.builtinVersions)
+    : 'builtins' in raw || 'installed' in raw
+      ? baselineBuiltinVersions()
+      : defaultBuiltinVersions();
   const installed: InstalledPlugin[] = [];
   const seen = new Set<string>();
   if (Array.isArray(raw.installed)) {
@@ -580,7 +626,7 @@ export function normalizePluginsState(value: unknown): PluginsState {
       }
     }
   }
-  return { builtins, installed };
+  return { builtins, builtinVersions, installed };
 }
 
 /** Effective definition for an installed record, or null when a bundled plugin disappeared from the catalog. */
@@ -819,6 +865,28 @@ export function changePluginScope(state: PluginsState, id: string, scope: Plugin
     return entry.scope === 'project' && entry.repoPath !== repoPath;
   });
   return { ...state, installed: [...filtered, next] };
+}
+
+/** Version of a built-in surface recorded as applied in this state. */
+export function builtinVersion(state: PluginsState, id: BuiltinPluginId): string {
+  return state.builtinVersions?.[id] ?? BUILTIN_BASELINE_VERSION;
+}
+
+/** True when this build ships a newer version of the built-in than the one recorded as applied. */
+export function builtinUpdateAvailable(state: PluginsState, builtin: BuiltinPlugin): boolean {
+  return builtinVersion(state, builtin.id) !== builtin.version;
+}
+
+/** Built-in surfaces that have a newer version shipping with this build. */
+export function builtinUpdates(state: PluginsState): BuiltinPlugin[] {
+  return BUILTIN_PLUGINS.filter((builtin) => builtinUpdateAvailable(state, builtin));
+}
+
+/** Apply the shipped version of a built-in surface; enabled state, install records and data stay as they are. */
+export function updateBuiltinPlugin(state: PluginsState, id: BuiltinPluginId): PluginsState {
+  const builtin = builtinById(id);
+  if (!builtin || !builtinUpdateAvailable(state, builtin)) return state;
+  return { ...state, builtinVersions: { ...state.builtinVersions, [id]: builtin.version } };
 }
 
 export function updateAvailableFor(state: PluginsState, definition: PluginDefinition, repoPath?: string | null): boolean {
