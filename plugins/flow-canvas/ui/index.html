@@ -54,11 +54,17 @@
           <div id="frames"></div>
         </div>
         <div id="empty-canvas" class="empty-canvas" hidden>
-          <div class="empty-card">
+          <div class="empty-card" id="empty-card-blank">
             <div class="empty-icon">◇</div>
             <div class="empty-title">Start with an artifact</div>
             <p class="empty-copy">This flow is empty. Click <b>+ Artifact</b> in the toolbar, or add your first screen here.</p>
             <button type="button" id="empty-add">+ Artifact</button>
+          </div>
+          <div class="empty-card" id="empty-card-wireframes" hidden>
+            <div class="empty-icon">◇</div>
+            <div class="empty-title">Only wireframes here</div>
+            <p class="empty-copy">Design view shows HTML designs only. Wireframes live in Wireframe view, where you can edit them or ask the Agent to design one.</p>
+            <button type="button" id="empty-switch-wireframe">Switch to Wireframe</button>
           </div>
         </div>
         <aside id="inspector" class="inspector" hidden>
@@ -110,6 +116,7 @@
             <button type="button" class="secondary" id="ins-interact" hidden>Interact</button>
             <button type="button" class="secondary" id="ins-preview" hidden><svg class="ic" aria-hidden="true"><use href="#i-preview"/></svg>Preview</button>
             <button type="button" class="primary" id="ins-apply" hidden>Apply text</button>
+            <button type="button" class="primary" id="ins-design" hidden>Ask Agent to design →</button>
             <button type="button" class="secondary" id="ins-send">Send to Agent</button>
           </div>
           <div class="ins-actions ins-edit-actions" id="ins-edit-actions">

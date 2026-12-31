@@ -706,8 +706,8 @@ async function main() {
       await shot('after-duplicate-drag-rename-delete');
     });
 
-    // ---------- 6. wireframe + CTA ----------
-    await step('wireframe artifact + "Ask Agent to design" attaches context asking for a NEW HTML artifact and keeps the wireframe', async () => {
+    // ---------- 6. wireframe (Wireframe view only) + Ask Agent to design ----------
+    await step('wireframes live only in Wireframe view; Ask Agent to design lives in the inspector and asks for a NEW HTML artifact', async () => {
       await plugin().locator('#mode-seg button[data-mode="wireframe"]').click();
       await waitFor(async () => (await appAttr('data-viewmode')) === 'wireframe', 'wireframe view mode');
       await waitFor(() => readProject().viewMode === 'wireframe', 'viewMode saved');
@@ -721,35 +721,43 @@ async function main() {
       assertEq(wire.elements.length, 5, 'wireframe elements in project.json');
       assertEq(wire.elements[1].text, 'What this screen is for', 'wireframe heading text');
       await shot('wireframe-starter');
-      // Back to Design view: the wireframe artifact shows the CTA page.
+      // Design view shows HTML designs only: the wireframe disappears and no CTA placeholder card remains.
       await plugin().locator('#mode-seg button[data-mode="design"]').click();
       await waitFor(async () => (await appAttr('data-viewmode')) === 'design', 'design view mode');
-      const cta = wireCard.locator('.cta-btn[data-design-artifact="new-screen-2"]');
-      await waitFor(async () => (await cta.count()) === 1 && (await cta.isVisible()), 'wireframe CTA visible');
-      assertEq((await cta.innerText()).trim(), 'Ask Agent to design →', 'CTA label');
-      // The inspector (226px overlay on the right of the canvas) sits over the rightmost fitted artifact;
-      // close it first, the same way a user would, before clicking the CTA.
-      const inspectorOverlapsCta = await plugin().evaluate(() => {
+      await waitFor(async () => (await plugin().locator('.artboard[data-artifact-id="new-screen-2"]').count()) === 0, 'wireframe hidden in Design view');
+      assertEq(await plugin().locator('.artboard').count(), 1, 'Design view artboard count (HTML only)');
+      assertEq(await plugin().locator('.cta-page').count(), 0, 'no wireframe CTA placeholder card in Design view');
+      assert(await plugin().locator('#empty-canvas').isHidden(), 'empty canvas hint stays hidden while an HTML artifact is visible');
+      assert(await plugin().locator('#inspector').isHidden(), 'wireframe selection is cleared when Design view hides it');
+      // Wireframe view brings it back; selecting it shows Ask Agent to design in the inspector.
+      await plugin().locator('#mode-seg button[data-mode="wireframe"]').click();
+      await waitFor(async () => (await appAttr('data-viewmode')) === 'wireframe', 'wireframe view mode again');
+      await waitFor(async () => (await wireCard.count()) === 1 && (await wireCard.locator('.wire-page').count()) === 1, 'wireframe artboard back in Wireframe view');
+      await wireCard.locator('.card-label').click();
+      await waitFor(async () => (await plugin().locator('#inspector').isVisible()) && (await plugin().locator('#ins-title').innerText()).trim() === 'New screen 2', 'wireframe inspector');
+      const designButton = plugin().locator('#ins-design');
+      await waitFor(async () => (await designButton.count()) === 1 && (await designButton.isVisible()), 'Ask Agent to design in wireframe inspector');
+      assertEq((await designButton.innerText()).trim(), 'Ask Agent to design →', 'design button label');
+      // Fit must reserve room for the floating inspector so the selected wireframe stays fully visible.
+      await plugin().locator('#zoom-fit').click();
+      await sleep(250);
+      const inspectorOverlaps = await plugin().evaluate(() => {
         const inspector = document.getElementById('inspector');
-        const button = document.querySelector('.artboard[data-artifact-id="new-screen-2"] .cta-btn');
-        if (!inspector || inspector.hidden || !button) return false;
+        const artboard = document.querySelector('.artboard[data-artifact-id="new-screen-2"]');
+        if (!inspector || inspector.hidden || !artboard) return false;
         const a = inspector.getBoundingClientRect();
-        const b = button.getBoundingClientRect();
-        const overlap = !(b.right <= a.left || b.left >= a.right || b.bottom <= a.top || b.top >= a.bottom);
-        return overlap;
+        const b = artboard.getBoundingClientRect();
+        return !(b.right <= a.left || b.left >= a.right || b.bottom <= a.top || b.top >= a.bottom);
       });
-      if (inspectorOverlapsCta) {
-        results.push({ name: 'fitView reserves room for the inspector (rightmost artifact not covered)', ok: false, error: 'inspector overlay overlaps the wireframe CTA of the rightmost fitted artifact' });
+      if (inspectorOverlaps) {
+        results.push({ name: 'fitView reserves room for the inspector (rightmost artifact not covered)', ok: false, error: 'inspector overlay overlaps the selected wireframe artboard after Fit' });
         console.log('  FAIL  fitView reserves room for the inspector (rightmost artifact not covered)');
         await shot('fail-inspector-overlap');
-        await plugin().locator('#ins-close').click();
-        await waitFor(async () => await plugin().locator('#inspector').isHidden(), 'inspector closed');
       } else {
         results.push({ name: 'fitView reserves room for the inspector (rightmost artifact not covered)', ok: true });
         console.log('  ok    fitView reserves room for the inspector (rightmost artifact not covered)');
       }
-      // Click the CTA directly (with the inspector still open when it does not overlap).
-      await cta.click();
+      await designButton.click();
       const attach = await waitFor(async () => {
         const list = await smokeAttach();
         return list.find((item) => item && item.key === 'new-screen-2:artifact') || null;
@@ -769,8 +777,8 @@ async function main() {
       const after = readProject();
       const kept = after.artifacts.find((item) => item.id === 'new-screen-2');
       assert(kept && kept.type === 'wireframe' && kept.elements.length === 5, 'wireframe artifact must stay unchanged');
-      assertEq(after.artifacts.length, 2, 'artifact count after CTA');
-      await shot('wireframe-cta-attached');
+      assertEq(after.artifacts.length, 2, 'artifact count after Ask Agent to design');
+      await shot('wireframe-design-request-attached');
     });
     await step('nested wireframe card renders readable text, panels, rows, kv rows and link; nested selection works', async () => {
       await plugin().locator('#mode-seg button[data-mode="wireframe"]').click();
@@ -1271,6 +1279,63 @@ async function main() {
       await page.keyboard.press('Escape');
       await waitFor(async () => await plugin().locator('#preview-layer').isHidden(), 'desktop preview closed');
       assert(Math.abs(artCenter - bodyCenter) <= 2 && inside, 'desktop Fit must center and fit the artifact: ' + JSON.stringify(fitBox));
+    });
+
+    // ---------- 12b. Design view vs wireframe-only / mixed projects ----------
+    await step('Design view hides wireframes; a wireframe-only project offers Switch to Wireframe; Fit and links ignore hidden wireframes', async () => {
+      const savedProject = readProject();
+      const onlyWire = {
+        version: 2, title: 'Wire only', viewMode: 'design', links: [],
+        artifacts: [{
+          id: 'only-wire', title: 'Only wire', type: 'wireframe', x: 80, y: 120, width: 390, height: 844,
+          elements: [{ id: 'ow-heading', kind: 'heading', text: 'Just a wireframe' }],
+        }],
+      };
+      writeProject(onlyWire);
+      await plugin().locator('#reload-btn').click();
+      await waitFor(async () => (await appAttr('data-viewmode')) === 'design' && (await plugin().locator('#empty-card-wireframes').isVisible()), 'wireframe-only Design view hint', 8000);
+      assertEq(await plugin().locator('.artboard').count(), 0, 'no artboard in Design view when only wireframes exist');
+      assert(await plugin().locator('#empty-card-blank').isHidden(), 'blank-project card hidden when wireframes exist');
+      assertEq((await plugin().locator('#count').textContent()).replace(/\s+/g, ' ').trim(), '1 artifact', 'count pill still counts hidden wireframes');
+      assert(await plugin().locator('#preview-btn').isDisabled(), 'Preview disabled with no HTML artifact');
+      const hintText = (await plugin().locator('#empty-card-wireframes').innerText()).replace(/\s+/g, ' ').trim();
+      assert(/Only wireframes here/.test(hintText) && /Switch to Wireframe/.test(hintText), 'wireframe-only hint copy: ' + hintText);
+      await shot('wireframe-only-design-hint');
+      await plugin().locator('#empty-switch-wireframe').click();
+      await waitFor(async () => (await appAttr('data-viewmode')) === 'wireframe', 'switched to Wireframe view from hint');
+      await waitFor(() => readProject().viewMode === 'wireframe', 'viewMode wireframe saved');
+      await waitFor(async () => (await plugin().locator('.artboard[data-artifact-id="only-wire"]').count()) === 1, 'wireframe shown after switch');
+      assert(await plugin().locator('#empty-canvas').isHidden(), 'empty hint hidden in Wireframe view');
+      // Mixed project in Design view: only the existing HTML artifact is visible/selectable; links to hidden wireframes are not drawn.
+      const mixed = {
+        version: 2, title: 'Mixed', viewMode: 'design',
+        artifacts: [savedProject.artifacts[0], {
+          id: 'mixed-wire', title: 'Mixed wire', type: 'wireframe', x: 2600, y: 2400, width: 390, height: 844,
+          elements: [{ id: 'mw-heading', kind: 'heading', text: 'Hidden wireframe' }],
+        }],
+        links: [{ from: savedProject.artifacts[0].id, to: 'mixed-wire', label: 'to wire' }],
+      };
+      writeProject(mixed);
+      await plugin().locator('#reload-btn').click();
+      await waitFor(async () => (await plugin().locator('.artboard').count()) === 1, 'mixed project renders one artboard in Design view', 8000);
+      assertEq(await plugin().locator('.artboard[data-artifact-id="mixed-wire"]').count(), 0, 'hidden wireframe not rendered in Design view');
+      assertEq(await plugin().locator('#wires path[marker-end]').count(), 0, 'links to hidden wireframes are not drawn');
+      await plugin().locator('#zoom-fit').click();
+      await sleep(250);
+      const visibleInCanvas = await plugin().evaluate(() => {
+        const view = document.getElementById('canvas-view').getBoundingClientRect();
+        const art = document.querySelector('.artboard').getBoundingClientRect();
+        return art.left >= view.left - 1 && art.right <= view.right + 1 && art.top >= view.top - 1 && art.bottom <= view.bottom + 1;
+      });
+      assert(visibleInCanvas, 'Fit frames the visible HTML artifact, ignoring the far-away hidden wireframe');
+      await plugin().locator('#mode-seg button[data-mode="wireframe"]').click();
+      await waitFor(async () => (await plugin().locator('.artboard').count()) === 2, 'Wireframe view shows both artifacts');
+      assertEq(await plugin().locator('#wires path[marker-end]').count(), 1, 'link drawn in Wireframe view where both endpoints are visible');
+      // Restore the original project for the remaining steps.
+      writeProject(savedProject);
+      await plugin().locator('#reload-btn').click();
+      await waitFor(async () => (await appAttr('data-viewmode')) === 'design' && readProject().title === savedProject.title, 'original project restored', 8000);
+      await waitFor(async () => (await plugin().locator('.artboard').count()) === 1, 'restored Design view shows one HTML artifact');
     });
 
     // ---------- console / page errors ----------

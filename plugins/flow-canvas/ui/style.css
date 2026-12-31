@@ -165,10 +165,6 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .artboard.wire .card-label { color: #b6c0cc; }
 .artboard.selected .card-label { color: #9cc0ff; }
 .artboard .page { height: 100%; padding: 16px 15px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; border-radius: 8px; }
-.artboard .page.cta-page { background: #f6f5f1; align-items: center; justify-content: center; text-align: center; padding: 14px; gap: 7px; }
-.cta-icon { width: 24px; height: 24px; border-radius: 7px; background: #e4e9f2; color: #4d76c4; display: grid; place-items: center; font-size: 12px; }
-.cta-title { font-size: 11.5px; font-weight: 600; color: #2c3036; }
-.cta-copy { font-size: 9.5px; color: #777972; line-height: 1.45; max-width: 200px; }
 .cta-btn { margin-top: 2px; border: 0; border-radius: 6px; background: #2f5fb3; color: #fff; font-size: 10px; font-weight: 600; padding: 5px 10px; cursor: pointer; }
 .cta-btn:hover { background: #28529c; }
 

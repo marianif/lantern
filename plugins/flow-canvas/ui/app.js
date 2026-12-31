@@ -142,7 +142,10 @@
     wires: document.getElementById('wires'),
     frames: document.getElementById('frames'),
     emptyCanvas: document.getElementById('empty-canvas'),
+    emptyBlank: document.getElementById('empty-card-blank'),
+    emptyWireframes: document.getElementById('empty-card-wireframes'),
     emptyAdd: document.getElementById('empty-add'),
+    emptySwitchWireframe: document.getElementById('empty-switch-wireframe'),
     inspector: document.getElementById('inspector'),
     insEyebrow: document.getElementById('ins-eyebrow'),
     insTitle: document.getElementById('ins-title'),
@@ -158,6 +161,7 @@
     insText: document.getElementById('ins-text'),
     insApply: document.getElementById('ins-apply'),
     insInteract: document.getElementById('ins-interact'),
+    insDesign: document.getElementById('ins-design'),
     insSend: document.getElementById('ins-send'),
     insHint: document.getElementById('ins-hint'),
     insClose: document.getElementById('ins-close'),
@@ -732,6 +736,17 @@
   function artifactById(id) {
     return state.project ? state.project.artifacts.find((item) => item.id === id) || null : null;
   }
+  // Design view shows HTML designs only; wireframes live in Wireframe view.
+  function visibleInView(artifact, viewMode) {
+    if (!artifact) return false;
+    const mode = viewMode || (state.project && state.project.viewMode) || 'design';
+    return mode === 'wireframe' || artifact.type === 'html';
+  }
+  function visibleArtifacts(project) {
+    const source = project || state.project;
+    if (!source) return [];
+    return source.artifacts.filter((artifact) => visibleInView(artifact, source.viewMode));
+  }
   function walkWireElements(elements, visit, depth) {
     (elements || []).forEach((element) => {
       visit(element, depth || 0);
@@ -792,7 +807,7 @@
     const out = [];
     for (const id of state.selectedArtifacts) {
       const artifact = artifactById(id);
-      if (artifact) out.push(artifact);
+      if (artifact && visibleInView(artifact)) out.push(artifact);
     }
     return out;
   }
@@ -803,7 +818,7 @@
       state.previewArtifactId = null;
       return;
     }
-    const existing = new Set(state.project.artifacts.map((item) => item.id));
+    const existing = new Set(visibleArtifacts().map((item) => item.id));
     const next = [];
     for (const id of state.selectedArtifacts) {
       if (existing.has(id) && !next.includes(id)) next.push(id);
@@ -875,14 +890,6 @@
       '</div>' +
       '<div class="wf-panel wf-blank"><i></i><i></i></div>' +
       '<div class="wire-note">HTML design · view in Design</div>' +
-      '</div>';
-  }
-  function ctaPage(artifact) {
-    return '<div class="page cta-page">' +
-      '<span class="cta-icon">◇</span>' +
-      '<div class="cta-title">This artifact is still a wireframe</div>' +
-      '<div class="cta-copy">No HTML design yet. Ask the Agent to build this screen as a real HTML artifact.</div>' +
-      '<button type="button" class="cta-btn" data-design-artifact="' + esc(artifact.id) + '">Ask Agent to design →</button>' +
       '</div>';
   }
   function missingHtml(artifact) {
@@ -977,8 +984,7 @@
       const island = device && !missing ? '<span class="device-island" aria-hidden="true"></span>' : '';
       return label + shell + '<div class="html-frame-wrap' + (device ? ' device-screen device-' + device : '') + '">' + inner + shield + island + '</div>';
     }
-    if (viewMode === 'wireframe') return label + wirePage(artifact);
-    return label + ctaPage(artifact);
+    return label + wirePage(artifact);
   }
   function resizeHandlesHtml() {
     return ['nw', 'ne', 'sw', 'se'].map((dir) => '<span class="resize-handle" data-resize="' + dir + '"></span>').join('');
@@ -995,7 +1001,7 @@
     });
     const keep = new Set();
     const ordered = [];
-    state.project.artifacts.forEach((artifact) => {
+    visibleArtifacts().forEach((artifact) => {
       const key = frameKeyFor(artifact);
       let node = existing.get(artifact.id) || null;
       if (!node || node.dataset.frameKey !== key) {
@@ -1058,7 +1064,7 @@
     defs.appendChild(marker);
     el.wires.appendChild(defs);
     const byId = {};
-    state.project.artifacts.forEach((item) => { byId[item.id] = item; });
+    visibleArtifacts().forEach((item) => { byId[item.id] = item; });
     for (const link of state.project.links) {
       const from = byId[link.from];
       const to = byId[link.to];
@@ -1098,6 +1104,7 @@
     el.insInteract.hidden = true;
     el.insInteract.classList.remove('active');
     el.insPreview.hidden = true;
+    el.insDesign.hidden = true;
 
     if (single && artifact) {
       el.insTitleInput.disabled = false;
@@ -1150,10 +1157,9 @@
         el.insMeta.innerHTML =
           '<div class="ins-meta-line">' + esc(artifact.id) + ' · wireframe</div>' +
           '<div class="ins-meta-line">' + artifact.width + ' × ' + artifact.height + ' · ' + elementCount + (elementCount === 1 ? ' element' : ' elements') + ' · ' + esc(modeLabel) + ' view</div>';
+        el.insDesign.hidden = confirming;
         el.insSend.textContent = 'Send artifact to Agent';
-        el.insHint.textContent = viewMode === 'wireframe'
-          ? 'Select an element to edit its text · Drag to move · Arrows nudge · Delete removes.'
-          : 'Wireframe only · Ask the Agent to build it as HTML, or switch to Wireframe to edit elements.';
+        el.insHint.textContent = 'Ask the Agent to design this wireframe as HTML · Select an element to edit its text · Drag to move · Delete removes.';
       }
       el.insDelete.textContent = 'Delete artifact';
       el.insDuplicate.textContent = 'Duplicate';
@@ -1201,7 +1207,12 @@
     el.modeSeg.hidden = !ready || state.view !== 'canvas';
     el.onboarding.hidden = Boolean(ready) || !state.info;
     el.inspector.hidden = true;
-    el.emptyCanvas.hidden = !(ready && state.view === 'canvas' && state.project.artifacts.length === 0);
+    const visible = visibleArtifacts();
+    const canvasEmpty = ready && state.view === 'canvas' && visible.length === 0;
+    const onlyWireframes = Boolean(canvasEmpty && state.project && state.project.artifacts.length > 0);
+    el.emptyCanvas.hidden = !canvasEmpty;
+    el.emptyBlank.hidden = !(canvasEmpty && !onlyWireframes);
+    el.emptyWireframes.hidden = !(canvasEmpty && onlyWireframes);
     const disabled = !ready;
     const inCanvas = ready && state.view === 'canvas';
     el.addArtifact.hidden = !inCanvas;
@@ -1280,7 +1291,7 @@
       if (state.nudgeDirty) flushNudge();
       if (state.ready) commitTitleInput();
     }
-    const existing = new Set(state.project ? state.project.artifacts.map((item) => item.id) : []);
+    const existing = new Set(state.project ? visibleArtifacts().map((item) => item.id) : []);
     const next = [];
     for (const raw of ids || []) {
       const id = String(raw || '');
@@ -1340,7 +1351,8 @@
   /* ---------- fit, zoom, pan ---------- */
   function fitView() {
     if (!state.project) return;
-    if (state.project.artifacts.length === 0) {
+    const visible = visibleArtifacts();
+    if (visible.length === 0) {
       state.viewport = { zoom: 0.85, x: 60, y: 80 };
       applyViewport();
       schedulePrefsSave();
@@ -1349,7 +1361,7 @@
     const rect = el.canvasView.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    state.project.artifacts.forEach((artifact) => {
+    visible.forEach((artifact) => {
       minX = Math.min(minX, artifact.x);
       minY = Math.min(minY, artifact.y - 26);
       maxX = Math.max(maxX, artifact.x + artifact.width);
@@ -2709,6 +2721,10 @@
     state.project.viewMode = mode;
     state.selectedElementId = null;
     if (mode !== 'design') state.previewArtifactId = null;
+    const visible = new Set(visibleArtifacts().map((item) => item.id));
+    state.selectedArtifacts = state.selectedArtifacts.filter((id) => visible.has(id));
+    if (!state.selectedArtifacts.length) state.deleteConfirm = false;
+    if (state.linkFrom && !visible.has(state.linkFrom)) state.linkFrom = null;
     renderAll();
     void saveProject('View: ' + (mode === 'wireframe' ? 'Wireframe' : 'Design'), { revision: false });
   }
@@ -2930,7 +2946,7 @@
       state.addingArtifact = false;
     }
   }
-  // Shared by the wireframe CTA, the missing-HTML placeholder and the inspector send button.
+  // Shared by the wireframe inspector action, the missing-HTML placeholder and the inspector send button.
   function sendDesignRequestToAgent(artifactId) {
     const artifact = artifactById(artifactId);
     if (!artifact || !state.project) return;
@@ -3667,7 +3683,7 @@
         if (!seen.has(id) && artifactById(id)) { seen.add(id); ids.push(id); }
       };
       if (marquee.additive) marquee.base.forEach(push);
-      state.project.artifacts.forEach((artifact) => {
+      visibleArtifacts().forEach((artifact) => {
         if (artifact.x < wx2 && artifact.x + artifact.width > wx1 && artifact.y < wy2 && artifact.y + artifact.height > wy1) push(artifact.id);
       });
       setSelection(ids, null, { light: true });
@@ -3872,7 +3888,7 @@
     if (mod && (key === 'a' || key === 'A')) {
       event.preventDefault();
       if (state.deleteConfirm) cancelDeleteConfirm();
-      setSelection(state.project.artifacts.map((item) => item.id), null);
+      setSelection(visibleArtifacts().map((item) => item.id), null);
       return;
     }
     if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
@@ -3930,6 +3946,7 @@
   });
   el.emptyCanvas.addEventListener('click', (event) => {
     if (event.target.closest('#empty-add')) addArtifact();
+    else if (event.target.closest('#empty-switch-wireframe')) setViewMode('wireframe');
   });
   el.frames.addEventListener('pointerdown', onFramesPointerDown);
   el.frames.addEventListener('click', onFramesClick);
@@ -4003,6 +4020,10 @@
     if (!artifact || artifact.type !== 'html' || isMissingHtml(artifact)) return;
     event.preventDefault();
     openFullPreview(artifact.id);
+  });
+  el.insDesign.addEventListener('click', () => {
+    const info = selectedInfo();
+    if (info && info.artifact && info.artifact.type === 'wireframe' && state.project && state.project.viewMode === 'wireframe') sendDesignRequestToAgent(info.artifact.id);
   });
   el.insSend.addEventListener('click', sendSelectionToAgent);
   el.insClose.addEventListener('click', () => setSelection([], null));

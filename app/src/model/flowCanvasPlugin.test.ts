@@ -22,7 +22,7 @@ import {
   type PluginDefinition,
 } from './plugins';
 
-const EXPECTED_VERSION = '0.2.10';
+const EXPECTED_VERSION = '0.2.11';
 const EXPECTED_SKILL_NAMES = ['flow-canvas', 'design-system', 'components'];
 
 function findRepoRoot(): string {
